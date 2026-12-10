@@ -1,0 +1,8 @@
+{
+  // Cloudflare Workers static assets. No build step. Deploy: npx wrangler deploy.
+  "name": "json-viewer",
+  "compatibility_date": "2026-12-10",
+  "assets": {
+    "directory": "."
+  }
+}
