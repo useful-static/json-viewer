@@ -103,6 +103,12 @@ if (treeRows.length > 1) { treeRows[1].click(); await new Promise((res) => setTi
 ok(adoc && adoc.getElementById('selpath').textContent !== '$', 'app selection sync');
 // M2 UI: table view, insight panel, schema panel
 if (adoc) {
+  // M3 edit mode is opt-in: clicking Edit activates CodeMirror
+  adoc.getElementById('edit').click();
+  let editOk = false;
+  for (let i = 0; i < 40; i++) { await new Promise((res) => setTimeout(res, 100)); if (adoc.querySelector('#code .cm-content')) { editOk = true; break; } }
+  ok(editOk, 'app edit mode activates CodeMirror');
+  adoc.getElementById('edit').click();
   adoc.getElementById('table').click();
   let tableOk = false;
   for (let i = 0; i < 30; i++) { await new Promise((res) => setTimeout(res, 100)); if (adoc.querySelectorAll('#tablepane .table-row').length > 0) { tableOk = true; break; } }

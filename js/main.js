@@ -36,7 +36,7 @@ function ask(cmd, data = {}) {
   });
 }
 
-const state = { text: '', rootDesc: null, errors: [], stats: null, selectedPath: null, selectedParts: [], tableView: false, graphView: false };
+const state = { text: '', rootDesc: null, errors: [], stats: null, selectedPath: null, selectedParts: [], tableView: false, graphView: false, editMode: false };
 const query = {
   children: (parts, from, count) => ask('children', { parts, from, count }),
   locate: (parts) => ask('locate', { parts }).then((r) => r.loc),
@@ -47,8 +47,10 @@ const tree = createTree($('tree'), { query, onSelect: (parts, desc) => selectNod
 const table = createTable($('tablepane'), { query });
 const graph = createGraph($('graphpane'), { onSelect: (path) => tree.select(parsePath(path)) });
 
-// The code pane is a CodeMirror editor when the bundle is staged, else the
-// read-only virtualized view. Edits re-parse in the worker (debounced).
+// The code pane defaults to the fast read-only virtualized view; CodeMirror
+// editing is opt-in (the Edit toggle) so a large document boots fast — loading
+// the whole text into CM6 at boot regressed 50 MB boot from ~1.7 s to ~23 s.
+// Edits re-parse in the worker (debounced).
 let editTimer = null;
 function scheduleEdit(text) { clearTimeout(editTimer); editTimer = setTimeout(() => onEdit(text), 300); }
 async function onEdit(text) {
@@ -57,10 +59,26 @@ async function onEdit(text) {
   try { res = await ask('parse', { text }); } catch (err) { tell(err.message); return; }
   applyParsed(res, text, { fromEdit: true, keepTree: true });
 }
+function makeReadOnly() {
+  return createCode($('code'), { onOffset: async (off) => { const r = await ask('atOffset', { offset: off }); if (r.hit) tree.select(r.hit.parts); } });
+}
 async function initCode() {
   $('code').replaceChildren();
-  code = await createEditor($('code'), { onChange: scheduleEdit });
-  if (!code) code = createCode($('code'), { onOffset: async (off) => { const r = await ask('atOffset', { offset: off }); if (r.hit) tree.select(r.hit.parts); } });
+  code = makeReadOnly();
+}
+async function toggleEdit() {
+  if (!state.editMode) {
+    $('code').replaceChildren();
+    const ed = await createEditor($('code'), { onChange: scheduleEdit });
+    if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); tell('editing needs the vendored CodeMirror — run fetch-deps.sh'); return; }
+    code = ed; code.setText(state.text); state.editMode = true; code.focus();
+  } else {
+    if (code.destroy) code.destroy();
+    $('code').replaceChildren();
+    code = makeReadOnly(); code.setSource(state.text, state.errors); state.editMode = false;
+  }
+  $('edit').setAttribute('aria-pressed', String(state.editMode));
+  $('edit').textContent = state.editMode ? 'Reading' : 'Edit';
 }
 
 // a11y: dialog roles/labels from each panel's heading, a search label, and
@@ -229,6 +247,7 @@ async function doShare() {
   $('sharewarn').hidden = payload.length <= SHARE_SOFT_CAP;
 }
 function newDoc() {
+  if (state.editMode) { if (code.destroy) code.destroy(); $('code').replaceChildren(); code = makeReadOnly(); state.editMode = false; $('edit').setAttribute('aria-pressed', 'false'); $('edit').textContent = 'Edit'; }
   state.text = ''; state.rootDesc = null; state.errors = []; state.selectedPath = null; state.selectedParts = []; state.tableView = false; state.graphView = false;
   code.clear(); tree.clear(); table.clear(); graph.clear();
   $('tablepane').hidden = true; $('graphpane').hidden = true; $('tree').hidden = false;
@@ -450,6 +469,7 @@ $('schemaclose').addEventListener('click', () => { $('schemapanel').hidden = tru
 $('schemadl').addEventListener('click', downloadSchema);
 $('validatebtn').addEventListener('click', doValidate);
 $('undo').addEventListener('click', doUndo);
+$('edit').addEventListener('click', toggleEdit);
 $('redo').addEventListener('click', doRedo);
 $('repair').addEventListener('click', doRepair);
 $('transform').addEventListener('click', toggleTransform);
