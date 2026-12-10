@@ -1,12 +1,17 @@
 // json.place worker: the parsed tree STAYS here. The main thread receives only
 // small descriptors — a window of children, a path's location, the node at an
-// offset — never a clone of the whole tree (the M1 boot wall). Parse, search,
-// format and share-encode all run off the main thread.
+// offset — never a clone of the whole tree. Parse, search, format, share and
+// the M2 insight queries (schema, census, table, csv, validate) run off-main.
 import { parse } from './json-parse.js';
 import { searchTree } from './fuzzy.js';
 import { format } from './format.js';
 import { encodeShare, decodeShare } from './share.js';
-import { descOf, childrenWindow, locate, atOffset } from './tree-query.js';
+import { descOf, childrenWindow, locate, atOffset, toPlain, tableWindow } from './tree-query.js';
+import { resolvePath } from './path.js';
+import { inferSchema, inferDocumentSchema } from './schema.js';
+import { relatedValues } from './census.js';
+import { toCSV } from './csv.js';
+import { detectKind } from './preview.js';
 import { MAX_TEXT, tooLarge } from './limits.js';
 
 let root = null;
@@ -16,6 +21,24 @@ function parseResult(t) {
   const res = parse(t);
   root = res.root; text = t;
   return { ok: res.ok, errors: res.errors, stats: res.stats, root: descOf(res.root) };
+}
+
+function primitiveValue(node) {
+  if (!node) return null;
+  switch (node.type) {
+    case 'string': return node.value;
+    case 'number': return node.raw;
+    case 'boolean': return node.value;
+    default: return null;
+  }
+}
+
+async function validate(schemaText) {
+  const Ajv = (await import('../vendor/ajv2020.mjs')).default;
+  const ajv = new Ajv({ allErrors: true, strict: false });
+  const validateFn = ajv.compile(JSON.parse(schemaText));
+  const valid = validateFn(toPlain(root));
+  return { valid, errors: validateFn.errors || [] };
 }
 
 self.onmessage = async (e) => {
@@ -40,10 +63,24 @@ self.onmessage = async (e) => {
     } else if (cmd === 'format') {
       if (!root) { self.postMessage({ id, error: 'no document' }); return; }
       const out = format(root, { minify: !!e.data.minify, indent: e.data.indent ?? 2 });
-      // re-parse here (worker-side) so the main thread never re-parses or clones
       self.postMessage({ id, text: out, ...parseResult(out) });
     } else if (cmd === 'share') {
       self.postMessage({ id, payload: await encodeShare(text) });
+    } else if (cmd === 'inspect') {
+      const node = resolvePath(root, e.data.parts);
+      const value = primitiveValue(node);
+      self.postMessage({ id, desc: descOf(node), value, preview: detectKind(value) });
+    } else if (cmd === 'schema') {
+      const node = resolvePath(root, e.data.parts);
+      self.postMessage({ id, schema: e.data.parts.length ? inferSchema(node) : inferDocumentSchema(root) });
+    } else if (cmd === 'census') {
+      self.postMessage({ id, census: relatedValues(root, e.data.parts) });
+    } else if (cmd === 'csv') {
+      self.postMessage({ id, text: toCSV(resolvePath(root, e.data.parts)) });
+    } else if (cmd === 'table') {
+      self.postMessage({ id, ...tableWindow(root, e.data.parts, e.data.from, e.data.count) });
+    } else if (cmd === 'validate') {
+      self.postMessage({ id, ...(await validate(e.data.schemaText)) });
     } else {
       self.postMessage({ id, error: `unknown command ${cmd}` });
     }

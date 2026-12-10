@@ -93,3 +93,53 @@ export function atOffset(root, offset) {
     return { parts, desc: descOf(node) };
   }
 }
+
+// toPlain: the whole tree as a plain JS value (for Ajv validation). Bounded by
+// the document size; user-triggered.
+export function toPlain(node) {
+  if (!node) return null;
+  switch (node.type) {
+    case 'object': { const o = {}; for (const c of node.children) o[c.key ?? ''] = toPlain(c.node); return o; }
+    case 'array': return node.children.map(toPlain);
+    case 'string': return node.value;
+    case 'number': return Number(node.raw);
+    case 'boolean': return node.value;
+    default: return null;
+  }
+}
+
+// tableWindow: columns (union of keys over sampled object items) and a window
+// of rows for an array-of-objects table view.
+export function tableWindow(root, parts, from, count) {
+  const node = resolvePath(root, parts);
+  if (!node || node.type !== 'array') return { columns: [], total: 0, rows: [], isTable: false };
+  const cols = []; const seen = new Set(); let objCount = 0;
+  for (const el of node.children.slice(0, 200)) {
+    if (el.type === 'object') { objCount++; for (const c of el.children) { const k = c.key ?? ''; if (!seen.has(k)) { seen.add(k); cols.push(k); } } }
+  }
+  const columns = objCount ? cols : ['value'];
+  const total = node.size;
+  const lo = Math.max(0, from), hi = Math.min(total, lo + Math.max(0, count));
+  const rows = [];
+  for (let i = lo; i < hi; i++) rows.push(columns.map((col) => tableCell(node.children[i], col)));
+  return { columns, total, rows, isTable: objCount > 0 };
+}
+
+function tableCell(el, col) {
+  if (col === 'value' && el.type !== 'object') return cellText(el);
+  if (el.type !== 'object') return '';
+  const c = el.children.find((c) => (c.key ?? '') === col);
+  return c ? cellText(c.node) : '';
+}
+
+function cellText(n) {
+  switch (n.type) {
+    case 'string': return n.value.length > 120 ? n.value.slice(0, 120) + '…' : n.value;
+    case 'number': return n.raw;
+    case 'boolean': return String(n.value);
+    case 'null': return 'null';
+    case 'object': return `{${n.size}}`;
+    case 'array': return `[${n.size}]`;
+    default: return '';
+  }
+}

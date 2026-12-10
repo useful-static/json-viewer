@@ -7,6 +7,8 @@ import { shareUrl, readShareFragment, SHARE_SOFT_CAP } from './share.js';
 import { MAX_TEXT, SHARE_HARD_CAP, tooLarge } from './limits.js';
 import { createTree } from './tree-view.js';
 import { createCode } from './code-view.js';
+import { createTable } from './table-view.js';
+import { previewLabel } from './preview.js';
 
 const $ = (id) => document.getElementById(id);
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
@@ -31,18 +33,32 @@ function ask(cmd, data = {}) {
   });
 }
 
-const state = { text: '', rootDesc: null, errors: [], stats: null, selectedPath: null };
+const state = { text: '', rootDesc: null, errors: [], stats: null, selectedPath: null, selectedParts: [], tableView: false };
 const query = {
   children: (parts, from, count) => ask('children', { parts, from, count }),
   locate: (parts) => ask('locate', { parts }).then((r) => r.loc),
+  table: (parts, from, count) => ask('table', { parts, from, count }),
 };
 const code = createCode($('code'), { onOffset: async (off) => { const r = await ask('atOffset', { offset: off }); if (r.hit) tree.select(r.hit.parts); } });
 const tree = createTree($('tree'), { query, onSelect: (parts, desc) => selectNode(parts, desc) });
+const table = createTable($('tablepane'), { query });
 
 function selectNode(parts, desc) {
   state.selectedPath = formatPath(parts);
+  state.selectedParts = parts;
   if (desc) { code.selectRange(desc.start, desc.end); code.scrollToOffset(desc.start); }
   $('selpath').textContent = '$' + (state.selectedPath ? '.' + state.selectedPath : '');
+  if (state.tableView) table.setTarget(nearestArray(parts));
+  if (!$('insightpanel').hidden) updateInsight(parts);
+}
+
+// The table views the nearest enclosing array of the selection (or the root).
+// An index part means its container (the path BEFORE the index) is the array.
+function nearestArray(parts) {
+  for (let i = parts.length; i >= 1; i--) {
+    if (parts[i - 1].index !== undefined) return parts.slice(0, i - 1);
+  }
+  return [];
 }
 
 function applyParsed(res, text, opts = {}) {
@@ -162,8 +178,10 @@ async function doShare() {
   $('sharewarn').hidden = payload.length <= SHARE_SOFT_CAP;
 }
 function newDoc() {
-  state.text = ''; state.rootDesc = null; state.errors = []; state.selectedPath = null;
-  code.clear(); tree.clear();
+  state.text = ''; state.rootDesc = null; state.errors = []; state.selectedPath = null; state.selectedParts = []; state.tableView = false;
+  code.clear(); tree.clear(); table.clear();
+  $('tablepane').hidden = true; $('tree').hidden = false;
+  $('insightpanel').hidden = true; $('schemapanel').hidden = true;
   $('viewer').hidden = true; $('empty').hidden = false; $('lint').hidden = true;
   $('paste').value = ''; $('status').textContent = ''; $('selpath').textContent = '$';
   document.title = 'json.place';
@@ -189,6 +207,79 @@ async function runSearch(q) {
   if (!res.matches.length) box.innerHTML = '<li class="sr-none">no match</li>';
 }
 
+// -- M2 insight / table / schema / export ----------------------------------
+function toggleTable() {
+  state.tableView = !state.tableView;
+  $('tablepane').hidden = !state.tableView;
+  $('tree').hidden = state.tableView;
+  if (state.tableView) table.setTarget(nearestArray(state.selectedParts));
+}
+async function updateInsight(parts) {
+  const body = $('insightbody');
+  body.replaceChildren();
+  if (!state.rootDesc) return;
+  let ins, cen, sch;
+  try { [ins, cen, sch] = await Promise.all([ask('inspect', { parts }), ask('census', { parts }), ask('schema', { parts })]); }
+  catch (err) { body.textContent = err.message; return; }
+  const pv = document.createElement('div'); pv.className = 'insight-sec';
+  const h = document.createElement('h3'); h.textContent = 'Value'; pv.append(h);
+  pv.append(ins.preview && ins.preview.kind !== 'none' ? renderPreview(ins.preview, ins.value) : fineText(ins.desc ? ins.desc.type : 'no value'));
+  body.append(pv);
+  if (cen.census && cen.census.arrayPath !== null && cen.census.total > 1) {
+    const cs = document.createElement('div'); cs.className = 'insight-sec';
+    const ch = document.createElement('h3'); ch.textContent = `Related values · ${cen.census.fieldPath || '(item)'} across ${cen.census.total}`; cs.append(ch);
+    const ul = document.createElement('ul'); ul.className = 'results';
+    for (const v of cen.census.values) { const li = document.createElement('li'); li.textContent = `${v.value} × ${v.count}`; ul.append(li); }
+    if (cen.census.missing) ul.append(fineLi(`missing × ${cen.census.missing}`));
+    if (cen.census.nulls) ul.append(fineLi(`null × ${cen.census.nulls}`));
+    cs.append(ul); body.append(cs);
+  }
+  const ss = document.createElement('div'); ss.className = 'insight-sec';
+  const sh = document.createElement('h3'); sh.textContent = 'Schema (this node)'; ss.append(sh);
+  const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = JSON.stringify(sch.schema, null, 2); ss.append(pre);
+  body.append(ss);
+}
+function fineText(t) { const p = document.createElement('p'); p.className = 'fine'; p.textContent = t; return p; }
+function fineLi(t) { const li = document.createElement('li'); li.className = 'sr-none'; li.textContent = t; return li; }
+function renderPreview(p, value) {
+  const wrap = document.createElement('div'); wrap.className = 'preview';
+  if (p.kind === 'color') { const sw = document.createElement('span'); sw.className = 'swatch'; sw.style.background = p.color; const t = document.createElement('span'); t.textContent = p.color; wrap.append(sw, t); }
+  else if (p.kind === 'image') { const img = document.createElement('img'); img.className = 'preview-img'; img.src = p.src; img.alt = 'image preview'; img.loading = 'lazy'; wrap.append(img); }
+  else if (p.kind === 'date') { const t = document.createElement('span'); t.textContent = p.date.toISOString(); wrap.append(t); }
+  else if (p.kind === 'url') { const a = document.createElement('a'); a.href = p.href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = p.href; wrap.append(a); }
+  else if (p.kind === 'jwt') { const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = JSON.stringify({ header: p.header, payload: p.payload }, null, 2); wrap.append(pre); }
+  else { const t = document.createElement('span'); t.textContent = String(value ?? ''); wrap.append(t); }
+  return wrap;
+}
+function toggleInsight() { const p = $('insightpanel'); p.hidden = !p.hidden; if (!p.hidden) updateInsight(state.selectedParts); }
+async function toggleSchema() {
+  const p = $('schemapanel'); p.hidden = !p.hidden;
+  if (!p.hidden && state.rootDesc) { try { const r = await ask('schema', { parts: [] }); $('schematext').value = JSON.stringify(r.schema, null, 2); } catch (err) { tell(err.message); } }
+}
+function downloadSchema() {
+  const blob = new Blob([$('schematext').value], { type: 'application/schema+json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'schema.json'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+async function doValidate() {
+  const box = $('validateerrors'); box.replaceChildren();
+  const schemaText = $('validatetext').value.trim();
+  if (!schemaText) { tell('paste a JSON Schema to validate against'); return; }
+  let r;
+  try { r = await ask('validate', { schemaText }); }
+  catch (err) { const li = document.createElement('li'); li.className = 'lint-error'; li.textContent = err.message; box.append(li); return; }
+  if (r.valid) { box.append(fineLi('✓ valid against the schema')); return; }
+  for (const e of r.errors.slice(0, 200)) { const li = document.createElement('li'); li.className = 'lint-error'; li.textContent = `${e.instancePath || '/'} ${e.message}`; box.append(li); }
+}
+async function doCSV() {
+  if (!state.rootDesc) return;
+  let r;
+  try { r = await ask('csv', { parts: nearestArray(state.selectedParts) }); } catch (err) { tell(err.message); return; }
+  const blob = new Blob([r.text], { type: 'text/csv' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'document.csv'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 // -- theme / help / tell ---------------------------------------------------
 function applyTheme(t) { document.documentElement.dataset.theme = t; localStorage.setItem('jp-theme', t); $('theme').textContent = t === 'dark' ? '☀' : '☾'; }
 let tellTimer = null;
@@ -205,6 +296,14 @@ $('copy').addEventListener('click', doCopy);
 $('download').addEventListener('click', doDownload);
 $('share').addEventListener('click', doShare);
 $('shareclose').addEventListener('click', () => { $('share').hidden = true; });
+$('csv').addEventListener('click', doCSV);
+$('table').addEventListener('click', toggleTable);
+$('insight').addEventListener('click', toggleInsight);
+$('insightclose').addEventListener('click', () => { $('insightpanel').hidden = true; });
+$('schema').addEventListener('click', toggleSchema);
+$('schemaclose').addEventListener('click', () => { $('schemapanel').hidden = true; });
+$('schemadl').addEventListener('click', downloadSchema);
+$('validatebtn').addEventListener('click', doValidate);
 $('theme').addEventListener('click', () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
 $('help').addEventListener('click', () => { $('helpbox').hidden = !$('helpbox').hidden; });
 $('helpclose').addEventListener('click', () => { $('helpbox').hidden = true; });
@@ -235,7 +334,7 @@ window.addEventListener('keydown', (e) => {
   else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); doDownload(); }
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); doFormat(true); }
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); doCopy(); }
-  else if (e.key === 'Escape') { $('search').hidden = true; $('helpbox').hidden = true; $('share').hidden = true; }
+  else if (e.key === 'Escape') { $('search').hidden = true; $('helpbox').hidden = true; $('share').hidden = true; $('insightpanel').hidden = true; $('schemapanel').hidden = true; }
   else if (e.key === '?' && tag !== 'TEXTAREA' && tag !== 'INPUT') { $('helpbox').hidden = !$('helpbox').hidden; }
 });
 

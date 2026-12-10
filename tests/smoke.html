@@ -42,6 +42,21 @@ const wres = await new Promise((res) => { worker.onmessage = (e) => res(e.data);
 ok(wres.ok && wres.root.type === 'object' && wres.root.size === 1, 'worker parse returns descriptor');
 const wch = await new Promise((res) => { worker.onmessage = (e) => res(e.data); worker.postMessage({ id: 2, cmd: 'children', parts: [], from: 0, count: 8 }); });
 ok(wch.total === 1 && wch.items[0].key === 'w' && wch.items[0].desc.preview === 'true', 'worker children window');
+// M2 worker commands
+const askW = (id, cmd, data) => new Promise((res) => { worker.onmessage = (e) => res(e.data); worker.postMessage({ id, cmd, ...data }); });
+await askW(10, 'parse', { text: '[{"s":"a","n":1},{"s":"b","n":2},{"s":"a","n":3}]' });
+const sch = await askW(11, 'schema', { parts: [] });
+ok(sch.schema && sch.schema.type === 'array', 'worker schema');
+const cen = await askW(12, 'census', { parts: [{ index: 0 }, { key: 's' }] });
+ok(cen.census && cen.census.total === 3, 'worker census');
+const csv = await askW(13, 'csv', { parts: [] });
+ok(csv.text && csv.text.startsWith('s,n'), 'worker csv');
+const tab = await askW(14, 'table', { parts: [], from: 0, count: 8 });
+ok(tab.columns && tab.rows.length === 3, 'worker table');
+const val = await askW(15, 'validate', { schemaText: JSON.stringify({ type: 'array', items: { type: 'object', required: ['s'] } }) });
+ok(val.valid === true, 'worker validate valid');
+const val2 = await askW(16, 'validate', { schemaText: JSON.stringify({ type: 'object' }) });
+ok(val2.valid === false, 'worker validate invalid');
 worker.terminate();
 
 // renderers: the tree view fetches descriptors through a query interface
@@ -60,7 +75,7 @@ ok(document.querySelectorAll('#code .code-row').length > 0, 'code renders rows')
 // real app boot in an iframe, via the same-origin ?url= route (deterministic
 // under virtual time; the share-fragment codec is unit-tested above)
 const app = document.getElementById('app');
-const sampleUrl = new URL('sample.json', import.meta.url).href;
+const sampleUrl = new URL('array-sample.json', import.meta.url).href;
 await new Promise((res) => { app.onload = res; app.src = '../index.html?url=' + encodeURIComponent(sampleUrl); });
 let adoc = null;
 for (let i = 0; i < 60; i++) {
@@ -76,6 +91,25 @@ ok(adoc && adoc.getElementById('viewer').hidden === false, 'app viewer visible')
 const treeRows = adoc ? adoc.querySelectorAll('#tree .tree-row') : [];
 if (treeRows.length > 1) { treeRows[1].click(); await new Promise((res) => setTimeout(res, 200)); }
 ok(adoc && adoc.getElementById('selpath').textContent !== '$', 'app selection sync');
+// M2 UI: table view, insight panel, schema panel
+if (adoc) {
+  adoc.getElementById('table').click();
+  let tableOk = false;
+  for (let i = 0; i < 30; i++) { await new Promise((res) => setTimeout(res, 100)); if (adoc.querySelectorAll('#tablepane .table-row').length > 0) { tableOk = true; break; } }
+  ok(tableOk, 'app table renders rows');
+  ok(adoc.querySelectorAll('#tablepane .table-th').length >= 6, 'app table has columns');
+  adoc.getElementById('table').click();
+  adoc.getElementById('insight').click();
+  let insightOk = false;
+  for (let i = 0; i < 30; i++) { await new Promise((res) => setTimeout(res, 100)); if (adoc.getElementById('insightbody').textContent.length > 0) { insightOk = true; break; } }
+  ok(insightOk, 'app insight has content');
+  adoc.getElementById('insightclose').click();
+  adoc.getElementById('schema').click();
+  let schemaOk = false;
+  for (let i = 0; i < 30; i++) { await new Promise((res) => setTimeout(res, 100)); if (/array|object/.test(adoc.getElementById('schematext').value)) { schemaOk = true; break; } }
+  ok(schemaOk, 'app schema inferred');
+  adoc.getElementById('schemaclose').click();
+}
 
 const verdict = fails.length ? ('SMOKE ' + 'FAIL: ' + fails.join('; ')) : ('SMOKE ' + 'OK (' + checks + ' checks)');
 document.getElementById('result').textContent = verdict;

@@ -1,0 +1,121 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parse } from '../js/json-parse.js';
+import { parsePath } from '../js/path.js';
+import { detectKind, previewLabel } from '../js/preview.js';
+import { inferDocumentSchema, inferSchema, mergeSchemas } from '../js/schema.js';
+import { relatedValues } from '../js/census.js';
+import { toCSV, csvCell } from '../js/csv.js';
+
+// -- preview ---------------------------------------------------------------
+test('detectKind classifies strings', () => {
+  assert.equal(detectKind('https://x.com/a.png').kind, 'image');
+  assert.equal(detectKind('data:image/png;base64,AAAA').kind, 'image');
+  assert.equal(detectKind('https://x.com/page').kind, 'url');
+  assert.equal(detectKind('#ff0000').kind, 'color');
+  assert.equal(detectKind('rgb(1, 2, 3)').kind, 'color');
+  assert.equal(detectKind('rebeccapurple').kind, 'none'); // not in the named set
+  assert.equal(detectKind('red').kind, 'color');
+  assert.equal(detectKind('2026-12-10').kind, 'date');
+  assert.equal(detectKind('2026-12-10T22:00:00Z').kind, 'date');
+  assert.equal(detectKind('hello world').kind, 'none');
+  assert.equal(detectKind(42).kind, 'none');
+});
+
+test('detectKind decodes a JWT', () => {
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const jwt = b64({ alg: 'HS256', typ: 'JWT' }) + '.' + b64({ sub: '123', name: 'John' }) + '.sig';
+  const k = detectKind(jwt);
+  assert.equal(k.kind, 'jwt');
+  assert.equal(k.header.alg, 'HS256');
+  assert.equal(k.payload.name, 'John');
+  assert.match(previewLabel(k), /JWT · HS256/);
+});
+
+// -- schema ----------------------------------------------------------------
+test('inferSchema types and integer vs number', () => {
+  const r = parse('{"i":1,"n":1.5,"s":"x","b":true,"z":null}');
+  const s = inferSchema(r.root);
+  assert.equal(s.type, 'object');
+  assert.equal(s.properties.i.type, 'integer');
+  assert.equal(s.properties.n.type, 'number');
+  assert.equal(s.properties.s.type, 'string');
+  assert.equal(s.properties.b.type, 'boolean');
+  assert.equal(s.properties.z.type, 'null');
+});
+
+test('inferDocumentSchema carries the 2020-12 dialect and required', () => {
+  const r = parse('[{"x":1,"y":2},{"x":3}]');
+  const s = inferDocumentSchema(r.root);
+  assert.equal(s.$schema, 'https://json-schema.org/draft/2020-12/schema');
+  assert.equal(s.type, 'array');
+  assert.equal(s.items.type, 'object');
+  assert.deepEqual(s.items.required, ['x']);
+  assert.deepEqual(Object.keys(s.items.properties).sort(), ['x', 'y']);
+});
+
+test('mixed array items become anyOf; string formats inferred', () => {
+  const r = parse('[1,"a"]');
+  const s = inferSchema(r.root);
+  assert.ok(s.items.anyOf);
+  assert.deepEqual(s.items.anyOf.map((x) => x.type).sort(), ['integer', 'string']);
+  const d = parse('{"when":"2026-12-10T22:00:00Z","link":"https://x.com"}');
+  const ds = inferSchema(d.root);
+  assert.equal(ds.properties.when.format, 'date-time');
+  assert.equal(ds.properties.link.format, 'uri');
+});
+
+test('mergeSchemas collapses identical and unions differing', () => {
+  assert.deepEqual(mergeSchemas([{ type: 'string' }, { type: 'string' }]), { type: 'string' });
+  const m = mergeSchemas([{ type: 'string' }, { type: 'null' }]);
+  assert.ok(m.anyOf);
+});
+
+// -- census ----------------------------------------------------------------
+test('relatedValues census over an array field', () => {
+  const r = parse('{"items":[{"s":"a"},{"s":"b"},{"s":"a"},{}]}');
+  const c = relatedValues(r.root, parsePath('items[0].s'));
+  assert.equal(c.total, 4);
+  assert.equal(c.missing, 1);
+  assert.equal(c.arrayPath, 'items');
+  assert.equal(c.fieldPath, 's');
+  assert.deepEqual(c.values[0], { value: '"a"', count: 2 });
+  assert.deepEqual(c.values[1], { value: '"b"', count: 1 });
+});
+
+test('relatedValues counts nulls and a non-array selection', () => {
+  const r = parse('{"items":[{"s":null},{"s":"a"}]}');
+  const c = relatedValues(r.root, parsePath('items[0].s'));
+  assert.equal(c.nulls, 1);
+  const single = relatedValues(r.root, parsePath('items'));
+  assert.equal(single.arrayPath, null);
+  assert.equal(single.total, 1);
+});
+
+// -- csv -------------------------------------------------------------------
+test('toCSV flattens an array of objects with escaping', () => {
+  const r = parse('[{"a":1,"b":"x,y"},{"a":2,"b":"q\\"z"}]');
+  const csv = toCSV(r.root);
+  const lines = csv.trim().split('\n');
+  assert.equal(lines[0], 'a,b');
+  assert.equal(lines[1], '1,"x,y"');
+  assert.equal(lines[2], '2,"q""z"');
+});
+
+test('toCSV handles primitives, missing keys and nested values', () => {
+  const r = parse('[{"a":1},{"a":2,"b":{"n":5}}]');
+  const csv = toCSV(r.root);
+  const lines = csv.trim().split('\n');
+  assert.equal(lines[0], 'a,b');
+  assert.equal(lines[1], '1,');
+  assert.equal(lines[2], '2,"{""n"":5}"');
+  const prim = toCSV(parse('[1,2,3]').root);
+  assert.equal(prim.trim().split('\n')[0], 'value');
+});
+
+test('csvCell quotes only when needed', () => {
+  assert.equal(csvCell('plain'), 'plain');
+  assert.equal(csvCell('a,b'), '"a,b"');
+  assert.equal(csvCell('a"b'), '"a""b"');
+  assert.equal(csvCell('a\nb'), '"a\nb"');
+});

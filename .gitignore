@@ -1,2 +1,3 @@
 tests/perf-data/
 node_modules/
+vendor/

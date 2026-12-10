@@ -1,0 +1,100 @@
+// json.place schema inference: generate a JSON Schema (draft 2020-12) from the
+// parsed tree. Arrays and objects are sampled (default 50 items) so inference
+// stays bounded on a large document; mixed types become anyOf, and required is
+// the keys present in every sampled item. Pure; operates on the parsed tree.
+import { detectKind } from './preview.js';
+
+const SAMPLE = 50;
+
+export function inferDocumentSchema(root, opts = {}) {
+  return { $schema: 'https://json-schema.org/draft/2020-12/schema', ...inferSchema(root, opts) };
+}
+
+export function inferSchema(node, opts = {}) {
+  const sample = opts.sample ?? SAMPLE;
+  if (!node) return {};
+  switch (node.type) {
+    case 'null': return { type: 'null' };
+    case 'boolean': return { type: 'boolean' };
+    case 'number': return { type: /^-?\d+$/.test(node.raw) ? 'integer' : 'number' };
+    case 'string': return stringSchema(node.value);
+    case 'array': {
+      const items = node.children.slice(0, sample).map((c) => inferSchema(c, opts));
+      return { type: 'array', items: mergeSchemas(items) };
+    }
+    case 'object': {
+      const sampled = node.children.slice(0, sample);
+      const props = {};
+      const counts = {};
+      for (const c of sampled) {
+        const key = c.key ?? '';
+        props[key] = mergeSchemas([props[key], inferSchema(c.node, opts)].filter(Boolean));
+        counts[key] = (counts[key] || 0) + 1;
+      }
+      const required = Object.keys(counts).filter((k) => counts[k] === sampled.length).sort();
+      const s = { type: 'object', properties: props };
+      if (required.length) s.required = required;
+      return s;
+    }
+    default: return {};
+  }
+}
+
+function stringSchema(v) {
+  const s = { type: 'string' };
+  const k = detectKind(v);
+  if (k.kind === 'date') s.format = v.length === 10 ? 'date' : 'date-time';
+  else if (k.kind === 'url') s.format = 'uri';
+  else if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) s.format = 'email';
+  else if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)) s.format = 'uuid';
+  return s;
+}
+
+// Merge a list of schemas into one: identical types collapse; differing types
+// become anyOf. Objects merge properties (required = intersection); arrays
+// merge items.
+export function mergeSchemas(schemas) {
+  const list = schemas.filter(Boolean);
+  if (!list.length) return {};
+  if (list.length === 1) return list[0];
+  const byType = new Map();
+  for (const s of list) {
+    const t = s.type || (s.anyOf ? 'anyOf' : 'other');
+    if (!byType.has(t)) byType.set(t, []);
+    byType.get(t).push(s);
+  }
+  const merged = [];
+  for (const [t, group] of byType) {
+    if (t === 'object') merged.push(mergeObjects(group));
+    else if (t === 'array') merged.push({ type: 'array', items: mergeSchemas(group.map((g) => g.items)) });
+    else if (t === 'anyOf') merged.push(...group.flatMap((g) => g.anyOf));
+    else merged.push(group[0]);
+  }
+  const uniq = dedupe(merged);
+  return uniq.length === 1 ? uniq[0] : { anyOf: uniq };
+}
+
+function mergeObjects(group) {
+  const props = {};
+  const counts = {};
+  for (const o of group) {
+    for (const [k, v] of Object.entries(o.properties || {})) {
+      props[k] = mergeSchemas([props[k], v].filter(Boolean));
+      counts[k] = (counts[k] || 0) + 1;
+    }
+  }
+  const required = Object.keys(counts).filter((k) => counts[k] === group.length).sort();
+  const s = { type: 'object', properties: props };
+  if (required.length) s.required = required;
+  return s;
+}
+
+function dedupe(schemas) {
+  const seen = new Set();
+  const out = [];
+  for (const s of schemas) {
+    const key = JSON.stringify(s);
+    if (!seen.has(key)) { seen.add(key); out.push(s); }
+  }
+  return out;
+}

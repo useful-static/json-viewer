@@ -1,9 +1,12 @@
 # json.place
 
 A private, fast JSON viewer that runs entirely in the browser. Paste, drop or
-open a JSON document and read it as syntax-highlighted code or an expandable
-tree, with fuzzy search, formatting, minifying and all-errors-at-once
-validation. Numbers are kept losslessly, so big integers survive a round trip.
+open a JSON document and read it as syntax-highlighted code, an expandable
+tree, or a table, with fuzzy search, formatting, minifying and
+all-errors-at-once validation. Numbers are kept losslessly, so big integers
+survive a round trip. Insight tools: smart value previews (image, color, date,
+URL, JWT), an inferred JSON Schema with validation, a per-field related-values
+census, and CSV/JSON export.
 
 The document is parsed in the browser and never uploaded. No account, no ads,
 no tracking. The app works offline (installable PWA).
@@ -17,12 +20,15 @@ no tracking. The app works offline (installable PWA).
 
 ## Develop
 
-No build step and no runtime dependencies: vanilla ES modules, a single
-lossless parser shared by the browser worker and the tests.
+No build step: vanilla ES modules, a single lossless parser shared by the
+browser worker and the tests. Schema validation lazy-loads one vendored
+dependency (Ajv, MIT, draft 2020-12); run `./fetch-deps.sh` to stage it
+(pinned by sha256, gitignored). The viewer runs without it.
 
 ```sh
-npm test            # Node unit tests (parser, format, path, fuzzy, share)
-./tests/browser-smoke.sh   # headless Chromium boot + parse smoke on loopback
+./fetch-deps.sh     # stage vendor/ajv2020.mjs for schema validation
+npm test            # Node unit tests (parser, format, path, fuzzy, share, insight)
+./tests/browser-smoke.sh   # headless Chromium boot + parse + insight smoke
 ```
 
 Serve the directory over any static server (it must be http(s), not file://,
@@ -59,8 +65,10 @@ parse at 50 MB is ~2.5 s, minify ~1.5 s, search ~20 ms.
 - `js/path.js`, `js/fuzzy.js`, `js/share.js`, `js/limits.js` — paths, search, share links, input caps.
 - `js/worker.js` — parse/search/format/share off the main thread; the parsed tree stays here.
 - `js/tree-query.js`, `js/tree-model.js` — worker-side tree queries (child windows, locate, offset) and the main-side segment row model.
-- `js/tree-view.js`, `js/code-view.js` — virtualized renderers.
+- `js/tree-view.js`, `js/code-view.js`, `js/table-view.js` — virtualized renderers.
+- `js/preview.js`, `js/schema.js`, `js/census.js`, `js/csv.js` — insight: value previews, schema inference, related-values census, CSV export.
 - `js/main.js` — app orchestration.
+- `fetch-deps.sh` — stages the vendored Ajv bundle for schema validation.
 - `sw.js`, `manifest.webmanifest` — offline install.
 
 ## License

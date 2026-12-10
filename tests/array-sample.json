@@ -1,0 +1,6 @@
+[
+  {"id":1,"name":"alpha","status":"ok","color":"#ff0000","when":"2026-12-10","url":"https://example.com/a"},
+  {"id":2,"name":"beta","status":"ok","color":"#00ff00","when":"2026-12-11","url":"https://example.com/b"},
+  {"id":3,"name":"gamma","status":"warn","color":"#0000ff","when":"2026-12-12","url":"https://example.com/c"},
+  {"id":4,"name":"delta","status":null,"color":"#ffffff","when":"2026-12-13","url":"https://example.com/d"}
+]
