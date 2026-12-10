@@ -1,0 +1,15 @@
+{
+  "name": "json.place",
+  "short_name": "json.place",
+  "description": "A private JSON viewer. Paste or drop JSON, read it as code or a tree, search, format and share a link that never uploads your document. Everything runs in your browser.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#1d2127",
+  "theme_color": "#1d2127",
+  "icons": [{ "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }],
+  "file_handlers": [{
+    "action": "./",
+    "accept": { "application/json": [".json"], "text/plain": [".json"] }
+  }]
+}

@@ -1,0 +1,8 @@
+{
+  "app": "json.place",
+  "kind": "viewer",
+  "private": true,
+  "n": [1, 2, 3],
+  "big": 9001111111140993,
+  "nested": { "ok": true, "when": null }
+}

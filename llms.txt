@@ -1,0 +1,31 @@
+# json.place
+
+> A private, fast JSON viewer that runs entirely in the web browser. Paste, drop or open a JSON document and read it as syntax-highlighted code or an expandable tree, with fuzzy search, formatting, minifying and all-errors-at-once validation. Numbers are kept losslessly, so big integers survive a round trip. The document is parsed in the browser and never uploaded; there is no account, no ads and no tracking, and the app works offline.
+
+The viewer is driven by its address, so a link can open a document with no account and no API.
+
+## Open JSON from a URL: `?url=`
+
+`https://json.place/?url=<url of the JSON>` fetches and opens one document. The file's host must send CORS headers (`Access-Control-Allow-Origin`), because the browser fetches it from the viewer's page. When it does not, the viewer says so; the user can download the file and drop it on json.place instead.
+
+Example: `https://json.place/?url=https://example.com/data.json`
+
+## Deep-link a node: `?path=`
+
+`?path=` selects and scrolls to a node after the document loads. The path is dot/bracket: `a.b[0].c`, or Hero-style `a.0.b`. Keys that are not bare identifiers are bracket-quoted: `["weird key"]`.
+
+Example: `https://json.place/?url=https://example.com/data.json&path=items[0].name`
+
+## Share a document: `#data=`
+
+Share copies a link that carries the whole document in the URL fragment (`#data=…`), base64url of the UTF-8 bytes, deflate-raw compressed when the browser supports it. Browsers never send the fragment to a server, so the document is shared without being uploaded or stored. Anyone with the link can read it. Long links may be truncated by chat apps; for a large document, share the file instead.
+
+Example shape: `https://json.place/#data=<copied from Share>`
+
+## Privacy
+
+A document opened from the device, from a URL, or from a share fragment is read in the browser. Nothing is sent to json.place's server beyond the request for the app's own static files. No analytics on document content.
+
+## Source
+
+- [Source code](https://github.com/useful-static/json-viewer)

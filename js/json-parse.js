@@ -1,0 +1,334 @@
+// json.place lossless JSON parser: one pass over the text producing a node
+// tree with source ranges, every syntax error at once (line/col), and numbers
+// kept as their exact literal so big integers survive a round trip. Shared by
+// the browser worker and the Node tests; no dependencies.
+
+export const MAX_DEPTH = 1000;
+
+const WS = new Set([' ', '\t', '\n', '\r']);
+const HEX = new Set('0123456789abcdefABCDEF');
+
+export function parse(text) {
+  const p = new Parser(text);
+  const root = p.parseDocument();
+  return {
+    ok: root !== null && !p.errors.some((e) => e.severity === 'error'),
+    root,
+    errors: p.errors,
+    stats: { nodes: p.nodes, bytes: text.length, depth: p.maxDepth },
+  };
+}
+
+class Parser {
+  constructor(text) {
+    this.text = text;
+    this.pos = 0;
+    this.line = 1;
+    this.col = 1;
+    this.errors = [];
+    this.nodes = 0;
+    this.maxDepth = 0;
+  }
+
+  // -- scanning helpers ----------------------------------------------------
+  peek() { return this.text[this.pos]; }
+  eof() { return this.pos >= this.text.length; }
+
+  advance() {
+    const ch = this.text[this.pos++];
+    if (ch === '\n') { this.line++; this.col = 1; } else { this.col++; }
+    return ch;
+  }
+
+  skipWs() {
+    while (!this.eof() && WS.has(this.text[this.pos])) this.advance();
+  }
+
+  here() { return { offset: this.pos, line: this.line, col: this.col }; }
+
+  error(message, at) {
+    const h = at || this.here();
+    this.errors.push({ message, line: h.line, col: h.col, offset: h.offset, severity: 'error' });
+  }
+
+  warn(message, at) {
+    const h = at || this.here();
+    this.errors.push({ message, line: h.line, col: h.col, offset: h.offset, severity: 'warning' });
+  }
+
+  // Skip to a recovery point: the next ',' or the closing bracket of the
+  // current container, without stopping at brackets of nested values.
+  resync(closeChar) {
+    let depth = 0;
+    while (!this.eof()) {
+      const ch = this.text[this.pos];
+      if (depth === 0 && (ch === ',' || ch === closeChar)) return;
+      if (ch === '{' || ch === '[') depth++;
+      else if (ch === '}' || ch === ']') {
+        if (depth === 0) return; // a closer of an outer container: stop
+        depth--;
+      } else if (ch === '"') {
+        this.skipStringRaw();
+        continue;
+      }
+      this.advance();
+    }
+  }
+
+  skipStringRaw() {
+    this.advance(); // opening quote
+    while (!this.eof()) {
+      const ch = this.advance();
+      if (ch === '\\') { if (!this.eof()) this.advance(); continue; }
+      if (ch === '"') return;
+      if (ch === '\n') return; // unterminated: stop at the line end
+    }
+  }
+
+  // -- document ------------------------------------------------------------
+  parseDocument() {
+    this.skipWs();
+    if (this.eof()) { this.error('empty document: no JSON value found'); return null; }
+    const node = this.parseValue(0);
+    this.skipWs();
+    if (!this.eof()) {
+      this.error(`unexpected trailing content after the top-level value`);
+      // report the rest as one error, do not spin
+      this.pos = this.text.length;
+    }
+    return node;
+  }
+
+  parseValue(depth) {
+    if (depth > MAX_DEPTH) {
+      this.error(`nesting deeper than ${MAX_DEPTH} levels`);
+      this.resync('}');
+      return this.errorNode();
+    }
+    if (depth > this.maxDepth) this.maxDepth = depth;
+    this.skipWs();
+    if (this.eof()) { this.error('unexpected end of input: a value was expected'); return this.errorNode(); }
+    const start = this.here();
+    const ch = this.peek();
+    if (ch === '{') return this.parseObject(depth, start);
+    if (ch === '[') return this.parseArray(depth, start);
+    if (ch === '"') return this.parseString(start);
+    if (ch === '-' || (ch >= '0' && ch <= '9')) return this.parseNumber(start);
+    if (this.text.startsWith('true', this.pos)) return this.literal('true', true, start);
+    if (this.text.startsWith('false', this.pos)) return this.literal('false', false, start);
+    if (this.text.startsWith('null', this.pos)) return this.literal('null', null, start);
+    // common malformed literals, named precisely
+    if (this.text.startsWith('NaN', this.pos)) { this.error('NaN is not valid JSON'); this.pos += 3; this.col += 3; return this.errorNode(start); }
+    if (this.text.startsWith('Infinity', this.pos)) { this.error('Infinity is not valid JSON'); this.pos += 8; this.col += 8; return this.errorNode(start); }
+    if (ch === "'") { this.error('single-quoted string: JSON requires double quotes'); return this.parseSingleQuoted(start); }
+    this.error(`unexpected character ${JSON.stringify(ch)}: a value was expected`);
+    this.advance();
+    return this.errorNode(start);
+  }
+
+  literal(word, value, start) {
+    for (let i = 0; i < word.length; i++) this.advance();
+    return this.node(word === 'null' ? 'null' : 'boolean', start, { value });
+  }
+
+  errorNode(start) {
+    const s = start || this.here();
+    return { type: 'error', start: s.offset, end: this.pos, line: s.line, col: s.col, raw: this.text.slice(s.offset, this.pos) };
+  }
+
+  node(type, start, extra) {
+    this.nodes++;
+    return { type, start: start.offset, end: this.pos, line: start.line, col: start.col, ...extra };
+  }
+
+  // -- object --------------------------------------------------------------
+  parseObject(depth, start) {
+    this.advance(); // {
+    const children = [];
+    const seen = new Map();
+    this.skipWs();
+    if (this.peek() === '}') { this.advance(); return this.node('object', start, { children, size: 0 }); }
+    for (;;) {
+      this.skipWs();
+      if (this.eof()) { this.error('unterminated object: missing }', start); break; }
+      if (this.peek() === '}') { this.advance(); break; }
+      const keyStart = this.here();
+      let key = null;
+      if (this.peek() === '"') {
+        const kn = this.parseString(keyStart);
+        key = kn.type === 'string' ? kn.value : null;
+      } else {
+        this.error('object key must be a double-quoted string');
+        // read a bare key up to ':' so recovery can continue
+        let bare = '';
+        while (!this.eof() && !':,{}'.includes(this.peek())) bare += this.advance();
+        key = bare.trim() || null;
+        if (key !== null) this.warn(`unquoted key "${key}"`, keyStart);
+      }
+      this.skipWs();
+      if (this.peek() === ':') this.advance();
+      else this.error('expected ":" after object key');
+      const value = this.parseValue(depth + 1);
+      if (key !== null) {
+        if (seen.has(key)) this.warn(`duplicate key "${key}"`, keyStart);
+        seen.set(key, true);
+        children.push({ key, keyStart: keyStart.offset, keyEnd: this.pos, node: value });
+      } else {
+        children.push({ key: null, keyStart: keyStart.offset, keyEnd: this.pos, node: value });
+      }
+      this.skipWs();
+      const ch = this.peek();
+      if (ch === ',') { this.advance(); this.skipWs(); if (this.peek() === '}') { this.error('trailing comma in object'); this.advance(); break; } continue; }
+      if (ch === '}') { this.advance(); break; }
+      if (this.eof()) { this.error('unterminated object: missing }', start); break; }
+      this.error('expected "," or "}" after object value');
+      this.resync('}');
+      if (this.peek() === ',') { this.advance(); continue; }
+      if (this.peek() === '}') { this.advance(); break; }
+      if (this.eof()) { this.error('unterminated object: missing }', start); break; }
+    }
+    return this.node('object', start, { children, size: children.length });
+  }
+
+  // -- array ---------------------------------------------------------------
+  parseArray(depth, start) {
+    this.advance(); // [
+    const children = [];
+    this.skipWs();
+    if (this.peek() === ']') { this.advance(); return this.node('array', start, { children, size: 0 }); }
+    for (;;) {
+      this.skipWs();
+      if (this.eof()) { this.error('unterminated array: missing ]', start); break; }
+      if (this.peek() === ']') { this.advance(); break; }
+      children.push(this.parseValue(depth + 1));
+      this.skipWs();
+      const ch = this.peek();
+      if (ch === ',') { this.advance(); this.skipWs(); if (this.peek() === ']') { this.error('trailing comma in array'); this.advance(); break; } continue; }
+      if (ch === ']') { this.advance(); break; }
+      if (this.eof()) { this.error('unterminated array: missing ]', start); break; }
+      this.error('expected "," or "]" after array value');
+      this.resync(']');
+      if (this.peek() === ',') { this.advance(); continue; }
+      if (this.peek() === ']') { this.advance(); break; }
+      if (this.eof()) { this.error('unterminated array: missing ]', start); break; }
+    }
+    return this.node('array', start, { children, size: children.length });
+  }
+
+  // -- string --------------------------------------------------------------
+  parseString(start) {
+    this.advance(); // opening quote
+    let out = '';
+    for (;;) {
+      if (this.eof()) { this.error('unterminated string', start); break; }
+      const ch = this.peek();
+      if (ch === '"') { this.advance(); break; }
+      if (ch === '\n') { this.error('unterminated string: a raw newline is not allowed inside a JSON string', start); break; }
+      if (ch === '\\') {
+        this.advance();
+        const esc = this.peek();
+        if (this.eof()) { this.error('unterminated escape sequence', start); break; }
+        this.advance();
+        switch (esc) {
+          case '"': out += '"'; break;
+          case '\\': out += '\\'; break;
+          case '/': out += '/'; break;
+          case 'b': out += '\b'; break;
+          case 'f': out += '\f'; break;
+          case 'n': out += '\n'; break;
+          case 'r': out += '\r'; break;
+          case 't': out += '\t'; break;
+          case 'u': {
+            let hex = '';
+            for (let i = 0; i < 4 && !this.eof() && HEX.has(this.peek()); i++) hex += this.advance();
+            if (hex.length !== 4) { this.error(`invalid \\u escape: expected 4 hex digits`); out += '\ufffd'; }
+            else out += String.fromCharCode(parseInt(hex, 16));
+            break;
+          }
+          default: this.error(`invalid escape sequence "\\${esc}"`); out += esc;
+        }
+        continue;
+      }
+      const code = ch.charCodeAt(0);
+      if (code < 0x20) { this.error(`raw control character (0x${code.toString(16)}) in string: it must be escaped`); this.advance(); out += '\ufffd'; continue; }
+      out += this.advance();
+    }
+    return this.node('string', start, { value: out });
+  }
+
+  parseSingleQuoted(start) {
+    this.advance(); // opening '
+    let out = '';
+    while (!this.eof() && this.peek() !== "'" && this.peek() !== '\n') out += this.advance();
+    if (this.peek() === "'") this.advance();
+    return this.node('string', start, { value: out });
+  }
+
+  // -- number --------------------------------------------------------------
+  parseNumber(start) {
+    const begin = this.pos;
+    if (this.peek() === '-') this.advance();
+    // integer part
+    if (this.eof()) { this.error('unterminated number', start); return this.errorNode(start); }
+    if (this.peek() === '0') {
+      this.advance();
+      if (!this.eof() && this.peek() >= '0' && this.peek() <= '9') {
+        this.error('leading zeros are not allowed in JSON numbers');
+        while (!this.eof() && this.peek() >= '0' && this.peek() <= '9') this.advance();
+      }
+    } else if (this.peek() >= '1' && this.peek() <= '9') {
+      while (!this.eof() && this.peek() >= '0' && this.peek() <= '9') this.advance();
+    } else {
+      this.error('invalid number: a digit was expected');
+      return this.errorNode(start);
+    }
+    // fraction
+    if (this.peek() === '.') {
+      this.advance();
+      if (this.eof() || !(this.peek() >= '0' && this.peek() <= '9')) {
+        this.error('invalid number: a digit was expected after the decimal point');
+      } else {
+        while (!this.eof() && this.peek() >= '0' && this.peek() <= '9') this.advance();
+      }
+    }
+    // exponent
+    if (this.peek() === 'e' || this.peek() === 'E') {
+      this.advance();
+      if (this.peek() === '+' || this.peek() === '-') this.advance();
+      if (this.eof() || !(this.peek() >= '0' && this.peek() <= '9')) {
+        this.error('invalid number: a digit was expected in the exponent');
+      } else {
+        while (!this.eof() && this.peek() >= '0' && this.peek() <= '9') this.advance();
+      }
+    }
+    const raw = this.text.slice(begin, this.pos);
+    return this.node('number', start, { raw, value: Number(raw) });
+  }
+}
+
+// Find the deepest node whose [start,end) contains offset. Containers are
+// walked in source order; children are sorted by start.
+export function nodeAtOffset(root, offset) {
+  if (!root || offset < root.start || offset >= root.end) return null;
+  let node = root;
+  for (;;) {
+    if (node.type === 'object') {
+      let found = null;
+      for (const c of node.children) {
+        if (offset >= c.node.start && offset < c.node.end) { found = c.node; break; }
+        if (offset >= c.keyStart && offset < c.keyEnd) { found = c.node; break; }
+      }
+      if (!found) return node;
+      node = found;
+    } else if (node.type === 'array') {
+      let found = null;
+      for (const c of node.children) {
+        if (offset >= c.start && offset < c.end) { found = c; break; }
+      }
+      if (!found) return node;
+      node = found;
+    } else {
+      return node;
+    }
+  }
+}

@@ -1,0 +1,104 @@
+// json.place code view: a virtualized, read-only source view. Only the lines
+// in the viewport are rendered; each line is highlighted independently (a JSON
+// string never spans a raw newline, so per-line highlighting is exact). The
+// gutter marks lint errors; clicking a line reports its source offset.
+const ROW_H = 20;
+
+const TOKEN = /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|\b(true|false|null)\b|([{}\[\],:])/g;
+
+function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+
+export function highlightLine(line) {
+  let out = '', last = 0, m;
+  TOKEN.lastIndex = 0;
+  while ((m = TOKEN.exec(line))) {
+    out += esc(line.slice(last, m.index));
+    if (m[1] !== undefined) out += `<span class="${m[2] ? 'tk-key' : 'tk-str'}">${esc(m[1])}</span>` + (m[2] ? esc(m[2]) : '');
+    else if (m[3] !== undefined) out += `<span class="tk-num">${esc(m[3])}</span>`;
+    else if (m[4] !== undefined) out += `<span class="tk-lit">${esc(m[4])}</span>`;
+    else if (m[5] !== undefined) out += `<span class="tk-punc">${esc(m[5])}</span>`;
+    last = m.index + m[0].length;
+  }
+  out += esc(line.slice(last));
+  return out;
+}
+
+export function createCode(container, opts = {}) {
+  const onOffset = opts.onOffset || (() => {});
+  let lines = [];
+  let lineStarts = [];
+  let errorLines = new Map(); // line index (0-based) -> [messages]
+  let selRange = null; // {startLine, endLine}
+
+  const spacer = document.createElement('div');
+  spacer.className = 'code-spacer';
+  const layer = document.createElement('div');
+  layer.className = 'code-layer';
+  container.append(spacer, layer);
+  container.addEventListener('scroll', () => requestAnimationFrame(render));
+
+  function setSource(text, errors) {
+    lines = text.split('\n');
+    lineStarts = new Array(lines.length);
+    let off = 0;
+    for (let i = 0; i < lines.length; i++) { lineStarts[i] = off; off += lines[i].length + 1; }
+    errorLines = new Map();
+    for (const e of errors || []) {
+      const li = e.line - 1;
+      if (!errorLines.has(li)) errorLines.set(li, []);
+      errorLines.get(li).push(`${e.severity === 'warning' ? 'warning' : 'error'}: ${e.message} (col ${e.col})`);
+    }
+    selRange = null;
+    spacer.style.height = lines.length * ROW_H + 'px';
+    container.scrollTop = 0;
+    render();
+  }
+
+  function render() {
+    const top = container.scrollTop;
+    const h = container.clientHeight;
+    const first = Math.max(0, Math.floor(top / ROW_H) - 4);
+    const last = Math.min(lines.length, Math.ceil((top + h) / ROW_H) + 4);
+    const frag = document.createDocumentFragment();
+    for (let i = first; i < last; i++) {
+      const el = document.createElement('div');
+      el.className = 'code-row';
+      if (errorLines.has(i)) el.classList.add('has-error');
+      if (selRange && i >= selRange.startLine && i <= selRange.endLine) el.classList.add('selected');
+      el.style.top = i * ROW_H + 'px';
+      const gut = document.createElement('span');
+      gut.className = 'code-gutter';
+      gut.textContent = i + 1;
+      if (errorLines.has(i)) { gut.title = errorLines.get(i).join('\n'); gut.classList.add('err'); }
+      const code = document.createElement('span');
+      code.className = 'code-text';
+      code.innerHTML = highlightLine(lines[i]) || '&nbsp;';
+      el.append(gut, code);
+      el.addEventListener('click', () => onOffset(lineStarts[i]));
+      frag.append(el);
+    }
+    layer.replaceChildren(frag);
+  }
+
+  function lineOfOffset(offset) {
+    let lo = 0, hi = lineStarts.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (lineStarts[mid] <= offset) lo = mid; else hi = mid - 1; }
+    return lo;
+  }
+
+  return {
+    setSource,
+    scrollToOffset(offset) {
+      const li = lineOfOffset(offset);
+      container.scrollTop = Math.max(0, li * ROW_H - container.clientHeight / 3);
+      render();
+    },
+    selectRange(start, end) {
+      selRange = { startLine: lineOfOffset(start), endLine: lineOfOffset(Math.max(start, end - 1)) };
+      render();
+    },
+    clearSelection() { selRange = null; render(); },
+    clear() { lines = []; lineStarts = []; errorLines = new Map(); selRange = null; spacer.style.height = '0px'; layer.replaceChildren(); },
+    get lineCount() { return lines.length; },
+  };
+}

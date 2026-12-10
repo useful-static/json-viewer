@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>json.place — private JSON viewer</title>
+<meta name="description" content="A private, fast JSON viewer. Paste or drop JSON, read it as code or a tree, search, format and share a link that never uploads your document. Everything runs in your browser.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1d2127">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="toolbar">
+  <span class="brand">json<span class="dot">.</span>place</span>
+  <div class="tools">
+    <button id="open" title="Open a file (Ctrl/Cmd+O)">Open</button>
+    <button id="new" title="New document">New</button>
+    <span class="sep"></span>
+    <button id="format" title="Pretty-print">Format</button>
+    <button id="minify" title="Minify (Ctrl/Cmd+Shift+M)">Minify</button>
+    <button id="copy" title="Copy text (Ctrl/Cmd+Shift+C)">Copy</button>
+    <button id="download" title="Download (Ctrl/Cmd+S)">Download</button>
+    <button id="share" title="Copy a share link (the document stays in the URL fragment)">Share</button>
+    <span class="sep"></span>
+    <button id="searchtoggle" title="Search (Ctrl/Cmd+F)">Search</button>
+    <button id="linttoggle" title="Problems">Problems <span id="lintcount" class="badge"></span></button>
+    <span class="sep"></span>
+    <button id="theme" title="Toggle theme">☾</button>
+    <button id="help" title="Help (?)">?</button>
+  </div>
+</header>
+
+<main>
+  <section id="empty" class="empty">
+    <h1>Read JSON. Privately.</h1>
+    <p class="tagline">Paste, drop or open a JSON document. It is parsed in your browser and never uploaded. Share a link that carries the document in the URL fragment — no server ever sees it.</p>
+    <textarea id="paste" placeholder="Paste JSON here, then press View (or Ctrl/Cmd+Enter)…" spellcheck="false"></textarea>
+    <div class="emptyrow">
+      <button id="pastego" class="primary">View</button>
+      <button id="emptyopen">Open file…</button>
+      <button id="emptysample">Try a sample</button>
+    </div>
+    <div class="emptyrow urlrow">
+      <input id="emptyurl" type="url" placeholder="https://example.com/data.json (needs CORS)">
+      <button id="emptyurlgo">Load URL</button>
+    </div>
+    <p class="fine">No account · no ads · no tracking · works offline</p>
+  </section>
+
+  <section id="viewer" class="viewer" hidden>
+    <div id="lint" class="lint" hidden>
+      <ul id="lintlist"></ul>
+    </div>
+    <div class="split">
+      <div id="code" class="code pane" tabindex="0" aria-label="JSON source"></div>
+      <div id="tree" class="tree pane" aria-label="JSON tree"></div>
+    </div>
+    <div class="statusbar">
+      <span id="selpath" class="selpath">$</span>
+      <span id="status" class="status"></span>
+    </div>
+  </section>
+</main>
+
+<div id="search" class="search panel" hidden>
+  <div class="panelhead"><strong>Search</strong><button id="searchclose" class="x" title="Close (Esc)">×</button></div>
+  <input id="searchinput" type="search" placeholder="Fuzzy search keys and values…" spellcheck="false">
+  <ul id="searchresults" class="results"></ul>
+</div>
+
+<div id="share" class="panel dialog" hidden>
+  <div class="panelhead"><strong>Share link</strong><button id="shareclose" class="x" title="Close (Esc)">×</button></div>
+  <p class="fine">The document is in the URL fragment (<code>#data=</code>), which browsers never send to a server. Anyone with the link can read it; nothing is stored here.</p>
+  <input id="shareurl" type="text" readonly spellcheck="false">
+  <p id="sharewarn" class="warn" hidden>This link is long; some chat apps truncate it. For a large document, download the file and share that instead.</p>
+</div>
+
+<div id="helpbox" class="panel dialog" hidden>
+  <div class="panelhead"><strong>Help</strong><button id="helpclose" class="x" title="Close (Esc)">×</button></div>
+  <table class="help">
+    <tr><td>Ctrl/Cmd + O</td><td>Open a file</td></tr>
+    <tr><td>Ctrl/Cmd + F</td><td>Search</td></tr>
+    <tr><td>Ctrl/Cmd + S</td><td>Download</td></tr>
+    <tr><td>Ctrl/Cmd + Shift + M</td><td>Minify</td></tr>
+    <tr><td>Ctrl/Cmd + Shift + C</td><td>Copy text</td></tr>
+    <tr><td>Ctrl/Cmd + Enter</td><td>View pasted text</td></tr>
+    <tr><td>Esc</td><td>Close panels</td></tr>
+    <tr><td>?</td><td>This help</td></tr>
+    <tr><td>Tree ↑ ↓ ← →</td><td>Move / collapse / expand</td></tr>
+  </table>
+  <p class="fine">Load from a URL: <code>?url=&lt;json-url&gt;</code> (the host must send CORS). Deep-link a node: <code>?path=a.b[0]</code>. Share: <code>#data=…</code>.</p>
+</div>
+
+<div id="drop" class="drop" hidden>Drop to open</div>
+<div id="tell" class="tell" hidden></div>
+<input id="file" type="file" accept=".json,application/json,text/plain" hidden>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

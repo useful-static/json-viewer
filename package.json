@@ -1,0 +1,14 @@
+{
+  "name": "json-viewer",
+  "version": "0.1.0",
+  "description": "json.place: a private, lossless JSON viewer that runs entirely in the browser",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/",
+    "smoke": "./tests/browser-smoke.sh"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
