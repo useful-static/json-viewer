@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { jsonPath } from '../js/jsonpath.js';
 import { diff } from '../js/diff.js';
+import { collectValues } from '../js/tree-query.js';
 
 const doc = { a: { b: 7 }, items: [{ name: 'x', status: 'ok' }, { name: 'y', status: 'warn' }, { name: 'z', status: 'ok' }], n: [10, 20, 30, 40] };
 
@@ -67,4 +68,14 @@ test('diff respects the cap', () => {
   const a = Array.from({ length: 100 }, (_, i) => i);
   const b = Array.from({ length: 100 }, (_, i) => i + 1);
   assert.ok(diff(a, b, 10).length <= 10);
+});
+
+test('collectValues parses single and multiple top-level values', () => {
+  assert.deepEqual(collectValues('{"a":1}'), [{ a: 1 }]);
+  assert.deepEqual(collectValues('1\n2\n3'), [1, 2, 3]);
+  assert.deepEqual(collectValues('"alpha"'), ['alpha']);
+  // jq-style pretty-printed multi-value output
+  assert.deepEqual(collectValues('{\n  "a": 1\n}\n{\n  "a": 2\n}'), [{ a: 1 }, { a: 2 }]);
+  assert.deepEqual(collectValues(''), []);
+  assert.deepEqual(collectValues('   '), []);
 });

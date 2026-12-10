@@ -3,6 +3,7 @@
 // at a source offset. Descriptors are small (type, range, size, capped preview)
 // so nothing clones the whole tree. Pure functions over the parsed tree.
 import { resolvePath, formatPath } from './path.js';
+import { parse } from './json-parse.js';
 
 const PREVIEW = 200;
 
@@ -171,4 +172,19 @@ export function graphModel(root, parts, maxNodes = 200) {
     }
   }
   return { nodes, links, truncated };
+}
+
+// collectValues: parse consecutive top-level JSON values from a text (e.g. jq's
+// raw output, which may emit several newline-separated values). Returns plain
+// values so a multi-value result can be wrapped into one array document.
+export function collectValues(text) {
+  const values = [];
+  let rest = String(text ?? ''), guard = 0;
+  while (rest.trim() && guard++ < 100000) {
+    const r = parse(rest);
+    if (!r.root || r.root.end === 0) break;
+    values.push(toPlain(r.root));
+    rest = rest.slice(r.root.end);
+  }
+  return values;
 }

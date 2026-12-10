@@ -9,6 +9,7 @@ import { createTree } from './tree-view.js';
 import { createCode } from './code-view.js';
 import { createTable } from './table-view.js';
 import { createGraph } from './graph-view.js';
+import { collectValues } from './tree-query.js';
 import { createEditor } from './editor.js';
 import { previewLabel } from './preview.js';
 import { shelfSave, shelfList, shelfLoad, shelfDelete } from './shelf.js';
@@ -65,6 +66,7 @@ function makeReadOnly() {
 async function initCode() {
   $('code').replaceChildren();
   code = makeReadOnly();
+  syncEditButtons();
 }
 async function toggleEdit() {
   if (!state.editMode) {
@@ -79,6 +81,7 @@ async function toggleEdit() {
   }
   $('edit').setAttribute('aria-pressed', String(state.editMode));
   $('edit').textContent = state.editMode ? 'Reading' : 'Edit';
+  syncEditButtons();
 }
 
 // a11y: dialog roles/labels from each panel's heading, a search label, and
@@ -104,6 +107,11 @@ function focusPanel(id) {
   const p = $(id);
   const f = p.querySelector('input:not([readonly]), textarea, button');
   if (f) f.focus();
+}
+// Undo/Redo only act in edit mode; disable them otherwise so they are not no-ops.
+function syncEditButtons() {
+  $('undo').disabled = !state.editMode;
+  $('redo').disabled = !state.editMode;
 }
 
 function selectNode(parts, desc) {
@@ -248,6 +256,7 @@ async function doShare() {
 }
 function newDoc() {
   if (state.editMode) { if (code.destroy) code.destroy(); $('code').replaceChildren(); code = makeReadOnly(); state.editMode = false; $('edit').setAttribute('aria-pressed', 'false'); $('edit').textContent = 'Edit'; }
+  syncEditButtons();
   state.text = ''; state.rootDesc = null; state.errors = []; state.selectedPath = null; state.selectedParts = []; state.tableView = false; state.graphView = false;
   code.clear(); tree.clear(); table.clear(); graph.clear();
   $('tablepane').hidden = true; $('graphpane').hidden = true; $('tree').hidden = false;
@@ -390,7 +399,12 @@ async function runJq() {
     const text = typeof out === 'string' ? out : JSON.stringify(out, null, 2);
     const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = text; box.append(pre);
     const apply = document.createElement('button'); apply.textContent = 'Replace document with result';
-    apply.addEventListener('click', () => loadText(text, { name: 'jq result' }));
+    apply.addEventListener('click', () => {
+      const vals = collectValues(text);
+      if (!vals.length) { tell('no JSON result to apply'); return; }
+      const doc = JSON.stringify(vals.length === 1 ? vals[0] : vals, null, 2);
+      loadText(doc, { name: 'jq result' });
+    });
     box.append(apply);
   } catch (err) { box.append(fineLi('jq: ' + (err.message || err))); }
 }
@@ -438,10 +452,19 @@ async function refreshShelf() {
     li.append(load, del); box.append(li);
   }
 }
-async function doSaveShelf() {
+function doSaveShelf() {
   if (!state.text) return;
-  const name = prompt('Save to shelf as:', 'document') || 'document';
-  try { await shelfSave(name, state.text); tell('saved to shelf'); } catch (err) { tell('shelf: ' + err.message); }
+  $('shelfpanel').hidden = false;
+  $('shelfname').value = (document.title.replace(/^json\.place — /, '') || 'document');
+  refreshShelf();
+  syncPressed();
+  $('shelfname').focus();
+  $('shelfname').select();
+}
+async function doShelfSave() {
+  if (!state.text) return;
+  const name = $('shelfname').value.trim() || 'document';
+  try { await shelfSave(name, state.text); tell('saved to shelf'); refreshShelf(); } catch (err) { tell('shelf: ' + err.message); }
 }
 
 // -- theme / help / tell ---------------------------------------------------
@@ -483,6 +506,8 @@ $('graph').addEventListener('click', toggleGraph);
 $('shelf').addEventListener('click', toggleShelf);
 $('shelfclose').addEventListener('click', () => { $('shelfpanel').hidden = true; });
 $('saveshelf').addEventListener('click', doSaveShelf);
+$('shelfsave').addEventListener('click', doShelfSave);
+$('shelfname').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doShelfSave(); } });
 $('theme').addEventListener('click', () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
 $('help').addEventListener('click', () => { $('helpbox').hidden = !$('helpbox').hidden; });
 $('helpclose').addEventListener('click', () => { $('helpbox').hidden = true; });
