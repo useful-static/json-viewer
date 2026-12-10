@@ -19,6 +19,9 @@
     <span class="sep"></span>
     <button id="format" title="Pretty-print">Format</button>
     <button id="minify" title="Minify (Ctrl/Cmd+Shift+M)">Minify</button>
+    <button id="undo" title="Undo (Ctrl/Cmd+Z)">Undo</button>
+    <button id="redo" title="Redo (Ctrl/Cmd+Shift+Z)">Redo</button>
+    <button id="repair" title="Repair malformed JSON (jsonrepair)">Repair</button>
     <button id="copy" title="Copy text (Ctrl/Cmd+Shift+C)">Copy</button>
     <button id="download" title="Download (Ctrl/Cmd+S)">Download</button>
     <button id="share" title="Copy a share link (the document stays in the URL fragment)">Share</button>
@@ -27,6 +30,11 @@
     <button id="table" title="Table view of the selected array of objects">Table</button>
     <button id="insight" title="Insight: value preview, related values, node schema">Insight</button>
     <button id="schema" title="Inferred JSON Schema + validation">Schema</button>
+    <button id="transform" title="Transform: JSONPath query or jq filter">Transform</button>
+    <button id="diff" title="Diff against a second document">Diff</button>
+    <button id="graph" title="Graph view of the document structure">Graph</button>
+    <button id="shelf" title="Local shelf (saved documents, on-device)">Shelf</button>
+    <button id="saveshelf" title="Save this document to the local shelf">Save</button>
     <span class="sep"></span>
     <button id="searchtoggle" title="Search (Ctrl/Cmd+F)">Search</button>
     <button id="linttoggle" title="Problems">Problems <span id="lintcount" class="badge"></span></button>
@@ -61,6 +69,7 @@
       <div id="code" class="code pane" tabindex="0" aria-label="JSON source"></div>
       <div id="tree" class="tree pane" aria-label="JSON tree"></div>
       <div id="tablepane" class="table pane" aria-label="JSON table" hidden></div>
+      <div id="graphpane" class="graph pane" aria-label="JSON graph" hidden></div>
     </div>
     <div class="statusbar">
       <span id="selpath" class="selpath">$</span>
@@ -112,6 +121,33 @@
   <textarea id="validatetext" class="schemata" placeholder="Paste a JSON Schema…" spellcheck="false"></textarea>
   <div class="emptyrow"><button id="validatebtn" class="primary">Validate</button></div>
   <ul id="validateerrors" class="results"></ul>
+</div>
+
+<div id="transformpanel" class="search panel" hidden>
+  <div class="panelhead"><strong>Transform</strong><button id="transformclose" class="x" title="Close (Esc)">×</button></div>
+  <div class="transformrow">
+    <input id="jpathinput" type="text" placeholder="JSONPath, e.g. $.items[*].name" spellcheck="false">
+    <button id="jpathgo">Query</button>
+  </div>
+  <div class="transformrow">
+    <input id="jqinput" type="text" placeholder="jq filter, e.g. .items | map(.name)" spellcheck="false">
+    <button id="jqgo">jq</button>
+  </div>
+  <ul id="transformresults" class="results"></ul>
+</div>
+
+<div id="diffpanel" class="panel dialog" hidden>
+  <div class="panelhead"><strong>Diff</strong><button id="diffclose" class="x" title="Close (Esc)">×</button></div>
+  <p class="fine">Paste a second document to compare against the current one.</p>
+  <textarea id="difftext" class="schemata" placeholder="Paste the second JSON document…" spellcheck="false"></textarea>
+  <div class="emptyrow"><button id="diffgo" class="primary">Diff</button></div>
+  <ul id="diffresults" class="results"></ul>
+</div>
+
+<div id="shelfpanel" class="search panel" hidden>
+  <div class="panelhead"><strong>Local shelf</strong><button id="shelfclose" class="x" title="Close (Esc)">×</button></div>
+  <p class="fine">Saved on this device only (IndexedDB). Nothing is uploaded.</p>
+  <ul id="shelflist" class="results"></ul>
 </div>
 
 <div id="drop" class="drop" hidden>Drop to open</div>

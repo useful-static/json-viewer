@@ -6,12 +6,14 @@ import { parse } from './json-parse.js';
 import { searchTree } from './fuzzy.js';
 import { format } from './format.js';
 import { encodeShare, decodeShare } from './share.js';
-import { descOf, childrenWindow, locate, atOffset, toPlain, tableWindow } from './tree-query.js';
+import { descOf, childrenWindow, locate, atOffset, toPlain, tableWindow, graphModel } from './tree-query.js';
 import { resolvePath } from './path.js';
 import { inferSchema, inferDocumentSchema } from './schema.js';
 import { relatedValues } from './census.js';
 import { toCSV } from './csv.js';
 import { detectKind } from './preview.js';
+import { jsonPath } from './jsonpath.js';
+import { diff } from './diff.js';
 import { MAX_TEXT, tooLarge } from './limits.js';
 
 let root = null;
@@ -81,6 +83,18 @@ self.onmessage = async (e) => {
       self.postMessage({ id, ...tableWindow(root, e.data.parts, e.data.from, e.data.count) });
     } else if (cmd === 'validate') {
       self.postMessage({ id, ...(await validate(e.data.schemaText)) });
+    } else if (cmd === 'repair') {
+      const { jsonrepair } = await import('../vendor/jsonrepair.mjs');
+      const out = jsonrepair(text);
+      self.postMessage({ id, text: out, ...parseResult(out) });
+    } else if (cmd === 'jsonpath') {
+      const matches = jsonPath(toPlain(root), e.data.expr);
+      self.postMessage({ id, matches: matches.slice(0, 1000), total: matches.length });
+    } else if (cmd === 'diff') {
+      const other = parse(e.data.otherText);
+      self.postMessage({ id, changes: diff(toPlain(root), toPlain(other.root)), otherOk: other.ok });
+    } else if (cmd === 'graph') {
+      self.postMessage({ id, ...graphModel(root, e.data.parts, e.data.maxNodes ?? 200) });
     } else {
       self.postMessage({ id, error: `unknown command ${cmd}` });
     }

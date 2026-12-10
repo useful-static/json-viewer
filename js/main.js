@@ -8,7 +8,10 @@ import { MAX_TEXT, SHARE_HARD_CAP, tooLarge } from './limits.js';
 import { createTree } from './tree-view.js';
 import { createCode } from './code-view.js';
 import { createTable } from './table-view.js';
+import { createGraph } from './graph-view.js';
+import { createEditor } from './editor.js';
 import { previewLabel } from './preview.js';
+import { shelfSave, shelfList, shelfLoad, shelfDelete } from './shelf.js';
 
 const $ = (id) => document.getElementById(id);
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
@@ -33,15 +36,32 @@ function ask(cmd, data = {}) {
   });
 }
 
-const state = { text: '', rootDesc: null, errors: [], stats: null, selectedPath: null, selectedParts: [], tableView: false };
+const state = { text: '', rootDesc: null, errors: [], stats: null, selectedPath: null, selectedParts: [], tableView: false, graphView: false };
 const query = {
   children: (parts, from, count) => ask('children', { parts, from, count }),
   locate: (parts) => ask('locate', { parts }).then((r) => r.loc),
   table: (parts, from, count) => ask('table', { parts, from, count }),
 };
-const code = createCode($('code'), { onOffset: async (off) => { const r = await ask('atOffset', { offset: off }); if (r.hit) tree.select(r.hit.parts); } });
+let code = null;
 const tree = createTree($('tree'), { query, onSelect: (parts, desc) => selectNode(parts, desc) });
 const table = createTable($('tablepane'), { query });
+const graph = createGraph($('graphpane'), { onSelect: (path) => tree.select(parsePath(path)) });
+
+// The code pane is a CodeMirror editor when the bundle is staged, else the
+// read-only virtualized view. Edits re-parse in the worker (debounced).
+let editTimer = null;
+function scheduleEdit(text) { clearTimeout(editTimer); editTimer = setTimeout(() => onEdit(text), 300); }
+async function onEdit(text) {
+  if (text.length > MAX_TEXT) { tell(tooLarge(text.length)); return; }
+  let res;
+  try { res = await ask('parse', { text }); } catch (err) { tell(err.message); return; }
+  applyParsed(res, text, { fromEdit: true, keepTree: true });
+}
+async function initCode() {
+  $('code').replaceChildren();
+  code = await createEditor($('code'), { onChange: scheduleEdit });
+  if (!code) code = createCode($('code'), { onOffset: async (off) => { const r = await ask('atOffset', { offset: off }); if (r.hit) tree.select(r.hit.parts); } });
+}
 
 function selectNode(parts, desc) {
   state.selectedPath = formatPath(parts);
@@ -62,15 +82,18 @@ function nearestArray(parts) {
 }
 
 function applyParsed(res, text, opts = {}) {
-  state.text = text; state.rootDesc = res.root; state.errors = res.errors; state.stats = res.stats; state.selectedPath = null;
+  state.text = text; state.rootDesc = res.root; state.errors = res.errors; state.stats = res.stats;
+  if (!opts.fromEdit) state.selectedPath = null;
   $('empty').hidden = true; $('viewer').hidden = false;
-  code.setSource(text, res.errors);
+  if (!opts.fromEdit) { if (code.isEditor) code.setText(text); else code.setSource(text, res.errors); }
+  if (code.setDiagnostics) code.setDiagnostics(res.errors);
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
   renderLint();
   $('status').textContent = `${fmtBytes(res.stats.bytes)} · ${res.stats.nodes.toLocaleString()} nodes · depth ${res.stats.depth}` +
     (res.errors.length ? ` · ${res.errors.length} problem${res.errors.length > 1 ? 's' : ''}` : ' · valid');
   document.title = 'json.place' + (opts.name ? ` — ${opts.name}` : '');
-  if (opts.path) tree.select(parsePath(opts.path)); else tree.select([]);
+  if (!opts.fromEdit) { if (opts.path) tree.select(parsePath(opts.path)); else tree.select([]); }
+  if (state.graphView) refreshGraph();
 }
 
 async function loadText(text, opts = {}) {
@@ -134,6 +157,7 @@ async function loadUrl(url) {
   catch (err) { tell(`could not fetch ${url}: ${err.message}. If the host sends no CORS header, download the file and drop it here instead.`); }
 }
 async function boot() {
+  await initCode();
   const frag = readShareFragment(location.hash);
   const params = new URLSearchParams(location.search);
   if (frag) {
@@ -178,10 +202,10 @@ async function doShare() {
   $('sharewarn').hidden = payload.length <= SHARE_SOFT_CAP;
 }
 function newDoc() {
-  state.text = ''; state.rootDesc = null; state.errors = []; state.selectedPath = null; state.selectedParts = []; state.tableView = false;
-  code.clear(); tree.clear(); table.clear();
-  $('tablepane').hidden = true; $('tree').hidden = false;
-  $('insightpanel').hidden = true; $('schemapanel').hidden = true;
+  state.text = ''; state.rootDesc = null; state.errors = []; state.selectedPath = null; state.selectedParts = []; state.tableView = false; state.graphView = false;
+  code.clear(); tree.clear(); table.clear(); graph.clear();
+  $('tablepane').hidden = true; $('graphpane').hidden = true; $('tree').hidden = false;
+  $('insightpanel').hidden = true; $('schemapanel').hidden = true; $('transformpanel').hidden = true; $('diffpanel').hidden = true; $('shelfpanel').hidden = true;
   $('viewer').hidden = true; $('empty').hidden = false; $('lint').hidden = true;
   $('paste').value = ''; $('status').textContent = ''; $('selpath').textContent = '$';
   document.title = 'json.place';
@@ -210,8 +234,10 @@ async function runSearch(q) {
 // -- M2 insight / table / schema / export ----------------------------------
 function toggleTable() {
   state.tableView = !state.tableView;
+  if (state.tableView) state.graphView = false;
   $('tablepane').hidden = !state.tableView;
-  $('tree').hidden = state.tableView;
+  $('graphpane').hidden = true;
+  $('tree').hidden = state.tableView || state.graphView;
   if (state.tableView) table.setTarget(nearestArray(state.selectedParts));
 }
 async function updateInsight(parts) {
@@ -280,6 +306,94 @@ async function doCSV() {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+// -- M3 workbench: edit / repair / transform / diff / graph / shelf ---------
+function doUndo() { if (code && code.undo) code.undo(); }
+function doRedo() { if (code && code.redo) code.redo(); }
+async function doRepair() {
+  if (!state.text) return;
+  let res;
+  try { res = await ask('repair'); } catch (err) { tell('repair failed: ' + err.message); return; }
+  applyParsed(res, res.text, { keepTree: true });
+  tell('repaired');
+}
+function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden; if (!p.hidden) $('jpathinput').focus(); }
+async function runJsonPath() {
+  const box = $('transformresults'); box.replaceChildren();
+  const expr = $('jpathinput').value.trim();
+  if (!expr || !state.rootDesc) return;
+  let r; try { r = await ask('jsonpath', { expr }); } catch (err) { box.append(fineLi(err.message)); return; }
+  box.append(fineLi(`${r.total} match${r.total === 1 ? '' : 'es'}`));
+  for (const m of r.matches.slice(0, 200)) {
+    const li = document.createElement('li');
+    li.textContent = m.path + ' = ' + JSON.stringify(m.value);
+    li.addEventListener('click', () => tree.select(parsePath(m.path.replace(/^\$\.?/, ''))));
+    box.append(li);
+  }
+}
+let jqMod = null;
+async function runJq() {
+  const box = $('transformresults'); box.replaceChildren();
+  const filter = $('jqinput').value.trim();
+  if (!filter || !state.rootDesc) return;
+  try {
+    if (!jqMod) jqMod = (await import('../vendor/jq.mjs')).default;
+    const out = await jqMod.raw(state.text, filter);
+    const text = typeof out === 'string' ? out : JSON.stringify(out, null, 2);
+    const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = text; box.append(pre);
+    const apply = document.createElement('button'); apply.textContent = 'Replace document with result';
+    apply.addEventListener('click', () => loadText(text, { name: 'jq result' }));
+    box.append(apply);
+  } catch (err) { box.append(fineLi('jq: ' + (err.message || err))); }
+}
+function toggleDiff() { const p = $('diffpanel'); p.hidden = !p.hidden; }
+async function runDiff() {
+  const box = $('diffresults'); box.replaceChildren();
+  const otherText = $('difftext').value.trim();
+  if (!otherText || !state.rootDesc) { tell('paste a second document to diff against'); return; }
+  let r; try { r = await ask('diff', { otherText }); } catch (err) { box.append(fineLi(err.message)); return; }
+  if (!r.otherOk) box.append(fineLi('the second document has syntax errors; diffing its parsed structure'));
+  box.append(fineLi(`${r.changes.length} change${r.changes.length === 1 ? '' : 's'}`));
+  for (const c of r.changes.slice(0, 300)) {
+    const li = document.createElement('li');
+    li.className = 'diff-' + c.kind;
+    li.textContent = `${c.kind === 'added' ? '+' : c.kind === 'removed' ? '−' : '~'} ${c.path}` + (c.kind === 'changed' ? `: ${JSON.stringify(c.old)} → ${JSON.stringify(c.new)}` : '');
+    box.append(li);
+  }
+}
+function toggleGraph() {
+  state.graphView = !state.graphView;
+  if (state.graphView) state.tableView = false;
+  $('graphpane').hidden = !state.graphView;
+  $('tablepane').hidden = true;
+  $('tree').hidden = state.graphView || state.tableView;
+  if (state.graphView) refreshGraph();
+}
+async function refreshGraph() {
+  if (!state.rootDesc) return;
+  let r; try { r = await ask('graph', { parts: [], maxNodes: 200 }); } catch { return; }
+  graph.setModel(r);
+  if (r.truncated) tell('graph truncated to 200 nodes');
+}
+function toggleShelf() { const p = $('shelfpanel'); p.hidden = !p.hidden; if (!p.hidden) refreshShelf(); }
+async function refreshShelf() {
+  const box = $('shelflist'); box.replaceChildren();
+  let items; try { items = await shelfList(); } catch (err) { box.append(fineLi('shelf: ' + err.message)); return; }
+  if (!items.length) { box.append(fineLi('no saved documents')); return; }
+  for (const it of items) {
+    const li = document.createElement('li');
+    const load = document.createElement('button'); load.textContent = it.name; load.title = new Date(it.savedAt).toLocaleString();
+    load.addEventListener('click', async () => { const rec = await shelfLoad(it.id); if (rec) { loadText(rec.text, { name: rec.name }); $('shelfpanel').hidden = true; } });
+    const del = document.createElement('button'); del.textContent = '×'; del.className = 'x';
+    del.addEventListener('click', async () => { await shelfDelete(it.id); refreshShelf(); });
+    li.append(load, del); box.append(li);
+  }
+}
+async function doSaveShelf() {
+  if (!state.text) return;
+  const name = prompt('Save to shelf as:', 'document') || 'document';
+  try { await shelfSave(name, state.text); tell('saved to shelf'); } catch (err) { tell('shelf: ' + err.message); }
+}
+
 // -- theme / help / tell ---------------------------------------------------
 function applyTheme(t) { document.documentElement.dataset.theme = t; localStorage.setItem('jp-theme', t); $('theme').textContent = t === 'dark' ? '☀' : '☾'; }
 let tellTimer = null;
@@ -304,6 +418,20 @@ $('schema').addEventListener('click', toggleSchema);
 $('schemaclose').addEventListener('click', () => { $('schemapanel').hidden = true; });
 $('schemadl').addEventListener('click', downloadSchema);
 $('validatebtn').addEventListener('click', doValidate);
+$('undo').addEventListener('click', doUndo);
+$('redo').addEventListener('click', doRedo);
+$('repair').addEventListener('click', doRepair);
+$('transform').addEventListener('click', toggleTransform);
+$('transformclose').addEventListener('click', () => { $('transformpanel').hidden = true; });
+$('jpathgo').addEventListener('click', runJsonPath);
+$('jqgo').addEventListener('click', runJq);
+$('diff').addEventListener('click', toggleDiff);
+$('diffclose').addEventListener('click', () => { $('diffpanel').hidden = true; });
+$('diffgo').addEventListener('click', runDiff);
+$('graph').addEventListener('click', toggleGraph);
+$('shelf').addEventListener('click', toggleShelf);
+$('shelfclose').addEventListener('click', () => { $('shelfpanel').hidden = true; });
+$('saveshelf').addEventListener('click', doSaveShelf);
 $('theme').addEventListener('click', () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
 $('help').addEventListener('click', () => { $('helpbox').hidden = !$('helpbox').hidden; });
 $('helpclose').addEventListener('click', () => { $('helpbox').hidden = true; });
@@ -334,7 +462,7 @@ window.addEventListener('keydown', (e) => {
   else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); doDownload(); }
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); doFormat(true); }
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); doCopy(); }
-  else if (e.key === 'Escape') { $('search').hidden = true; $('helpbox').hidden = true; $('share').hidden = true; $('insightpanel').hidden = true; $('schemapanel').hidden = true; }
+  else if (e.key === 'Escape') { $('search').hidden = true; $('helpbox').hidden = true; $('share').hidden = true; $('insightpanel').hidden = true; $('schemapanel').hidden = true; $('transformpanel').hidden = true; $('diffpanel').hidden = true; $('shelfpanel').hidden = true; }
   else if (e.key === '?' && tag !== 'TEXTAREA' && tag !== 'INPUT') { $('helpbox').hidden = !$('helpbox').hidden; }
 });
 

@@ -57,6 +57,16 @@ const val = await askW(15, 'validate', { schemaText: JSON.stringify({ type: 'arr
 ok(val.valid === true, 'worker validate valid');
 const val2 = await askW(16, 'validate', { schemaText: JSON.stringify({ type: 'object' }) });
 ok(val2.valid === false, 'worker validate invalid');
+// M3 worker commands
+const jp = await askW(17, 'jsonpath', { expr: '$[*].s' });
+ok(jp.matches && jp.matches.length === 3, 'worker jsonpath');
+const df = await askW(18, 'diff', { otherText: '[{"s":"a","n":1},{"s":"b","n":2},{"s":"X","n":3}]' });
+ok(df.changes && df.changes.length === 1, 'worker diff');
+const gr = await askW(19, 'graph', { parts: [], maxNodes: 50 });
+ok(gr.nodes && gr.nodes.length > 0 && gr.links.length > 0, 'worker graph');
+await askW(20, 'parse', { text: '{a:1,}' });
+const rep = await askW(21, 'repair');
+ok(rep.ok === true, 'worker repair');
 worker.terminate();
 
 // renderers: the tree view fetches descriptors through a query interface
@@ -84,7 +94,7 @@ for (let i = 0; i < 60; i++) {
   if (adoc && adoc.getElementById('viewer') && adoc.getElementById('viewer').hidden === false) break;
 }
 ok(adoc && adoc.querySelectorAll('#tree .tree-row').length > 0, 'app tree rendered');
-ok(adoc && adoc.querySelectorAll('#code .code-row').length > 0, 'app code rendered');
+ok(adoc && adoc.querySelectorAll('#code .cm-line, #code .code-row').length > 0, 'app code rendered');
 ok(adoc && /nodes/.test(adoc.getElementById('status').textContent), 'app status shows nodes');
 ok(adoc && adoc.getElementById('viewer').hidden === false, 'app viewer visible');
 // selection sync: clicking a tree child row updates the path readout
@@ -109,6 +119,24 @@ if (adoc) {
   for (let i = 0; i < 30; i++) { await new Promise((res) => setTimeout(res, 100)); if (/array|object/.test(adoc.getElementById('schematext').value)) { schemaOk = true; break; } }
   ok(schemaOk, 'app schema inferred');
   adoc.getElementById('schemaclose').click();
+  // M3 UI: graph view + JSONPath transform
+  adoc.getElementById('graph').click();
+  let graphOk = false;
+  for (let i = 0; i < 30; i++) { await new Promise((res) => setTimeout(res, 100)); if (adoc.querySelectorAll('#graphpane .graph-node').length > 0) { graphOk = true; break; } }
+  ok(graphOk, 'app graph renders nodes');
+  adoc.getElementById('graph').click();
+  adoc.getElementById('transform').click();
+  adoc.getElementById('jpathinput').value = '$[*].name';
+  adoc.getElementById('jpathgo').click();
+  let jpOk = false;
+  for (let i = 0; i < 30; i++) { await new Promise((res) => setTimeout(res, 100)); if (/match/.test(adoc.getElementById('transformresults').textContent)) { jpOk = true; break; } }
+  ok(jpOk, 'app jsonpath query');
+  adoc.getElementById('jqinput').value = '.[0].name';
+  adoc.getElementById('jqgo').click();
+  let jqOk = false;
+  for (let i = 0; i < 60; i++) { await new Promise((res) => setTimeout(res, 100)); if (/alpha/.test(adoc.getElementById('transformresults').textContent)) { jqOk = true; break; } }
+  ok(jqOk, 'app jq filter');
+  adoc.getElementById('transformclose').click();
 }
 
 const verdict = fails.length ? ('SMOKE ' + 'FAIL: ' + fails.join('; ')) : ('SMOKE ' + 'OK (' + checks + ' checks)');
