@@ -20,10 +20,13 @@ button.primary { background: var(--accent); color: #fff; border-color: var(--acc
 input, textarea { font: inherit; color: var(--fg); background: var(--pane); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 
-.toolbar { display: flex; align-items: center; gap: 12px; padding: 6px 12px; background: var(--toolbar); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-.brand { font-weight: 700; letter-spacing: -.2px; }
+.toolbar { display: flex; align-items: flex-start; background: var(--toolbar); border-bottom: 1px solid var(--line); }
+#tb { display: flex; gap: 12px; align-items: center; padding: 6px 12px; flex: 1; min-width: 0; flex-wrap: wrap; }
+.brand { font-weight: 700; letter-spacing: -.2px; color: inherit; text-decoration: none; white-space: nowrap; flex-shrink: 0; }
+.brand:hover { text-decoration: underline; }
 .brand .dot { color: var(--accent); }
 .tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#hdend { flex: none; display: flex; gap: 6px; align-items: center; padding: 6px 10px 6px 0; }
 .sep { width: 1px; height: 20px; background: var(--line); }
 .badge { background: var(--err); color: #fff; border-radius: 8px; padding: 0 6px; font-size: 11px; }
 .badge:empty { display: none; }
@@ -102,7 +105,7 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; }
 /* Narrow screens: keep the toolbar to one scrollable row so it does not eat
    the vertical space a short viewport needs for the panes. */
 @media (max-width: 900px) {
-  .toolbar { flex-wrap: nowrap; }
+  #tb { flex-wrap: nowrap; }
   .tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
   .brand { flex: 0 0 auto; }
 }
