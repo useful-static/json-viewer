@@ -1,0 +1,50 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>perf</title></head>
+<body>
+<pre id="out">PERF RUNNING</pre>
+<iframe id="app" style="width:1000px;height:600px" title="app"></iframe>
+<script type="module">
+const out = document.getElementById('out');
+const app = document.getElementById('app');
+const lines = [];
+const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, timeout = 90000) {
+  const t = performance.now();
+  while (performance.now() - t < timeout) { if (fn()) return true; await sleep(50); }
+  return false;
+}
+for (const mb of [1, 10, 50]) {
+  const url = new URL(`perf-data/${mb}mb.json`, import.meta.url).href;
+  const t0 = performance.now();
+  await new Promise((res) => { app.onload = res; app.src = '../index.html?url=' + encodeURIComponent(url); });
+  let adoc = null;
+  const booted = await until(() => { adoc = app.contentDocument; return adoc && adoc.getElementById('viewer') && adoc.getElementById('viewer').hidden === false; });
+  const bootMs = performance.now() - t0;
+  if (!booted) { lines.push(`PERF mb=${mb} boot=TIMEOUT`); continue; }
+  await raf();
+  // selection: scroll the code to the bottom, click the last visible row
+  const codeEl = adoc.getElementById('code');
+  codeEl.scrollTop = codeEl.scrollHeight; await raf();
+  const rows = adoc.querySelectorAll('#code .code-row');
+  const before = adoc.getElementById('selpath').textContent;
+  const ts = performance.now();
+  rows[rows.length - 1].click();
+  const selOk = await until(() => adoc.getElementById('selpath').textContent !== before, 30000);
+  const selMs = performance.now() - ts;
+  // tree: collapse the root, then expand it again (row materialization)
+  const treeEl = adoc.getElementById('tree');
+  treeEl.scrollTop = 0; await raf();
+  adoc.querySelector('#tree .tree-row .tree-toggle').click(); await raf();
+  const te = performance.now();
+  adoc.querySelector('#tree .tree-row .tree-toggle').click();
+  const expOk = await until(() => adoc.querySelectorAll('#tree .tree-row').length > 1, 30000);
+  const expMs = performance.now() - te;
+  const heap = performance.memory ? (performance.memory.usedJSHeapSize / 1048576).toFixed(0) : 'n/a';
+  lines.push(`PERF mb=${mb} boot_ms=${bootMs.toFixed(0)} sel_ms=${selOk ? selMs.toFixed(0) : 'TIMEOUT'} expand_ms=${expOk ? expMs.toFixed(0) : 'TIMEOUT'} heap_mb=${heap}`);
+  out.textContent = lines.join('\n');
+}
+out.textContent = lines.join('\n') + '\nPERF ' + 'DONE';
+document.title = 'PERF ' + 'DONE';
+</script>
+</body></html>

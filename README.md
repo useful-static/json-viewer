@@ -32,6 +32,23 @@ for the module worker and service worker):
 python3 -m http.server 8080
 ```
 
+## Performance
+
+Component costs on a generated array-of-objects document (Node 20,
+`node --max-old-space-size=8192 tests/perf-node.mjs`):
+
+| size | nodes | parse | clone to main | pathOf (per selection) | minify | search |
+|---|---|---|---|---|---|---|
+| 1 MB | 171 k | 76 ms | 181 ms | 16 ms | 33 ms | 10 ms |
+| 10 MB | 1.7 M | 461 ms | 2.7 s | 41 ms | 320 ms | 13 ms |
+| 50 MB | 8.5 M | 2.2 s | 14.3 s | 137 ms | 1.6 s | 24 ms |
+
+The worker→main tree clone dominates large-document boot, and `pathOf` makes
+each selection O(n); both are the next architecture work (keep the tree in the
+worker, fetch children lazily, carry paths in rows). For end-to-end browser
+timing, generate documents (`node tests/gen-doc.mjs`) and open `tests/perf.html`
+in a browser.
+
 ## Layout
 
 - `js/json-parse.js` — lossless parser: node tree with source ranges, every
