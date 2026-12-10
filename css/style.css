@@ -11,6 +11,7 @@
   --toolbar: #262b33; --shadow: 0 6px 24px rgba(0,0,0,.5);
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; display: flex; flex-direction: column; }
 button { font: inherit; color: var(--fg); background: var(--toolbar); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
@@ -27,7 +28,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .badge { background: var(--err); color: #fff; border-radius: 8px; padding: 0 6px; font-size: 11px; }
 .badge:empty { display: none; }
 
-main { flex: 1; min-height: 0; display: flex; }
+main { flex: 1; min-height: 0; display: flex; overflow: auto; }
 .empty { margin: auto; max-width: 640px; padding: 24px; text-align: center; }
 .empty h1 { font-size: 28px; margin: 0 0 8px; }
 .tagline { color: var(--muted); margin: 0 0 16px; }
@@ -96,4 +97,27 @@ main { flex: 1; min-height: 0; display: flex; }
   .split { flex-direction: column; }
   .code { border-right: none; border-bottom: 1px solid var(--line); }
   .search { top: auto; bottom: 16px; right: 16px; left: 16px; width: auto; }
+}
+
+/* Narrow screens: keep the toolbar to one scrollable row so it does not eat
+   the vertical space a short viewport needs for the panes. */
+@media (max-width: 900px) {
+  .toolbar { flex-wrap: nowrap; }
+  .tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+  .brand { flex: 0 0 auto; }
+}
+
+/* Short viewports (landscape phones): compact the empty state so it fits. */
+@media (max-height: 520px) {
+  .empty { padding: 12px; }
+  .empty h1 { font-size: 20px; margin-bottom: 4px; }
+  .tagline { margin-bottom: 8px; font-size: 13px; }
+  #paste { height: 72px; }
+  .emptyrow { margin: 8px 0; }
+}
+
+/* Touch: larger tap targets for the toolbar buttons. */
+@media (pointer: coarse) {
+  button { padding: 8px 12px; }
+  .x { padding: 6px 10px; }
 }
