@@ -63,11 +63,38 @@ async function initCode() {
   if (!code) code = createCode($('code'), { onOffset: async (off) => { const r = await ask('atOffset', { offset: off }); if (r.hit) tree.select(r.hit.parts); } });
 }
 
+// a11y: dialog roles/labels from each panel's heading, a search label, and
+// aria-pressed on the toggle buttons reflecting their panel's visibility.
+const TOGGLES = { table: 'tablepane', graph: 'graphpane', insight: 'insightpanel', schema: 'schemapanel', transform: 'transformpanel', diff: 'diffpanel', shelf: 'shelfpanel', searchtoggle: 'search' };
+function syncPressed() {
+  for (const [btn, panel] of Object.entries(TOGGLES)) {
+    const b = $(btn), p = $(panel);
+    if (b && p) b.setAttribute('aria-pressed', String(!p.hidden));
+  }
+}
+function initA11y() {
+  for (const p of document.querySelectorAll('.panel')) {
+    p.setAttribute('role', 'dialog');
+    p.setAttribute('aria-modal', 'true');
+    const h = p.querySelector('.panelhead strong');
+    if (h) p.setAttribute('aria-label', h.textContent);
+  }
+  $('searchinput').setAttribute('aria-label', 'Fuzzy search keys and values');
+  syncPressed();
+}
+function focusPanel(id) {
+  const p = $(id);
+  const f = p.querySelector('input:not([readonly]), textarea, button');
+  if (f) f.focus();
+}
+
 function selectNode(parts, desc) {
   state.selectedPath = formatPath(parts);
   state.selectedParts = parts;
   if (desc) { code.selectRange(desc.start, desc.end); code.scrollToOffset(desc.start); }
-  $('selpath').textContent = '$' + (state.selectedPath ? '.' + state.selectedPath : '');
+  const sp = '$' + (state.selectedPath ? '.' + state.selectedPath : '');
+  $('selpath').textContent = sp;
+  $('selpath').title = sp;
   if (state.tableView) table.setTarget(nearestArray(parts));
   if (!$('insightpanel').hidden) updateInsight(parts);
 }
@@ -239,6 +266,7 @@ function toggleTable() {
   $('graphpane').hidden = true;
   $('tree').hidden = state.tableView || state.graphView;
   if (state.tableView) table.setTarget(nearestArray(state.selectedParts));
+  syncPressed();
 }
 async function updateInsight(parts) {
   const body = $('insightbody');
@@ -277,10 +305,12 @@ function renderPreview(p, value) {
   else { const t = document.createElement('span'); t.textContent = String(value ?? ''); wrap.append(t); }
   return wrap;
 }
-function toggleInsight() { const p = $('insightpanel'); p.hidden = !p.hidden; if (!p.hidden) updateInsight(state.selectedParts); }
+function toggleInsight() { const p = $('insightpanel'); p.hidden = !p.hidden; if (!p.hidden) { updateInsight(state.selectedParts); focusPanel('insightpanel'); } syncPressed(); }
 async function toggleSchema() {
   const p = $('schemapanel'); p.hidden = !p.hidden;
   if (!p.hidden && state.rootDesc) { try { const r = await ask('schema', { parts: [] }); $('schematext').value = JSON.stringify(r.schema, null, 2); } catch (err) { tell(err.message); } }
+  if (!p.hidden) focusPanel('schemapanel');
+  syncPressed();
 }
 function downloadSchema() {
   const blob = new Blob([$('schematext').value], { type: 'application/schema+json' });
@@ -316,7 +346,7 @@ async function doRepair() {
   applyParsed(res, res.text, { keepTree: true });
   tell('repaired');
 }
-function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden; if (!p.hidden) $('jpathinput').focus(); }
+function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden; if (!p.hidden) $('jpathinput').focus(); syncPressed(); }
 async function runJsonPath() {
   const box = $('transformresults'); box.replaceChildren();
   const expr = $('jpathinput').value.trim();
@@ -345,7 +375,7 @@ async function runJq() {
     box.append(apply);
   } catch (err) { box.append(fineLi('jq: ' + (err.message || err))); }
 }
-function toggleDiff() { const p = $('diffpanel'); p.hidden = !p.hidden; }
+function toggleDiff() { const p = $('diffpanel'); p.hidden = !p.hidden; if (!p.hidden) focusPanel('diffpanel'); syncPressed(); }
 async function runDiff() {
   const box = $('diffresults'); box.replaceChildren();
   const otherText = $('difftext').value.trim();
@@ -367,6 +397,7 @@ function toggleGraph() {
   $('tablepane').hidden = true;
   $('tree').hidden = state.graphView || state.tableView;
   if (state.graphView) refreshGraph();
+  syncPressed();
 }
 async function refreshGraph() {
   if (!state.rootDesc) return;
@@ -374,7 +405,7 @@ async function refreshGraph() {
   graph.setModel(r);
   if (r.truncated) tell('graph truncated to 200 nodes');
 }
-function toggleShelf() { const p = $('shelfpanel'); p.hidden = !p.hidden; if (!p.hidden) refreshShelf(); }
+function toggleShelf() { const p = $('shelfpanel'); p.hidden = !p.hidden; if (!p.hidden) refreshShelf(); syncPressed(); }
 async function refreshShelf() {
   const box = $('shelflist'); box.replaceChildren();
   let items; try { items = await shelfList(); } catch (err) { box.append(fineLi('shelf: ' + err.message)); return; }
@@ -435,7 +466,7 @@ $('saveshelf').addEventListener('click', doSaveShelf);
 $('theme').addEventListener('click', () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
 $('help').addEventListener('click', () => { $('helpbox').hidden = !$('helpbox').hidden; });
 $('helpclose').addEventListener('click', () => { $('helpbox').hidden = true; });
-$('searchtoggle').addEventListener('click', () => { const p = $('search'); p.hidden = !p.hidden; if (!p.hidden) $('searchinput').focus(); });
+$('searchtoggle').addEventListener('click', () => { const p = $('search'); p.hidden = !p.hidden; if (!p.hidden) $('searchinput').focus(); syncPressed(); });
 $('searchclose').addEventListener('click', () => { $('search').hidden = true; });
 $('searchinput').addEventListener('input', (e) => { clearTimeout(searchTimer); searchTimer = setTimeout(() => runSearch(e.target.value.trim()), 120); });
 $('linttoggle').addEventListener('click', () => { $('lintlist').hidden = !$('lintlist').hidden; });
@@ -474,5 +505,6 @@ const SAMPLE = JSON.stringify({
 }, null, 2);
 
 applyTheme(localStorage.getItem('jp-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+initA11y();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
 boot();

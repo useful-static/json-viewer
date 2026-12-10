@@ -6,7 +6,8 @@
 import { formatPath } from './path.js';
 import { buildModel, segmentAt, rowIndexForPath, parentPathOf } from './tree-model.js';
 
-const ROW_H = 24;
+const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+const ROW_H = COARSE ? 44 : 24;
 const WINDOW = 64;
 const MAX_CACHED_CONTAINERS = 200;
 
@@ -91,6 +92,7 @@ export function createTree(container, opts = {}) {
       const el = document.createElement('div');
       el.className = 'tree-row' + (path !== null && path === selectedPath ? ' selected' : '');
       el.style.top = row * ROW_H + 'px';
+      el.style.height = ROW_H + 'px';
       el.style.paddingLeft = 8 + depth * 14 + 'px';
       el.setAttribute('role', 'treeitem');
       el.setAttribute('aria-level', String(depth + 1));

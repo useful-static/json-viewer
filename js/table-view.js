@@ -1,7 +1,8 @@
 // json.place table view (M2): a virtualized table for an array of objects.
 // Columns and row windows come from the worker (tableWindow); only the visible
 // rows are rendered. The main thread holds no tree.
-const ROW_H = 24;
+const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+const ROW_H = COARSE ? 44 : 24;
 const WINDOW = 64;
 
 export function createTable(container, opts = {}) {
@@ -63,6 +64,7 @@ export function createTable(container, opts = {}) {
       const el = document.createElement('div');
       el.className = 'table-row';
       el.style.top = i * ROW_H + 'px';
+      el.style.height = ROW_H + 'px';
       el.style.gridTemplateColumns = `repeat(${columns.length}, minmax(120px, 1fr))`;
       if (row) {
         el.replaceChildren(...row.map((cell) => {

@@ -2,7 +2,8 @@
 // in the viewport are rendered; each line is highlighted independently (a JSON
 // string never spans a raw newline, so per-line highlighting is exact). The
 // gutter marks lint errors; clicking a line reports its source offset.
-const ROW_H = 20;
+const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+const ROW_H = COARSE ? 44 : 20;
 
 const TOKEN = /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|\b(true|false|null)\b|([{}\[\],:])/g;
 
@@ -38,7 +39,25 @@ export function createCode(container, opts = {}) {
   const layer = document.createElement('div');
   layer.className = 'code-layer';
   container.append(spacer, layer);
+  container.setAttribute('role', 'list');
+  container.setAttribute('aria-label', 'JSON source, read-only');
+  container.tabIndex = 0;
   container.addEventListener('scroll', () => requestAnimationFrame(render));
+  let cursorLine = 0;
+  container.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      cursorLine = Math.min(lines.length - 1, Math.max(0, cursorLine + (e.key === 'ArrowDown' ? 1 : -1)));
+      selRange = { startLine: cursorLine, endLine: cursorLine };
+      const y = cursorLine * ROW_H;
+      if (y < container.scrollTop) container.scrollTop = y;
+      else if (y + ROW_H > container.scrollTop + container.clientHeight) container.scrollTop = y + ROW_H - container.clientHeight;
+      render();
+    } else if (e.key === 'Enter' && lines.length) {
+      e.preventDefault();
+      onOffset(lineStarts[cursorLine] || 0);
+    }
+  });
 
   function setSource(text, errors) {
     lines = text.split('\n');
@@ -82,6 +101,9 @@ export function createCode(container, opts = {}) {
       if (errorLines.has(i)) el.classList.add('has-error');
       if (selRange && i >= selRange.startLine && i <= selRange.endLine) el.classList.add('selected');
       el.style.top = i * ROW_H + 'px';
+      el.style.height = ROW_H + 'px';
+      el.setAttribute('role', 'listitem');
+      el.setAttribute('aria-label', 'line ' + (i + 1));
       const gut = document.createElement('span');
       gut.className = 'code-gutter';
       gut.textContent = i + 1;

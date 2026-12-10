@@ -63,8 +63,8 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; }
 .tree-val.t-boolean, .tree-val.t-null { color: var(--tk-lit); } .tree-val.t-error { color: var(--err); }
 
 .statusbar { display: flex; gap: 16px; align-items: center; padding: 4px 12px; border-top: 1px solid var(--line); background: var(--toolbar); font-size: 12px; color: var(--muted); }
-.selpath { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--fg); }
-.status { margin-left: auto; }
+.selpath { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }
+.status { margin-left: auto; white-space: nowrap; flex: 0 0 auto; }
 
 .lint { border-bottom: 1px solid var(--line); background: var(--pane); max-height: 160px; overflow: auto; }
 .lint ul { margin: 0; padding: 6px 12px; list-style: none; }
