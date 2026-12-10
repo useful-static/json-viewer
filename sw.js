@@ -30,7 +30,7 @@ self.addEventListener('fetch', (e) => {
   if (!isApp(url)) return; // ?url= fetches and everything else: the network alone
   e.respondWith((async () => {
     const p = url.pathname.slice(scope.length);
-    const key = p === '' ? new Request(new URL('index.html', self.location.href)) : req;
+    const key = (p === '' || p.endsWith('.html')) ? new Request(new URL(p === '' ? 'index.html' : p, self.location.href)) : req;
     try {
       const res = await fetch(req);
       if (res.ok) { const copy = res.clone(); e.waitUntil(caches.open(CACHE).then((c) => c.put(key, copy))); }

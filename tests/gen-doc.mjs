@@ -10,8 +10,8 @@ mkdirSync(out, { recursive: true });
 const sizes = process.argv.slice(2).map(Number);
 for (const mb of sizes.length ? sizes : [1, 10, 50]) {
   const row = '{"id":9001111111140993,"name":"item","tags":["a","b"],"ok":true,"when":null,"score":1.25e3}';
-  const n = Math.max(1, Math.floor(mb * 1048576 / (row.length + 1)));
-  const text = '[' + Array.from({ length: n }, () => row).join(',') + ']';
+  const n = Math.max(1, Math.floor(mb * 1048576 / (row.length + 2)));
+  const text = '[\n' + Array.from({ length: n }, () => row).join(',\n') + '\n]';
   writeFileSync(join(out, `${mb}mb.json`), text);
   console.log(`${mb}mb.json\t${text.length} bytes\t${n} rows`);
 }

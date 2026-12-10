@@ -1,0 +1,95 @@
+// json.place worker-side tree queries: the tree stays in the worker; the main
+// thread asks for windows of child descriptors, a path's location, or the node
+// at a source offset. Descriptors are small (type, range, size, capped preview)
+// so nothing clones the whole tree. Pure functions over the parsed tree.
+import { resolvePath, formatPath } from './path.js';
+
+const PREVIEW = 200;
+
+export function descOf(node) {
+  if (!node) return null;
+  const d = { type: node.type, start: node.start, end: node.end };
+  if (node.type === 'object' || node.type === 'array') d.size = node.size;
+  else if (node.type === 'string') {
+    d.preview = node.value.length > PREVIEW ? node.value.slice(0, PREVIEW) + '…' : node.value;
+    d.len = node.value.length;
+  } else if (node.type === 'number') d.preview = node.raw;
+  else if (node.type === 'boolean') d.preview = String(node.value);
+  else if (node.type === 'null') d.preview = 'null';
+  else d.preview = 'invalid';
+  return d;
+}
+
+// A window of a container's children: {total, items:[{key|index, desc}]}.
+export function childrenWindow(root, parts, from, count) {
+  const node = resolvePath(root, parts);
+  if (!node || (node.type !== 'object' && node.type !== 'array')) return { total: 0, items: [] };
+  const total = node.size;
+  const lo = Math.max(0, from);
+  const hi = Math.min(total, lo + Math.max(0, count));
+  const items = [];
+  if (node.type === 'object') {
+    for (let i = lo; i < hi; i++) {
+      const c = node.children[i];
+      items.push({ index: i, key: c.key ?? '', desc: descOf(c.node) });
+    }
+  } else {
+    for (let i = lo; i < hi; i++) items.push({ index: i, desc: descOf(node.children[i]) });
+  }
+  return { total, items };
+}
+
+// locate: the descriptor at a path plus every ancestor's index/size/type, so
+// the main thread can expand the chain and compute the row without searching.
+export function locate(root, parts) {
+  if (!root) return null;
+  const ancestors = [];
+  let node = root;
+  let index = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    let childIndex = -1;
+    let next = null;
+    if (p.index !== undefined) {
+      if (node.type !== 'array' || p.index >= node.size) return null;
+      childIndex = p.index; next = node.children[p.index];
+    } else {
+      if (node.type !== 'object') return null;
+      childIndex = node.children.findIndex((c) => c.key === p.key);
+      if (childIndex < 0) return null;
+      next = node.children[childIndex].node;
+    }
+    ancestors.push({
+      path: formatPath(parts.slice(0, i)),
+      parts: parts.slice(0, i),
+      index: childIndex, size: node.size, type: node.type, desc: descOf(node),
+    });
+    node = next; index = childIndex;
+  }
+  return { desc: descOf(node), ancestors, index, parts };
+}
+
+// atOffset: binary-search descent (children are in source order). Returns the
+// deepest node containing the offset, with its path.
+export function atOffset(root, offset) {
+  if (!root || offset < root.start || offset >= root.end) return null;
+  let node = root;
+  const parts = [];
+  for (;;) {
+    if (node.type === 'object') {
+      const cs = node.children;
+      let lo = 0, hi = cs.length - 1, idx = -1;
+      while (lo <= hi) { const mid = (lo + hi) >> 1; if (cs[mid].keyStart <= offset) { idx = mid; lo = mid + 1; } else hi = mid - 1; }
+      if (idx >= 0 && offset < cs[idx].node.end) { parts.push({ key: cs[idx].key ?? '' }); node = cs[idx].node; continue; }
+      return { parts, desc: descOf(node) };
+    }
+    if (node.type === 'array') {
+      const cs = node.children;
+      let lo = 0, hi = cs.length - 1, idx = -1;
+      while (lo <= hi) { const mid = (lo + hi) >> 1; if (cs[mid].start <= offset) { idx = mid; lo = mid + 1; } else hi = mid - 1; }
+      if (idx >= 0 && offset < cs[idx].end) { parts.push({ index: idx }); node = cs[idx]; continue; }
+      return { parts, desc: descOf(node) };
+    }
+    return { parts, desc: descOf(node) };
+  }
+}

@@ -1,9 +1,10 @@
-// json.place main: loads a document (paste, drop, file, URL, share fragment),
-// drives the worker, and keeps the code view, tree view, search and lint in
-// sync. Everything runs in the browser; no document is ever uploaded.
-import { nodeAtOffset } from './json-parse.js';
-import { parsePath, resolvePath, formatPath, pathOf } from './path.js';
-import { encodeShare, decodeShare, shareUrl, readShareFragment, SHARE_SOFT_CAP } from './share.js';
+// json.place main (M1.1): the tree lives in the worker; this thread holds only
+// the text, small descriptors and the row model. Loads a document (paste, drop,
+// file, URL, share fragment), drives the worker, and keeps code, tree, search
+// and lint in sync. Nothing is uploaded; inputs are capped.
+import { parsePath, formatPath } from './path.js';
+import { shareUrl, readShareFragment, SHARE_SOFT_CAP } from './share.js';
+import { MAX_TEXT, SHARE_HARD_CAP, tooLarge } from './limits.js';
 import { createTree } from './tree-view.js';
 import { createCode } from './code-view.js';
 
@@ -11,62 +12,63 @@ const $ = (id) => document.getElementById(id);
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
 let reqId = 0;
 const pending = new Map();
+const REQ_TIMEOUT = 120000;
+function rejectAll(err) { for (const [, p] of pending) p.reject(err); pending.clear(); }
 worker.onmessage = (e) => {
   const p = pending.get(e.data.id);
   if (!p) return;
-  pending.delete(e.data.id);
+  pending.delete(e.data.id); clearTimeout(p.timer);
   if (e.data.error) p.reject(new Error(e.data.error)); else p.resolve(e.data);
 };
+worker.onerror = (e) => rejectAll(new Error('worker error: ' + (e.message || 'unknown')));
+worker.onmessageerror = () => rejectAll(new Error('worker message error'));
 function ask(cmd, data = {}) {
   const id = ++reqId;
-  return new Promise((resolve, reject) => { pending.set(id, { resolve, reject }); worker.postMessage({ id, cmd, ...data }); });
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error('worker timeout on ' + cmd)); }, REQ_TIMEOUT);
+    pending.set(id, { resolve, reject, timer });
+    worker.postMessage({ id, cmd, ...data });
+  });
 }
 
-const state = { text: '', root: null, errors: [], stats: null, selected: null, selectedPath: null };
+const state = { text: '', rootDesc: null, errors: [], stats: null, selectedPath: null };
+const query = {
+  children: (parts, from, count) => ask('children', { parts, from, count }),
+  locate: (parts) => ask('locate', { parts }).then((r) => r.loc),
+};
+const code = createCode($('code'), { onOffset: async (off) => { const r = await ask('atOffset', { offset: off }); if (r.hit) tree.select(r.hit.parts); } });
+const tree = createTree($('tree'), { query, onSelect: (parts, desc) => selectNode(parts, desc) });
 
-const code = createCode($('code'), { onOffset: (off) => selectOffset(off) });
-const tree = createTree($('tree'), { onSelect: (node, path) => selectNode(node, path) });
+function selectNode(parts, desc) {
+  state.selectedPath = formatPath(parts);
+  if (desc) { code.selectRange(desc.start, desc.end); code.scrollToOffset(desc.start); }
+  $('selpath').textContent = '$' + (state.selectedPath ? '.' + state.selectedPath : '');
+}
 
-// -- loading ---------------------------------------------------------------
-async function loadText(text, opts = {}) {
-  const t0 = performance.now();
-  let res;
-  try { res = await ask('parse', { text }); }
-  catch (err) { tell('parse failed: ' + err.message); return; }
-  state.text = text; state.root = res.root; state.errors = res.errors; state.stats = res.stats;
-  state.selected = null; state.selectedPath = null;
+function applyParsed(res, text, opts = {}) {
+  state.text = text; state.rootDesc = res.root; state.errors = res.errors; state.stats = res.stats; state.selectedPath = null;
   $('empty').hidden = true; $('viewer').hidden = false;
   code.setSource(text, res.errors);
-  tree.setRoot(res.root);
+  if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
   renderLint();
-  const ms = (performance.now() - t0).toFixed(0);
-  $('status').textContent = `${fmtBytes(res.stats.bytes)} · ${res.stats.nodes.toLocaleString()} nodes · depth ${res.stats.depth} · parsed in ${ms} ms` +
+  $('status').textContent = `${fmtBytes(res.stats.bytes)} · ${res.stats.nodes.toLocaleString()} nodes · depth ${res.stats.depth}` +
     (res.errors.length ? ` · ${res.errors.length} problem${res.errors.length > 1 ? 's' : ''}` : ' · valid');
   document.title = 'json.place' + (opts.name ? ` — ${opts.name}` : '');
-  if (opts.path) { const node = resolvePath(state.root, parsePath(opts.path)); if (node) selectNode(node, opts.path); }
-  else if (state.root) selectNode(state.root, '');
+  if (opts.path) tree.select(parsePath(opts.path)); else tree.select([]);
 }
 
-function selectNode(node, path) {
-  state.selected = node;
-  state.selectedPath = path ?? (state.root ? formatPath(pathOf(state.root, node) || []) : null);
-  tree.select(node);
-  code.selectRange(node.start, node.end);
-  code.scrollToOffset(node.start);
-  $('selpath').textContent = state.selectedPath ? '$' + (state.selectedPath ? '.' + state.selectedPath : '') : '$';
-}
-function selectOffset(off) {
-  const node = nodeAtOffset(state.root, off);
-  if (node) selectNode(node);
+async function loadText(text, opts = {}) {
+  if (text.length > MAX_TEXT) { tell(tooLarge(text.length)); return; }
+  let res;
+  try { res = await ask('parse', { text }); } catch (err) { tell(err.message); return; }
+  applyParsed(res, text, opts);
 }
 
 function renderLint() {
-  const box = $('lint');
   const errs = state.errors;
   $('lintcount').textContent = errs.length ? `${errs.length}` : '';
-  box.hidden = errs.length === 0;
-  const list = $('lintlist');
-  list.replaceChildren(...errs.slice(0, 200).map((e) => {
+  $('lint').hidden = errs.length === 0;
+  $('lintlist').replaceChildren(...errs.slice(0, 200).map((e) => {
     const li = document.createElement('li');
     li.className = 'lint-' + e.severity;
     li.textContent = `${e.severity === 'warning' ? '⚠' : '✕'} line ${e.line}, col ${e.col}: ${e.message}`;
@@ -78,28 +80,51 @@ function renderLint() {
 // -- input routes ----------------------------------------------------------
 function openFile(file) {
   if (!file) return;
+  if (file.size > MAX_TEXT) { tell(tooLarge(file.size)); return; }
   const reader = new FileReader();
   reader.onload = () => loadText(String(reader.result), { name: file.name });
   reader.onerror = () => tell('could not read the file');
   reader.readAsText(file);
 }
+async function fetchCapped(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const cl = res.headers.get('Content-Length');
+  if (cl && Number(cl) > MAX_TEXT) throw new Error(tooLarge(Number(cl)));
+  // Known length (or no stream): read whole, then enforce the cap. Streaming
+  // is only for an unknown-length response, where the cap must bound the read.
+  if (cl || !res.body) {
+    const t = await res.text();
+    if (t.length > MAX_TEXT) throw new Error(tooLarge(t.length));
+    return t;
+  }
+  const reader = res.body.getReader();
+  const chunks = []; let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > MAX_TEXT) { reader.cancel(); throw new Error(tooLarge(total)); }
+    chunks.push(value);
+  }
+  const buf = new Uint8Array(total); let o = 0;
+  for (const c of chunks) { buf.set(c, o); o += c.length; }
+  return new TextDecoder().decode(buf);
+}
 async function loadUrl(url) {
   if (!url) return;
   tell('fetching…');
-  try {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    loadText(await res.text(), { name: url });
-  } catch (err) {
-    tell(`could not fetch ${url}: ${err.message}. If the host sends no CORS header, download the file and drop it here instead.`);
-  }
+  try { loadText(await fetchCapped(url), { name: url }); }
+  catch (err) { tell(`could not fetch ${url}: ${err.message}. If the host sends no CORS header, download the file and drop it here instead.`); }
 }
 async function boot() {
   const frag = readShareFragment(location.hash);
   const params = new URLSearchParams(location.search);
   if (frag) {
-    try { loadText(await decodeShare(frag), { path: params.get('path') }); }
-    catch (err) { tell('bad share link: ' + err.message); }
+    try {
+      const res = await ask('parseShare', { payload: frag });
+      applyParsed(res, res.text, { path: params.get('path') });
+    } catch (err) { tell('bad share link: ' + err.message); }
     return;
   }
   const url = params.get('url');
@@ -109,11 +134,12 @@ async function boot() {
 
 // -- actions ---------------------------------------------------------------
 async function doFormat(minify) {
-  if (!state.root) return;
+  if (!state.rootDesc) return;
   if (state.errors.some((e) => e.severity === 'error')) { tell('fix the syntax errors before formatting'); return; }
   const keepPath = state.selectedPath;
-  const res = await ask('format', { minify, indent: 2 });
-  await loadText(res.text, { path: keepPath });
+  let res;
+  try { res = await ask('format', { minify, indent: 2 }); } catch (err) { tell(err.message); return; }
+  applyParsed(res, res.text, { keepTree: true, path: keepPath });
   tell(minify ? 'minified' : 'formatted');
 }
 async function doCopy() {
@@ -123,21 +149,20 @@ async function doCopy() {
 function doDownload() {
   const blob = new Blob([state.text], { type: 'application/json' });
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'document.json';
-  a.click();
+  a.href = URL.createObjectURL(blob); a.download = 'document.json'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 async function doShare() {
-  const payload = await encodeShare(state.text);
+  let payload;
+  try { payload = (await ask('share')).payload; } catch (err) { tell(err.message); return; }
+  if (payload.length > SHARE_HARD_CAP) { tell('too large to share as a link — download the file and share that instead'); return; }
   const url = shareUrl(location.href.split('#')[0], payload);
   try { await navigator.clipboard.writeText(url); } catch { /* show it anyway */ }
-  $('shareurl').value = url;
-  $('share').hidden = false;
+  $('shareurl').value = url; $('share').hidden = false;
   $('sharewarn').hidden = payload.length <= SHARE_SOFT_CAP;
 }
 function newDoc() {
-  state.text = ''; state.root = null; state.errors = []; state.selected = null;
+  state.text = ''; state.rootDesc = null; state.errors = []; state.selectedPath = null;
   code.clear(); tree.clear();
   $('viewer').hidden = true; $('empty').hidden = false; $('lint').hidden = true;
   $('paste').value = ''; $('status').textContent = ''; $('selpath').textContent = '$';
@@ -149,7 +174,7 @@ function newDoc() {
 let searchTimer = null;
 async function runSearch(q) {
   const box = $('searchresults');
-  if (!q || !state.root) { box.replaceChildren(); return; }
+  if (!q || !state.rootDesc) { box.replaceChildren(); return; }
   const res = await ask('search', { query: q });
   box.replaceChildren(...res.matches.slice(0, 200).map((m) => {
     const li = document.createElement('li');
@@ -158,7 +183,7 @@ async function runSearch(q) {
     li.querySelector('.sr-path').textContent = '$' + (path ? '.' + path : '');
     li.querySelector('.sr-kind').textContent = m.kind;
     li.querySelector('.sr-prev').textContent = m.preview;
-    li.addEventListener('click', () => { const node = resolvePath(state.root, m.parts); if (node) selectNode(node, path); });
+    li.addEventListener('click', () => tree.select(m.parts));
     return li;
   }));
   if (!res.matches.length) box.innerHTML = '<li class="sr-none">no match</li>';
@@ -187,7 +212,6 @@ $('searchtoggle').addEventListener('click', () => { const p = $('search'); p.hid
 $('searchclose').addEventListener('click', () => { $('search').hidden = true; });
 $('searchinput').addEventListener('input', (e) => { clearTimeout(searchTimer); searchTimer = setTimeout(() => runSearch(e.target.value.trim()), 120); });
 $('linttoggle').addEventListener('click', () => { $('lintlist').hidden = !$('lintlist').hidden; });
-
 $('emptyopen').addEventListener('click', () => $('file').click());
 $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sample.json' }));
 $('emptyurlgo').addEventListener('click', () => loadUrl($('emptyurl').value.trim()));
@@ -198,11 +222,11 @@ window.addEventListener('dragover', (e) => { e.preventDefault(); $('drop').hidde
 window.addEventListener('dragleave', (e) => { if (e.relatedTarget === null) $('drop').hidden = true; });
 window.addEventListener('drop', (e) => { e.preventDefault(); $('drop').hidden = true; openFile(e.dataTransfer.files[0]); });
 window.addEventListener('paste', (e) => {
-  if (document.activeElement === $('paste') || document.activeElement === $('searchinput') || document.activeElement === $('emptyurl')) return;
+  const tag = document.activeElement && document.activeElement.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
   const text = e.clipboardData.getData('text');
   if (text && text.trim()) { e.preventDefault(); loadText(text); }
 });
-
 window.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
   const tag = document.activeElement && document.activeElement.tagName;
@@ -217,7 +241,7 @@ window.addEventListener('keydown', (e) => {
 
 const SAMPLE = JSON.stringify({
   name: 'json.place', kind: 'viewer', private: true,
-  limits: { upload: false, maxDocumentMB: 50 },
+  limits: { upload: false, maxDocumentMB: MAX_TEXT / 1048576 },
   views: ['code', 'tree'],
   sample: { id: 9001111111140993, note: 'a big integer kept exactly', tags: ['json', 'viewer'], nested: { ok: true, when: null } },
 }, null, 2);

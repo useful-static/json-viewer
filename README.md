@@ -34,28 +34,31 @@ python3 -m http.server 8080
 
 ## Performance
 
-Component costs on a generated array-of-objects document (Node 20,
-`node --max-old-space-size=8192 tests/perf-node.mjs`):
+M1.1 keeps the parsed tree in the worker; the main thread fetches only small
+descriptors (a window of children, a path's location, the node at an offset).
+End-to-end browser boot, selection and tree-expand (headless Chromium,
+`./tests/perf-probe.sh`, realistic multi-line documents):
 
-| size | nodes | parse | clone to main | pathOf (per selection) | minify | search |
-|---|---|---|---|---|---|---|
-| 1 MB | 171 k | 76 ms | 181 ms | 16 ms | 33 ms | 10 ms |
-| 10 MB | 1.7 M | 461 ms | 2.7 s | 41 ms | 320 ms | 13 ms |
-| 50 MB | 8.5 M | 2.2 s | 14.3 s | 137 ms | 1.6 s | 24 ms |
+| size | boot | selection | tree expand | heap |
+|---|---|---|---|---|
+| 1 MB | 160 ms | 9 ms | 1 ms | 3 MB |
+| 10 MB | 424 ms | 7 ms | 0 ms | 15 MB |
+| 50 MB | 1.73 s | 13 ms | 1 ms | 67 MB |
 
-The worker→main tree clone dominates large-document boot, and `pathOf` makes
-each selection O(n); both are the next architecture work (keep the tree in the
-worker, fetch children lazily, carry paths in rows). For end-to-end browser
-timing, generate documents (`node tests/gen-doc.mjs`) and open `tests/perf.html`
-in a browser.
+Component costs (`node --max-old-space-size=8192 tests/perf-node.mjs`): the root
+descriptor transferred at boot is ~0.1 ms (the M1 full-tree clone was 14.3 s at
+50 MB); a 64-child window, locate and binary-search offset lookup are each
+sub-millisecond; the row model is 2 segments for a 570k-child array. Worker-side
+parse at 50 MB is ~2.5 s, minify ~1.5 s, search ~20 ms.
 
 ## Layout
 
 - `js/json-parse.js` — lossless parser: node tree with source ranges, every
   syntax error at once (line/col), numbers kept as their exact literal.
 - `js/format.js` — pretty-print / minify from the tree.
-- `js/path.js`, `js/fuzzy.js`, `js/share.js` — paths, search, share links.
-- `js/worker.js` — parse/search/format off the main thread.
+- `js/path.js`, `js/fuzzy.js`, `js/share.js`, `js/limits.js` — paths, search, share links, input caps.
+- `js/worker.js` — parse/search/format/share off the main thread; the parsed tree stays here.
+- `js/tree-query.js`, `js/tree-model.js` — worker-side tree queries (child windows, locate, offset) and the main-side segment row model.
 - `js/tree-view.js`, `js/code-view.js` — virtualized renderers.
 - `js/main.js` — app orchestration.
 - `sw.js`, `manifest.webmanifest` — offline install.

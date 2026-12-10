@@ -9,6 +9,9 @@ const TOKEN = /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)
 function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
 
 export function highlightLine(line) {
+  // A pathological single line (a whole compact document on one line) must not
+  // run the token regex over megabytes: highlight a prefix, escape the rest.
+  if (line.length > 20000) return highlightLine(line.slice(0, 20000)) + esc(line.slice(20000));
   let out = '', last = 0, m;
   TOKEN.lastIndex = 0;
   while ((m = TOKEN.exec(line))) {
@@ -54,6 +57,19 @@ export function createCode(container, opts = {}) {
     render();
   }
 
+  let _cw = 0;
+  function charWidth() {
+    if (_cw) return _cw;
+    const probe = document.createElement('span');
+    probe.className = 'code-text';
+    probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre';
+    probe.textContent = '0'.repeat(100);
+    container.append(probe);
+    _cw = probe.getBoundingClientRect().width / 100 || 8;
+    probe.remove();
+    return _cw;
+  }
+
   function render() {
     const top = container.scrollTop;
     const h = container.clientHeight;
@@ -74,7 +90,12 @@ export function createCode(container, opts = {}) {
       code.className = 'code-text';
       code.innerHTML = highlightLine(lines[i]) || '&nbsp;';
       el.append(gut, code);
-      el.addEventListener('click', () => onOffset(lineStarts[i]));
+      el.addEventListener('click', (ev) => {
+        const rect = code.getBoundingClientRect();
+        let idx = Math.floor((ev.clientX - rect.left) / charWidth());
+        idx = Math.max(0, Math.min(lines[i].length, idx));
+        onOffset(lineStarts[i] + idx);
+      });
       frag.append(el);
     }
     layer.replaceChildren(frag);

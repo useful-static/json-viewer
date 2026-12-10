@@ -1,10 +1,12 @@
-// json.place Node perf probe: the component costs behind browser interactivity
-// on a large document — parse, structuredClone (the worker->main transfer),
-// pathOf / nodeAtOffset (per-selection lookups), format, search, and a
-// simulation of tree-view's row materialization with the root expanded.
+// json.place M1.1 perf probe: the tree stays in the worker, so the main thread
+// never clones it. Measures what actually crosses: the root descriptor at boot,
+// a 64-child window per scroll, locate per selection (replaces the O(n) pathOf),
+// binary-search atOffset per code click, the segment row model (replaces row
+// materialization), plus worker-side parse/minify/search.
 // Run: node --max-old-space-size=8192 tests/perf-node.mjs [maxMB]
-import { parse, nodeAtOffset } from '../js/json-parse.js';
-import { pathOf } from '../js/path.js';
+import { parse } from '../js/json-parse.js';
+import { descOf, childrenWindow, locate, atOffset } from '../js/tree-query.js';
+import { buildModel } from '../js/tree-model.js';
 import { minify } from '../js/format.js';
 import { searchTree } from '../js/fuzzy.js';
 
@@ -16,38 +18,24 @@ function makeDoc(targetBytes) {
 }
 const ms = (fn) => { const t = performance.now(); const v = fn(); return [performance.now() - t, v]; };
 
-// mirrors tree-view.js flatten() for the root-expanded state: one row per
-// root child, each building its path string and a spread parts array.
-function flattenSim(root) {
-  const rows = [];
-  const parts = [];
-  const fmt = (p) => p.map((x) => x.index !== undefined ? `[${x.index}]` : x.key).join('.');
-  rows.push({ node: root, depth: 0, path: '' });
-  if (root.type === 'array') {
-    for (let i = 0; i < root.children.length; i++) {
-      const p = [...parts, { index: i }];
-      rows.push({ node: root.children[i], depth: 1, path: fmt(p) });
-    }
-  }
-  return rows;
-}
-
-console.log('size_MB\tnodes\tparse_ms\tclone_ms\tpathOf_ms\tnodeAtOffset_ms\tminify_ms\tsearch_ms\tflatten_rows\tflatten_ms');
+console.log('size_MB\tnodes\tparse_ms\tboot_desc_ms\twindow64_ms\tlocate_ms\tatOffset_ms\tmodel_ms\tsegments\tminify_ms\tsearch_ms');
 for (const mb of [1, 10, 50]) {
   if (mb > maxMB) break;
   const text = makeDoc(mb * 1048576);
   const [parseMs, r] = ms(() => parse(text));
   if (!r.ok) { console.error('parse failed at ' + mb); process.exit(1); }
   const root = r.root;
-  const last = root.children[root.children.length - 1];
-  const deep = last.children[last.children.length - 1].node; // a late leaf: worst case for pathOf
-  const lateOffset = deep.start;
-  const [cloneMs, copy] = ms(() => structuredClone(root));
-  const [pathMs] = ms(() => pathOf(copy, copy.children[copy.children.length - 1].children[0].node));
-  const [offsetMs] = ms(() => nodeAtOffset(copy, lateOffset));
+  const n = root.size;
+  const deepParts = [{ index: n - 1 }, { key: 'score' }];
+  const deepNode = root.children[n - 1].children.find((c) => c.key === 'score').node;
+  const [bootMs, rootDesc] = ms(() => structuredClone(descOf(root)));
+  const [windowMs] = ms(() => childrenWindow(root, [], Math.max(0, n - 64), 64));
+  const [locateMs] = ms(() => locate(root, deepParts));
+  const [offsetMs] = ms(() => atOffset(root, deepNode.start));
+  const expanded = new Map([['', { parts: [], path: '', type: 'array', size: n, index: 0, parentPath: null, desc: rootDesc }]]);
+  const [modelMs, model] = ms(() => buildModel(rootDesc, expanded));
   const [minifyMs] = ms(() => minify(root));
   const [searchMs, hits] = ms(() => searchTree(root, 'score', { cap: 500 }));
-  const [flatMs, rows] = ms(() => flattenSim(root));
-  console.log([mb.toFixed(1), r.stats.nodes, parseMs.toFixed(0), cloneMs.toFixed(0), pathMs.toFixed(1), offsetMs.toFixed(1), minifyMs.toFixed(0), searchMs.toFixed(0), rows.length, flatMs.toFixed(0)].join('\t'));
+  console.log([mb.toFixed(1), r.stats.nodes, parseMs.toFixed(0), bootMs.toFixed(2), windowMs.toFixed(2), locateMs.toFixed(2), offsetMs.toFixed(2), modelMs.toFixed(2), model.segments.length, minifyMs.toFixed(0), searchMs.toFixed(0)].join('\t'));
   if (!hits.length) { console.error('search found nothing'); process.exit(1); }
 }
