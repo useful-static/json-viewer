@@ -42,6 +42,99 @@ if (!booted) {
   const expMs = performance.now() - te;
   const heap = performance.memory ? (performance.memory.usedJSHeapSize / 1048576).toFixed(0) : 'n/a';
   line = `PERF mb=${mb} boot_ms=${bootMs.toFixed(0)} sel_ms=${selOk ? selMs.toFixed(0) : 'TIMEOUT'} expand_ms=${expOk ? expMs.toFixed(0) : 'TIMEOUT'} heap_mb=${heap}`;
+  // ?edit=1: the editing arm -- Edit on (until CodeMirror's content shows), one
+  // keystroke at the start of the document (until the next frame), and the
+  // debounced re-parse (until the Problems badge reports the now-invalid text)
+  if (new URLSearchParams(location.search).get('edit') === '1') {
+    // main-thread stalls (long tasks, > 50 ms) from here to the end of the arm
+    const longs = [];
+    // baseline: Format in read mode (worker format + read-only view), then
+    // Format again so the text the edit arm loads is the formatted one either way
+    const fmtOnce = async () => {
+      adoc.getElementById('tell').textContent = '';
+      const t = performance.now();
+      adoc.getElementById('format').click();
+      const ok = await until(() => adoc.getElementById('tell').textContent === 'formatted', 60000);
+      await raf();
+      return ok ? performance.now() - t : NaN;
+    };
+    const readFmtMs = await fmtOnce();
+    line += ` read_format_ms=${Number.isFinite(readFmtMs) ? readFmtMs.toFixed(0) : 'TIMEOUT'}`;
+    const longAt = []; // each stall as start@duration, ms from the Edit click (the app frame's clock)
+    let tbApp = 0;
+    try { new app.contentWindow.PerformanceObserver((l) => { for (const e of l.getEntries()) { longs.push(e.duration); longAt.push(`${(e.startTime - tbApp).toFixed(0)}@${e.duration.toFixed(0)}`); } }).observe({ type: 'longtask' }); } catch {}
+    tbApp = app.contentWindow.performance.now();
+    const tb = performance.now();
+    adoc.getElementById('edit').click();
+    const edOk = await until(() => adoc.querySelector('#code .cm-content .cm-line'), 60000);
+    await raf();
+    const enterMs = performance.now() - tb;
+    let keyMs = NaN, reparseMs = NaN;
+    if (edOk) {
+      const tk = performance.now();
+      adoc.execCommand('insertText', false, 'x');
+      await raf();
+      keyMs = performance.now() - tk;
+      const rpOk = await until(() => adoc.getElementById('lintcount').textContent !== '', 60000);
+      reparseMs = rpOk ? performance.now() - tk : NaN;
+    }
+    // a typing burst: 20 keys, one per frame; the slowest and mean key-to-frame
+    const keys = [];
+    if (edOk) {
+      for (let i = 0; i < 20; i++) {
+        const t = performance.now();
+        adoc.execCommand('insertText', false, 'y');
+        await raf();
+        keys.push(performance.now() - t);
+      }
+      await sleep(1500); // the debounced re-parse of the burst lands inside the window
+    }
+    // a tree selection while editing: the editor scrolls to and selects the node
+    let editSelMs = NaN;
+    if (edOk) {
+      const rows = adoc.querySelectorAll('#tree .tree-row');
+      const before2 = adoc.getElementById('selpath').textContent;
+      const ts2 = performance.now();
+      (rows[rows.length - 1] || rows[0]).click();
+      const ok2 = await until(() => adoc.getElementById('selpath').textContent !== before2, 10000);
+      await raf();
+      editSelMs = ok2 ? performance.now() - ts2 : NaN;
+      // the root: the editor selects the whole document (what a load does)
+      adoc.getElementById('tree').scrollTop = 0; await raf();
+      const root = adoc.querySelectorAll('#tree .tree-row')[0];
+      const ts3 = performance.now();
+      root.click();
+      const ok3 = await until(() => adoc.getElementById('selpath').textContent === '$', 30000);
+      if (!ok3) line += ` rootsel_saw="${adoc.getElementById('selpath').textContent.slice(0, 40)}" root_row="${root.textContent.slice(0, 40)}"`;
+      await raf();
+      line += ` edit_rootsel_ms=${ok3 ? (performance.now() - ts3).toFixed(0) : 'TIMEOUT'}`;
+    }
+    // Format while editing: a whole new text goes into the editor, the path a
+    // document opened in edit mode takes (setText + diagnostics + tree reset).
+    // The keystrokes made the text invalid, so Undo them all first.
+    let fmtMs = NaN;
+    if (edOk) {
+      for (let i = 0; i < 30 && !adoc.getElementById('undo').disabled; i++) adoc.getElementById('undo').click();
+      await until(() => adoc.getElementById('lintcount').textContent === '', 20000);
+      const st0 = adoc.getElementById('status').textContent;
+      const tf = performance.now();
+      adoc.getElementById('format').click();
+      adoc.getElementById('tell').textContent = '';
+      const okf = await until(() => adoc.getElementById('tell').textContent === 'formatted', 60000);
+      await raf();
+      fmtMs = okf ? performance.now() - tf : NaN;
+      if (!okf) line += ` format_said="${adoc.getElementById('tell').textContent}" lint="${adoc.getElementById('lintcount').textContent}" undo_disabled=${adoc.getElementById('undo').disabled}`;
+    }
+    const heap2 = performance.memory ? (performance.memory.usedJSHeapSize / 1048576).toFixed(0) : 'n/a';
+    const f = (v) => (Number.isFinite(v) ? v.toFixed(0) : 'TIMEOUT');
+    const mean = keys.length ? keys.reduce((a, b) => a + b, 0) / keys.length : NaN;
+    const max = keys.length ? Math.max(...keys) : NaN;
+    line += ` enter_ms=${edOk ? f(enterMs) : 'TIMEOUT'} key_ms=${f(keyMs)} burst_mean_ms=${f(mean)} burst_max_ms=${f(max)}`
+      + ` reparse_ms=${f(reparseMs)} edit_sel_ms=${f(editSelMs)} edit_format_ms=${f(fmtMs)} longtasks=${longs.length} longtask_max_ms=${longs.length ? f(Math.max(...longs)) : 0}`
+      + ` longtask_sum_ms=${f(longs.reduce((a, b) => a + b, 0))} longtask_at=${longAt.join(',') || '-'}`
+      + ` edit_heap_mb=${heap2} phases_from_click_ms=edit_shown:${f(enterMs)},reparse_done:${f(enterMs + reparseMs)}`
+      + ` marks_ms=${app.contentWindow.performance.getEntriesByType('mark').filter((m) => m.name.startsWith('jp:edit-') || m.name.startsWith('jp:reparse-')).map((m) => `${m.name.slice(3)}:${(m.startTime - tbApp).toFixed(0)}`).join(',') || '-'}`;
+  }
 }
 out.textContent = line + '\nPERF ' + 'DONE';
 document.title = 'PERF ' + 'DONE';

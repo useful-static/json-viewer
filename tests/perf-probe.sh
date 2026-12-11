@@ -25,10 +25,12 @@ done
 [ "$ready" = 1 ] || { echo "PERF FAIL: server never became ready on $PORT"; exit 1; }
 
 RESULTS=""
-for mb in 1 10 50; do
+# EDIT=1 adds the editing arm (enter / keystroke / re-parse); SIZES overrides 1 10 50
+EDITQ=""; [ "${EDIT:-0}" = 1 ] && EDITQ="&edit=1"
+for mb in ${SIZES:-1 10 50}; do
   OUT="$(mktemp)"
   CHROME="$CHROME" CDP_PORT="$CDP_PORT" node --experimental-websocket tests/cdp-perf.mjs \
-    "http://127.0.0.1:$PORT/tests/perf.html?mb=$mb" out "PERF DONE" > "$OUT" 2>/dev/null || true
+    "http://127.0.0.1:$PORT/tests/perf.html?mb=$mb$EDITQ" out "PERF DONE" > "$OUT" 2>/dev/null || true
   LINE="$(grep -oE "PERF mb=$mb [^<]*" "$OUT" | head -1 || true)"
   if [ -n "$LINE" ]; then RESULTS="$RESULTS$LINE\n"; else RESULTS="$RESULTS PERF mb=$mb NO RESULT\n"; fi
   rm -f "$OUT"

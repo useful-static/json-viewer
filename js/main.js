@@ -51,17 +51,40 @@ const table = createTable($('tablepane'), { query });
 const graph = createGraph($('graphpane'), { onSelect: (path) => tree.select(parsePath(path)) });
 
 // The code pane defaults to the fast read-only virtualized view; CodeMirror
-// editing is opt-in (the Edit toggle) so a large document boots fast — loading
-// the whole text into CM6 at boot regressed 50 MB boot from ~1.7 s to ~23 s.
-// Edits re-parse in the worker (debounced).
+// editing is opt-in (the Edit toggle): building the editor's copy of a large
+// document freezes the page (~0.85 s for a formatted 50 MB one, tests/perf-probe.sh
+// EDIT=1), which a reader should not pay. Edits re-parse in the worker
+// (debounced) from the CHANGES alone: the worker holds the text it last parsed and patches it, so a pause in typing neither
+// builds the whole document as a string nor copies it across (at 50 MB those
+// two cost ~0.5 s of frozen page). While editing, state.text is null and
+// currentText() reads the editor; the whole text goes over only if the
+// worker's copy is stale.
 let editTimer = null;
-function scheduleEdit(text) { clearTimeout(editTimer); editTimer = setTimeout(() => onEdit(text), 300); }
-async function onEdit(text) {
-  if (text.length > MAX_TEXT) { tell(tooLarge(text.length)); return; }
-  let res;
-  try { res = await ask('parse', { text }); } catch (err) { tell(err.message); return; }
-  applyParsed(res, text, { fromEdit: true, keepTree: true });
+function scheduleEdit() {
+  clearTimeout(editTimer);
+  editTimer = setTimeout(flushEdits, 300);
 }
+async function flushEdits() {
+  clearTimeout(editTimer);
+  if (!code || !code.isEditor) return;
+  const delta = code.takeChanges();
+  if (!delta) return;
+  performance.mark('jp:reparse-start');
+  let res;
+  // which path ran, counted on <html data-reparse-delta/-full> for the tests:
+  // a fallback hides a broken patch, so a test asserts it did not happen
+  const count = (k) => { const d = document.documentElement.dataset; d[k] = String(Number(d[k] || 0) + 1); };
+  try {
+    res = await ask('edit', delta);
+    if (res.stale) { count('reparseFull'); res = await ask('parse', { text: code.getText() }); }
+    else count('reparseDelta');
+  } catch (err) { tell(err.message); return; }
+  performance.mark('jp:reparse-parsed');
+  applyParsed(res, null, { fromEdit: true, keepTree: true, len: delta.len });
+  performance.mark('jp:reparse-applied');
+}
+// The document as a string: the editor's when editing, else the loaded text.
+function currentText() { return code && code.isEditor ? code.getText() : state.text; }
 function makeReadOnly() {
   return createCode($('code'), { onOffset: async (off) => { const r = await ask('atOffset', { offset: off }); if (r.hit) tree.select(r.hit.parts); } });
 }
@@ -75,8 +98,19 @@ async function toggleEdit() {
     $('code').replaceChildren();
     const ed = await createEditor($('code'), { onChange: scheduleEdit });
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); tell('editing needs the vendored CodeMirror — run fetch-deps.sh'); return; }
+    performance.mark('jp:edit-created');
     code = ed; code.setText(state.text); state.editMode = true; code.focus();
+    performance.mark('jp:edit-filled');
   } else {
+    // leaving: the editor's text becomes the loaded text now; unsent edits
+    // re-parse from it in the background (the switch does not wait)
+    clearTimeout(editTimer);
+    const unsent = code.takeChanges();
+    state.text = code.getText();
+    if (unsent) {
+      const text = state.text;
+      ask('parse', { text }).then((res) => { if (state.text === text) applyParsed(res, text, { fromEdit: true, keepTree: true }); }, (err) => tell(err.message));
+    }
     if (code.destroy) code.destroy();
     $('code').replaceChildren();
     code = makeReadOnly(); code.setSource(state.text, state.errors); state.editMode = false;
@@ -141,10 +175,11 @@ function nearestArray(parts) {
 }
 
 function applyParsed(res, text, opts = {}) {
-  state.text = text; state.rootDesc = res.root; state.errors = res.errors; state.stats = res.stats;
+  // text is null for an edit re-parse (the editor holds it; opts.len its length)
+  state.text = text; state.len = text != null ? text.length : opts.len; state.rootDesc = res.root; state.errors = res.errors; state.stats = res.stats;
   if (!opts.fromEdit) state.selectedPath = null;
   $('empty').hidden = true; $('viewer').hidden = false;
-  if (!opts.fromEdit) { if (code.isEditor) code.setText(text); else code.setSource(text, res.errors); }
+  if (!opts.fromEdit) { if (code.isEditor) code.setText(text, { undoable: !!opts.undoable }); else code.setSource(text, res.errors); }
   if (code.setDiagnostics) code.setDiagnostics(res.errors);
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
   renderLint();
@@ -235,25 +270,27 @@ async function boot() {
 
 // -- actions ---------------------------------------------------------------
 async function doFormat(minify) {
+  await flushEdits(); // format the text as typed, and judge its errors, not the last pause's
   if (!state.rootDesc) return;
   if (state.errors.some((e) => e.severity === 'error')) { tell('fix the syntax errors before formatting'); return; }
   const keepPath = state.selectedPath;
   let res;
   try { res = await ask('format', { minify, indent: 2 }); } catch (err) { tell(err.message); return; }
-  applyParsed(res, res.text, { keepTree: true, path: keepPath });
+  applyParsed(res, res.text, { keepTree: true, path: keepPath, undoable: true });
   tell(minify ? 'minified' : 'formatted');
 }
 async function doCopy() {
-  try { await navigator.clipboard.writeText(state.text); tell('copied'); }
+  try { await navigator.clipboard.writeText(currentText()); tell('copied'); }
   catch { tell('clipboard blocked — select the text and copy manually'); }
 }
 function doDownload() {
-  const blob = new Blob([state.text], { type: 'application/json' });
+  const blob = new Blob([currentText()], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = 'document.json'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 async function doShare() {
+  await flushEdits(); // the worker encodes its copy: give it the last keystrokes
   let payload;
   try { payload = (await ask('share')).payload; } catch (err) { tell(err.message); return; }
   if (payload.length > SHARE_HARD_CAP) { tell('too large to share as a link — download the file and share that instead'); return; }
@@ -265,7 +302,7 @@ async function doShare() {
 function newDoc() {
   if (state.editMode) { if (code.destroy) code.destroy(); $('code').replaceChildren(); code = makeReadOnly(); state.editMode = false; $('edit').setAttribute('aria-pressed', 'false'); setEditLabel(); }
   syncEditButtons();
-  state.text = ''; state.rootDesc = null; state.errors = []; state.selectedPath = null; state.selectedParts = []; state.tableView = false; state.graphView = false;
+  state.text = ''; state.len = 0; state.rootDesc = null; state.errors = []; state.selectedPath = null; state.selectedParts = []; state.tableView = false; state.graphView = false;
   code.clear(); tree.clear(); table.clear(); graph.clear();
   $('tablepane').hidden = true; $('graphpane').hidden = true; $('tree').hidden = false;
   $('insightpanel').hidden = true; $('schemapanel').hidden = true; $('transformpanel').hidden = true; $('diffpanel').hidden = true; $('shelfpanel').hidden = true;
@@ -376,10 +413,11 @@ async function doCSV() {
 function doUndo() { if (code && code.undo) code.undo(); }
 function doRedo() { if (code && code.redo) code.redo(); }
 async function doRepair() {
-  if (!state.text) return;
+  if (!state.len) return;
+  await flushEdits(); // the worker repairs its copy: give it the last keystrokes
   let res;
   try { res = await ask('repair'); } catch (err) { tell('repair failed: ' + err.message); return; }
-  applyParsed(res, res.text, { keepTree: true });
+  applyParsed(res, res.text, { keepTree: true, undoable: true });
   tell('repaired');
 }
 function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden; if (!p.hidden) $('jpathinput').focus(); syncPressed(); }
@@ -403,7 +441,7 @@ async function runJq() {
   if (!filter || !state.rootDesc) return;
   try {
     if (!jqMod) jqMod = (await import('../vendor/jq.mjs')).default;
-    const out = await jqMod.raw(state.text, filter);
+    const out = await jqMod.raw(currentText(), filter);
     const text = typeof out === 'string' ? out : JSON.stringify(out, null, 2);
     const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = text; box.append(pre);
     const apply = document.createElement('button'); apply.textContent = 'Replace document with result';
@@ -461,7 +499,7 @@ async function refreshShelf() {
   }
 }
 function doSaveShelf() {
-  if (!state.text) return;
+  if (!state.len) return;
   $('shelfpanel').hidden = false;
   $('shelfname').value = (document.title.replace(/^json\.place — /, '') || 'document');
   refreshShelf();
@@ -470,9 +508,9 @@ function doSaveShelf() {
   $('shelfname').select();
 }
 async function doShelfSave() {
-  if (!state.text) return;
+  if (!state.len) return;
   const name = $('shelfname').value.trim() || 'document';
-  try { await shelfSave(name, state.text); tell('saved to shelf'); refreshShelf(); } catch (err) { tell('shelf: ' + err.message); }
+  try { await shelfSave(name, currentText()); tell('saved to shelf'); refreshShelf(); } catch (err) { tell('shelf: ' + err.message); }
 }
 
 // -- theme / help / tell ---------------------------------------------------

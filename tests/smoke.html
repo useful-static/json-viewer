@@ -109,6 +109,50 @@ if (adoc) {
   for (let i = 0; i < 40; i++) { await new Promise((res) => setTimeout(res, 100)); if (adoc.querySelector('#code .cm-content')) { editOk = true; break; } }
   ok(editOk, 'app edit mode activates CodeMirror');
   ok(!adoc.getElementById('undo').hidden && adoc.getElementById('edit').querySelector('.lbl').textContent === 'Done', 'app edit mode shows Undo and a Done label');
+  // Undo right after Edit has nothing to undo: loading the document into the
+  // editor is not an edit, so it must not empty the editor
+  const cmText = () => [...adoc.querySelectorAll('#code .cm-line')].map((l) => l.textContent).join('\n');
+  const loaded = cmText();
+  adoc.getElementById('undo').click();
+  await new Promise((res) => setTimeout(res, 100));
+  ok(editOk && loaded.length > 0 && cmText() === loaded, 'app Undo right after Edit keeps the loaded document');
+  // ...but Minify while editing is one step Undo takes back
+  adoc.getElementById('minify').click();
+  let minified = false;
+  for (let i = 0; i < 40 && !minified; i++) { await new Promise((res) => setTimeout(res, 100)); minified = cmText() !== loaded; }
+  adoc.getElementById('undo').click();
+  await new Promise((res) => setTimeout(res, 100));
+  ok(minified && cmText() === loaded, 'app Undo takes back a Minify made while editing');
+  await new Promise((res) => setTimeout(res, 500)); // the undo's debounced re-parse settles
+  // An edit inside the document re-parses from the changes alone: an element
+  // typed before the closing bracket (positions near the END, so the worker's
+  // patch is checked far from 0) must reach the tree's node count, the
+  // read-only view after Done, and a re-entered editor
+  const content = adoc.querySelector('#code .cm-content');
+  const key = (k, extra = {}) => content.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...extra }));
+  const nodes = () => Number((adoc.getElementById('status').textContent.match(/([\d,]+) nodes/) || [, '0'])[1].replace(/,/g, ''));
+  const nodes0 = nodes();
+  content.focus();
+  key('End', { ctrlKey: true });
+  for (let i = 0; i < loaded.length - loaded.lastIndexOf(']'); i++) key('ArrowLeft');
+  adoc.execCommand('insertText', false, ', {"zz_probe": 7}');
+  // oracle: a full parse of the editor's text, which the worker's patched copy must equal
+  const want = parse(cmText()).stats;
+  let grown = false;
+  for (let i = 0; i < 40 && !grown; i++) { await new Promise((res) => setTimeout(res, 100)); grown = nodes() === want.nodes && nodes() > nodes0 && adoc.getElementById('status').textContent.startsWith(`${want.bytes} B `); }
+  const ds = adoc.documentElement.dataset;
+  ok(Number(ds.reparseDelta || 0) > 0 && !ds.reparseFull, `app edits re-parse from their changes, never the full-text fallback [delta=${ds.reparseDelta} full=${ds.reparseFull}]`);
+  ok(loaded.startsWith('[') && grown && /\bvalid$/.test(adoc.getElementById('status').textContent),
+    `app an edit near the end re-parses from its changes (= a full parse, valid) [nodes ${nodes0} -> ${nodes()}, full parse ${want.nodes}]`);
+  adoc.getElementById('edit').click();
+  await new Promise((res) => setTimeout(res, 200));
+  const roText = [...adoc.querySelectorAll('#code .code-row')].map((r) => r.textContent).join('\n');
+  ok(/\{"zz_probe": 7\}/.test(roText), 'app Done keeps the edit in the read-only view');
+  adoc.getElementById('edit').click();
+  for (let i = 0; i < 40 && !adoc.querySelector('#code .cm-content'); i++) await new Promise((res) => setTimeout(res, 100));
+  adoc.getElementById('undo').click(); // nothing to undo after re-entering: the edit stays
+  await new Promise((res) => setTimeout(res, 100));
+  ok(/\{"zz_probe": 7\}/.test(cmText()), 'app re-entering Edit starts from the edited text');
   adoc.getElementById('edit').click();
   ok(adoc.getElementById('undo').hidden && adoc.getElementById('edit').querySelector('.ico'), 'app read mode hides Undo, Edit keeps its icon');
   adoc.getElementById('table').click();

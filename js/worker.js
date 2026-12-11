@@ -49,6 +49,21 @@ self.onmessage = async (e) => {
     if (cmd === 'parse') {
       if (e.data.text.length > MAX_TEXT) { self.postMessage({ id, error: tooLarge(e.data.text.length) }); return; }
       self.postMessage({ id, ...parseResult(e.data.text) });
+    } else if (cmd === 'edit') {
+      // the editor's changes against the text held here: applied back to front
+      // (positions are in the base text), then parsed. A base or result length
+      // that does not match means the two copies differ: 'stale', and the
+      // caller sends the whole text instead.
+      const { base, len, changes } = e.data;
+      if (len > MAX_TEXT) { self.postMessage({ id, error: tooLarge(len) }); return; }
+      if (text.length !== base) { self.postMessage({ id, stale: true }); return; }
+      let t = text;
+      for (let i = changes.length - 1; i >= 0; i--) {
+        const [from, to, ins] = changes[i];
+        t = t.slice(0, from) + ins + t.slice(to);
+      }
+      if (t.length !== len) { self.postMessage({ id, stale: true }); return; }
+      self.postMessage({ id, ...parseResult(t) });
     } else if (cmd === 'parseShare') {
       const t = await decodeShare(e.data.payload);
       if (t.length > MAX_TEXT) { self.postMessage({ id, error: tooLarge(t.length) }); return; }
