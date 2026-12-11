@@ -4,7 +4,7 @@
 // text does not parse it must answer null or INVALID, and INVALID only then.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCompact, editCompact, BAIL, INVALID } from '../js/json-compact.js';
+import { parseCompact, parseLoose, editCompact, BAIL, INVALID } from '../js/json-compact.js';
 import { formatC } from '../js/compact-query.js';
 import { generatedDoc, fixtures, scalars } from './sample-docs.mjs';
 
@@ -47,7 +47,8 @@ test('editCompact equals a full parse after each of a chain of random edits', (t
       const text = c.text.slice(0, from) + ins + c.text.slice(to);
       const want = full(text);
       const got = editCompact(c, text, from, to);
-      const where = `${name} step ${step} [${from},${to}) <- ${JSON.stringify(ins)}`;      if (got === INVALID) { assert.equal(want, null, `${where}: INVALID, but the text parses`); invalid++; }
+      const where = `${name} step ${step} [${from},${to}) <- ${JSON.stringify(ins)}`;
+      if (got === INVALID) { assert.equal(want, null, `${where}: INVALID, but the text parses`); invalid++; }
       else if (got) { assert.deepEqual(got, want, where); spliced++; }
       else declined++;
       if (!want) assert.ok(got === null || got === INVALID, where);
@@ -60,6 +61,67 @@ test('editCompact equals a full parse after each of a chain of random edits', (t
   t.diagnostic(tally);
   // each path must actually carry its share, not decline them all
   assert.ok(spliced > 150 && invalid > 150 && renested > 0, tally);
+});
+
+// A tree WITH syntax errors (parseLoose) splices too: the result must equal
+// the whole text's tree -- parseCompact's when it parses, else parseLoose's,
+// errors, their raising positions and the recovered values included.
+test('editCompact on a tree with errors equals a full parse after each of a chain of random edits', (t) => {
+  let seed = 23;
+  const rnd = (k) => { seed = (seed * 1103515245 + 12345) % 2147483648; return (seed >>> 8) % k; };
+  const treeOf = (s) => full(s) || parseLoose(s);
+  const gen = formatC(parseCompact(generatedDoc()), { indent: 2 });
+  const stray = (s, k) => { const p = Math.floor(s.length * k); return s.slice(0, p) + ['x', ',', '"', '{', ']', "'q'", 'a:'][Math.floor(k * 70) % 7] + s.slice(p); };
+  const docs = [['generated pretty', gen], ...fixtures()].flatMap(([name, s]) => [0.2, 0.5, 0.8].map((k) => [`${name} + stray @${k}`, stray(s, k)]))
+    .concat([['bare keys', '{a: 1, "b": {c: [1, 2], "d": "x"}, e: [{"f": 1}]}'], ['quotes', "[{\"a\": 'x', \"b\": [1, 2, 3]}, {\"a\": \"\\q\", \"c\": {\"d\": 1}}]"]]);
+  let looseSpliced = 0, fixed = 0, spliced = 0, invalid = 0;
+  let started = 0;
+  for (const [name, src] of docs) {
+    let c = treeOf(src);
+    if (!c.errors) continue; // the stray char landed inside a string: no error to start from
+    started++;
+    for (let step = 0; step < 120; step++) {
+      // a third of the edits try a repair: an error node becomes 0, or the
+      // character an error points at goes (the edit that leaves no error)
+      let edit = edits(c, rnd);
+      if (c.errors && rnd(3) === 0) {
+        let v = 0; while (v < c.len && c.type[v] !== 8) v++;
+        const e = c.errors.find((x) => x.severity === 'error');
+        edit = v < c.len && rnd(2) ? [c.start[v], c.end[v], '0'] : [e.offset, Math.min(c.text.length, e.offset + 1), ''];
+      }
+      const [from, to, ins] = edit;
+      const text = c.text.slice(0, from) + ins + c.text.slice(to);
+      const want = treeOf(text);
+      if (!want) continue; // an empty text has no tree
+      const wasLoose = !!c.errors;
+      const got = editCompact(c, text, from, to);
+      const where = `${name} step ${step} [${from},${to}) <- ${JSON.stringify(ins)}`;
+      if (got === INVALID) { assert.ok(want.errors, `${where}: INVALID, but the text parses`); invalid++; }
+      else if (got) {
+        assert.deepEqual(got, want, where);
+        spliced++;
+        if (wasLoose) { looseSpliced++; if (!got.errors) fixed++; }
+      }
+      c = want;
+    }
+  }
+  const tally = `${started} broken documents; spliced ${spliced} (into a tree with errors ${looseSpliced}, of which left none ${fixed}), INVALID ${invalid}`;
+  t.diagnostic(tally);
+  // (a chain that repairs its document goes on splicing into a valid tree)
+  assert.ok(started >= 6 && looseSpliced > 60 && fixed > 0 && invalid > 50, tally);
+});
+
+// A container the text ended inside (its "unterminated" error is raised at
+// the very end) is never spliced, even when the new text of its span parses:
+// here the recovery read past "x" into "[2]" to the end of the text.
+test('editCompact: a container without its closing bracket is not spliced', () => {
+  const src = '[1 x [2]';
+  const c = parseLoose(src);
+  const text = '[1, 2]';
+  assert.ok(c.errors.some((e) => e.message.startsWith('unterminated array')));
+  const got = editCompact(c, text, 2, 6);
+  assert.equal(got, null);
+  assert.equal(parseCompact(text).len, 3);
 });
 
 test('editCompact: depth falls when the deepest value is replaced', () => {

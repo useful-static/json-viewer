@@ -171,6 +171,25 @@ if (adoc) {
   await new Promise((res) => setTimeout(res, 200));
   ok(splicedOk && /alphaQ/.test(cmText()) && /alphaQ/.test(adoc.getElementById('tree').textContent),
     `app a key inside a string re-parses only its container, and the tree shows it [spliced +${Number(ds.reparseSpliced || 0) - spl0}, editor ${/alphaQ/.test(cmText())}, tree ${JSON.stringify(adoc.getElementById('tree').textContent.slice(0, 120))}]`);
+  // with a syntax error in the first element, a key typed in the second is
+  // still spliced (the error stays), and deleting the stray char is too (valid again)
+  const st = () => adoc.getElementById('status').textContent;
+  const waitFor = async (cond) => { for (let i = 0; i < 40 && !cond(); i++) await new Promise((res) => setTimeout(res, 100)); return cond(); };
+  key('Home', { ctrlKey: true }); key('ArrowDown');
+  for (let i = 0; i < 3; i++) key('ArrowRight');
+  adoc.execCommand('insertText', false, 'x'); // {x"id":1, ...: a key must be quoted
+  const broke = await waitFor(() => /problem/.test(st()));
+  const spl1 = Number(ds.reparseSpliced || 0);
+  key('ArrowDown'); // line 3, column 4 (the goal column)
+  for (let i = 0; i < '  {"id":2,"name":"beta'.length - 4; i++) key('ArrowRight');
+  adoc.execCommand('insertText', false, 'Z');
+  const keptErr = await waitFor(() => Number(ds.reparseSpliced || 0) === spl1 + 1 && /problem/.test(st()));
+  key('Home', { ctrlKey: true }); key('ArrowDown');
+  for (let i = 0; i < 3; i++) key('ArrowRight');
+  key('Delete');
+  const repaired = await waitFor(() => Number(ds.reparseSpliced || 0) === spl1 + 2 && /\bvalid$/.test(st()));
+  ok(broke && keptErr && repaired && /betaZ/.test(cmText()) && !/\{x"id"/.test(cmText()),
+    `app edits to a document with an error are spliced, and so is the one that fixes it [broke ${broke}, kept ${keptErr}, repaired ${repaired}, spliced +${Number(ds.reparseSpliced || 0) - spl1}, status ${JSON.stringify(st())}]`);
   adoc.getElementById('edit').click();
   await new Promise((res) => setTimeout(res, 200));
   const roText = [...adoc.querySelectorAll('#code .code-row')].map((r) => r.textContent).join('\n');

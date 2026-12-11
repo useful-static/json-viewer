@@ -99,8 +99,9 @@ self.onmessage = async (e) => {
         t = t.slice(0, from) + ins + t.slice(to);
       }
       if (t.length !== len) { self.postMessage({ id, stale: true }); return; }
-      // a valid tree re-parses only the container around the changes
-      const spliced = compact && !compact.errors && changes.length ? editCompact(compact, t, changes[0][0], changes[changes.length - 1][1]) : null;
+      // re-parse only the container around the changes (a tree with errors
+      // too, when the container's new text is valid)
+      const spliced = compact && changes.length ? editCompact(compact, t, changes[0][0], changes[changes.length - 1][1]) : null;
       if (spliced === INVALID) { self.postMessage({ id, ...parseResult(t, { invalid: true }) }); return; }
       if (spliced) { self.postMessage({ id, spliced: true, ...takeCompact(spliced) }); return; }
       self.postMessage({ id, ...parseResult(t) });

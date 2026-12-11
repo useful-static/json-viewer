@@ -203,11 +203,23 @@ export function parseCompact(text, range = null) {
 // INVALID when the text certainly does not parse (the caller goes straight
 // to the recovering parser); null when the change is not inside a container
 // or that container closes elsewhere (the caller parses the whole text).
+//
+// A tree with syntax errors (parseLoose's) splices too, when the container's
+// new text is valid: the recovery reads left to right, so it reaches the
+// container in the same state, reads valid text there exactly as the strict
+// parser does, and -- the container closing at the same bracket -- goes on
+// past it as before. The errors raised inside the old container go (each
+// error knows where the parse was when it was raised); those after it move.
+// Equals parseLoose(text) then -- or parseCompact(text) once no error is left.
 export function editCompact(c, text, from, to) {
   const delta = text.length - c.text.length;
   const { type, start, end, first, next, count, keyStart } = c;
+  const loose = !!c.errors;
+  if (loose && c.depth >= MAX_DEPTH) return null; // a value past the limit is not in its depth
+  // in a recovered tree, a container the text ended inside has no closing bracket
+  const open = loose ? new Set(c.errors.filter((e) => e.severity === 'error' && /^unterminated (object|array):/.test(e.message)).map((e) => e.offset)) : null;
   // descend to the deepest container whose brackets enclose [from, to)
-  const inside = (v) => (type[v] === OBJ || type[v] === ARR) && start[v] < from && to < end[v];
+  const inside = (v) => (type[v] === OBJ || type[v] === ARR) && start[v] < from && to < end[v] && !(open && open.has(start[v]));
   if (!c.len || !inside(0)) return null;
   let C = 0, depthC = 0;
   const ancestors = [];
@@ -230,17 +242,19 @@ export function editCompact(c, text, from, to) {
     if (err === SPAN) return null;
     throw err;
   }
-  // the old subtree: ids [C, C + oldSize); its keys and deepest value
+  // the old subtree: ids [C, C + oldSize); what it counted in nodes (its
+  // values but not error nodes, and its quoted keys) and its deepest value
   let lo = C + 1, hi = c.len;
   while (lo < hi) { const m = (lo + hi) >> 1; if (start[m] < oldEnd) lo = m + 1; else hi = m; }
   const oldSize = lo - C;
-  let oldKeys = 0, oldSubDepth = 0;
+  let oldCounted = 0, oldSubDepth = 0;
   const stack = [];
   for (let x = C; x < C + oldSize; x++) {
     while (stack.length && stack[stack.length - 1] <= start[x]) stack.pop();
     const d = depthC + stack.length;
     if (d > oldSubDepth) oldSubDepth = d;
-    if (type[x] === OBJ) oldKeys += count[x];
+    if (type[x] !== ERR) oldCounted++;
+    if (x > C && keyStart[x] >= 0 && c.text.charCodeAt(keyStart[x]) === 34) oldCounted++;
     if (type[x] === OBJ || type[x] === ARR) stack.push(end[x]);
   }
   const newSize = sub.len, diff = newSize - oldSize, len = c.len + diff, tail = C + oldSize;
@@ -257,7 +271,27 @@ export function editCompact(c, text, from, to) {
     if (end[v] <= startC) before.push(d);
     else after.push([shift(d[0]), d[1], remap(v)]);
   }
-  const dups = before.concat(sub.dups.map(([ks, key, v]) => [ks, key, v + C]), after);
+  let dups = before.concat(sub.dups.map(([ks, key, v]) => [ks, key, v + C]), after);
+  // a recovered tree's errors, by where they were raised: before the
+  // container (kept), inside it (replaced by the new text's duplicate keys),
+  // after it (moved); and its recovered values and keys, ids moved
+  let errs = null, vals = null, keys = null;
+  if (loose) {
+    errs = [];
+    let i = 0;
+    const E0 = c.errors, M0 = c.errMeta;
+    for (; i < E0.length && M0[i].emit <= startC; i++) errs.push([E0[i], M0[i]]);
+    while (i < E0.length && M0[i].emit < oldEnd) i++;
+    for (const [ks, key, v] of sub.dups) errs.push([{ message: `duplicate key "${key}"`, offset: ks, severity: 'warning' }, { emit: sub.end[v], member: v + C, key }]);
+    for (; i < E0.length; i++) {
+      const m = M0[i];
+      const mm = { emit: m.emit + delta, member: m.member < 0 ? -1 : remap(m.member) };
+      if (m.key !== undefined) mm.key = m.key;
+      errs.push([{ ...E0[i], offset: shift(E0[i].offset) }, mm]);
+    }
+    const moved = (mp, keepC) => { const out = new Map(); for (const [id, v] of mp) { if (id > C && id < tail) continue; if (id === C && !keepC) continue; out.set(remap(id), v); } return out; };
+    vals = moved(c.vals, false); keys = moved(c.keys, true);
+  }
   // The same node count (typing inside a string or a number, mostly) keeps
   // every id: the arrays are updated IN PLACE -- c is consumed -- instead of
   // copying seven arrays of the whole tree.
@@ -305,8 +339,21 @@ export function editCompact(c, text, from, to) {
       if (T[x] === OBJ || T[x] === ARR) stack.push(E[x]);
     }
   }
-  const nodes = c.nodes - oldSize - oldKeys + sub.nodes;
-  return { text, len, type: T, start: S, end: E, first: F, next: N, count: K, keyStart: KS, lineStarts: L, nodes, depth, dups };
+  const nodes = c.nodes - oldCounted + sub.nodes;
+  const out = { text, len, type: T, start: S, end: E, first: F, next: N, count: K, keyStart: KS, lineStarts: L, nodes, depth, dups };
+  if (loose) {
+    if (errs.some(([e]) => e.severity === 'error')) {
+      out.dups = []; out.vals = vals; out.keys = keys;
+      out.errors = errs.map(([e]) => ({ message: e.message, ...lineCol(out, e.offset), offset: e.offset, severity: e.severity }));
+      out.errMeta = errs.map(([, m]) => m);
+      out.ok = false;
+    } else {
+      // no error left: the strict tree (its warnings are duplicate keys only,
+      // and with no error there is no error node or recovered value)
+      out.dups = errs.map(([e, m]) => [e.offset, m.key, m.member]);
+    }
+  }
+  return out;
 }
 
 // A document WITH syntax errors as the compact tree: parse()'s recovery,
@@ -328,6 +375,10 @@ export function parseLoose(text) {
   let len = 0, nodes = 0, maxDepth = 0, pos = 0;
   const errors = [];
   const vals = new Map(), keys = new Map();
+  // per error, where the parse was when it was raised (raising order = text
+  // order, so an edit can tell the errors raised inside a container from
+  // those before and after it) and, for a duplicate key, its member's id
+  const errMeta = [];
   const grow = () => {
     cap *= 2;
     const g = (A, a) => { const b = new A(cap); b.set(a); return b; };
@@ -339,8 +390,8 @@ export function parseLoose(text) {
     type[len] = t; start[len] = s; end[len] = s; first[len] = -1; next[len] = -1; count[len] = 0; keyStart[len] = -1;
     return len++;
   };
-  const error = (message, at = pos) => { errors.push({ message, offset: at, severity: 'error' }); };
-  const warn = (message, at = pos) => { errors.push({ message, offset: at, severity: 'warning' }); };
+  const error = (message, at = pos) => { errors.push({ message, offset: at, severity: 'error' }); errMeta.push({ emit: pos, member: -1 }); };
+  const warn = (message, at = pos, member = -1) => { errors.push({ message, offset: at, severity: 'warning' }); errMeta.push({ emit: pos, member }); };
   const ws = () => { for (;;) { const c = text.charCodeAt(pos); if (c === 32 || c === 9 || c === 10 || c === 13) pos++; else return; } };
   const isDigit = (c) => c >= 48 && c <= 57;
   const digits = () => { while (isDigit(text.charCodeAt(pos))) pos++; };
@@ -509,7 +560,7 @@ export function parseLoose(text) {
         if (only === null && !seen) only = key;
         else {
           if (!seen) { seen = new Set(); seen.add(only); }
-          if (seen.has(key)) warn(`duplicate key "${key}"`, ks); else seen.add(key);
+          if (seen.has(key)) { warn(`duplicate key "${key}"`, ks, v); errMeta[errMeta.length - 1].key = key; } else seen.add(key);
         }
       }
       link(v);
@@ -566,7 +617,7 @@ export function parseLoose(text) {
     text, len,
     type: type.slice(0, len), start: start.slice(0, len), end: end.slice(0, len),
     first: first.slice(0, len), next: next.slice(0, len), count: count.slice(0, len), keyStart: keyStart.slice(0, len),
-    lineStarts: Uint32Array.from(lines), nodes, depth: maxDepth, dups: [], vals, keys,
+    lineStarts: Uint32Array.from(lines), nodes, depth: maxDepth, dups: [], vals, keys, errMeta,
   };
   c.errors = errors.map((e) => ({ message: e.message, ...lineCol(c, e.offset), offset: e.offset, severity: e.severity }));
   c.ok = !errors.some((e) => e.severity === 'error');
