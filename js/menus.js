@@ -57,7 +57,12 @@ export function createMenus(root) {
       if (e.key === 'ArrowDown') { e.preventDefault(); open(m, true); }
     });
     panel.addEventListener('click', (e) => {
-      if (!folded(m) && e.target.closest('button')) { const b = parts(m).btn; close(); b.focus({ preventScroll: true }); }
+      if (folded(m) || !e.target.closest('button')) return;
+      // the item's own handler ran first; if it moved focus (a panel's input),
+      // leave it there -- only focus left inside the closing panel returns home
+      const stranded = panel.contains(document.activeElement);
+      close();
+      if (stranded) btn.focus({ preventScroll: true });
     });
     panel.addEventListener('keydown', (e) => {
       if (folded(m) || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;

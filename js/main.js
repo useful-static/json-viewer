@@ -114,11 +114,10 @@ function focusPanel(id) {
 function syncEditButtons() {
   for (const id of ['undo', 'redo']) { $(id).disabled = !state.editMode; $(id).hidden = !state.editMode; }
 }
-// the Edit toggle keeps its icon; only its label (and accessible name) change
+// the Edit toggle keeps its icon and its accessible name ("Edit"; aria-pressed
+// carries the state); only the visible label reads Done while editing
 function setEditLabel() {
-  const label = state.editMode ? 'Done' : 'Edit';
-  $('edit').querySelector('.lbl').textContent = label;
-  $('edit').setAttribute('aria-label', label === 'Done' ? 'Done editing' : 'Edit');
+  $('edit').querySelector('.lbl').textContent = state.editMode ? 'Done' : 'Edit';
 }
 
 function selectNode(parts, desc) {
@@ -166,6 +165,8 @@ async function loadText(text, opts = {}) {
 function renderLint() {
   const errs = state.errors;
   $('lintcount').textContent = errs.length ? `${errs.length}` : '';
+  // the icons-only bar hides the label, so the count is in the name too
+  $('linttoggle').setAttribute('aria-label', errs.length ? `Problems (${errs.length})` : 'Problems');
   $('lint').hidden = errs.length === 0;
   $('lintlist').replaceChildren(...errs.slice(0, 200).map((e) => {
     const li = document.createElement('li');

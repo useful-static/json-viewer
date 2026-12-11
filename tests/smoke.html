@@ -134,6 +134,7 @@ if (adoc) {
   ok(graphOk, 'app graph renders nodes');
   adoc.getElementById('graph').click();
   adoc.getElementById('transform').click();
+  ok(adoc.activeElement && adoc.activeElement.id === 'jpathinput', 'app a menu item leaves focus in the panel it opened');
   adoc.getElementById('jpathinput').value = '$[*].name';
   adoc.getElementById('jpathgo').click();
   let jpOk = false;
