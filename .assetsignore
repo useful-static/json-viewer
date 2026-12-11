@@ -1,0 +1,13 @@
+# The site is the repo root, so everything that is not the site stays off it:
+# build inputs and outputs of fetch-deps.sh other than vendor/, tests, and repo
+# metadata. (.assetsignore, _headers and _redirects are never assets.)
+node_modules
+package.json
+package-lock.json
+deps
+fetch-deps.sh
+tests
+wrangler.jsonc
+README.md
+CNAME
+.gitignore
