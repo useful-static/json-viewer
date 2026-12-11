@@ -36,4 +36,10 @@
   font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--accent);
   border: 1px solid var(--accent); border-radius: 6px; padding: 1px 5px; flex: none;
 }
+/* touch: 40 px targets, the family bar contract (at 29 px tall the trigger and
+   at 38 px the rows were under it on every site) */
+@media (pointer: coarse) {
+  .siteswitch-trigger { min-height: 40px; }
+  .siteswitch-row { min-height: 44px; }
+}
 @media (prefers-reduced-motion: reduce) { .siteswitch-caret { transition: none; } }

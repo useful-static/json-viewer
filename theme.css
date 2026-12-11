@@ -69,3 +69,5 @@
   border: 1px solid var(--line); border-radius: 6px;
 }
 .theme-toggle:hover { border-color: var(--accent); }
+/* touch: a 40 px target, the family bar contract */
+@media (pointer: coarse) { .theme-toggle { min-width: 40px; min-height: 40px; } }
