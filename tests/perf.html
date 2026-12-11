@@ -66,7 +66,9 @@ if (!booted) {
     tbApp = app.contentWindow.performance.now();
     const tb = performance.now();
     adoc.getElementById('edit').click();
-    const edOk = await until(() => adoc.querySelector('#code .cm-content .cm-line'), 60000);
+    // the editor shows at once; it is ready when the text is in (its fill mark)
+    const marks = (name) => app.contentWindow.performance.getEntriesByName(name).length;
+    const edOk = await until(() => marks('jp:edit-filled') > 0 && adoc.querySelector('#code .cm-content .cm-line'), 60000);
     await raf();
     const enterMs = performance.now() - tb;
     let keyMs = NaN, reparseMs = NaN;
@@ -117,10 +119,12 @@ if (!booted) {
       for (let i = 0; i < 30 && !adoc.getElementById('undo').disabled; i++) adoc.getElementById('undo').click();
       await until(() => adoc.getElementById('lintcount').textContent === '', 20000);
       const st0 = adoc.getElementById('status').textContent;
+      const fills0 = marks('jp:edit-fill-view');
       const tf = performance.now();
       adoc.getElementById('format').click();
       adoc.getElementById('tell').textContent = '';
-      const okf = await until(() => adoc.getElementById('tell').textContent === 'formatted', 60000);
+      // done when the app says so AND the formatted text is in the editor
+      const okf = await until(() => adoc.getElementById('tell').textContent === 'formatted' && marks('jp:edit-fill-view') > fills0, 60000);
       await raf();
       fmtMs = okf ? performance.now() - tf : NaN;
       if (!okf) line += ` format_said="${adoc.getElementById('tell').textContent}" lint="${adoc.getElementById('lintcount').textContent}" undo_disabled=${adoc.getElementById('undo').disabled}`;
@@ -130,7 +134,7 @@ if (!booted) {
     const mean = keys.length ? keys.reduce((a, b) => a + b, 0) / keys.length : NaN;
     const max = keys.length ? Math.max(...keys) : NaN;
     line += ` enter_ms=${edOk ? f(enterMs) : 'TIMEOUT'} key_ms=${f(keyMs)} burst_mean_ms=${f(mean)} burst_max_ms=${f(max)}`
-      + ` reparse_ms=${f(reparseMs)} edit_sel_ms=${f(editSelMs)} edit_format_ms=${f(fmtMs)} longtasks=${longs.length} longtask_max_ms=${longs.length ? f(Math.max(...longs)) : 0}`
+      + ` reparse_ms=${f(reparseMs)} edit_sel_ms=${f(editSelMs)} edit_format_ms=${f(fmtMs)} reparse_delta=${adoc.documentElement.dataset.reparseDelta || 0} reparse_full=${adoc.documentElement.dataset.reparseFull || 0} longtasks=${longs.length} longtask_max_ms=${longs.length ? f(Math.max(...longs)) : 0}`
       + ` longtask_sum_ms=${f(longs.reduce((a, b) => a + b, 0))} longtask_at=${longAt.join(',') || '-'}`
       + ` edit_heap_mb=${heap2} phases_from_click_ms=edit_shown:${f(enterMs)},reparse_done:${f(enterMs + reparseMs)}`
       + ` marks_ms=${app.contentWindow.performance.getEntriesByType('mark').filter((m) => m.name.startsWith('jp:edit-') || m.name.startsWith('jp:reparse-')).map((m) => `${m.name.slice(3)}:${(m.startTime - tbApp).toFixed(0)}`).join(',') || '-'}`;

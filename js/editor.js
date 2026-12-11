@@ -8,8 +8,17 @@ export async function createEditor(container, opts = {}) {
   performance.mark('jp:edit-import');
   try { CM = await import('../vendor/codemirror.mjs'); } catch { return null; }
   performance.mark('jp:edit-imported');
-  const { EditorView, EditorState, basicSetup, json, lintGutter, setDiagnostics, undo, redo } = CM;
+  const { EditorView, EditorState, Text, basicSetup, json, lintGutter, setDiagnostics, undo, redo } = CM;
   let suppress = false;
+  // A large text goes in WITHOUT freezing the page: its line split (most of
+  // the cost: one string per line) runs in ~8 ms slices, yielding between;
+  // only the line tree is built in one go. Meanwhile edits are ignored (the
+  // new text replaces them), the last diagnostics and selection asked for are
+  // applied when it lands, and a newer setText abandons an older one.
+  let gen = 0;
+  let filling = false;
+  let wantDiags = null;
+  let wantSel = null;
   // The user's edits since the caller last took them, composed into one
   // ChangeSet against the text the caller last handed over (setText). The
   // caller ships these to the worker, which holds that text too, so a pause in
@@ -33,45 +42,92 @@ export async function createEditor(container, opts = {}) {
   ];
   const view = new EditorView({ parent: container, state: EditorState.create({ doc: '', extensions }) });
   const clamp = (n) => Math.max(0, Math.min(n, view.state.doc.length));
+  const applyDiags = (errors) => {
+    const diags = (errors || []).filter((e) => e.severity !== 'warning').map((e) => {
+      const from = clamp(e.offset ?? 0);
+      return { from, to: clamp(from + 1), severity: 'error', message: e.message };
+    });
+    view.dispatch(setDiagnostics(view.state, diags));
+  };
+  const applySel = ([start, end]) => view.dispatch({ selection: { anchor: clamp(start), head: clamp(end) }, scrollIntoView: true });
   return {
     isEditor: true,
     // A loaded document starts a new editor state: nothing to undo, and the
     // previous text is not kept alive in the history. { undoable: true } (Format,
-    // Repair) replaces the text as one step Undo can take back.
-    setText(text, { undoable = false } = {}) {
-      suppress = true;
+    // Repair) replaces the text as one step Undo can take back. Resolves true
+    // once the text is in, false if a newer setText overtook it.
+    async setText(text, { undoable = false } = {}) {
+      const my = ++gen;
+      suppress = true; filling = true; pending = null; // edits to the replaced text are void
+      performance.mark('jp:edit-fill-start');
+      const doc = await toText(text, () => my === gen);
+      if (my !== gen) return false;
+      performance.mark('jp:edit-fill-split');
       try {
-        if (undoable) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
-        else view.setState(EditorState.create({ doc: text, extensions }));
-      } finally { suppress = false; pending = null; }
+        if (undoable) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc } });
+        else view.setState(EditorState.create({ doc, extensions }));
+      } finally { suppress = false; filling = false; pending = null; }
+      performance.mark('jp:edit-fill-view');
+      if (wantDiags) { applyDiags(wantDiags); wantDiags = null; }
+      if (wantSel) { applySel(wantSel); wantSel = null; }
+      return true;
     },
     getText() { return view.state.doc.toString(); },
+    // true while a setText is still splitting: the editor does not yet hold
+    // the text the caller handed over, so the caller's copy is the document
+    isFilling() { return filling; },
     length() { return view.state.doc.length; },
     // The pending edits as { base, len, changes: [[from, to, insert], ...] }
     // (positions in the base text, ascending; base/len are the lengths before
     // and after), or null when there are none. Clears them.
     takeChanges() {
-      if (!pending) return null;
+      if (!pending || filling) return null;
       const changes = [];
       pending.iterChanges((fromA, toA, _fromB, _toB, ins) => { changes.push([fromA, toA, ins.toString()]); });
       const out = { base: pending.length, len: pending.newLength, changes };
       pending = null;
       return out;
     },
-    setDiagnostics(errors) {
-      const diags = (errors || []).filter((e) => e.severity !== 'warning').map((e) => {
-        const from = clamp(e.offset ?? 0);
-        return { from, to: clamp(from + 1), severity: 'error', message: e.message };
-      });
-      view.dispatch(setDiagnostics(view.state, diags));
-    },
-    selectRange(start, end) { view.dispatch({ selection: { anchor: clamp(start), head: clamp(end) }, scrollIntoView: true }); },
-    scrollToOffset(off) { view.dispatch({ effects: EditorView.scrollIntoView(clamp(off), { y: 'center' }) }); },
+    setDiagnostics(errors) { if (filling) wantDiags = errors || []; else applyDiags(errors); },
+    selectRange(start, end) { if (filling) wantSel = [start, end]; else applySel([start, end]); },
+    scrollToOffset(off) { if (!filling) view.dispatch({ effects: EditorView.scrollIntoView(clamp(off), { y: 'center' }) }); },
     cursorOffset() { return view.state.selection.main.head; },
     undo() { undo(view); },
     redo() { redo(view); },
     focus() { view.focus(); },
     clear() { this.setText(''); },
-    destroy() { view.destroy(); },
+    destroy() { gen++; view.destroy(); },
   };
+
+  // text -> CodeMirror Text. Small texts, and any with '\r' (CodeMirror's own
+  // split treats \r\n and a lone \r as line breaks; keep its exact behaviour),
+  // go through Text.of(split) at once; a large '\n' text is split in slices.
+  async function toText(text, current) {
+    if (text.length < SLICE_MIN || text.includes('\r')) return Text.of(text.split(/\r\n?|\n/));
+    const lines = await splitLines(text, current);
+    return lines && Text.of(lines);
+  }
+}
+
+const SLICE_MIN = 1 << 20; // chars: below this the split is a few ms, done at once
+const yieldToPage = () => (globalThis.scheduler && scheduler.yield ? scheduler.yield() : new Promise((r) => setTimeout(r, 0)));
+
+// text.split('\n'), in slices of about sliceMs, yielding to the page between
+// them; null if current() turns false at a yield (a newer text overtook it).
+export async function splitLines(text, current = () => true, { sliceMs = 8, yielder = yieldToPage } = {}) {
+  const lines = [];
+  let pos = 0;
+  let deadline = performance.now() + sliceMs;
+  for (;;) {
+    const nl = text.indexOf('\n', pos);
+    if (nl < 0) { lines.push(text.slice(pos)); break; }
+    lines.push(text.slice(pos, nl));
+    pos = nl + 1;
+    if ((lines.length & 1023) === 0 && performance.now() > deadline) {
+      await yielder();
+      if (!current()) return null;
+      deadline = performance.now() + sliceMs;
+    }
+  }
+  return lines;
 }

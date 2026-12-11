@@ -76,7 +76,10 @@ async function flushEdits() {
   const count = (k) => { const d = document.documentElement.dataset; d[k] = String(Number(d[k] || 0) + 1); };
   try {
     res = await ask('edit', delta);
-    if (res.stale) { count('reparseFull'); res = await ask('parse', { text: code.getText() }); }
+    if (res.stale) {
+      if (!code.isEditor || code.isFilling()) return; // a new text is going in; it brings its own parse
+      count('reparseFull'); res = await ask('parse', { text: code.getText() });
+    }
     else count('reparseDelta');
   } catch (err) { tell(err.message); return; }
   performance.mark('jp:reparse-parsed');
@@ -84,7 +87,7 @@ async function flushEdits() {
   performance.mark('jp:reparse-applied');
 }
 // The document as a string: the editor's when editing, else the loaded text.
-function currentText() { return code && code.isEditor ? code.getText() : state.text; }
+function currentText() { return code && code.isEditor && !code.isFilling() ? code.getText() : state.text; }
 function makeReadOnly() {
   return createCode($('code'), { onOffset: async (off) => { const r = await ask('atOffset', { offset: off }); if (r.hit) tree.select(r.hit.parts); } });
 }
@@ -99,14 +102,18 @@ async function toggleEdit() {
     const ed = await createEditor($('code'), { onChange: scheduleEdit });
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); tell('editing needs the vendored CodeMirror — run fetch-deps.sh'); return; }
     performance.mark('jp:edit-created');
-    code = ed; code.setText(state.text); state.editMode = true; code.focus();
-    performance.mark('jp:edit-filled');
+    code = ed; state.editMode = true;
+    const filled = code.setText(state.text);
+    $('edit').setAttribute('aria-pressed', 'true');
+    setEditLabel();
+    syncEditButtons();
+    if (await filled) { code.focus(); performance.mark('jp:edit-filled'); }
   } else {
     // leaving: the editor's text becomes the loaded text now; unsent edits
     // re-parse from it in the background (the switch does not wait)
     clearTimeout(editTimer);
     const unsent = code.takeChanges();
-    state.text = code.getText();
+    if (!code.isFilling()) state.text = code.getText(); // mid-fill, state.text is the incoming text
     if (unsent) {
       const text = state.text;
       ask('parse', { text }).then((res) => { if (state.text === text) applyParsed(res, text, { fromEdit: true, keepTree: true }); }, (err) => tell(err.message));
