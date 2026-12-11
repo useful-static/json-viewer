@@ -11,8 +11,8 @@ export async function createEditor(container, opts = {}) {
   const { EditorView, EditorState, Text, basicSetup, json, lintGutter, setDiagnostics, undo, redo } = CM;
   let suppress = false;
   // A large text goes in WITHOUT freezing the page: its line split (most of
-  // the cost: one string per line) runs in ~8 ms slices, yielding between;
-  // only the line tree is built in one go. Meanwhile edits are ignored (the
+  // the cost: one string per line) runs in ~8 ms slices, yielding between,
+  // and the line tree grows chunk by chunk with it. Meanwhile edits are ignored (the
   // new text replaces them), the last diagnostics and selection asked for are
   // applied when it lands, and a newer setText abandons an older one.
   let gen = 0;
@@ -131,14 +131,11 @@ export async function createEditor(container, opts = {}) {
   // go through Text.of(split) at once; a large '\n' text is split in slices.
   async function toText(text, current) {
     if (text.length < SLICE_MIN || text.includes('\r')) return Text.of(text.split(/\r\n?|\n/));
-    const lines = await splitLines(text, current);
-    return lines && Text.of(lines);
+    return splitText(Text, text, current);
   }
-  // head (the text's lines before `from`) with the rest of the text appended:
-  // a leading '' joins the rest's first line to the line break before it
-  async function restOf(head, text, from, current) {
-    const lines = await splitLines(text, current, { from, lines: [''] });
-    return lines && head.append(Text.of(lines));
+  // head (the text's lines before the line break at from - 1) with the rest appended
+  function restOf(head, text, from, current) {
+    return splitText(Text, text, current, { from, head });
   }
 }
 
@@ -146,22 +143,32 @@ const SLICE_MIN = 1 << 20; // chars: below this the split is a few ms, done at o
 const FIRST_CHARS = 1 << 16; // chars shown before the rest is split (screens of lines)
 const yieldToPage = () => (globalThis.scheduler && scheduler.yield ? scheduler.yield() : new Promise((r) => setTimeout(r, 0)));
 
-// text.split('\n') (from offset `from`, appended to `lines`), in slices of
-// about sliceMs, yielding to the page between them; null if current() turns
-// false at a yield (a newer text overtook it).
-export async function splitLines(text, current = () => true, { sliceMs = 8, yielder = yieldToPage, from = 0, lines = [] } = {}) {
+const CHUNK_LINES = 4096; // lines per Text.of: ~1 ms each, so no step freezes the page
+
+// Text.of(text.split('\n')) for the text from offset `from` (appended after
+// head and a line break, if head is given), built in chunks of `chunk` lines
+// as the split goes: the whole tree is never built in one blocking step.
+// Yields to the page about every sliceMs; null if current() turns false at a
+// yield (a newer text overtook it).
+export async function splitText(Text, text, current = () => true, { sliceMs = 8, yielder = yieldToPage, from = 0, head = null, chunk = CHUNK_LINES } = {}) {
+  let doc = head;
+  let lines = head ? [''] : []; // a leading '' is the line break after head
   let pos = from;
   let deadline = performance.now() + sliceMs;
   for (;;) {
     const nl = text.indexOf('\n', pos);
-    if (nl < 0) { lines.push(text.slice(pos)); break; }
-    lines.push(text.slice(pos, nl));
-    pos = nl + 1;
-    if ((lines.length & 1023) === 0 && performance.now() > deadline) {
-      await yielder();
-      if (!current()) return null;
-      deadline = performance.now() + sliceMs;
+    lines.push(nl < 0 ? text.slice(pos) : text.slice(pos, nl));
+    if (nl < 0 || lines.length >= chunk) {
+      const part = Text.of(lines);
+      doc = doc ? doc.append(part) : part;
+      if (nl < 0) return doc;
+      lines = [''];
+      if (performance.now() > deadline) {
+        await yielder();
+        if (!current()) return null;
+        deadline = performance.now() + sliceMs;
+      }
     }
+    pos = nl + 1;
   }
-  return lines;
 }
