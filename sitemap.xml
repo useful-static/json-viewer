@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://json.place/</loc><lastmod>2026-12-11</lastmod></url>
+  <url><loc>https://json.place/llms.txt</loc><lastmod>2026-12-11</lastmod></url>
+  <url><loc>https://json.place/help/</loc><lastmod>2026-12-11</lastmod></url>
+  <url><loc>https://json.place/help/view-json</loc><lastmod>2026-12-11</lastmod></url>
+  <url><loc>https://json.place/help/open-url</loc><lastmod>2026-12-11</lastmod></url>
+  <url><loc>https://json.place/help/share</loc><lastmod>2026-12-11</lastmod></url>
 </urlset>

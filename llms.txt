@@ -40,6 +40,12 @@ A document opened from the device, from a URL, or from a share fragment is read 
 - A shelf of documents saved in this browser only.
 - Numbers stay lossless, including big integers. The app works offline after it has loaded.
 
+## Help pages
+
+- [How do I view a JSON file without uploading it?](https://json.place/help/view-json)
+- [How do I open a JSON file from a URL?](https://json.place/help/open-url)
+- [How do I share JSON without a server storing it?](https://json.place/help/share)
+
 ## Questions
 
 - How do I view a JSON file without uploading it? Open https://json.place/ and drop the file, or paste it. The browser parses it. The document is never uploaded.
