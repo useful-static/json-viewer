@@ -5,10 +5,10 @@
 // features (search, schema, CSV, diff...). A view lives for one request: the
 // worker makes a fresh one each time, so browsing never rebuilds the object
 // tree the compact form replaced.
-import { OBJ, ARR, STR, NUM, TRUE, FALSE, lineCol } from './json-compact.js';
+import { OBJ, ARR, STR, NUM, TRUE, FALSE, ERR, lineCol } from './json-compact.js';
 import { formatPath } from './path.js';
 
-const NAMES = [null, 'object', 'array', 'string', 'number', 'boolean', 'boolean', 'null'];
+const NAMES = [null, 'object', 'array', 'string', 'number', 'boolean', 'boolean', 'null', 'error'];
 const PREVIEW = 200;
 
 // offset just past the string that starts (with its '"') at s
@@ -24,8 +24,10 @@ export function strValue(text, s, e) {
   const body = text.slice(s + 1, e - 1);
   return body.indexOf('\\') < 0 ? body : JSON.parse(text.slice(s, e));
 }
-const keyOf = (c, id) => { const ks = c.keyStart[id]; return strValue(c.text, ks, strEnd(c.text, ks)); };
-const valueOf = (c, id) => strValue(c.text, c.start[id], c.end[id]);
+// a tree from parseLoose holds the keys and string values that are not their
+// literal (recovered from bad text) in c.keys / c.vals
+const keyOf = (c, id) => { if (c.keys && c.keys.has(id)) return c.keys.get(id); const ks = c.keyStart[id]; return strValue(c.text, ks, strEnd(c.text, ks)); };
+const valueOf = (c, id) => (c.vals && c.vals.has(id) ? c.vals.get(id) : strValue(c.text, c.start[id], c.end[id]));
 const rawOf = (c, id) => c.text.slice(c.start[id], c.end[id]);
 
 // child ids of a container as an array, for random access; the last few are
@@ -70,9 +72,9 @@ class VNode {
     if (t === NUM) return Number(rawOf(c, id));
     if (t === TRUE) return true;
     if (t === FALSE) return false;
-    return t === OBJ || t === ARR ? undefined : null;
+    return t === OBJ || t === ARR || t === ERR ? undefined : null;
   }
-  get raw() { return this.c.type[this.id] === NUM ? rawOf(this.c, this.id) : undefined; }
+  get raw() { const t = this.c.type[this.id]; return t === NUM || t === ERR ? rawOf(this.c, this.id) : undefined; }
 }
 class Member {
   constructor(c, id) { this.c = c; this.id = id; }
@@ -90,6 +92,7 @@ export function plainOf(v) {
   if (v.type === 'object') { o.children = v.children.map((m) => ({ key: m.key, keyStart: m.keyStart, keyEnd: m.keyEnd, node: plainOf(m.node) })); o.size = v.size; }
   else if (v.type === 'array') { o.children = v.children.map(plainOf); o.size = v.size; }
   else if (v.type === 'number') { o.raw = v.raw; o.value = v.value; }
+  else if (v.type === 'error') o.raw = v.raw;
   else o.value = v.value;
   return o;
 }
@@ -101,7 +104,7 @@ export function descC(c, id) {
   if (t === OBJ || t === ARR) d.size = c.count[id];
   else if (t === STR) { const v = valueOf(c, id); d.preview = v.length > PREVIEW ? v.slice(0, PREVIEW) + '…' : v; d.len = v.length; }
   else if (t === NUM) d.preview = rawOf(c, id);
-  else d.preview = t === TRUE ? 'true' : t === FALSE ? 'false' : 'null';
+  else d.preview = t === TRUE ? 'true' : t === FALSE ? 'false' : t === ERR ? 'invalid' : 'null';
   return d;
 }
 
@@ -137,7 +140,8 @@ export function childrenWindowC(c, parts, from, count) {
   const hi = Math.min(total, lo + Math.max(0, count));
   const ids = childIds(c, id);
   const items = [];
-  if (c.type[id] === OBJ) for (let i = lo; i < hi; i++) items.push({ index: i, key: keyOf(c, ids[i]), desc: descC(c, ids[i]) });
+  // (a bare key that recovered to nothing is null: shown as '', as childrenWindow does)
+  if (c.type[id] === OBJ) for (let i = lo; i < hi; i++) items.push({ index: i, key: keyOf(c, ids[i]) ?? '', desc: descC(c, ids[i]) });
   else for (let i = lo; i < hi; i++) items.push({ index: i, desc: descC(c, ids[i]) });
   return { total, items };
 }
@@ -177,7 +181,7 @@ export function atOffsetC(c, offset) {
     let lo = 0, hi = ids.length - 1, idx = -1;
     while (lo <= hi) { const mid = (lo + hi) >> 1; if (from[ids[mid]] <= offset) { idx = mid; lo = mid + 1; } else hi = mid - 1; }
     if (idx >= 0 && offset < c.end[ids[idx]]) {
-      parts.push(t === OBJ ? { key: keyOf(c, ids[idx]) } : { index: idx });
+      parts.push(t === OBJ ? { key: keyOf(c, ids[idx]) ?? '' } : { index: idx });
       id = ids[idx];
       continue;
     }
@@ -269,7 +273,7 @@ export function tableWindowC(c, parts, from, count) {
     const el = ids[i];
     if (c.type[el] !== OBJ) continue;
     objCount++;
-    for (let k = c.first[el]; k >= 0; k = c.next[k]) { const key = keyOf(c, k); if (!seen.has(key)) { seen.add(key); cols.push(key); } }
+    for (let k = c.first[el]; k >= 0; k = c.next[k]) { const key = keyOf(c, k) ?? ''; if (!seen.has(key)) { seen.add(key); cols.push(key); } }
   }
   const columns = objCount ? cols : ['value'];
   const total = c.count[id];
@@ -281,7 +285,7 @@ export function tableWindowC(c, parts, from, count) {
 function cellC(c, el, col) {
   if (col === 'value' && c.type[el] !== OBJ) return cellText(c, el);
   if (c.type[el] !== OBJ) return '';
-  for (let k = c.first[el]; k >= 0; k = c.next[k]) if (keyOf(c, k) === col) return cellText(c, k);
+  for (let k = c.first[el]; k >= 0; k = c.next[k]) if ((keyOf(c, k) ?? '') === col) return cellText(c, k);
   return '';
 }
 function cellText(c, id) {
@@ -292,6 +296,7 @@ function cellText(c, id) {
     case FALSE: return 'false';
     case OBJ: return `{${c.count[id]}}`;
     case ARR: return `[${c.count[id]}]`;
+    case ERR: return '';
     default: return 'null';
   }
 }

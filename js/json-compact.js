@@ -309,6 +309,270 @@ export function editCompact(c, text, from, to) {
   return { text, len, type: T, start: S, end: E, first: F, next: N, count: K, keyStart: KS, lineStarts: L, nodes, depth, dups };
 }
 
+// A document WITH syntax errors as the compact tree: parse()'s recovery,
+// step for step (json-parse.js), written to the typed arrays. Its view equals
+// parse()'s tree, its errors parse()'s errors (same order), its stats parse()'s
+// stats. Extra over parseCompact: type ERR (a value that could not be read;
+// its raw text is its range), vals (id -> a string value that is not its
+// literal: a bad escape, a raw control char, single quotes, no closing quote)
+// and keys (member id -> a key that is not its literal: bare keys, which may
+// be null), errors and ok. Line/col come from lineStarts, which here holds
+// EVERY line break (recovery skips over text that is not whitespace).
+// Returns null for an empty document (parse() has no root there).
+export const ERR = 8;
+export function parseLoose(text) {
+  const n = text.length;
+  let cap = 1024 + (n >> 3);
+  let type = new Uint8Array(cap), start = new Uint32Array(cap), end = new Uint32Array(cap);
+  let first = new Int32Array(cap), next = new Int32Array(cap), count = new Uint32Array(cap), keyStart = new Int32Array(cap);
+  let len = 0, nodes = 0, maxDepth = 0, pos = 0;
+  const errors = [];
+  const vals = new Map(), keys = new Map();
+  const grow = () => {
+    cap *= 2;
+    const g = (A, a) => { const b = new A(cap); b.set(a); return b; };
+    type = g(Uint8Array, type); start = g(Uint32Array, start); end = g(Uint32Array, end);
+    first = g(Int32Array, first); next = g(Int32Array, next); count = g(Uint32Array, count); keyStart = g(Int32Array, keyStart);
+  };
+  const alloc = (t, s) => {
+    if (len === cap) grow();
+    type[len] = t; start[len] = s; end[len] = s; first[len] = -1; next[len] = -1; count[len] = 0; keyStart[len] = -1;
+    return len++;
+  };
+  const error = (message, at = pos) => { errors.push({ message, offset: at, severity: 'error' }); };
+  const warn = (message, at = pos) => { errors.push({ message, offset: at, severity: 'warning' }); };
+  const ws = () => { for (;;) { const c = text.charCodeAt(pos); if (c === 32 || c === 9 || c === 10 || c === 13) pos++; else return; } };
+  const isDigit = (c) => c >= 48 && c <= 57;
+  const digits = () => { while (isDigit(text.charCodeAt(pos))) pos++; };
+  const errorNode = (s = pos) => { const id = alloc(ERR, s); end[id] = pos; return id; };
+  function skipStringRaw() {
+    pos++;
+    while (pos < n) {
+      const ch = text.charCodeAt(pos++);
+      if (ch === 92) { if (pos < n) pos++; continue; }
+      if (ch === 34 || ch === 10) return;
+    }
+  }
+  function resync(close) {
+    let depth = 0;
+    while (pos < n) {
+      const ch = text.charCodeAt(pos);
+      if (depth === 0 && (ch === 44 || ch === close)) return;
+      if (ch === 123 || ch === 91) depth++;
+      else if (ch === 125 || ch === 93) { if (depth === 0) return; depth--; }
+      else if (ch === 34) { skipStringRaw(); continue; }
+      pos++;
+    }
+  }
+  const HEXC = (h) => (h >= 48 && h <= 57) || (h >= 65 && h <= 70) || (h >= 97 && h <= 102);
+  // a string at pos ('"'): its value, and whether its literal IS that value
+  // (no error on the way, so the source slice decodes to it)
+  let strClean = true;
+  function string(s) {
+    // fast path: no escape, no control char, a closing quote
+    let q = pos + 1;
+    for (;;) { const c = text.charCodeAt(q); if (c === 34 || c === 92 || !(c >= 0x20)) break; q++; }
+    if (text.charCodeAt(q) === 34) { const v = text.slice(pos + 1, q); pos = q + 1; strClean = true; return v; }
+    pos++;
+    let out = '';
+    let clean = true;
+    for (;;) {
+      if (pos >= n) { error('unterminated string', s); clean = false; break; }
+      const ch = text.charCodeAt(pos);
+      if (ch === 34) { pos++; break; }
+      if (ch === 10) { error('unterminated string: a raw newline is not allowed inside a JSON string', s); clean = false; break; }
+      if (ch === 92) {
+        pos++;
+        if (pos >= n) { error('unterminated escape sequence', s); clean = false; break; }
+        const esc = text[pos++];
+        switch (esc) {
+          case '"': out += '"'; break;
+          case '\\': out += '\\'; break;
+          case '/': out += '/'; break;
+          case 'b': out += '\b'; break;
+          case 'f': out += '\f'; break;
+          case 'n': out += '\n'; break;
+          case 'r': out += '\r'; break;
+          case 't': out += '\t'; break;
+          case 'u': {
+            let hex = '';
+            for (let i = 0; i < 4 && pos < n && HEXC(text.charCodeAt(pos)); i++) hex += text[pos++];
+            if (hex.length !== 4) { error('invalid \\u escape: expected 4 hex digits'); out += '�'; clean = false; }
+            else out += String.fromCharCode(parseInt(hex, 16));
+            break;
+          }
+          default: error(`invalid escape sequence "\\${esc}"`); out += esc; clean = false;
+        }
+        continue;
+      }
+      if (ch < 0x20) { error(`raw control character (0x${ch.toString(16)}) in string: it must be escaped`); pos++; out += '�'; clean = false; continue; }
+      out += text[pos++];
+    }
+    strClean = clean;
+    return out;
+  }
+  function value(depth) {
+    if (depth > MAX_DEPTH) {
+      error(`nesting deeper than ${MAX_DEPTH} levels`);
+      resync(125);
+      return errorNode();
+    }
+    if (depth > maxDepth) maxDepth = depth;
+    ws();
+    if (pos >= n) { error('unexpected end of input: a value was expected'); return errorNode(); }
+    const s = pos;
+    const c = text.charCodeAt(pos);
+    if (c === 123) return object(depth, s);
+    if (c === 91) return array(depth, s);
+    if (c === 34) {
+      const v = string(s);
+      const id = alloc(STR, s); end[id] = pos; nodes++;
+      if (!strClean) vals.set(id, v);
+      return id;
+    }
+    if (c === 45 || isDigit(c)) return number(s);
+    if (text.startsWith('true', pos)) return word(4, TRUE, s);
+    if (text.startsWith('false', pos)) return word(5, FALSE, s);
+    if (text.startsWith('null', pos)) return word(4, NUL, s);
+    if (text.startsWith('NaN', pos)) { error('NaN is not valid JSON'); pos += 3; return errorNode(s); }
+    if (text.startsWith('Infinity', pos)) { error('Infinity is not valid JSON'); pos += 8; return errorNode(s); }
+    if (c === 39) {
+      error('single-quoted string: JSON requires double quotes');
+      pos++;
+      let out = '';
+      while (pos < n && text.charCodeAt(pos) !== 39 && text.charCodeAt(pos) !== 10) out += text[pos++];
+      if (text.charCodeAt(pos) === 39) pos++;
+      const id = alloc(STR, s); end[id] = pos; nodes++;
+      vals.set(id, out);
+      return id;
+    }
+    error(`unexpected character ${JSON.stringify(text[pos])}: a value was expected`);
+    pos++;
+    return errorNode(s);
+  }
+  function word(w, t, s) { const id = alloc(t, s); pos += w; end[id] = pos; nodes++; return id; }
+  function number(s) {
+    if (text.charCodeAt(pos) === 45) pos++;
+    if (pos >= n) { error('unterminated number', s); return errorNode(s); }
+    const c = text.charCodeAt(pos);
+    if (c === 48) {
+      pos++;
+      if (pos < n && isDigit(text.charCodeAt(pos))) { error('leading zeros are not allowed in JSON numbers'); digits(); }
+    } else if (c >= 49 && c <= 57) digits();
+    else { error('invalid number: a digit was expected'); return errorNode(s); }
+    if (text.charCodeAt(pos) === 46) {
+      pos++;
+      if (pos >= n || !isDigit(text.charCodeAt(pos))) error('invalid number: a digit was expected after the decimal point');
+      else digits();
+    }
+    const e = text.charCodeAt(pos);
+    if (e === 101 || e === 69) {
+      pos++;
+      const sg = text.charCodeAt(pos);
+      if (sg === 43 || sg === 45) pos++;
+      if (pos >= n || !isDigit(text.charCodeAt(pos))) error('invalid number: a digit was expected in the exponent');
+      else digits();
+    }
+    const id = alloc(NUM, s); end[id] = pos; nodes++;
+    return id;
+  }
+  function object(depth, s) {
+    const id = alloc(OBJ, s);
+    pos++;
+    let last = -1, cnt = 0, seen = null, only = null;
+    const link = (v) => { if (last < 0) first[id] = v; else next[last] = v; last = v; cnt++; };
+    ws();
+    if (text.charCodeAt(pos) === 125) { pos++; end[id] = pos; nodes++; return id; }
+    for (;;) {
+      ws();
+      if (pos >= n) { error('unterminated object: missing }', s); break; }
+      if (text.charCodeAt(pos) === 125) { pos++; break; }
+      const ks = pos;
+      let key = null, keyClean = true;
+      if (text.charCodeAt(pos) === 34) {
+        key = string(ks); keyClean = strClean; nodes++;
+      } else {
+        error('object key must be a double-quoted string');
+        let bare = '';
+        for (;;) { const ch = text.charCodeAt(pos); if (pos >= n || ch === 58 || ch === 44 || ch === 123 || ch === 125) break; bare += text[pos++]; }
+        key = bare.trim() || null;
+        keyClean = false;
+        if (key !== null) warn(`unquoted key "${key}"`, ks);
+      }
+      ws();
+      if (text.charCodeAt(pos) === 58) pos++;
+      else error('expected ":" after object key');
+      const v = value(depth + 1);
+      keyStart[v] = ks;
+      if (!keyClean) keys.set(v, key);
+      if (key !== null) {
+        if (only === null && !seen) only = key;
+        else {
+          if (!seen) { seen = new Set(); seen.add(only); }
+          if (seen.has(key)) warn(`duplicate key "${key}"`, ks); else seen.add(key);
+        }
+      }
+      link(v);
+      ws();
+      const ch = text.charCodeAt(pos);
+      if (ch === 44) { pos++; ws(); if (text.charCodeAt(pos) === 125) { error('trailing comma in object'); pos++; break; } continue; }
+      if (ch === 125) { pos++; break; }
+      if (pos >= n) { error('unterminated object: missing }', s); break; }
+      error('expected "," or "}" after object value');
+      resync(125);
+      if (text.charCodeAt(pos) === 44) { pos++; continue; }
+      if (text.charCodeAt(pos) === 125) { pos++; break; }
+      if (pos >= n) { error('unterminated object: missing }', s); break; }
+    }
+    count[id] = cnt; end[id] = pos; nodes++;
+    return id;
+  }
+  function array(depth, s) {
+    const id = alloc(ARR, s);
+    pos++;
+    let last = -1, cnt = 0;
+    ws();
+    if (text.charCodeAt(pos) === 93) { pos++; end[id] = pos; nodes++; return id; }
+    for (;;) {
+      ws();
+      if (pos >= n) { error('unterminated array: missing ]', s); break; }
+      if (text.charCodeAt(pos) === 93) { pos++; break; }
+      const v = value(depth + 1);
+      if (last < 0) first[id] = v; else next[last] = v;
+      last = v; cnt++;
+      ws();
+      const ch = text.charCodeAt(pos);
+      if (ch === 44) { pos++; ws(); if (text.charCodeAt(pos) === 93) { error('trailing comma in array'); pos++; break; } continue; }
+      if (ch === 93) { pos++; break; }
+      if (pos >= n) { error('unterminated array: missing ]', s); break; }
+      error('expected "," or "]" after array value');
+      resync(93);
+      if (text.charCodeAt(pos) === 44) { pos++; continue; }
+      if (text.charCodeAt(pos) === 93) { pos++; break; }
+      if (pos >= n) { error('unterminated array: missing ]', s); break; }
+    }
+    count[id] = cnt; end[id] = pos; nodes++;
+    return id;
+  }
+
+  ws();
+  if (pos >= n) return null;
+  value(0);
+  ws();
+  if (pos < n) { error('unexpected trailing content after the top-level value'); pos = n; }
+  const lines = [0];
+  for (let p = text.indexOf('\n'); p >= 0; p = text.indexOf('\n', p + 1)) lines.push(p + 1);
+  const c = {
+    text, len,
+    type: type.slice(0, len), start: start.slice(0, len), end: end.slice(0, len),
+    first: first.slice(0, len), next: next.slice(0, len), count: count.slice(0, len), keyStart: keyStart.slice(0, len),
+    lineStarts: Uint32Array.from(lines), nodes, depth: maxDepth, dups: [], vals, keys,
+  };
+  c.errors = errors.map((e) => ({ message: e.message, ...lineCol(c, e.offset), offset: e.offset, severity: e.severity }));
+  c.ok = !errors.some((e) => e.severity === 'error');
+  return c;
+}
+
 // 1-based line/col of an offset (col counts UTF-16 units, as parse() does)
 export function lineCol(c, offset) {
   const ls = c.lineStarts;

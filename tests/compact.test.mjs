@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../js/json-parse.js';
-import { parseCompact, lineCol, BAIL } from '../js/json-compact.js';
+import { parseCompact, parseLoose, lineCol, BAIL } from '../js/json-compact.js';
 import { view, plainOf, descC, childrenWindowC, locateC, atOffsetC, tableWindowC, formatC, formatCompact } from '../js/compact-query.js';
 import { toPlain, graphModel } from '../js/tree-query.js';
 import { resolvePath } from '../js/path.js';
@@ -24,9 +24,11 @@ function every(root, fn, parts = []) {
   if (root.type === 'object') root.children.forEach((m) => every(m.node, fn, [...parts, { key: m.key }]));
   else if (root.type === 'array') root.children.forEach((n, i) => every(n, fn, [...parts, { index: i }]));
 }
-function check(src, label) {
+// loose: a text with syntax errors, held by parseLoose (its errors and ok
+// are parse()'s; it is never formatted -- the page refuses while errors stand)
+function check(src, label, { loose = false } = {}) {
   const p = parse(src);
-  const c = parseCompact(src);
+  const c = loose ? parseLoose(src) : parseCompact(src);
   assert.deepEqual(plainOf(view(c, 0)), p.root, `${label}: view = parse() tree`);
   // the whole-tree features answer the same on a view as on parse()'s tree
   // (what the worker posts of a match: everything but the node object)
@@ -44,7 +46,8 @@ function check(src, label) {
     assert.equal(toCSV(v), toCSV(node), `${at}: csv`);
   });
   assert.deepEqual({ nodes: c.nodes, bytes: src.length, depth: c.depth }, p.stats, `${label}: stats`);
-  assert.deepEqual(warningsOf(c), p.errors, `${label}: warnings`);
+  if (loose) { assert.deepEqual(c.errors, p.errors, `${label}: errors`); assert.equal(c.ok, p.ok, `${label}: ok`); }
+  else assert.deepEqual(warningsOf(c), p.errors, `${label}: warnings`);
   assert.deepEqual(descC(c, 0), descOf(p.root), `${label}: root desc`);
   every(p.root, (node, parts) => {
     const at = `${label} ${JSON.stringify(parts)}`;
@@ -54,7 +57,7 @@ function check(src, label) {
     assert.deepEqual(tableWindowC(c, parts, 0, 20), tableWindow(p.root, parts, 0, 20), `${at}: table`);
   });
   for (let off = -1; off <= src.length; off++) assert.deepEqual(atOffsetC(c, off), atOffset(p.root, off), `${label} @${off}: atOffset`);
-  for (const opts of [{ indent: 2 }, { indent: 4 }, { minify: true }]) {
+  for (const opts of loose ? [] : [{ indent: 2 }, { indent: 4 }, { minify: true }]) {
     assert.equal(formatC(c, opts), format(p.root, opts), `${label} ${JSON.stringify(opts)}: formatC`);
     // the tree built while writing = parsing the written text back
     const fc = formatCompact(c, opts);
@@ -74,3 +77,35 @@ test('parseCompact bails on what is not strict JSON (the full parser reports it)
     assert.ok(!parse(s).ok, `parse() also rejects ${JSON.stringify(s.slice(0, 30))}`);
   }
 });
+
+// The loose tree is parse()'s recovery: on text with every kind of syntax
+// error, its view, errors, stats and every query must equal parse()'s.
+const BROKEN = ['[1,]', '{"a":1,}', '{a:1}', '{a b: 1, : 2, "c" 3}', "['x', 'y\n']", '[01, -, 1., 1e, .5, -x]', 'NaN', '[Infinity, NaN]',
+  '"\\x"', '"\\u12G4"', '"a\nb"', '"\u0001"', '"open', '[1', '{"a"', '{"a":}', '[1] [2]', 'tru', '[nul]', '[true false]', '{"k": [1 2], "k": {"x" 1}}',
+  '{"a": "\\uD83D", "b": "x\\', '[{"a": 1}, {"a": 2 "b": 3}, {"a": }]', '{"": 1, "": 2, " ": 3}', '[\r\n1,\r\n,2\r\n]', '@', '[1, @, 2]'];
+test('parseLoose = parse() on broken documents', () => {
+  for (const s of BROKEN) check(s, JSON.stringify(s.slice(0, 40)), { loose: true });
+  // past the nesting limit (too deep for deepEqual's recursion: compared as JSON)
+  const deep = '['.repeat(1002) + ']'.repeat(1002);
+  const p = parse(deep), c = parseLoose(deep);
+  assert.equal(JSON.stringify(plainOf(view(c, 0))), JSON.stringify(p.root));
+  assert.deepEqual([c.errors, c.ok, c.nodes, c.depth], [p.errors, p.ok, p.stats.nodes, p.stats.depth]);
+});
+test('parseLoose = parse() on fuzzed documents', () => {
+  let seed = 3;
+  const rnd = (k) => { seed = (seed * 1103515245 + 12345) % 2147483648; return (seed >>> 8) % k; };
+  const SNIPS = ['', ' ', '\n', '\r\n', '"', '\\', '\\u12', '\\x', 'x', '{', '}', '[', ']', ',', ':', '0', '01', '-', '1.', '1e', 'tru', 'NaN', "'s'", '\u0001', '😀', '\ud800', '"a":', 'a:1', '"k"'];
+  const docs = [...fixtures().map(([, t]) => t), generatedDoc().slice(0, 1500) + ']}', ...scalars];
+  let n = 0;
+  for (const d of docs) {
+    for (let i = 0; i < 25; i++) {
+      let t = d;
+      for (let k = 1 + rnd(3); k > 0; k--) { const p = rnd(t.length + 1); t = t.slice(0, p) + SNIPS[rnd(SNIPS.length)] + t.slice(Math.min(t.length, p + rnd(4))); }
+      if (!t.trim()) continue; // an empty document has no tree (parseLoose: null, as parse()'s root)
+      check(t, `fuzz ${JSON.stringify(t.slice(0, 60))}`, { loose: true });
+      n++;
+    }
+  }
+  assert.ok(n > 250, `checked ${n}`);
+});
+test('parseLoose: an empty document has no tree', () => { for (const s of ['', ' \n ']) assert.equal(parseLoose(s), null); });

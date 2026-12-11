@@ -15,12 +15,13 @@ import { detectKind } from './preview.js';
 import { jsonPath } from './jsonpath.js';
 import { diff } from './diff.js';
 import { MAX_TEXT, tooLarge } from './limits.js';
-import { parseCompact, editCompact, lineCol, BAIL, INVALID } from './json-compact.js';
+import { parseCompact, parseLoose, editCompact, lineCol, BAIL, INVALID } from './json-compact.js';
 import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, formatCompact } from './compact-query.js';
 
 // A valid document is held as the compact tree (typed arrays: ~13% of the
 // object tree's memory, parsed ~5x faster); a document with syntax errors as
-// parse()'s object tree, which carries the recovery and every error. R() is
+// the compact tree of parse()'s recovery (parseLoose: its errors, ok, and the
+// values recovered from bad text). Only an empty document has no tree. R() is
 // the object-shaped root either way -- for the compact tree a fresh lazy view
 // per request, so nothing rebuilds the object tree for good.
 let compact = null;
@@ -34,10 +35,11 @@ const resolve = (parts) => {
 };
 
 // hold a compact tree; what the main thread is told of it
+// (a tree from parseLoose carries its own errors and ok)
 function takeCompact(c) {
   compact = c; root = null; text = c.text;
-  const errors = c.dups.map(([ks, key]) => ({ message: `duplicate key "${key}"`, ...lineCol(c, ks), offset: ks, severity: 'warning' }));
-  return { ok: true, errors, stats: { nodes: c.nodes, bytes: c.text.length, depth: c.depth }, root: descC(c, 0) };
+  const errors = c.errors || c.dups.map(([ks, key]) => ({ message: `duplicate key "${key}"`, ...lineCol(c, ks), offset: ks, severity: 'warning' }));
+  return { ok: c.ok ?? true, errors, stats: { nodes: c.nodes, bytes: c.text.length, depth: c.depth }, root: descC(c, 0) };
 }
 
 // { invalid: true }: the text is known not to parse (editCompact said so),
@@ -51,7 +53,10 @@ function parseResult(t, { invalid = false } = {}) {
       if (err !== BAIL) throw err;
     }
   }
-  const res = parse(t);
+  // syntax errors: parse()'s recovery, still as typed arrays
+  const loose = parseLoose(t);
+  if (loose) return takeCompact(loose);
+  const res = parse(t); // an empty document: no tree at all
   compact = null; root = res.root;
   return { ok: res.ok, errors: res.errors, stats: res.stats, root: descOf(res.root) };
 }
@@ -95,7 +100,7 @@ self.onmessage = async (e) => {
       }
       if (t.length !== len) { self.postMessage({ id, stale: true }); return; }
       // a valid tree re-parses only the container around the changes
-      const spliced = compact && changes.length ? editCompact(compact, t, changes[0][0], changes[changes.length - 1][1]) : null;
+      const spliced = compact && !compact.errors && changes.length ? editCompact(compact, t, changes[0][0], changes[changes.length - 1][1]) : null;
       if (spliced === INVALID) { self.postMessage({ id, ...parseResult(t, { invalid: true }) }); return; }
       if (spliced) { self.postMessage({ id, spliced: true, ...takeCompact(spliced) }); return; }
       self.postMessage({ id, ...parseResult(t) });
@@ -116,6 +121,13 @@ self.onmessage = async (e) => {
       self.postMessage({ id, matches: matches.map((m) => ({ parts: m.path, kind: m.kind, score: m.score, preview: m.preview })) });
     } else if (cmd === 'format') {
       const opts = { minify: !!e.data.minify, indent: e.data.indent ?? 2 };
+      if (compact && compact.errors) {
+        // a recovered tree (the page refuses Format while errors stand): written
+        // from its view, as format() writes parse()'s tree, and parsed back
+        const out = format(R(), opts);
+        self.postMessage({ id, text: out, ...parseResult(out) });
+        return;
+      }
       if (compact) {
         // written from the typed arrays, with the new tree built while writing
         const fc = formatCompact(compact, opts);
