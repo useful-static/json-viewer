@@ -36,7 +36,7 @@
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-<header class="toolbar">
+<header class="toolbar us-bar">
   <div id="tb">
   <span id="siteswitch"></span>
   <!-- the document controls: three menus (File / Format / Tools, js/menus.js)
@@ -90,9 +90,10 @@
     <div id="morepanel" class="morepanel" role="group" aria-label="More controls" hidden></div>
   </div>
   </div>
-  <div id="hdend">
-    <button id="theme" aria-label="Theme"></button>
-    <button id="help" title="Help (?)">?</button>
+  <!-- the family's global group: theme · ? · full screen (theme.js) -->
+  <div id="hdend" data-us-globals>
+    <button id="theme" data-us="theme" aria-label="Theme"></button>
+    <button id="help" data-us="help" title="Help (?)">?</button>
   </div>
 </header>
 

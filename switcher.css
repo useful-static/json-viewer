@@ -42,4 +42,10 @@
   .siteswitch-trigger { min-height: 40px; }
   .siteswitch-row { min-height: 44px; }
 }
+/* a phone: the mark alone (the name stays in the trigger's label), so every
+   site's bar keeps its controls and the global group on one row */
+@media (max-width: 480px) {
+  .siteswitch-trigger .sitename, .siteswitch-trigger .siteswitch-caret { display: none; }
+  .siteswitch-trigger { min-width: 40px; justify-content: center; }
+}
 @media (prefers-reduced-motion: reduce) { .siteswitch-caret { transition: none; } }

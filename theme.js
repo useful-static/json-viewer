@@ -48,6 +48,8 @@
     var meta = document.querySelector('meta[name="theme-color"]:not([media])');
     if (meta) meta.setAttribute("content", GROUND[resolve(m)]);
     for (var i = 0; i < mounted.length; i++) render(mounted[i]);
+    /* for a page that draws in the theme's colours itself (a canvas) */
+    document.dispatchEvent(new CustomEvent("themechange", { detail: { mode: m, resolved: resolve(m) } }));
   }
   function set(m) {
     try { if (m === "auto") localStorage.removeItem(KEY); else localStorage.setItem(KEY, m); } catch (e) {}
@@ -62,7 +64,79 @@
   }
   if (!EMBED && mq && mq.addEventListener) mq.addEventListener("change", function () { if (mode() === "auto") apply(); });
 
-  window.Theme = { key: KEY, mode: mode, resolve: resolve, set: set, mount: mount,
+  /* ---- The bar's right end: the family's global controls ----
+   * Every page of every site ends its top bar with the same three controls, in
+   * this order:   theme  ·  ?  ·  full screen
+   * The page declares the group and its help; this script supplies the rest and
+   * fixes the order, so a change here reaches every site:
+   *   <div id="hdend" data-us-globals>
+   *     <button data-us="help">?</button>              the site's own help, wired by it
+   *     <a data-us="help" href="about.html">?</a>      or a help / about page
+   *   </div>
+   * The theme toggle is made here unless the group holds one (data-us="theme").
+   * A site whose full screen does more than the page's marks its own button
+   * data-us="fullscreen"; otherwise the page itself goes full screen here. The
+   * full-screen button is hidden where the browser has no Fullscreen API (an
+   * iPhone) or the frame forbids it. Nothing else belongs in the group. */
+  var FS_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="fs-on" d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>' +
+    '<path class="fs-off" d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg>';
+  function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+  function fsApi() {
+    var e = document.documentElement, en = document.fullscreenEnabled;
+    if (en === undefined) en = document.webkitFullscreenEnabled;
+    return !!(e.requestFullscreen || e.webkitRequestFullscreen) && en !== false;
+  }
+  function fsSync(b) {
+    var on = !!fsElement(), s = on ? "Exit full screen" : "Full screen";
+    b.setAttribute("aria-pressed", String(on));
+    b.setAttribute("aria-label", s);
+    b.title = s;
+  }
+  function make(kind) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("data-us", kind);
+    return b;
+  }
+  function globals(box) {
+    if (!box || box.getAttribute("data-us-mounted")) return;
+    box.setAttribute("data-us-mounted", "1");
+    box.classList.add("us-globals");
+    var pick = function (k) { return box.querySelector('[data-us="' + k + '"]'); };
+    var t = pick("theme") || box.querySelector(".theme-toggle") || make("theme");
+    t.setAttribute("data-us", "theme");
+    mount(t);
+    var h = pick("help");
+    if (h) {
+      if (!h.textContent.trim()) h.textContent = "?";
+      if (!h.getAttribute("aria-label") && !h.title) { h.setAttribute("aria-label", "Help"); h.title = "Help"; }
+    }
+    var f = pick("fullscreen");
+    if (!f) {
+      f = make("fullscreen");
+      f.hidden = !fsApi();
+      f.addEventListener("click", function () {
+        var e = document.documentElement;
+        var p = fsElement() ? (document.exitFullscreen || document.webkitExitFullscreen).call(document)
+          : (e.requestFullscreen || e.webkitRequestFullscreen).call(e);
+        if (p && p.catch) p.catch(function () { fsSync(f); }); /* refused: the button says so */
+      });
+      document.addEventListener("fullscreenchange", function () { fsSync(f); });
+      document.addEventListener("webkitfullscreenchange", function () { fsSync(f); });
+      fsSync(f);
+    }
+    if (!f.querySelector("svg")) f.innerHTML = FS_SVG;
+    var order = [t, h, f];
+    for (var i = 0; i < order.length; i++) if (order[i]) { order[i].classList.add("us-global"); box.appendChild(order[i]); }
+  }
+  function mountAll() {
+    var boxes = document.querySelectorAll("[data-us-globals]");
+    for (var i = 0; i < boxes.length; i++) globals(boxes[i]);
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mountAll);
+  else mountAll();
+
+  window.Theme = { key: KEY, mode: mode, resolve: resolve, set: set, mount: mount, globals: globals,
     cycle: function () { set(next(mode())); } };
   if (!EMBED) apply(); /* boot before paint; an embedded instance's host sets the theme */
 })();

@@ -71,3 +71,33 @@
 .theme-toggle:hover { border-color: var(--accent); }
 /* touch: a 40 px target, the family bar contract */
 @media (pointer: coarse) { .theme-toggle { min-width: 40px; min-height: 40px; } }
+
+/* The top bar, the same on every page: <header class="us-bar"> holding the
+ * page's own controls on the left (#tb: the site switcher first) and the
+ * family's global group on the right (#hdend data-us-globals, see theme.js).
+ * Sites do not restyle the bar's ground, rule, height or position. */
+.us-bar {
+  position: sticky; top: 0; z-index: 20;
+  display: flex; align-items: center; flex-wrap: nowrap;
+  min-height: 48px; box-sizing: border-box; margin: 0;
+  background: var(--bar); border-bottom: 1px solid var(--line);
+}
+.us-bar > .us-tb { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 4px 10px; }
+/* The global group: theme · ? · full screen, never folded, never reordered */
+.us-globals { flex: none; align-self: flex-start; min-height: 47px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; margin-left: auto; padding: 4px 10px 4px 6px; }
+.us-global {
+  display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+  min-width: 28px; height: 28px; min-height: 0; padding: 0 6px; margin: 0;
+  font: inherit; font-size: 15px; font-weight: 600; line-height: 1; text-decoration: none;
+  color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 6px; cursor: pointer;
+}
+.us-global:hover { border-color: var(--accent); }
+.us-global[hidden] { display: none; }
+.us-global[aria-expanded="true"], .us-global[aria-current="page"] { background: var(--fill); border-color: var(--line-strong); }
+.us-global svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.us-global .fs-off, .us-global[aria-pressed="true"] .fs-on { display: none; }
+.us-global[aria-pressed="true"] .fs-off { display: inline; }
+@media (pointer: coarse) {
+  .us-global { min-width: 40px; height: 40px; }
+  .us-global svg { width: 20px; height: 20px; }
+}
