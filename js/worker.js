@@ -4,7 +4,7 @@
 // the M2 insight queries (schema, census, table, csv, validate) run off-main.
 import { parse } from './json-parse.js';
 import { searchTree } from './fuzzy.js';
-import { format } from './format.js';
+import { format, formatParsed } from './format.js';
 import { encodeShare, decodeShare } from './share.js';
 import { descOf, childrenWindow, locate, atOffset, toPlain, tableWindow, graphModel } from './tree-query.js';
 import { resolvePath } from './path.js';
@@ -79,8 +79,13 @@ self.onmessage = async (e) => {
       self.postMessage({ id, matches: matches.map((m) => ({ parts: m.path, kind: m.kind, score: m.score, preview: m.preview })) });
     } else if (cmd === 'format') {
       if (!root) { self.postMessage({ id, error: 'no document' }); return; }
-      const out = format(root, { minify: !!e.data.minify, indent: e.data.indent ?? 2 });
-      self.postMessage({ id, text: out, ...parseResult(out) });
+      // the formatted tree comes from the formatter itself (no re-parse of
+      // its output); a tree it declines (an error node) is re-parsed instead
+      const opts = { minify: !!e.data.minify, indent: e.data.indent ?? 2 };
+      const fp = formatParsed(root, opts);
+      if (!fp) { const out = format(root, opts); self.postMessage({ id, text: out, ...parseResult(out) }); return; }
+      root = fp.root; text = fp.text;
+      self.postMessage({ id, text: fp.text, ok: fp.ok, errors: fp.errors, stats: fp.stats, root: descOf(fp.root) });
     } else if (cmd === 'share') {
       self.postMessage({ id, payload: await encodeShare(text) });
     } else if (cmd === 'inspect') {
