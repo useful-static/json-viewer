@@ -15,13 +15,36 @@ import { detectKind } from './preview.js';
 import { jsonPath } from './jsonpath.js';
 import { diff } from './diff.js';
 import { MAX_TEXT, tooLarge } from './limits.js';
+import { parseCompact, lineCol, BAIL } from './json-compact.js';
+import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, formatC } from './compact-query.js';
 
+// A valid document is held as the compact tree (typed arrays: ~13% of the
+// object tree's memory, parsed ~5x faster); a document with syntax errors as
+// parse()'s object tree, which carries the recovery and every error. R() is
+// the object-shaped root either way -- for the compact tree a fresh lazy view
+// per request, so nothing rebuilds the object tree for good.
+let compact = null;
 let root = null;
 let text = '';
+const R = () => (compact ? view(compact, 0) : root);
+const resolve = (parts) => {
+  if (!compact) return resolvePath(root, parts);
+  const nid = resolveC(compact, parts);
+  return nid < 0 ? null : view(compact, nid);
+};
 
 function parseResult(t) {
+  text = t;
+  try {
+    const c = parseCompact(t);
+    compact = c; root = null;
+    const errors = c.dups.map(([ks, key]) => ({ message: `duplicate key "${key}"`, ...lineCol(c, ks), offset: ks, severity: 'warning' }));
+    return { ok: true, errors, stats: { nodes: c.nodes, bytes: t.length, depth: c.depth }, root: descC(c, 0) };
+  } catch (err) {
+    if (err !== BAIL) throw err;
+  }
   const res = parse(t);
-  root = res.root; text = t;
+  compact = null; root = res.root;
   return { ok: res.ok, errors: res.errors, stats: res.stats, root: descOf(res.root) };
 }
 
@@ -39,7 +62,7 @@ async function validate(schemaText) {
   const Ajv = (await import('../vendor/ajv2020.mjs')).default;
   const ajv = new Ajv({ allErrors: true, strict: false });
   const validateFn = ajv.compile(JSON.parse(schemaText));
-  const valid = validateFn(toPlain(root));
+  const valid = validateFn(toPlain(R()));
   return { valid, errors: validateFn.errors || [] };
 }
 
@@ -69,19 +92,27 @@ self.onmessage = async (e) => {
       if (t.length > MAX_TEXT) { self.postMessage({ id, error: tooLarge(t.length) }); return; }
       self.postMessage({ id, text: t, ...parseResult(t) });
     } else if (cmd === 'children') {
-      self.postMessage({ id, ...childrenWindow(root, e.data.parts, e.data.from, e.data.count) });
+      const { parts, from, count } = e.data;
+      self.postMessage({ id, ...(compact ? childrenWindowC(compact, parts, from, count) : childrenWindow(root, parts, from, count)) });
     } else if (cmd === 'locate') {
-      self.postMessage({ id, loc: locate(root, e.data.parts) });
+      self.postMessage({ id, loc: compact ? locateC(compact, e.data.parts) : locate(root, e.data.parts) });
     } else if (cmd === 'atOffset') {
-      self.postMessage({ id, hit: atOffset(root, e.data.offset) });
+      self.postMessage({ id, hit: compact ? atOffsetC(compact, e.data.offset) : atOffset(root, e.data.offset) });
     } else if (cmd === 'search') {
-      const matches = root ? searchTree(root, e.data.query, { cap: e.data.cap ?? 500 }) : [];
+      const r = R();
+      const matches = r ? searchTree(r, e.data.query, { cap: e.data.cap ?? 500 }) : [];
       self.postMessage({ id, matches: matches.map((m) => ({ parts: m.path, kind: m.kind, score: m.score, preview: m.preview })) });
     } else if (cmd === 'format') {
+      const opts = { minify: !!e.data.minify, indent: e.data.indent ?? 2 };
+      if (compact) {
+        // written from the typed arrays, then parsed back compactly (fast)
+        const out = formatC(compact, opts);
+        self.postMessage({ id, text: out, ...parseResult(out) });
+        return;
+      }
       if (!root) { self.postMessage({ id, error: 'no document' }); return; }
       // the formatted tree comes from the formatter itself (no re-parse of
       // its output); a tree it declines (an error node) is re-parsed instead
-      const opts = { minify: !!e.data.minify, indent: e.data.indent ?? 2 };
       const fp = formatParsed(root, opts);
       if (!fp) { const out = format(root, opts); self.postMessage({ id, text: out, ...parseResult(out) }); return; }
       root = fp.root; text = fp.text;
@@ -89,18 +120,19 @@ self.onmessage = async (e) => {
     } else if (cmd === 'share') {
       self.postMessage({ id, payload: await encodeShare(text) });
     } else if (cmd === 'inspect') {
-      const node = resolvePath(root, e.data.parts);
+      const node = resolve(e.data.parts);
       const value = primitiveValue(node);
       self.postMessage({ id, desc: descOf(node), value, preview: detectKind(value) });
     } else if (cmd === 'schema') {
-      const node = resolvePath(root, e.data.parts);
-      self.postMessage({ id, schema: e.data.parts.length ? inferSchema(node) : inferDocumentSchema(root) });
+      const node = resolve(e.data.parts);
+      self.postMessage({ id, schema: e.data.parts.length ? inferSchema(node) : inferDocumentSchema(R()) });
     } else if (cmd === 'census') {
-      self.postMessage({ id, census: relatedValues(root, e.data.parts) });
+      self.postMessage({ id, census: relatedValues(R(), e.data.parts) });
     } else if (cmd === 'csv') {
-      self.postMessage({ id, text: toCSV(resolvePath(root, e.data.parts)) });
+      self.postMessage({ id, text: toCSV(resolve(e.data.parts)) });
     } else if (cmd === 'table') {
-      self.postMessage({ id, ...tableWindow(root, e.data.parts, e.data.from, e.data.count) });
+      const { parts, from, count } = e.data;
+      self.postMessage({ id, ...(compact ? tableWindowC(compact, parts, from, count) : tableWindow(root, parts, from, count)) });
     } else if (cmd === 'validate') {
       self.postMessage({ id, ...(await validate(e.data.schemaText)) });
     } else if (cmd === 'repair') {
@@ -108,13 +140,13 @@ self.onmessage = async (e) => {
       const out = jsonrepair(text);
       self.postMessage({ id, text: out, ...parseResult(out) });
     } else if (cmd === 'jsonpath') {
-      const matches = jsonPath(toPlain(root), e.data.expr);
+      const matches = jsonPath(toPlain(R()), e.data.expr);
       self.postMessage({ id, matches: matches.slice(0, 1000), total: matches.length });
     } else if (cmd === 'diff') {
       const other = parse(e.data.otherText);
-      self.postMessage({ id, changes: diff(toPlain(root), toPlain(other.root)), otherOk: other.ok });
+      self.postMessage({ id, changes: diff(toPlain(R()), toPlain(other.root)), otherOk: other.ok });
     } else if (cmd === 'graph') {
-      self.postMessage({ id, ...graphModel(root, e.data.parts, e.data.maxNodes ?? 200) });
+      self.postMessage({ id, ...graphModel(R(), e.data.parts, e.data.maxNodes ?? 200) });
     } else {
       self.postMessage({ id, error: `unknown command ${cmd}` });
     }
