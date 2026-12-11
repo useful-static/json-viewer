@@ -20,6 +20,9 @@
   box-shadow: 0 8px 30px rgba(0,0,0,.28); padding: 6px;
   display: flex; flex-direction: column; gap: 2px;
 }
+/* the hidden attribute must win over the display:flex above, or the menu is
+   always visible (the UA [hidden]{display:none} loses to an author display) */
+.siteswitch-menu[hidden] { display: none; }
 .siteswitch-row {
   display: flex; align-items: center; gap: 10px; padding: 8px 10px;
   border-radius: 8px; text-decoration: none; color: var(--ink); font-size: 14px;
