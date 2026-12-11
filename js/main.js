@@ -239,6 +239,8 @@ async function loadText(text, opts = {}) {
   performance.mark('jp:load-asked');
   try { res = await ask('parse', { text }); } catch (err) { tell(err.message); return; }
   performance.mark('jp:load-parsed');
+  // for the tests: which parser ran in the worker (wasm | js), and its ms
+  Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps) });
   applyParsed(res, text, opts);
   performance.mark('jp:load-applied');
 }

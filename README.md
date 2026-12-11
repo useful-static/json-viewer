@@ -22,15 +22,17 @@ no tracking. The app works offline (installable PWA).
 
 ## Develop
 
-No build step: vanilla ES modules, a single lossless parser shared by the
-browser worker and the tests. A few features lazy-load vendored dependencies
-(all MIT, pinned by sha256, gitignored): CodeMirror 6 (editing), jsonrepair
-(repair), jq-web + WASM (jq transforms), Ajv (schema validation). Run
-`./fetch-deps.sh` to stage them; the viewer runs without them, each feature
-degrading gracefully.
+Vanilla ES modules, no framework. A few features lazy-load vendored
+dependencies (all MIT, pinned by sha256, gitignored): CodeMirror 6 (editing),
+jsonrepair (repair), jq-web + WASM (jq transforms), Ajv (schema validation).
+Run `./fetch-deps.sh` to stage them; the viewer runs without them, each
+feature degrading gracefully. `./build-wasm.sh` compiles the WebAssembly
+parser (`wasm/parse.c`, clang + wasm-ld) into the gitignored
+`wasm/parse.wasm`; without it the worker parses in JS. The deploy runs both.
 
 ```sh
 ./fetch-deps.sh     # stage vendor/ (CodeMirror, jsonrepair, jq-web, Ajv)
+./build-wasm.sh     # wasm/parse.wasm (the tests need it)
 npm test            # Node unit tests (parser, format, path, fuzzy, share, insight, workbench)
 ./tests/browser-smoke.sh   # headless Chromium boot + parse + insight + workbench smoke
 ```
@@ -44,22 +46,16 @@ python3 -m http.server 8080
 
 ## Performance
 
-M1.1 keeps the parsed tree in the worker; the main thread fetches only small
-descriptors (a window of children, a path's location, the node at an offset).
-End-to-end browser boot, selection and tree-expand (headless Chromium,
-`./tests/perf-probe.sh`, realistic multi-line documents):
+The parsed tree stays in the worker as flat typed arrays; the main thread
+fetches only small descriptors (a window of children, a path's location, the
+node at an offset). An edit re-parses only the elements or object around it.
+Headless Chromium, `./tests/perf-probe.sh` (`EDIT=1` adds the editing arm),
+2026-12-11:
 
-| size | boot | selection | tree expand | heap |
-|---|---|---|---|---|
-| 1 MB | 160 ms | 9 ms | 1 ms | 3 MB |
-| 10 MB | 424 ms | 7 ms | 0 ms | 15 MB |
-| 50 MB | 1.73 s | 13 ms | 1 ms | 67 MB |
-
-Component costs (`node --max-old-space-size=8192 tests/perf-node.mjs`): the root
-descriptor transferred at boot is ~0.1 ms (the M1 full-tree clone was 14.3 s at
-50 MB); a 64-child window, locate and binary-search offset lookup are each
-sub-millisecond; the row model is 2 segments for a 570k-child array. Worker-side
-parse at 50 MB is ~2.5 s, minify ~1.5 s, search ~20 ms.
+| size | boot | worker parse (WebAssembly / JS) | worker round trip per edit |
+|---|---|---|---|
+| 10 MB | 215–250 ms | 39–46 / 54–65 ms | 4–23 ms |
+| 50 MB | 439–503 ms | 169–206 / 221–252 ms | 17–67 ms |
 
 ## Layout
 
@@ -67,6 +63,9 @@ parse at 50 MB is ~2.5 s, minify ~1.5 s, search ~20 ms.
   syntax error at once (line/col), numbers kept as their exact literal.
 - `js/format.js` — pretty-print / minify from the tree.
 - `js/path.js`, `js/fuzzy.js`, `js/share.js`, `js/limits.js` — paths, search, share links, input caps.
+- `js/json-compact.js`, `js/compact-query.js` — the worker's tree as typed arrays (strict and recovering parsers, the edit splice) and its queries and formatter.
+- `wasm/parse.c`, `js/wasm-parse.js`, `build-wasm.sh` — the strict whole-text parser in WebAssembly, the same arrays; JS when it is not built.
+- `js/piece-text.js` — an edited text as pieces (no whole-text copy per edit).
 - `js/worker.js` — parse/search/format/share off the main thread; the parsed tree stays here.
 - `js/tree-query.js`, `js/tree-model.js` — worker-side tree queries (child windows, locate, offset) and the main-side segment row model.
 - `js/tree-view.js`, `js/code-view.js`, `js/table-view.js`, `js/graph-view.js` — virtualized renderers (code view is the read-only fallback).

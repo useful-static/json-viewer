@@ -1,0 +1,85 @@
+// The WebAssembly parser (wasm/parse.c through js/wasm-parse.js) must return
+// exactly what parseCompact returns -- every array, the line starts, node
+// count, depth, the repeated keys and their order -- and throw BAIL where it
+// throws BAIL. Needs wasm/parse.wasm: run ./build-wasm.sh first.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync } from 'node:fs';
+import { parseCompact, BAIL } from '../js/json-compact.js';
+import { formatC } from '../js/compact-query.js';
+import { loadWasm, parseFast, wasmParse } from '../js/wasm-parse.js';
+import { generatedDoc, fixtures, scalars } from './sample-docs.mjs';
+
+const WASM = new URL('../wasm/parse.wasm', import.meta.url);
+assert.ok(existsSync(WASM), 'wasm/parse.wasm is missing: run ./build-wasm.sh');
+assert.ok(await loadWasm(readFileSync(WASM)), 'wasm/parse.wasm does not compile');
+wasmParse.min = 0; // every text through the module (the app keeps small ones in JS)
+
+const outcome = (f) => { try { return f(); } catch (e) { if (e === BAIL) return 'BAIL'; throw e; } };
+function same(src, what) {
+  const runs = wasmParse.runs;
+  const got = outcome(() => parseFast(src)), want = outcome(() => parseCompact(src));
+  assert.deepEqual(got, want, what);
+  return wasmParse.runs - runs;
+}
+
+const keys = (n, dupAt = -1) => '{' + Array.from({ length: n }, (_, i) => `"k${i === dupAt ? 0 : i}": ${i}`).join(', ') + '}';
+const DOCS = [
+  ...fixtures(), ['generated', generatedDoc()], ['generated pretty', formatC(parseCompact(generatedDoc()), { indent: 2 })],
+  ...scalars.filter((s) => s.isWellFormed()).map((s, i) => [`scalar ${i}`, s]),
+  // non-ASCII: offsets in UTF-16 units, from 2-, 3- and 4-byte UTF-8
+  ['non-ASCII', '{"é": ["ü", "中文", "😀x", "a😀😀b"], "k😀": {"日本": "\\u00e9é"}, "n": [1, "é"]}'],
+  ['non-ASCII pretty', '[\n  "é",\n  {\n    "😀": "中"\n  },\n  "end"\n]'],
+  // repeated keys: small objects in place, nested, then objects past 16 keys
+  // and keys with escapes (decoded: "\u0061" is "a"), raised in parse order
+  ['repeats small', '{"a": 1, "b": {"x": 1, "x": 2, "y": [{"q": 1, "q": 2}]}, "a": 3, "c": {"a": 1}}'],
+  ['repeats past 16 keys', `[${keys(16, 15)}, ${keys(17, 16)}, ${keys(40, 33)}, {"o": ${keys(20, 19)}, "o": ${keys(3, 2)}}]`],
+  ['repeats with escapes', '{"a": 1, "\\u0061": 2, "b": {"\\n": 1, "\\u000a": 2}, "c": {"x": 1, "x": 2}, "\\u0062": 0}'],
+  ['repeat before the 17th key', `{"k0": 0, "k0": 1, ${Array.from({ length: 20 }, (_, i) => `"m${i}": ${i}`).join(', ')}}`],
+  ['white space', '\t\r\n {\t"a"\t:\r\n [ 1 ,\n\n  2 ] }\r\n\t'],
+  ['numbers', '[0, -0, 1.5, -2e10, 3E+4, 5e-3, 123456789012345678901234567890]'],
+  ['deep', '['.repeat(1000) + ']'.repeat(1000)],
+  ['a value at the depth limit', '['.repeat(1000) + '1' + ']'.repeat(1000)],
+];
+const BAD = ['', ' ', '[1,]', '{"a":1,}', '{a:1}', "['x']", '[01]', '[1.]', '[.5]', '[1e]', '[-]', 'NaN', '[Infinity]', '"\\x"', '"\\u12G4"',
+  '"a\nb"', '"\u0001"', '"open', '[1', '{"a"', '{"a":}', '[1] [2]', 'tru', 'nul', '[true false]', '['.repeat(1002) + ']'.repeat(1002),
+  '[1,\u000c2]', '[\u00011]', '[é]', '{"é" 1}', '\ufeff[1]', '[1] x', '["a😀', '{"a": "\\'];
+
+test('the WebAssembly parse equals parseCompact', () => {
+  let runs = 0;
+  for (const [name, src] of DOCS) runs += same(src, name);
+  assert.equal(runs, DOCS.length, 'every document went through the module');
+});
+
+test('the WebAssembly parse throws BAIL where parseCompact does', () => {
+  for (const s of BAD) {
+    const runs = wasmParse.runs;
+    assert.equal(outcome(() => parseFast(s)), 'BAIL', JSON.stringify(s.slice(0, 30)));
+    assert.equal(outcome(() => parseCompact(s)), 'BAIL');
+    assert.equal(wasmParse.runs - runs, 1, `${JSON.stringify(s.slice(0, 30))} went through the module`);
+  }
+});
+
+test('a text with a lone surrogate is parsed in JS (UTF-8 cannot spell it)', () => {
+  for (const s of ['{"\ud800": 1, "\udbff": 2}', '["x\udc00"]']) assert.equal(same(s, JSON.stringify(s)), 0);
+});
+
+test('no instance (address space short): the JS parser runs, same tree', () => {
+  const Instance = WebAssembly.Instance;
+  WebAssembly.Instance = function () { throw new RangeError('Out of memory: Cannot allocate Wasm memory for new instance'); };
+  try {
+    const n0 = wasmParse.noInstance, src = DOCS.find(([n]) => n === 'generated')[1];
+    assert.equal(same(src, 'generated, no instance'), 0);
+    assert.equal(outcome(() => parseFast('[1,]')), 'BAIL');
+    assert.equal(wasmParse.noInstance - n0, 2);
+  } finally { WebAssembly.Instance = Instance; }
+});
+
+test('a large text: the UTF-8 room grows, the node arrays grow', () => {
+  // mostly 3-byte chars: more than 1.5 bytes a char (the first room); and
+  // many small values: past the module's first node estimate
+  const wide = JSON.stringify({ s: '中'.repeat(70000), list: Array.from({ length: 3000 }, (_, i) => ({ ['中' + i]: [i, '文'] })) });
+  const tiny = '[' + Array.from({ length: 60000 }, (_, i) => i % 10).join(',') + ']';
+  const lines = '[\n' + Array.from({ length: 60000 }, () => '0').join(',\n') + '\n]';
+  for (const [name, s] of [['wide', wide], ['tiny values', tiny], ['many lines', lines]]) assert.equal(same(s, name), 1, name);
+});

@@ -2,3 +2,4 @@ tests/perf-data/
 node_modules/
 vendor/
 package-lock.json
+wasm/*.wasm

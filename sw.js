@@ -21,7 +21,7 @@ const scope = new URL('./', self.location.href).pathname;
 function isApp(url) {
   if (url.origin !== self.location.origin || !url.pathname.startsWith(scope)) return false;
   const p = url.pathname.slice(scope.length);
-  return APP.includes(p || './') || /^js\/[\w.-]+\.js$/.test(p) || /^css\/[\w.-]+\.css$/.test(p);
+  return APP.includes(p || './') || /^js\/[\w.-]+\.js$/.test(p) || /^css\/[\w.-]+\.css$/.test(p) || /^wasm\/[\w.-]+\.wasm$/.test(p);
 }
 
 self.addEventListener('fetch', (e) => {

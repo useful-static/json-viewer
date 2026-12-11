@@ -1,12 +1,14 @@
 {
   // Cloudflare Workers static assets, served at https://json.place/.
   // Build: fetch-deps.sh stages the gitignored vendor/ (CodeMirror, jsonrepair,
-  // jq, Ajv). Deployed after a push from a clean export of the pushed commit,
-  // which runs the build command, then uploads the root minus .assetsignore.
+  // jq, Ajv); build-wasm.sh compiles wasm/parse.c into the gitignored
+  // wasm/parse.wasm (clang + wasm-ld). Deployed after a push from a clean
+  // export of the pushed commit, which runs the build command, then uploads
+  // the root minus .assetsignore.
   "name": "json-viewer",
   "compatibility_date": "2026-12-10",
   "build": {
-    "command": "./fetch-deps.sh"
+    "command": "./fetch-deps.sh && ./build-wasm.sh"
   },
   "assets": {
     "directory": "."

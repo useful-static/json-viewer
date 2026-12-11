@@ -55,7 +55,8 @@ if (!booted) {
   const expOk = await until(() => adoc.querySelectorAll('#tree .tree-row').length > 1, 10000);
   const expMs = performance.now() - te;
   const heap = heapMB();
-  line = `PERF mb=${mb} boot_ms=${bootMs.toFixed(0)} sel_ms=${selOk ? selMs.toFixed(0) : 'TIMEOUT'} expand_ms=${expOk ? expMs.toFixed(0) : 'TIMEOUT'} heap_mb=${heap}`;
+  const pd = adoc.documentElement.dataset; // the worker's parse of the load: which parser, its ms
+  line = `PERF mb=${mb} boot_ms=${bootMs.toFixed(0)} sel_ms=${selOk ? selMs.toFixed(0) : 'TIMEOUT'} expand_ms=${expOk ? expMs.toFixed(0) : 'TIMEOUT'} heap_mb=${heap} parser=${pd.parser} parse_ms=${pd.parseMs} parse_steps=${pd.parseSteps}`;
   // ?edit=1: the editing arm -- Edit on (until CodeMirror's content shows), one
   // keystroke at the start of the document (until the next frame), and the
   // debounced re-parse (until the Problems badge reports the now-invalid text)

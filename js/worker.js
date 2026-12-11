@@ -19,6 +19,11 @@ import { parseCompact, parseLoose, editCompact, lineCol, BAIL, INVALID } from '.
 import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, formatCompact } from './compact-query.js';
 import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
+import { loadWasm, parseFast, wasmParse } from './wasm-parse.js';
+
+// the WebAssembly parser (wasm/parse.wasm, built at deploy): a whole-text
+// parse waits for it to compile (a few ms); without it the JS parser runs
+const wasmReady = loadWasm(new URL('../wasm/parse.wasm', import.meta.url));
 
 // A valid document is held as the compact tree (typed arrays: ~13% of the
 // object tree's memory, parsed ~5x faster); a document with syntax errors as
@@ -60,7 +65,7 @@ function parseResult(t, { invalid = false } = {}) {
   text = t = flatText(t);
   if (!invalid) {
     try {
-      return takeCompact(parseCompact(t));
+      return takeCompact(parseFast(t));
     } catch (err) {
       if (err !== BAIL) throw err;
     }
@@ -93,10 +98,16 @@ async function validate(schemaText) {
 
 self.onmessage = async (e) => {
   const { id, cmd } = e.data;
+  // (resolved after the first few ms: then a microtask, which runs before the
+  // next message, so messages are still handled in order)
+  await wasmReady;
   try {
     if (cmd === 'parse') {
       if (e.data.text.length > MAX_TEXT) { self.postMessage({ id, error: tooLarge(e.data.text.length) }); return; }
-      self.postMessage({ id, ...parseResult(e.data.text) });
+      const runs = wasmParse.runs, t0 = performance.now();
+      const res = parseResult(e.data.text);
+      const wasm = wasmParse.runs > runs;
+      self.postMessage({ id, ...res, parser: wasm ? 'wasm' : 'js', parseMs: Math.round(performance.now() - t0), parseSteps: wasm ? wasmParse.steps : null });
     } else if (cmd === 'edit') {
       // the editor's changes against the text held here: applied back to front
       // (positions are in the base text), then parsed. A base or result length
