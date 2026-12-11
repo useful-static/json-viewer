@@ -27,10 +27,25 @@ export function highlightLine(line) {
   return out;
 }
 
+// where each '\n'-separated line starts (as text.split('\n') would cut it):
+// a count pass, then a fill pass, so the array is allocated once
+export function lineStartsOf(text) {
+  let n = 1;
+  for (let p = text.indexOf('\n'); p >= 0; p = text.indexOf('\n', p + 1)) n++;
+  const starts = new Int32Array(n);
+  let i = 1;
+  for (let p = text.indexOf('\n'); p >= 0; p = text.indexOf('\n', p + 1)) starts[i++] = p + 1;
+  return starts;
+}
+
 export function createCode(container, opts = {}) {
   const onOffset = opts.onOffset || (() => {});
-  let lines = [];
-  let lineStarts = [];
+  // the text and where each line starts: a visible line is sliced out when it
+  // is drawn (one string per line of a formatted 50 MB text held ~170 MB)
+  let src = '';
+  let lineStarts = new Int32Array(0);
+  let lineCount = 0;
+  const lineAt = (i) => src.slice(lineStarts[i], i + 1 < lineCount ? lineStarts[i + 1] - 1 : src.length);
   let errorLines = new Map(); // line index (0-based) -> [messages]
   let selRange = null; // {startLine, endLine}
 
@@ -47,23 +62,22 @@ export function createCode(container, opts = {}) {
   container.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      cursorLine = Math.min(lines.length - 1, Math.max(0, cursorLine + (e.key === 'ArrowDown' ? 1 : -1)));
+      cursorLine = Math.min(lineCount - 1, Math.max(0, cursorLine + (e.key === 'ArrowDown' ? 1 : -1)));
       selRange = { startLine: cursorLine, endLine: cursorLine };
       const y = cursorLine * ROW_H;
       if (y < container.scrollTop) container.scrollTop = y;
       else if (y + ROW_H > container.scrollTop + container.clientHeight) container.scrollTop = y + ROW_H - container.clientHeight;
       render();
-    } else if (e.key === 'Enter' && lines.length) {
+    } else if (e.key === 'Enter' && lineCount) {
       e.preventDefault();
       onOffset(lineStarts[cursorLine] || 0);
     }
   });
 
   function setSource(text, errors) {
-    lines = text.split('\n');
-    lineStarts = new Array(lines.length);
-    let off = 0;
-    for (let i = 0; i < lines.length; i++) { lineStarts[i] = off; off += lines[i].length + 1; }
+    src = text;
+    lineStarts = lineStartsOf(text);
+    lineCount = lineStarts.length;
     errorLines = new Map();
     for (const e of errors || []) {
       const li = e.line - 1;
@@ -71,7 +85,7 @@ export function createCode(container, opts = {}) {
       errorLines.get(li).push(`${e.severity === 'warning' ? 'warning' : 'error'}: ${e.message} (col ${e.col})`);
     }
     selRange = null;
-    spacer.style.height = lines.length * ROW_H + 'px';
+    spacer.style.height = lineCount * ROW_H + 'px';
     container.scrollTop = 0;
     render();
   }
@@ -93,9 +107,10 @@ export function createCode(container, opts = {}) {
     const top = container.scrollTop;
     const h = container.clientHeight;
     const first = Math.max(0, Math.floor(top / ROW_H) - 4);
-    const last = Math.min(lines.length, Math.ceil((top + h) / ROW_H) + 4);
+    const last = Math.min(lineCount, Math.ceil((top + h) / ROW_H) + 4);
     const frag = document.createDocumentFragment();
     for (let i = first; i < last; i++) {
+      const line = lineAt(i);
       const el = document.createElement('div');
       el.className = 'code-row';
       if (errorLines.has(i)) el.classList.add('has-error');
@@ -110,12 +125,12 @@ export function createCode(container, opts = {}) {
       if (errorLines.has(i)) { gut.title = errorLines.get(i).join('\n'); gut.classList.add('err'); }
       const code = document.createElement('span');
       code.className = 'code-text';
-      code.innerHTML = highlightLine(lines[i]) || '&nbsp;';
+      code.innerHTML = highlightLine(line) || '&nbsp;';
       el.append(gut, code);
       el.addEventListener('click', (ev) => {
         const rect = code.getBoundingClientRect();
         let idx = Math.floor((ev.clientX - rect.left) / charWidth());
-        idx = Math.max(0, Math.min(lines[i].length, idx));
+        idx = Math.max(0, Math.min(line.length, idx));
         onOffset(lineStarts[i] + idx);
       });
       frag.append(el);
@@ -141,7 +156,7 @@ export function createCode(container, opts = {}) {
       render();
     },
     clearSelection() { selRange = null; render(); },
-    clear() { lines = []; lineStarts = []; errorLines = new Map(); selRange = null; spacer.style.height = '0px'; layer.replaceChildren(); },
-    get lineCount() { return lines.length; },
+    clear() { src = ''; lineStarts = new Int32Array(0); lineCount = 0; errorLines = new Map(); selRange = null; spacer.style.height = '0px'; layer.replaceChildren(); },
+    get lineCount() { return lineCount; },
   };
 }
