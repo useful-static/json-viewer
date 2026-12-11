@@ -549,6 +549,7 @@ const SAMPLE = JSON.stringify({
 }, null, 2);
 
 Theme.mount($('theme')); // the family's shared theme toggle (theme.js boots the page theme before paint)
+Switcher.mount($('siteswitch'), 'json.place'); // the family site switcher (switcher.js)
 initA11y();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
 boot();
