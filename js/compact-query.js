@@ -207,7 +207,9 @@ export function formatCompact(c, opts = {}) {
   const start = new Uint32Array(c.len);
   const end = new Uint32Array(c.len);
   const keyStart = c.keyStart.slice();
-  const lines = [0];
+  let lines = new Uint32Array(1024); // line starts, [0, nLines); doubled when full
+  let nLines = 1;
+  const w = unit.length;
   // where a string needs re-encoding: every '\' and surrogate in the source,
   // found in one scan; strings are written in source order, so one cursor
   // walks this list instead of each string being cut out and tested
@@ -230,6 +232,16 @@ export function formatCompact(c, opts = {}) {
   // chars [s, e) of src (each 1-3 bytes; a surrogate pair 4)
   const copy = (src, s, e) => {
     room(3 * (e - s));
+    let i = s;
+    for (; i < e; i++) { // ASCII, the usual case, in a tight loop
+      const ch = src.charCodeAt(i);
+      if (ch >= 0x80) break;
+      buf[bp++] = ch;
+    }
+    if (i < e) wide(src, i, e);
+    off += e - s;
+  };
+  const wide = (src, s, e) => {
     for (let i = s; i < e; i++) {
       const ch = src.charCodeAt(i);
       if (ch < 0x80) buf[bp++] = ch;
@@ -239,22 +251,27 @@ export function formatCompact(c, opts = {}) {
         buf[bp++] = 0xf0 | (cp >> 18); buf[bp++] = 0x80 | ((cp >> 12) & 63); buf[bp++] = 0x80 | ((cp >> 6) & 63); buf[bp++] = 0x80 | (cp & 63);
       } else { buf[bp++] = 0xe0 | (ch >> 12); buf[bp++] = 0x80 | ((ch >> 6) & 63); buf[bp++] = 0x80 | (ch & 63); }
     }
-    off += e - s;
   };
   const put = (s) => copy(s, 0, s.length);
   const byte = (b) => { room(1); buf[bp++] = b; off++; };
   const nl = (d) => {
     if (minify) return;
-    lines.push(off + 1);
-    const n = 1 + unit.length * d;
-    room(n); buf[bp++] = 10; buf.fill(32, bp, bp + n - 1); bp += n - 1; off += n;
+    if (nLines === lines.length) { const l = new Uint32Array(nLines * 2); l.set(lines); lines = l; }
+    lines[nLines++] = off + 1;
+    const n = 1 + w * d;
+    room(n); buf[bp++] = 10;
+    for (const e = bp + n - 1; bp < e;) buf[bp++] = 32; // a loop: fill() costs more per short run
+    off += n;
   };
   const str = (s, e) => {
     while (sc < special.length && special[sc] <= s) sc++;
     if (sc < special.length && special[sc] < e - 1) put(JSON.stringify(strValue(text, s, e)));
     else copy(text, s, e);
   };
-  const sep = minify ? ':' : ': ';
+  const sep = () => { // ':' or ': ' after a key
+    room(2); buf[bp++] = 58; off++;
+    if (!minify) { buf[bp++] = 32; off++; }
+  };
   walk(0, 0);
   const out2 = new TextDecoder().decode(buf.subarray(0, bp));
   buf = null;
@@ -262,7 +279,7 @@ export function formatCompact(c, opts = {}) {
     text: out2,
     compact: {
       text: out2, len: c.len, type: c.type, first: c.first, next: c.next, count: c.count,
-      start, end, keyStart, lineStarts: Uint32Array.from(lines), nodes: c.nodes, depth: c.depth,
+      start, end, keyStart, lineStarts: lines.slice(0, nLines), nodes: c.nodes, depth: c.depth,
       dups: c.dups.map(([, key, v]) => [keyStart[v], key, v]),
     },
   };
@@ -277,7 +294,7 @@ export function formatCompact(c, opts = {}) {
         let i = 0;
         for (let k = c.first[id]; k >= 0; k = c.next[k], i++) {
           nl(d + 1);
-          if (t === OBJ) { const ks = c.keyStart[k]; keyStart[k] = off; str(ks, strEnd(text, ks)); put(sep); }
+          if (t === OBJ) { const ks = c.keyStart[k]; keyStart[k] = off; str(ks, strEnd(text, ks)); sep(); }
           walk(k, d + 1);
           if (i < n - 1) byte(44);
         }
