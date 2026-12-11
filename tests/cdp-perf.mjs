@@ -14,7 +14,9 @@ const CHROME = process.env.CHROME || 'chromium';
 if (!PAGE) { console.error('usage: node --experimental-websocket tests/cdp-perf.mjs <url> [elemId] [doneMarker] [failMarker]'); process.exit(2); }
 if (typeof WebSocket === 'undefined') { console.error('PERF FAIL: no WebSocket (run node with --experimental-websocket, or Node 22+)'); process.exit(1); }
 
-const chrome = spawn(CHROME, ['--headless', '--disable-gpu', '--no-sandbox', `--remote-debugging-port=${PORT}`, 'about:blank'], { stdio: 'ignore' });
+// --expose-gc + precise memory info: the probe collects garbage before it reads
+// the heap, so heap_mb is what the page holds, not when the GC last ran
+const chrome = spawn(CHROME, ['--headless', '--disable-gpu', '--no-sandbox', '--js-flags=--expose-gc', '--enable-precise-memory-info', `--remote-debugging-port=${PORT}`, 'about:blank'], { stdio: 'ignore' });
 const cleanup = () => { try { chrome.kill('SIGKILL'); } catch {} };
 process.on('exit', cleanup);
 process.on('SIGTERM', () => { cleanup(); process.exit(1); });

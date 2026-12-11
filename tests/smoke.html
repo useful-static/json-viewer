@@ -212,6 +212,28 @@ if (adoc) {
   await new Promise((res) => setTimeout(res, 400));
   ok(!row.classList.contains('compact') && adoc.getElementById('more').hidden, 'app wide bar shows labels, nothing folded');
   app.style.width = wide;
+  // CRLF line endings: the editor and the worker must hold the SAME text, or
+  // every tree selection lands off by one char per line and edits fall back to
+  // the full text. An edit in a CRLF document must re-parse from its changes.
+  // dropped as a FILE: a textarea's value would turn \r\n into \n
+  const W = app.contentWindow;
+  const dt = new W.DataTransfer();
+  dt.items.add(new W.File(['{\r\n  "a": 1,\r\n  "b": [1, 2]\r\n}\r\n'], 'crlf.json', { type: 'application/json' }));
+  W.dispatchEvent(new W.DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  for (let i = 0; i < 40 && !/· 6 nodes/.test(adoc.getElementById('status').textContent); i++) await new Promise((res) => setTimeout(res, 100));
+  adoc.getElementById('edit').click();
+  for (let i = 0; i < 40 && !adoc.querySelector('#code .cm-content'); i++) await new Promise((res) => setTimeout(res, 100));
+  await new Promise((res) => setTimeout(res, 100));
+  const ds2 = adoc.documentElement.dataset;
+  const full0 = Number(ds2.reparseFull || 0), delta0 = Number(ds2.reparseDelta || 0);
+  const crContent = adoc.querySelector('#code .cm-content');
+  crContent.focus();
+  crContent.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', ctrlKey: true, bubbles: true, cancelable: true }));
+  adoc.execCommand('insertText', false, ' ');
+  for (let i = 0; i < 20 && Number(ds2.reparseDelta || 0) + Number(ds2.reparseFull || 0) === delta0 + full0; i++) await new Promise((res) => setTimeout(res, 100));
+  ok(Number(ds2.reparseDelta || 0) === delta0 + 1 && Number(ds2.reparseFull || 0) === full0,
+    `app a CRLF document re-parses an edit from its changes [delta +${Number(ds2.reparseDelta || 0) - delta0}, full +${Number(ds2.reparseFull || 0) - full0}]`);
+  adoc.getElementById('edit').click();
 }
 
 const verdict = fails.length ? ('SMOKE ' + 'FAIL: ' + fails.join('; ')) : ('SMOKE ' + 'OK (' + checks + ' checks)');

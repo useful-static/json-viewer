@@ -103,6 +103,12 @@ async function toggleEdit() {
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); tell('editing needs the vendored CodeMirror — run fetch-deps.sh'); return; }
     performance.mark('jp:edit-created');
     code = ed; state.editMode = true;
+    if (state.text.includes('\r')) {
+      // the editor holds \n line breaks only; the worker must hold the same text
+      const lf = toLF(state.text);
+      try { applyParsed(await ask('parse', { text: lf }), lf, { fromEdit: true, keepTree: true }); }
+      catch (err) { tell(err.message); }
+    }
     const filled = code.setText(state.text);
     $('edit').setAttribute('aria-pressed', 'true');
     setEditLabel();
@@ -181,7 +187,18 @@ function nearestArray(parts) {
   return [];
 }
 
+// CodeMirror turns \r\n and a lone \r into one \n line break, so a text with
+// \r has different offsets in the editor than in the worker: every selection
+// lands off by a char per line and edits cannot be patched. While editing, a
+// text goes in as \n-only, and the worker parses that same text. (Read mode
+// keeps the file's own line endings.)
+const toLF = (t) => t.replace(/\r\n?/g, '\n');
 function applyParsed(res, text, opts = {}) {
+  if (!opts.fromEdit && code.isEditor && text.includes('\r')) {
+    const lf = toLF(text);
+    ask('parse', { text: lf }).then((r) => applyParsed(r, lf, opts), (err) => tell(err.message));
+    return;
+  }
   // text is null for an edit re-parse (the editor holds it; opts.len its length)
   state.text = text; state.len = text != null ? text.length : opts.len; state.rootDesc = res.root; state.errors = res.errors; state.stats = res.stats;
   if (!opts.fromEdit) state.selectedPath = null;

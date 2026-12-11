@@ -16,6 +16,17 @@ async function until(fn, timeout) {
   while (performance.now() - t < timeout) { if (fn()) return true; await sleep(40); }
   return false;
 }
+// the page's live heap: collected first when the browser exposes gc (cdp-perf.mjs
+// passes --expose-gc), so the reading is what is held; '~' marks an uncollected one
+// The forced GC is itself a long task: its window (app clock) is recorded so
+// the stall count leaves it out -- it is the probe's, not the app's.
+const gcWindows = [];
+const appNow = () => (app.contentWindow ? app.contentWindow.performance.now() : 0);
+const heapMB = () => {
+  if (!performance.memory) return 'n/a';
+  if (typeof gc === 'function') { const s = appNow(); gc(); gc(); gcWindows.push([s, appNow()]); }
+  return (performance.memory.usedJSHeapSize / 1048576).toFixed(0) + (typeof gc === 'function' ? '' : '~');
+};
 const url = new URL(`perf-data/${mb}mb.json`, import.meta.url).href;
 const t0 = performance.now();
 await new Promise((res) => { const done = () => { app.onload = null; res(); }; app.onload = done; app.src = '../index.html?url=' + encodeURIComponent(url); setTimeout(done, 60000); });
@@ -40,7 +51,7 @@ if (!booted) {
   adoc.querySelector('#tree .tree-row .tree-toggle').click();
   const expOk = await until(() => adoc.querySelectorAll('#tree .tree-row').length > 1, 10000);
   const expMs = performance.now() - te;
-  const heap = performance.memory ? (performance.memory.usedJSHeapSize / 1048576).toFixed(0) : 'n/a';
+  const heap = heapMB();
   line = `PERF mb=${mb} boot_ms=${bootMs.toFixed(0)} sel_ms=${selOk ? selMs.toFixed(0) : 'TIMEOUT'} expand_ms=${expOk ? expMs.toFixed(0) : 'TIMEOUT'} heap_mb=${heap}`;
   // ?edit=1: the editing arm -- Edit on (until CodeMirror's content shows), one
   // keystroke at the start of the document (until the next frame), and the
@@ -62,7 +73,7 @@ if (!booted) {
     line += ` read_format_ms=${Number.isFinite(readFmtMs) ? readFmtMs.toFixed(0) : 'TIMEOUT'}`;
     const longAt = []; // each stall as start@duration, ms from the Edit click (the app frame's clock)
     let tbApp = 0;
-    try { new app.contentWindow.PerformanceObserver((l) => { for (const e of l.getEntries()) { longs.push(e.duration); longAt.push(`${(e.startTime - tbApp).toFixed(0)}@${e.duration.toFixed(0)}`); } }).observe({ type: 'longtask' }); } catch {}
+    try { new app.contentWindow.PerformanceObserver((l) => { for (const e of l.getEntries()) { if (gcWindows.some(([s, t]) => e.startTime <= t && e.startTime + e.duration >= s)) continue; longs.push(e.duration); longAt.push(`${(e.startTime - tbApp).toFixed(0)}@${e.duration.toFixed(0)}`); } }).observe({ type: 'longtask' }); } catch {}
     tbApp = app.contentWindow.performance.now();
     const tb = performance.now();
     adoc.getElementById('edit').click();
@@ -71,6 +82,7 @@ if (!booted) {
     const edOk = await until(() => marks('jp:edit-filled') > 0 && adoc.querySelector('#code .cm-content .cm-line'), 60000);
     await raf();
     const enterMs = performance.now() - tb;
+    if (edOk) line += ` enter_heap_mb=${heapMB()}`;
     let keyMs = NaN, reparseMs = NaN;
     if (edOk) {
       const tk = performance.now();
@@ -129,7 +141,7 @@ if (!booted) {
       fmtMs = okf ? performance.now() - tf : NaN;
       if (!okf) line += ` format_said="${adoc.getElementById('tell').textContent}" lint="${adoc.getElementById('lintcount').textContent}" undo_disabled=${adoc.getElementById('undo').disabled}`;
     }
-    const heap2 = performance.memory ? (performance.memory.usedJSHeapSize / 1048576).toFixed(0) : 'n/a';
+    const heap2 = heapMB();
     const f = (v) => (Number.isFinite(v) ? v.toFixed(0) : 'TIMEOUT');
     const mean = keys.length ? keys.reduce((a, b) => a + b, 0) / keys.length : NaN;
     const max = keys.length ? Math.max(...keys) : NaN;
