@@ -19,7 +19,7 @@ import { parseCompact, parseLoose, editCompact, lineCol, BAIL, INVALID } from '.
 import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC } from './compact-query.js';
 import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
-import { loadWasm, parseFast, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
+import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
 
 // the WebAssembly parser (wasm/parse.wasm, built at deploy): a whole-text
 // parse waits for it to compile (a few ms); without it the JS parser runs
@@ -59,13 +59,40 @@ function takeCompact(c) {
   return { ok: c.ok ?? true, errors, stats: { nodes: c.nodes, bytes: c.text.length, depth: c.depth }, root: descC(c, 0) };
 }
 
+// a URL's bytes, at most MAX_TEXT of them: a known length is checked before
+// the read, an unknown one bounds a streamed read
+async function fetchBytes(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const cl = res.headers.get('Content-Length');
+  if (cl && Number(cl) > MAX_TEXT) throw new Error(tooLarge(Number(cl)));
+  if (cl || !res.body) {
+    const b = new Uint8Array(await res.arrayBuffer());
+    if (b.length > MAX_TEXT) throw new Error(tooLarge(b.length));
+    return b;
+  }
+  const reader = res.body.getReader();
+  const chunks = []; let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > MAX_TEXT) { reader.cancel(); throw new Error(tooLarge(total)); }
+    chunks.push(value);
+  }
+  const buf = new Uint8Array(total); let o = 0;
+  for (const c of chunks) { buf.set(c, o); o += c.length; }
+  return buf;
+}
+
 // { invalid: true }: the text is known not to parse (editCompact said so),
-// so the compact attempt -- up to its syntax error -- is skipped
-function parseResult(t, { invalid = false } = {}) {
+// so the compact attempt -- up to its syntax error -- is skipped;
+// { utf8 }: the text's own UTF-8 bytes (a load read them), for the parser
+function parseResult(t, { invalid = false, utf8 = null } = {}) {
   text = t = flatText(t);
   if (!invalid) {
     try {
-      return takeCompact(parseFast(t));
+      return takeCompact(parseFast(t, utf8));
     } catch (err) {
       if (err !== BAIL) throw err;
     }
@@ -108,6 +135,18 @@ self.onmessage = async (e) => {
       const res = parseResult(e.data.text);
       const wasm = wasmParse.runs > runs;
       self.postMessage({ id, ...res, parser: wasm ? 'wasm' : 'js', parseMs: Math.round(performance.now() - t0), parseSteps: wasm ? wasmParse.steps : null });
+    } else if (cmd === 'load') {
+      // a dropped file or a URL, read here as bytes: the parser takes them as
+      // they are (no decode on the page, no encode here), and the text, decoded
+      // once, goes back with the tree
+      const t0 = performance.now();
+      const bytes = e.data.file ? new Uint8Array(await e.data.file.arrayBuffer()) : await fetchBytes(e.data.url);
+      const { text: t, utf8 } = utf8Text(bytes);
+      if (t.length > MAX_TEXT) { self.postMessage({ id, error: tooLarge(t.length) }); return; }
+      const runs = wasmParse.runs, t1 = performance.now();
+      const res = parseResult(t, { utf8 });
+      const wasm = wasmParse.runs > runs;
+      self.postMessage({ id, text: t, ...res, parser: wasm ? 'wasm' : 'js', readMs: Math.round(t1 - t0), parseMs: Math.round(performance.now() - t1), parseSteps: wasm ? wasmParse.steps : null });
     } else if (cmd === 'edit') {
       // the editor's changes against the text held here: applied back to front
       // (positions are in the base text), then parsed. A base or result length

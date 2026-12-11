@@ -31,10 +31,26 @@ export async function loadWasm(src) {
 }
 export const wasmLoaded = () => !!mod;
 
-export function parseFast(text) {
+// bytes: the text's own UTF-8 when the caller has it (a file or response
+// read as bytes; see utf8Text): copied in, not encoded again
+export function parseFast(text, bytes = null) {
   if (!mod || text.length < wasmParse.min || !(text.isWellFormed ? text.isWellFormed() : false)) return parseCompact(text);
-  const got = run(text);
+  const got = run(text, bytes);
   return got || parseCompact(text); // (no instance, or out of memory)
+}
+
+// bytes read from a file or a response -> { text, utf8 }: the text as
+// TextDecoder makes it (a leading BOM dropped), and utf8, the bytes that
+// spell exactly that text -- or null when they are not valid UTF-8 (their
+// decode then has U+FFFD in place of bad bytes, and only an encode of it
+// matches it)
+export function utf8Text(bytes) {
+  const bom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+  try {
+    return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), utf8: bom ? bytes.subarray(3) : bytes };
+  } catch {
+    return { text: new TextDecoder().decode(bytes), utf8: null };
+  }
 }
 
 // formatCompact(c, opts) through the module: the same text and tree. The JS
@@ -100,7 +116,7 @@ function fmt(c, text, opts) {
   };
 }
 
-function run(text) {
+function run(text, bytes) {
   const t = [performance.now()];
   let x;
   // (an instance reserves a large range of address space: where that is
@@ -108,10 +124,13 @@ function run(text) {
   try { x = new WebAssembly.Instance(mod, {}).exports; } catch { wasmParse.noInstance++; return null; }
   wasmParse.runs++;
   t.push(performance.now());
-  // room for the UTF-8: 1.5 bytes a char, or 3 (the most) when that is short
-  let room = text.length + (text.length >> 1), optr = x.setup(room), wrote;
+  // the caller's bytes, copied; else room for the UTF-8: 1.5 bytes a char,
+  // or 3 (the most) when that is short
+  let room = bytes ? bytes.length : text.length + (text.length >> 1), optr = x.setup(room), wrote;
   if (!optr) return null;
-  wrote = new TextEncoder().encodeInto(text, new Uint8Array(x.memory.buffer, new Uint32Array(x.memory.buffer, optr, 1)[0], room));
+  const into = () => new Uint8Array(x.memory.buffer, new Uint32Array(x.memory.buffer, optr, 1)[0], room);
+  if (bytes) { into().set(bytes); wrote = { read: text.length, written: room }; }
+  else wrote = new TextEncoder().encodeInto(text, into());
   if (wrote.read < text.length) {
     room = 3 * text.length; optr = x.setup(room);
     if (!optr) return null;

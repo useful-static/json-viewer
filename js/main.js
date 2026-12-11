@@ -33,7 +33,8 @@ worker.onmessageerror = () => rejectAll(new Error('worker message error'));
 function ask(cmd, data = {}) {
   const id = ++reqId;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error('worker timeout on ' + cmd)); }, REQ_TIMEOUT);
+    // (a load includes a download, which takes as long as the network does)
+    const timer = cmd === 'load' ? null : setTimeout(() => { pending.delete(id); reject(new Error('worker timeout on ' + cmd)); }, REQ_TIMEOUT);
     pending.set(id, { resolve, reject, timer });
     worker.postMessage({ id, cmd, ...data });
   });
@@ -262,44 +263,31 @@ function renderLint() {
 }
 
 // -- input routes ----------------------------------------------------------
+// A file or a URL is read by the worker, as bytes (worker.js 'load'): the
+// parser takes them as they are, and the decoded text comes back with the tree.
+async function loadBytes(src, opts, failed) {
+  let res;
+  performance.mark('jp:load-asked');
+  try { res = await ask('load', src); } catch (err) { tell(failed(err)); return; }
+  performance.mark('jp:load-parsed');
+  // for the tests: which parser ran in the worker (wasm | js), and its ms
+  Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps), readMs: res.readMs });
+  applyParsed(res, res.text, opts);
+  performance.mark('jp:load-applied');
+}
 function openFile(file) {
   if (!file) return;
   if (file.size > MAX_TEXT) { tell(tooLarge(file.size)); return; }
-  const reader = new FileReader();
-  reader.onload = () => loadText(String(reader.result), { name: file.name });
-  reader.onerror = () => tell('could not read the file');
-  reader.readAsText(file);
+  loadBytes({ file }, { name: file.name }, () => 'could not read the file');
 }
-async function fetchCapped(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const cl = res.headers.get('Content-Length');
-  if (cl && Number(cl) > MAX_TEXT) throw new Error(tooLarge(Number(cl)));
-  // Known length (or no stream): read whole, then enforce the cap. Streaming
-  // is only for an unknown-length response, where the cap must bound the read.
-  if (cl || !res.body) {
-    const t = await res.text();
-    if (t.length > MAX_TEXT) throw new Error(tooLarge(t.length));
-    return t;
-  }
-  const reader = res.body.getReader();
-  const chunks = []; let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.length;
-    if (total > MAX_TEXT) { reader.cancel(); throw new Error(tooLarge(total)); }
-    chunks.push(value);
-  }
-  const buf = new Uint8Array(total); let o = 0;
-  for (const c of chunks) { buf.set(c, o); o += c.length; }
-  return new TextDecoder().decode(buf);
-}
-async function loadUrl(url) {
+function loadUrl(url) {
   if (!url) return;
   tell('fetching…');
-  try { const t = await fetchCapped(url); performance.mark('jp:load-fetched'); loadText(t, { name: url }); }
-  catch (err) { tell(`could not fetch ${url}: ${err.message}. If the host sends no CORS header, download the file and drop it here instead.`); }
+  // (absolute: the worker resolves a relative URL against its own script)
+  let abs;
+  try { abs = new URL(url, location.href).href; } catch { tell(`could not fetch ${url}: not a URL`); return; }
+  return loadBytes({ url: abs }, { name: url },
+    (err) => `could not fetch ${url}: ${err.message}. If the host sends no CORS header, download the file and drop it here instead.`);
 }
 async function boot() {
   await initCode();

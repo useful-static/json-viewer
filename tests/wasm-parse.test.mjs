@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { parseCompact, editCompact, BAIL } from '../js/json-compact.js';
 import { formatC, formatCompact } from '../js/compact-query.js';
-import { loadWasm, parseFast, wasmParse, formatFast, wasmFormat } from '../js/wasm-parse.js';
+import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from '../js/wasm-parse.js';
 import { generatedDoc, fixtures, scalars } from './sample-docs.mjs';
 
 const WASM = new URL('../wasm/parse.wasm', import.meta.url);
@@ -108,6 +108,31 @@ test('the WebAssembly format of an edited tree (ids out of text order) equals fo
     assert.ok(got && !got.errors, `edit ${i} spliced`);
     c = got; edits++;
     if (edits % 10 === 0) for (const o of OPTS) assert.equal(sameFormat(c, o, `after ${edits} edits ${JSON.stringify(o)}`), 1);
+  }
+});
+
+test("a load's bytes: decoded as TextDecoder does, parsed from the bytes themselves", () => {
+  const enc = (s) => new TextEncoder().encode(s);
+  const cat = (...as) => { const o = new Uint8Array(as.reduce((n, a) => n + a.length, 0)); let p = 0; for (const a of as) { o.set(a, p); p += a.length; } return o; };
+  const bom = new Uint8Array([0xef, 0xbb, 0xbf]);
+  for (const [name, src] of FMT) {
+    for (const bytes of [enc(src), cat(bom, enc(src))]) {
+      const { text, utf8 } = utf8Text(bytes);
+      assert.equal(text, new TextDecoder().decode(bytes), `${name}: the text`);
+      assert.ok(utf8, `${name}: valid UTF-8`);
+      const runs = wasmParse.runs;
+      assert.deepEqual(outcome(() => parseFast(text, utf8)), outcome(() => parseCompact(text)), `${name}: from bytes`);
+      assert.equal(wasmParse.runs - runs, 1, `${name}: through the module`);
+    }
+  }
+  // not UTF-8 (a lone continuation byte, a cut 3-byte sequence, an overlong
+  // form): no bytes for the parser, the decode's U+FFFD text parsed as text
+  for (const bad of [cat(enc('["a'), new Uint8Array([0x80]), enc('"]')), cat(enc('["'), new Uint8Array([0xe4, 0xb8]), enc('"]')), cat(enc('["'), new Uint8Array([0xc0, 0xaf]), enc('"]'))]) {
+    const { text, utf8 } = utf8Text(bad);
+    assert.equal(utf8, null);
+    assert.equal(text, new TextDecoder().decode(bad));
+    assert.ok(text.includes('�'));
+    assert.deepEqual(parseFast(text, utf8), parseCompact(text));
   }
 });
 
