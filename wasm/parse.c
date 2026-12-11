@@ -348,15 +348,16 @@ escaped:;
   return 1;
 }
 static int walk(u32 id, u32 d) {
+  // (it reads type, start, first, next and keyStart only: no count -- a
+  // member's next says whether a comma follows -- and no end -- a number is
+  // scanned -- so neither is copied in; end is written)
   u8 t = type[id];
-  u32 s = start[id], e = end_[id];
+  u32 s = start[id];
   start[id] = off;
   if (t == OBJ || t == ARR) {
-    u32 n = count[id];
     ROOM(1); O[bp++] = t == OBJ ? '{' : '['; off++;
-    if (n) {
-      u32 i = 0;
-      for (i32 k = first[id]; k >= 0; k = next[k], i++) {
+    if (first[id] >= 0) {
+      for (i32 k = first[id]; k >= 0; k = next[k]) {
         if (!nl(d + 1)) return 0;
         if (t == OBJ) {
           to((u32)keyStart[k]); keyStart[k] = off;
@@ -365,7 +366,7 @@ static int walk(u32 id, u32 d) {
           if (ind) { O[bp++] = ' '; off++; }
         }
         if (!walk(k, d + 1)) return 0;
-        if (i + 1 < n) { ROOM(1); O[bp++] = ','; off++; }
+        if (next[k] >= 0) { ROOM(1); O[bp++] = ','; off++; }
       }
       if (!nl(d)) return 0;
     }
@@ -373,7 +374,8 @@ static int walk(u32 id, u32 d) {
   } else if (t == STR) { to(s); if (!str()) return 0; }
   else if (t == NUM) {
     to(s);
-    u32 n = e - s; // (ASCII: units are bytes)
+    u32 n = 0; // its length: the chars a number has (ASCII: units are bytes)
+    for (u8 c; (c = T[sb + n]), DIGIT(c) || c == '-' || c == '+' || c == '.' || c == 'e' || c == 'E';) n++;
     ROOM(n);
     u8 *o = O + bp;
     for (const u8 *q = T + sb, *qe = q + n; q < qe;) *o++ = *q++;
@@ -389,13 +391,14 @@ static int walk(u32 id, u32 d) {
   return 1;
 }
 // room for `bytes` of UTF-8 text and a tree of n nodes; returns out, with
-// out[0..7]: where to write the text, type, start, end, first, next, count, keyStart
+// out[0..7]: where to write the text, type, start, (end: written by format),
+// first, next, (none: 0), keyStart
 __attribute__((export_name("fsetup"))) u32 *fsetup(u32 bytes, u32 n) {
   heapTop = (u32)&__heap_base; fail = 0; fLen = n;
   if (!(T = take(bytes + 8)) || !(type = take(n)) || !(start = take(4 * n)) || !(end_ = take(4 * n)) || !(first = take(4 * n))
-      || !(next = take(4 * n)) || !(count = take(4 * n)) || !(keyStart = take(4 * n))) return 0;
+      || !(next = take(4 * n)) || !(keyStart = take(4 * n))) return 0;
   out[0] = (u32)T; out[1] = (u32)type; out[2] = (u32)start; out[3] = (u32)end_; out[4] = (u32)first; out[5] = (u32)next;
-  out[6] = (u32)count; out[7] = (u32)keyStart;
+  out[6] = 0; out[7] = (u32)keyStart;
   return out;
 }
 // format the tree over the n bytes written, `indent` spaces a level (0:
@@ -403,6 +406,7 @@ __attribute__((export_name("fsetup"))) u32 *fsetup(u32 bytes, u32 n) {
 // count, the line starts, their count
 __attribute__((export_name("format"))) u32 format(u32 n, u32 indent) {
   ind = indent; bp = 0; off = 0; sb = 0; su = 0;
+  for (u32 i = 0; i < 8; i++) ((u8 *)T)[n + i] = 0; // the stop after the text (a number's scan ends there)
   linesCap = 2 * fLen + 2; oCap = 2 * n + 4096;
   if (!(lines = take(4 * linesCap)) || !(O = take(oCap))) return 2; // (O last: it grows in place)
   nLines = 0; lines[nLines++] = 0;

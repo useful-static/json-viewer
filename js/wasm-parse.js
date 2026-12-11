@@ -89,10 +89,8 @@ function fmt(c, text, opts) {
   let b = x.memory.buffer;
   new Uint8Array(b, at(1), len).set(c.type.subarray(0, len));
   new Uint32Array(b, at(2), len).set(c.start.subarray(0, len));
-  new Uint32Array(b, at(3), len).set(c.end.subarray(0, len));
   new Int32Array(b, at(4), len).set(c.first.subarray(0, len));
   new Int32Array(b, at(5), len).set(c.next.subarray(0, len));
-  new Uint32Array(b, at(6), len).set(c.count.subarray(0, len));
   new Int32Array(b, at(7), len).set(c.keyStart.subarray(0, len));
   t.push(performance.now());
   if (x.format(wrote.written, opts.minify ? 0 : (opts.indent ?? 2))) return null;
