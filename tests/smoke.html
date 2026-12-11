@@ -282,6 +282,32 @@ if (adoc) {
   ok(Number(ds2.reparseDelta || 0) === delta0 + 1 && Number(ds2.reparseFull || 0) === full0,
     `app a CRLF document re-parses an edit from its changes [delta +${Number(ds2.reparseDelta || 0) - delta0}, full +${Number(ds2.reparseFull || 0) - full0}]`);
   adoc.getElementById('edit').click();
+  // a large document (over 1M chars) opens in the editor in two steps: its
+  // first lines at once, read-only, then the whole text, editable -- the
+  // same text, its last line there, and an edit to it re-parsed as a delta
+  localStorage.removeItem('jp.mode');
+  const rows = Array.from({ length: 30000 }, (_, i) => `  {"id": ${i}, "name": "row ${i}", "tags": ["a", "b"]},`);
+  const bigText = '[\n' + rows.join('\n') + '\n  {"last": "TAILMARK"}\n]\n';
+  const marks0 = (n) => app.contentWindow.performance.getEntriesByName(n).length;
+  const first0 = marks0('jp:edit-first'), filled0 = marks0('jp:edit-filled');
+  const dt2 = new W.DataTransfer();
+  dt2.items.add(new W.File([bigText], 'big.json', { type: 'application/json' }));
+  W.dispatchEvent(new W.DragEvent('drop', { dataTransfer: dt2, bubbles: true, cancelable: true }));
+  for (let i = 0; i < 100 && marks0('jp:edit-filled') === filled0; i++) await new Promise((res) => setTimeout(res, 100));
+  const pm = (n) => app.contentWindow.performance.getEntriesByName(n).slice(-1)[0];
+  const firstBeforeSplit = marks0('jp:edit-first') === first0 + 1 && pm('jp:edit-first').startTime < pm('jp:edit-fill-split').startTime;
+  const bigContent = adoc.querySelector('#code .cm-content');
+  const editable = bigContent && bigContent.getAttribute('contenteditable') === 'true';
+  bigContent.focus();
+  bigContent.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', ctrlKey: true, bubbles: true, cancelable: true }));
+  await new Promise((res) => setTimeout(res, 200));
+  const tailShown = /TAILMARK/.test(cmText());
+  const delta1 = Number(ds2.reparseDelta || 0);
+  adoc.execCommand('insertText', false, ' ');
+  for (let i = 0; i < 30 && Number(ds2.reparseDelta || 0) === delta1; i++) await new Promise((res) => setTimeout(res, 100));
+  ok(firstBeforeSplit && editable && tailShown && Number(ds2.reparseDelta || 0) === delta1 + 1,
+    `app a large document shows its first lines before the rest is split, then all of it, editable [first ${firstBeforeSplit}, editable ${editable}, tail ${tailShown}, delta +${Number(ds2.reparseDelta || 0) - delta1}]`);
+  adoc.getElementById('edit').click();
 }
 localStorage.removeItem('jp.mode');
 

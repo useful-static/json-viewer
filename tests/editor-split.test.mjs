@@ -19,6 +19,22 @@ test('splitLines equals split(\\n) across slice boundaries', async () => {
   assert.ok(o.yields >= 4, `the big text yielded ${o.yields} times`);
 });
 
+// the editor's progressive fill: the lines before a line break as one Text,
+// the rest split from after it (a leading '') and appended -- the same
+// document as Text.of(split), whatever line break is the cut
+test('the shown lines with the rest appended equal the whole text', async () => {
+  const { Text } = await import('../vendor/codemirror.mjs');
+  const big = Array.from({ length: 3000 }, (_, i) => (i % 5 === 0 ? '' : `  "k${i}": ${i},`)).join('\n');
+  for (const t of ['a\nb', '\n', 'a\n', '\n\nb', big, big + '\n']) {
+    for (let cut = t.indexOf('\n'); cut >= 0; cut = t.indexOf('\n', cut + 1 + (cut > 50 ? 997 : 0))) {
+      const head = Text.of(t.slice(0, cut).split('\n'));
+      const doc = head.append(Text.of(await splitLines(t, () => true, { ...opts(), from: cut + 1, lines: [''] })));
+      assert.equal(doc.toString(), t, `cut at ${cut}`);
+      assert.equal(doc.lines, t.split('\n').length, `cut at ${cut}`);
+    }
+  }
+});
+
 test('splitLines stops (null) when overtaken at a yield', async () => {
   const big = 'x\n'.repeat(5000);
   let live = true;

@@ -60,7 +60,17 @@ export async function createEditor(container, opts = {}) {
       const my = ++gen;
       suppress = true; filling = true; pending = null; // edits to the replaced text are void
       performance.mark('jp:edit-fill-start');
-      const doc = await toText(text, () => my === gen);
+      // a large new document shows its first lines at once, read-only (no
+      // edits to carry over), while the rest is split; then the whole text
+      // goes in as the editor's state (the shown lines' tree, appended to)
+      const cut = !undoable && text.length >= SLICE_MIN && !text.includes('\r') ? text.indexOf('\n', FIRST_CHARS) : -1;
+      let head = null;
+      if (cut > 0) {
+        head = Text.of(text.slice(0, cut).split('\n'));
+        view.setState(EditorState.create({ doc: head, extensions: [extensions, EditorState.readOnly.of(true), EditorView.editable.of(false)] }));
+        performance.mark('jp:edit-first');
+      }
+      const doc = head ? await restOf(head, text, cut + 1, () => my === gen) : await toText(text, () => my === gen);
       if (my !== gen) return false;
       performance.mark('jp:edit-fill-split');
       try {
@@ -107,16 +117,23 @@ export async function createEditor(container, opts = {}) {
     const lines = await splitLines(text, current);
     return lines && Text.of(lines);
   }
+  // head (the text's lines before `from`) with the rest of the text appended:
+  // a leading '' joins the rest's first line to the line break before it
+  async function restOf(head, text, from, current) {
+    const lines = await splitLines(text, current, { from, lines: [''] });
+    return lines && head.append(Text.of(lines));
+  }
 }
 
 const SLICE_MIN = 1 << 20; // chars: below this the split is a few ms, done at once
+const FIRST_CHARS = 1 << 16; // chars shown before the rest is split (screens of lines)
 const yieldToPage = () => (globalThis.scheduler && scheduler.yield ? scheduler.yield() : new Promise((r) => setTimeout(r, 0)));
 
-// text.split('\n'), in slices of about sliceMs, yielding to the page between
-// them; null if current() turns false at a yield (a newer text overtook it).
-export async function splitLines(text, current = () => true, { sliceMs = 8, yielder = yieldToPage } = {}) {
-  const lines = [];
-  let pos = 0;
+// text.split('\n') (from offset `from`, appended to `lines`), in slices of
+// about sliceMs, yielding to the page between them; null if current() turns
+// false at a yield (a newer text overtook it).
+export async function splitLines(text, current = () => true, { sliceMs = 8, yielder = yieldToPage, from = 0, lines = [] } = {}) {
+  let pos = from;
   let deadline = performance.now() + sliceMs;
   for (;;) {
     const nl = text.indexOf('\n', pos);
