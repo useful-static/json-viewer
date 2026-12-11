@@ -136,11 +136,17 @@ test("a load's bytes: decoded as TextDecoder does, parsed from the bytes themsel
   }
 });
 
-test('a large text: the UTF-8 room grows, the node arrays grow', () => {
+test('a large text: the UTF-8 room grows, the most nodes a text can have fit', () => {
   // mostly 3-byte chars: more than 1.5 bytes a char (the first room); and
-  // many small values: past the module's first node estimate
+  // the densest texts, valid or not: two bytes a node (the module's node
+  // arrays have room for n/2 + 1024, and no check), empty containers, and
+  // 1000 unclosed containers before the values (an error stops it)
   const wide = JSON.stringify({ s: '中'.repeat(70000), list: Array.from({ length: 3000 }, (_, i) => ({ ['中' + i]: [i, '文'] })) });
   const tiny = '[' + Array.from({ length: 60000 }, (_, i) => i % 10).join(',') + ']';
+  const empties = '[' + Array.from({ length: 30000 }, (_, i) => (i % 2 ? '[]' : '{}')).join(',') + ']';
+  const unclosed = '['.repeat(1000) + '0,'.repeat(30000);
+  assert.equal(outcome(() => parseFast(unclosed)), 'BAIL');
+  assert.equal(same(empties, 'empties'), 1);
   const lines = '[\n' + Array.from({ length: 60000 }, () => '0').join(',\n') + '\n]';
   // a line or more for every few bytes, and objects with repeated keys after
   // them (the module's key spans sit next to its line starts)

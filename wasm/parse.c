@@ -48,14 +48,6 @@ static void *regrow(void *old, u32 bytes, u32 newBytes) {
   if (p) __builtin_memcpy(p, old, bytes);
   return p;
 }
-static int growNodes(void) {
-  u32 c2 = cap * 2;
-  if (c2 < cap || !(type = regrow(type, cap, c2)) || !(start = regrow(start, 4 * cap, 4 * c2)) || !(end_ = regrow(end_, 4 * cap, 4 * c2))
-      || !(count = regrow(count, 4 * cap, 4 * c2)) || !(first = regrow(first, 4 * cap, 4 * c2)) || !(next = regrow(next, 4 * cap, 4 * c2))
-      || !(keyStart = regrow(keyStart, 4 * cap, 4 * c2))) { fail = 2; return 0; }
-  cap = c2;
-  return 1;
-}
 #define GROW(arr, n, capv, add) do { if ((n) + (add) > (capv)) { u32 c2_ = (capv) * 2 + (add); u32 *g_ = regrow(arr, 4 * (capv), 4 * c2_); if (!g_) { fail = 2; return 0; } arr = g_; capv = c2_; } } while (0)
 
 #define FAIL() do { if (!fail) fail = 1; return 0; } while (0)
@@ -81,8 +73,9 @@ static int wsLoop(void) {
     } else return 1;
   }
 }
+// (no room check: the node arrays have room for every node a text of n bytes
+// can make, see parse() -- with one here the parse ran ~15% slower)
 static inline u32 alloc(u8 t) {
-  if (len == cap && !growNodes()) return 0;
   type[len] = t; start[len] = pos - shift; first[len] = -1; next[len] = -1; count[len] = 0; keyStart[len] = -1;
   return len++;
 }
@@ -223,9 +216,13 @@ __attribute__((export_name("setup"))) u32 *setup(u32 bytes) {
 __attribute__((export_name("parse"))) u32 parse(u32 n) {
   N = n; pos = 0; shift = 0; len = 0; keys = 0; maxDepth = 0; kTop = 0; nDups = 0; nBig = 0; fail = 0;
   for (u32 i = 0; i < 8; i++) ((u8 *)T)[n + i] = 0; // the stop after the text (setup left room)
-  // lines: a start per '\n' and the first, so at most n + 1 -- room for all
-  // of them, of which only the pages written are ever touched
-  cap = (n >> 3) + 1024; linesCap = n + 2; kCap = 2048; dupsCap = 96; bigCap = 64;
+  // Room for all, of which only the pages written are ever touched. lines: a
+  // start per '\n' and the first, at most n + 1. Nodes: each has a first byte
+  // of its own; each but the root and a container's first value has its own
+  // ',' before it; each closed container its own closer: 2 nodes - 1 -
+  // unclosed <= n, and depth bounds the unclosed (at the error that stops a
+  // parse) at MAX_DEPTH + 1 -- so nodes <= n / 2 + MAX_DEPTH / 2 + 1.
+  cap = (n >> 1) + 1024; linesCap = n + 2; kCap = 2048; dupsCap = 96; bigCap = 64;
   if (!(type = take(cap)) || !(start = take(4 * cap)) || !(end_ = take(4 * cap)) || !(count = take(4 * cap)) || !(first = take(4 * cap))
       || !(next = take(4 * cap)) || !(keyStart = take(4 * cap)) || !(lines = take(4 * linesCap)) || !(kSpan = take(4 * kCap))
       || !(dups = take(4 * dupsCap)) || !(big = take(4 * bigCap))) return 2;
