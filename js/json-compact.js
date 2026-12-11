@@ -6,6 +6,10 @@
 // which recovers and reports every error. Stats and warnings match parse().
 
 export const BAIL = Symbol('bail');
+// a range parse whose value closed somewhere other than the range's end
+const SPAN = Symbol('span');
+// editCompact's answer when the new text certainly does not parse
+export const INVALID = Symbol('invalid');
 export const OBJ = 1, ARR = 2, STR = 3, NUM = 4, TRUE = 5, FALSE = 6, NUL = 7;
 const MAX_DEPTH = 1000;
 
@@ -176,7 +180,7 @@ export function parseCompact(text, range = null) {
 
   if (range) {
     value(range.depth);
-    if (pos !== n) throw BAIL;
+    if (pos !== n) throw SPAN;
   } else {
     ws();
     if (pos >= n) throw BAIL;
@@ -196,8 +200,9 @@ export function parseCompact(text, range = null) {
 // re-parsing only the smallest container that holds the change inside its
 // brackets and splicing its subtree into the arrays. Ids are preorder, so a
 // subtree is one id range, and start rises with id. Equals parseCompact(text);
-// null when the change is not inside a container or that container does not
-// parse on its own (the caller parses the whole text).
+// INVALID when the text certainly does not parse (the caller goes straight
+// to the recovering parser); null when the change is not inside a container
+// or that container closes elsewhere (the caller parses the whole text).
 export function editCompact(c, text, from, to) {
   const delta = text.length - c.text.length;
   const { type, start, end, first, next, count, keyStart } = c;
@@ -215,7 +220,16 @@ export function editCompact(c, text, from, to) {
   }
   const oldEnd = end[C];
   let sub;
-  try { sub = parseCompact(text, { from: start[C], to: oldEnd + delta, depth: depthC }); } catch (err) { if (err === BAIL) return null; throw err; }
+  // A syntax error INSIDE the container (before it closes) is one the whole
+  // text has too: a full parse reaches the container in the same state (the
+  // text before it is unchanged), with the same depth, and reads the same
+  // characters up to the error. A container that closes early or late may
+  // have changed the brackets around it: only a full parse can tell.
+  try { sub = parseCompact(text, { from: start[C], to: oldEnd + delta, depth: depthC }); } catch (err) {
+    if (err === BAIL) return INVALID;
+    if (err === SPAN) return null;
+    throw err;
+  }
   // the old subtree: ids [C, C + oldSize); its keys and deepest value
   let lo = C + 1, hi = c.len;
   while (lo < hi) { const m = (lo + hi) >> 1; if (start[m] < oldEnd) lo = m + 1; else hi = m; }

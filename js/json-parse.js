@@ -40,8 +40,27 @@ class Parser {
     return ch;
   }
 
+  // the hot scans compare char codes and move pos/line/col once, as advance()
+  // per char would
   skipWs() {
-    while (!this.eof() && WS.has(this.text[this.pos])) this.advance();
+    const t = this.text;
+    let p = this.pos;
+    for (;;) {
+      const c = t.charCodeAt(p);
+      if (c === 32 || c === 9 || c === 13) { p++; this.col++; }
+      else if (c === 10) { p++; this.line++; this.col = 1; }
+      else break;
+    }
+    this.pos = p;
+  }
+
+  // past a run of digits (none on a line break, so col moves by the run)
+  digits() {
+    const t = this.text;
+    let p = this.pos;
+    for (;;) { const c = t.charCodeAt(p); if (c >= 48 && c <= 57) p++; else break; }
+    this.col += p - this.pos;
+    this.pos = p;
   }
 
   here() { return { offset: this.pos, line: this.line, col: this.col }; }
@@ -127,8 +146,9 @@ class Parser {
   }
 
   literal(word, value, start) {
-    for (let i = 0; i < word.length; i++) this.advance();
-    return this.node(word === 'null' ? 'null' : 'boolean', start, { value });
+    this.pos += word.length; this.col += word.length;
+    this.nodes++;
+    return { type: word === 'null' ? 'null' : 'boolean', start: start.offset, end: this.pos, line: start.line, col: start.col, value };
   }
 
   errorNode(start) {
@@ -145,7 +165,8 @@ class Parser {
   parseObject(depth, start) {
     this.advance(); // {
     const children = [];
-    const seen = new Map();
+    let seen = null; // keys so far: a Set only from the second key on
+    let only = null;
     this.skipWs();
     if (this.peek() === '}') { this.advance(); return this.node('object', start, { children, size: 0 }); }
     for (;;) {
@@ -170,8 +191,11 @@ class Parser {
       else this.error('expected ":" after object key');
       const value = this.parseValue(depth + 1);
       if (key !== null) {
-        if (seen.has(key)) this.warn(`duplicate key "${key}"`, keyStart);
-        seen.set(key, true);
+        if (only === null && !seen) only = key;
+        else {
+          if (!seen) { seen = new Set(); seen.add(only); }
+          if (seen.has(key)) this.warn(`duplicate key "${key}"`, keyStart); else seen.add(key);
+        }
         children.push({ key, keyStart: keyStart.offset, keyEnd: this.pos, node: value });
       } else {
         children.push({ key: null, keyStart: keyStart.offset, keyEnd: this.pos, node: value });
@@ -217,6 +241,15 @@ class Parser {
 
   // -- string --------------------------------------------------------------
   parseString(start) {
+    // fast path: a string with no escape and no control char is its slice
+    const t = this.text, s = this.pos + 1;
+    let q = s;
+    for (;;) { const c = t.charCodeAt(q); if (c === 34 || c === 92 || !(c >= 0x20)) break; q++; }
+    if (t.charCodeAt(q) === 34) {
+      this.col += q + 1 - this.pos; this.pos = q + 1;
+      this.nodes++;
+      return { type: 'string', start: start.offset, end: this.pos, line: start.line, col: start.col, value: t.slice(s, q) };
+    }
     this.advance(); // opening quote
     let out = '';
     for (;;) {
@@ -274,10 +307,10 @@ class Parser {
       this.advance();
       if (!this.eof() && this.peek() >= '0' && this.peek() <= '9') {
         this.error('leading zeros are not allowed in JSON numbers');
-        while (!this.eof() && this.peek() >= '0' && this.peek() <= '9') this.advance();
+        this.digits();
       }
     } else if (this.peek() >= '1' && this.peek() <= '9') {
-      while (!this.eof() && this.peek() >= '0' && this.peek() <= '9') this.advance();
+      this.digits();
     } else {
       this.error('invalid number: a digit was expected');
       return this.errorNode(start);
@@ -288,7 +321,7 @@ class Parser {
       if (this.eof() || !(this.peek() >= '0' && this.peek() <= '9')) {
         this.error('invalid number: a digit was expected after the decimal point');
       } else {
-        while (!this.eof() && this.peek() >= '0' && this.peek() <= '9') this.advance();
+        this.digits();
       }
     }
     // exponent
@@ -298,11 +331,12 @@ class Parser {
       if (this.eof() || !(this.peek() >= '0' && this.peek() <= '9')) {
         this.error('invalid number: a digit was expected in the exponent');
       } else {
-        while (!this.eof() && this.peek() >= '0' && this.peek() <= '9') this.advance();
+        this.digits();
       }
     }
     const raw = this.text.slice(begin, this.pos);
-    return this.node('number', start, { raw, value: Number(raw) });
+    this.nodes++;
+    return { type: 'number', start: start.offset, end: this.pos, line: start.line, col: start.col, raw, value: Number(raw) };
   }
 }
 

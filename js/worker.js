@@ -15,7 +15,7 @@ import { detectKind } from './preview.js';
 import { jsonPath } from './jsonpath.js';
 import { diff } from './diff.js';
 import { MAX_TEXT, tooLarge } from './limits.js';
-import { parseCompact, editCompact, lineCol, BAIL } from './json-compact.js';
+import { parseCompact, editCompact, lineCol, BAIL, INVALID } from './json-compact.js';
 import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, formatCompact } from './compact-query.js';
 
 // A valid document is held as the compact tree (typed arrays: ~13% of the
@@ -40,12 +40,16 @@ function takeCompact(c) {
   return { ok: true, errors, stats: { nodes: c.nodes, bytes: c.text.length, depth: c.depth }, root: descC(c, 0) };
 }
 
-function parseResult(t) {
+// { invalid: true }: the text is known not to parse (editCompact said so),
+// so the compact attempt -- up to its syntax error -- is skipped
+function parseResult(t, { invalid = false } = {}) {
   text = t;
-  try {
-    return takeCompact(parseCompact(t));
-  } catch (err) {
-    if (err !== BAIL) throw err;
+  if (!invalid) {
+    try {
+      return takeCompact(parseCompact(t));
+    } catch (err) {
+      if (err !== BAIL) throw err;
+    }
   }
   const res = parse(t);
   compact = null; root = res.root;
@@ -92,6 +96,7 @@ self.onmessage = async (e) => {
       if (t.length !== len) { self.postMessage({ id, stale: true }); return; }
       // a valid tree re-parses only the container around the changes
       const spliced = compact && changes.length ? editCompact(compact, t, changes[0][0], changes[changes.length - 1][1]) : null;
+      if (spliced === INVALID) { self.postMessage({ id, ...parseResult(t, { invalid: true }) }); return; }
       if (spliced) { self.postMessage({ id, spliced: true, ...takeCompact(spliced) }); return; }
       self.postMessage({ id, ...parseResult(t) });
     } else if (cmd === 'parseShare') {
