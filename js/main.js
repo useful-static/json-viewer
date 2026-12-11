@@ -318,7 +318,24 @@ async function doFormat(minify) {
   if (state.errors.some((e) => e.severity === 'error')) { tell('fix the syntax errors before formatting'); return; }
   const keepPath = state.selectedPath;
   let res;
-  try { res = await ask('format', { minify, indent: 2 }); } catch (err) { tell(err.message); return; }
+  performance.mark('jp:edit-format-asked');
+  // editing: only the changed span comes back, and only it goes into the editor
+  const diff = code.isEditor && !code.isFilling();
+  try { res = await ask('format', { minify, indent: 2, diff }); } catch (err) { tell(err.message); return; }
+  performance.mark('jp:edit-format-answered');
+  if (res.mid != null) {
+    // the editor must still hold the text the worker formatted (no typing since)
+    if (code.isEditor && !code.isFilling() && !code.hasChanges() && code.length() === res.base) {
+      code.replaceRange(res.from, res.to, res.mid);
+      const d = document.documentElement.dataset; d.formatSpan = String(Number(d.formatSpan || 0) + 1); // for the tests
+      applyParsed(res, null, { fromEdit: true, keepTree: true, len: res.len });
+      tree.select(keepPath ? parsePath(keepPath) : []);
+      tell(minify ? 'minified' : 'formatted');
+      return;
+    }
+    // it does not: the whole formatted text (the worker holds it now)
+    try { res = await ask('format', { minify, indent: 2 }); } catch (err) { tell(err.message); return; }
+  }
   applyParsed(res, res.text, { keepTree: true, path: keepPath, undoable: true });
   tell(minify ? 'minified' : 'formatted');
 }

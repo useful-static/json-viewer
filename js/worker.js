@@ -17,6 +17,7 @@ import { diff } from './diff.js';
 import { MAX_TEXT, tooLarge } from './limits.js';
 import { parseCompact, parseLoose, editCompact, lineCol, BAIL, INVALID } from './json-compact.js';
 import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, formatCompact } from './compact-query.js';
+import { commonEnds } from './common-ends.js';
 
 // A valid document is held as the compact tree (typed arrays: ~13% of the
 // object tree's memory, parsed ~5x faster); a document with syntax errors as
@@ -122,26 +123,37 @@ self.onmessage = async (e) => {
       self.postMessage({ id, matches: matches.map((m) => ({ parts: m.path, kind: m.kind, score: m.score, preview: m.preview })) });
     } else if (cmd === 'format') {
       const opts = { minify: !!e.data.minify, indent: e.data.indent ?? 2 };
+      // { diff: true } (the editor holds the text): only what changed goes
+      // back -- [from, to) of the old text and its replacement -- when that is
+      // under half the text (a formatted document with a few edits)
+      const old = text;
+      const reply = (out, res) => {
+        if (e.data.diff && old != null) {
+          const [p, s] = commonEnds(old, out);
+          if (out.length - p - s < out.length / 2) { self.postMessage({ id, mid: out.slice(p, out.length - s), from: p, to: old.length - s, base: old.length, len: out.length, ...res }); return; }
+        }
+        self.postMessage({ id, text: out, ...res });
+      };
       if (compact && compact.errors) {
         // a recovered tree (the page refuses Format while errors stand): written
         // from its view, as format() writes parse()'s tree, and parsed back
         const out = format(R(), opts);
-        self.postMessage({ id, text: out, ...parseResult(out) });
+        reply(out, parseResult(out));
         return;
       }
       if (compact) {
         // written from the typed arrays, with the new tree built while writing
         const fc = formatCompact(compact, opts);
-        self.postMessage({ id, text: fc.text, ...takeCompact(fc.compact) });
+        reply(fc.text, takeCompact(fc.compact));
         return;
       }
       if (!root) { self.postMessage({ id, error: 'no document' }); return; }
       // the formatted tree comes from the formatter itself (no re-parse of
       // its output); a tree it declines (an error node) is re-parsed instead
       const fp = formatParsed(root, opts);
-      if (!fp) { const out = format(root, opts); self.postMessage({ id, text: out, ...parseResult(out) }); return; }
+      if (!fp) { const out = format(root, opts); reply(out, parseResult(out)); return; }
       root = fp.root; text = fp.text;
-      self.postMessage({ id, text: fp.text, ok: fp.ok, errors: fp.errors, stats: fp.stats, root: descOf(fp.root) });
+      reply(fp.text, { ok: fp.ok, errors: fp.errors, stats: fp.stats, root: descOf(fp.root) });
     } else if (cmd === 'share') {
       self.postMessage({ id, payload: await encodeShare(text) });
     } else if (cmd === 'inspect') {

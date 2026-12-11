@@ -74,9 +74,25 @@ export async function createEditor(container, opts = {}) {
       if (my !== gen) return false;
       performance.mark('jp:edit-fill-split');
       try {
-        if (undoable) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc } });
+        if (undoable) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc }, userEvent: 'format' });
         else view.setState(EditorState.create({ doc, extensions }));
       } finally { suppress = false; filling = false; pending = null; }
+      performance.mark('jp:edit-fill-view');
+      if (wantDiags) { applyDiags(wantDiags); wantDiags = null; }
+      if (wantSel) { applySel(wantSel); wantSel = null; }
+      return true;
+    },
+    // [from, to) of the text replaced by insert, as one step Undo takes back
+    // (Format of a mostly formatted text: only what it changed goes in).
+    // Not an edit. Resolves true once in, false if a setText overtook it.
+    async replaceRange(from, to, insert) {
+      const my = ++gen;
+      suppress = true; filling = true; pending = null;
+      const doc = await toText(insert, () => my === gen);
+      if (my !== gen) return false;
+      // its own Undo step: a change with no user event joins the typing before it
+      try { view.dispatch({ changes: { from, to, insert: doc }, userEvent: 'format' }); }
+      finally { suppress = false; filling = false; pending = null; }
       performance.mark('jp:edit-fill-view');
       if (wantDiags) { applyDiags(wantDiags); wantDiags = null; }
       if (wantSel) { applySel(wantSel); wantSel = null; }
@@ -86,6 +102,7 @@ export async function createEditor(container, opts = {}) {
     // true while a setText is still splitting: the editor does not yet hold
     // the text the caller handed over, so the caller's copy is the document
     isFilling() { return filling; },
+    hasChanges() { return !!pending; },
     length() { return view.state.doc.length; },
     // The pending edits as { base, len, changes: [[from, to, insert], ...] }
     // (positions in the base text, ascending; base/len are the lengths before
