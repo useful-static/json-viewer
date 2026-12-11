@@ -639,7 +639,7 @@ window.addEventListener('keydown', (e) => {
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); doFormat(true); }
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); doCopy(); }
   else if (e.key === 'Escape') { $('search').hidden = true; $('helpbox').hidden = true; $('share').hidden = true; $('insightpanel').hidden = true; $('schemapanel').hidden = true; $('transformpanel').hidden = true; $('diffpanel').hidden = true; $('shelfpanel').hidden = true; }
-  else if (e.key === '?' && tag !== 'TEXTAREA' && tag !== 'INPUT') { $('helpbox').hidden = !$('helpbox').hidden; }
+  // (? presses the ? button: the family's theme.js owns that key on every site)
 });
 
 const SAMPLE = JSON.stringify({

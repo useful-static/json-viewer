@@ -131,6 +131,23 @@
     var order = [t, h, f];
     for (var i = 0; i < order.length; i++) if (order[i]) { order[i].classList.add("us-global"); box.appendChild(order[i]); }
   }
+  /* ---- The family's shared keys ----
+   * ? presses the page's help control, wherever it is: a help box opens or
+   * closes, a help link goes to its page. A page never binds ? itself. Not
+   * while typing in a field, not with Ctrl / Alt / Cmd, once per press, and not
+   * when the page has already used the key (defaultPrevented). */
+  function typing(t) {
+    if (!t || !t.tagName) return false;
+    if (t.isContentEditable || t.tagName === "TEXTAREA" || t.tagName === "SELECT") return true;
+    return t.tagName === "INPUT" && !/^(button|checkbox|color|file|image|radio|range|reset|submit)$/.test(t.type);
+  }
+  window.addEventListener("keydown", function (e) {
+    if (e.key !== "?" || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || typing(e.target)) return;
+    var h = document.querySelector('[data-us-globals] [data-us="help"]');
+    if (!h || !h.getClientRects().length) return;
+    e.preventDefault();
+    if (!e.repeat) h.click();
+  });
   function mountAll() {
     var boxes = document.querySelectorAll("[data-us-globals]");
     for (var i = 0; i < boxes.length; i++) globals(boxes[i]);
