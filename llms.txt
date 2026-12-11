@@ -26,6 +26,13 @@ Example shape: `https://json.place/#data=<copied from Share>`
 
 A document opened from the device, from a URL, or from a share fragment is read in the browser. Nothing is sent to json.place's server beyond the request for the app's own static files. No analytics on document content.
 
+## Questions
+
+- How do I view a JSON file without uploading it? Open https://json.place/ and drop the file, or paste it. The browser parses it. The document is never uploaded.
+- How do I open a JSON file from a URL? Use `https://json.place/?url=<url>`. The file's host must send CORS headers. A deep link adds `&path=a.b[0].c`.
+- How do I share JSON without storing it on a server? Share copies a link whose fragment (`#data=`) carries the document. Browsers do not send the fragment to the server.
+- Is json.place free? Yes. No account, no ads, no tracking, and it works offline after the page has loaded.
+
 ## Source
 
 - [Source code](https://github.com/useful-static/json-viewer)

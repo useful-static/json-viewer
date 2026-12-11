@@ -76,6 +76,10 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; }
 .emptyrow { display: flex; gap: 8px; justify-content: center; margin: 12px 0; flex-wrap: wrap; }
 .urlrow input { flex: 1; min-width: 240px; }
 .fine { color: var(--muted); font-size: 12px; }
+.facts { text-align: left; margin-top: 28px; color: var(--muted); font-size: 14px; line-height: 1.5; }
+.facts h2 { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; margin: 0 0 8px; }
+.facts p { margin: 8px 0; }
+.facts strong, .facts code { color: var(--ink); }
 
 .viewer { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100%; }
 .split { flex: 1; min-height: 0; display: flex; }

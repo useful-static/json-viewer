@@ -5,6 +5,24 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>json.place — private JSON viewer</title>
 <meta name="description" content="A private, fast JSON viewer. Paste or drop JSON, read it as code or a tree, search, format and share a link that never uploads your document. Everything runs in your browser.">
+<link rel="canonical" href="https://json.place/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Useful Static">
+<meta property="og:url" content="https://json.place/">
+<meta property="og:title" content="json.place — private JSON viewer">
+<meta property="og:description" content="Paste or drop JSON. It is parsed in your browser and never uploaded. Share a link that carries the document in the URL fragment.">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="json.place — private JSON viewer">
+<meta name="twitter:description" content="Paste or drop JSON. It is parsed in your browser and never uploaded.">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"json.place","url":"https://json.place/",
+"description":"A private JSON viewer. Paste or drop a document and read it as code, a tree, a table or a graph. The document is parsed in the browser and never uploaded.",
+"applicationCategory":"DeveloperApplication","operatingSystem":"Any (web browser)","isAccessibleForFree":true,
+"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},
+"featureList":["Paste, drop or open a JSON file","Code, tree, table and graph views","Fuzzy search, format and minify","Lossless numbers, including big integers","Share a link that carries the document in the URL fragment","Open a document from a URL when that host sends CORS headers","No account, no ads, no tracking, works offline"],
+"sameAs":["https://github.com/useful-static/json-viewer"],
+"publisher":{"@type":"Organization","name":"Useful Static","url":"https://known.name/"}}
+</script>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#0f1115">
@@ -93,6 +111,12 @@
       <button id="emptyurlgo">Load URL</button>
     </div>
     <p class="fine">No account · no ads · no tracking · works offline</p>
+    <section class="facts">
+      <h2>Questions</h2>
+      <p><strong>How do I view a JSON file without uploading it?</strong> Drop the file here, or paste it. The browser parses it. The document is never uploaded.</p>
+      <p><strong>How do I open JSON from a URL?</strong> Use <code>https://json.place/?url=</code> and the address of the file. That host must send CORS headers. Add <code>&amp;path=a.b[0].c</code> to open one node.</p>
+      <p><strong>How do I share JSON without storing it on a server?</strong> Share copies a link whose fragment carries the document. Browsers do not send the fragment to the server.</p>
+    </section>
   </section>
 
   <section id="viewer" class="viewer" hidden>
