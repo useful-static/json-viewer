@@ -51,12 +51,18 @@ export function parseCompact(text, range = null) {
     type[len] = t; start[len] = s; first[len] = -1; next[len] = -1; count[len] = 0; keyStart[len] = -1;
     return len++;
   }
-  function ws() {
-    for (;;) {
-      const c = text.charCodeAt(pos);
+  // white space: one compare when there is none (small enough to inline), the
+  // loop only when there is
+  function ws() { if (text.charCodeAt(pos) <= 32) skip(); }
+  function skip() {
+    for (let c = text.charCodeAt(pos); c <= 32; c = text.charCodeAt(pos)) {
       if (c === 32 || c === 9 || c === 13) pos++;
-      else if (c === 10) { pos++; if (nLines === lines.length) { const g = new Uint32Array(nLines * 2); g.set(lines); lines = g; } lines[nLines++] = pos; }
-      else return;
+      else if (c === 10) {
+        pos++;
+        if (nLines === lines.length) { const g = new Uint32Array(nLines * 2); g.set(lines); lines = g; }
+        lines[nLines++] = pos;
+        while (text.charCodeAt(pos) === 32) pos++; // the indent
+      } else return;
     }
   }
   // past a string starting at pos (a '"'); true if it holds an escape

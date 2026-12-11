@@ -224,11 +224,11 @@ export function formatCompact(c, opts = {}) {
   // which escapes a lone one), so the bytes are valid UTF-8.
   let buf = new Uint8Array(Math.max(1024, text.length + (text.length >> 1)));
   let bp = 0, off = 0;
-  const room = (n) => {
-    if (bp + n <= buf.length) return;
+  const grow = (n) => {
     const b = new Uint8Array(Math.max(bp + n, buf.length * 2));
     b.set(buf.subarray(0, bp)); buf = b;
   };
+  const room = (n) => { if (bp + n > buf.length) grow(n); }; // small enough to inline
   // chars [s, e) of src (each 1-3 bytes; a surrogate pair 4)
   const copy = (src, s, e) => {
     room(3 * (e - s));

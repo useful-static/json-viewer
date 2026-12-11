@@ -89,9 +89,15 @@ test('compact tree = parse() on repeated keys, small and large objects', () => {
 
 test('compact tree = parse() on scalars and empties', () => { for (const s of scalars) check(s, JSON.stringify(s)); });
 
+// the four white-space chars, mixed, between every token (and line starts after \n and \r\n)
+test('compact tree = parse() with tabs, CR and LF between tokens', () => {
+  for (const d of ['{\t"a"\t:\t[\t1\t,\t2\t]\t}', '\r\n\t{ \r\n\t\t"a" :\r\n 1,\n\t"b":\t\t{\t}\r\n}\t\n', '[\n\n  \t\n]', '\t\r\n 1 \t\r\n']) check(d, JSON.stringify(d));
+});
+
 test('parseCompact bails on what is not strict JSON (the full parser reports it)', () => {
   const bad = ['', ' ', '[1,]', '{"a":1,}', '{a:1}', "['x']", '[01]', '[1.]', '[.5]', '[1e]', '[-]', 'NaN', '[Infinity]', '"\\x"', '"\\u12G4"',
-    '"a\nb"', '"\u0001"', '"open', '[1', '{"a"', '{"a":}', '[1] [2]', 'tru', 'nul', '[true false]', '[' .repeat(1002) + ']'.repeat(1002)];
+    '"a\nb"', '"\u0001"', '"open', '[1', '{"a"', '{"a":}', '[1] [2]', 'tru', 'nul', '[true false]', '[' .repeat(1002) + ']'.repeat(1002),
+    '[1,\u000c2]', '[\u00011]', '{"a":\u000b1}', '[1\u0000]'];  // control chars that are not JSON white space
   for (const s of bad) {
     assert.throws(() => parseCompact(s), (e) => e === BAIL, JSON.stringify(s.slice(0, 30)));
     assert.ok(!parse(s).ok, `parse() also rejects ${JSON.stringify(s.slice(0, 30))}`);
