@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../js/json-parse.js';
 import { parseCompact, lineCol, BAIL } from '../js/json-compact.js';
-import { view, plainOf, descC, childrenWindowC, locateC, atOffsetC, tableWindowC, formatC } from '../js/compact-query.js';
+import { view, plainOf, descC, childrenWindowC, locateC, atOffsetC, tableWindowC, formatC, formatCompact } from '../js/compact-query.js';
 import { toPlain, graphModel } from '../js/tree-query.js';
 import { resolvePath } from '../js/path.js';
 import { searchTree } from '../js/fuzzy.js';
@@ -56,6 +56,9 @@ function check(src, label) {
   for (let off = -1; off <= src.length; off++) assert.deepEqual(atOffsetC(c, off), atOffset(p.root, off), `${label} @${off}: atOffset`);
   for (const opts of [{ indent: 2 }, { indent: 4 }, { minify: true }]) {
     assert.equal(formatC(c, opts), format(p.root, opts), `${label} ${JSON.stringify(opts)}: formatC`);
+    // the tree built while writing = parsing the written text back
+    const fc = formatCompact(c, opts);
+    assert.deepEqual(fc.compact, parseCompact(fc.text), `${label} ${JSON.stringify(opts)}: formatCompact tree`);
   }
 }
 

@@ -16,7 +16,7 @@ import { jsonPath } from './jsonpath.js';
 import { diff } from './diff.js';
 import { MAX_TEXT, tooLarge } from './limits.js';
 import { parseCompact, lineCol, BAIL } from './json-compact.js';
-import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, formatC } from './compact-query.js';
+import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, formatCompact } from './compact-query.js';
 
 // A valid document is held as the compact tree (typed arrays: ~13% of the
 // object tree's memory, parsed ~5x faster); a document with syntax errors as
@@ -33,13 +33,17 @@ const resolve = (parts) => {
   return nid < 0 ? null : view(compact, nid);
 };
 
+// hold a compact tree; what the main thread is told of it
+function takeCompact(c) {
+  compact = c; root = null; text = c.text;
+  const errors = c.dups.map(([ks, key]) => ({ message: `duplicate key "${key}"`, ...lineCol(c, ks), offset: ks, severity: 'warning' }));
+  return { ok: true, errors, stats: { nodes: c.nodes, bytes: c.text.length, depth: c.depth }, root: descC(c, 0) };
+}
+
 function parseResult(t) {
   text = t;
   try {
-    const c = parseCompact(t);
-    compact = c; root = null;
-    const errors = c.dups.map(([ks, key]) => ({ message: `duplicate key "${key}"`, ...lineCol(c, ks), offset: ks, severity: 'warning' }));
-    return { ok: true, errors, stats: { nodes: c.nodes, bytes: t.length, depth: c.depth }, root: descC(c, 0) };
+    return takeCompact(parseCompact(t));
   } catch (err) {
     if (err !== BAIL) throw err;
   }
@@ -105,9 +109,9 @@ self.onmessage = async (e) => {
     } else if (cmd === 'format') {
       const opts = { minify: !!e.data.minify, indent: e.data.indent ?? 2 };
       if (compact) {
-        // written from the typed arrays, then parsed back compactly (fast)
-        const out = formatC(compact, opts);
-        self.postMessage({ id, text: out, ...parseResult(out) });
+        // written from the typed arrays, with the new tree built while writing
+        const fc = formatCompact(compact, opts);
+        self.postMessage({ id, text: fc.text, ...takeCompact(fc.compact) });
         return;
       }
       if (!root) { self.postMessage({ id, error: 'no document' }); return; }

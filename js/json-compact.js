@@ -10,7 +10,7 @@ export const OBJ = 1, ARR = 2, STR = 3, NUM = 4, TRUE = 5, FALSE = 6, NUL = 7;
 const MAX_DEPTH = 1000;
 
 // Returns { text, len, type, start, end, first, next, count, keyStart,
-// lineStarts, nodes, depth, dups } -- dups: [keyStart, key] per repeated key,
+// lineStarts, nodes, depth, dups } -- dups: [keyStart, key, member id] per repeated key,
 // in parse()'s warning order. Throws BAIL.
 export function parseCompact(text) {
   const n = text.length;
@@ -134,7 +134,7 @@ export function parseCompact(text) {
       if (cnt === 0) only = key;
       else {
         if (!seen) { seen = new Set(); seen.add(only); }
-        if (seen.has(key)) dups.push([ks, key]); else seen.add(key);
+        if (seen.has(key)) dups.push([ks, key, v]); else seen.add(key);
       }
       if (last < 0) first[id] = v; else next[last] = v;
       last = v;

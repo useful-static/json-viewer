@@ -189,35 +189,72 @@ export function atOffsetC(c, offset) {
 // source literal is copied when it holds no escape and no surrogate (then it is
 // exactly what JSON.stringify of its value writes); otherwise it is decoded and
 // re-encoded, as format() does.
-const RE_ENCODE = /[\\\ud800-\udfff]/;
-export function formatC(c, opts = {}) {
+export const formatC = (c, opts) => formatCompact(c, opts).text;
+
+// formatC's text AND the compact tree of it -- what parseCompact(text) would
+// return -- built while writing. The shape does not change (same node ids,
+// links, counts, types), so only the offsets, the line starts and the repeated
+// keys' positions are new; nothing parses the output back.
+const SPECIAL = /[\\\ud800-\udfff]/g;
+export function formatCompact(c, opts = {}) {
   const minify = !!opts.minify;
   const unit = minify ? '' : ' '.repeat(opts.indent ?? 2);
   const pads = [];
   const pad = (d) => pads[d] ?? (pads[d] = '\n' + unit.repeat(d));
   const text = c.text;
+  const start = new Uint32Array(c.len);
+  const end = new Uint32Array(c.len);
+  const keyStart = c.keyStart.slice();
+  const lines = [0];
+  // where a string needs re-encoding: every '\' and surrogate in the source,
+  // found in one scan; strings are written in source order, so one cursor
+  // walks this list instead of each string being cut out and tested
+  const special = [];
+  SPECIAL.lastIndex = 0;
+  for (let m; (m = SPECIAL.exec(text));) special.push(m.index);
+  let sc = 0;
   const out = [];
-  const str = (s, e) => (RE_ENCODE.test(text.slice(s + 1, e - 1)) ? JSON.stringify(strValue(text, s, e)) : text.slice(s, e));
+  let off = 0;
+  const put = (s) => { out.push(s); off += s.length; };
+  const nl = (d) => { if (!minify) { lines.push(off + 1); put(pad(d)); } };
+  const strOf = (s, e) => {
+    while (sc < special.length && special[sc] <= s) sc++;
+    return sc < special.length && special[sc] < e - 1 ? JSON.stringify(strValue(text, s, e)) : text.slice(s, e);
+  };
+  const str = (s, e) => put(strOf(s, e));
+  const sep = minify ? ':' : ': ';
   walk(0, 0);
-  return out.join('');
+  const out2 = out.join('');
+  return {
+    text: out2,
+    compact: {
+      text: out2, len: c.len, type: c.type, first: c.first, next: c.next, count: c.count,
+      start, end, keyStart, lineStarts: Uint32Array.from(lines), nodes: c.nodes, depth: c.depth,
+      dups: c.dups.map(([, key, v]) => [keyStart[v], key, v]),
+    },
+  };
   function walk(id, d) {
     const t = c.type[id];
+    start[id] = off;
     if (t === OBJ || t === ARR) {
       const n = c.count[id];
-      if (!n) { out.push(t === OBJ ? '{}' : '[]'); return; }
-      out.push(t === OBJ ? '{' : '[');
-      let i = 0;
-      for (let k = c.first[id]; k >= 0; k = c.next[k], i++) {
-        if (!minify) out.push(pad(d + 1));
-        if (t === OBJ) { const ks = c.keyStart[k]; out.push(str(ks, strEnd(text, ks)), minify ? ':' : ': '); }
-        walk(k, d + 1);
-        if (i < n - 1) out.push(',');
+      if (!n) put(t === OBJ ? '{}' : '[]');
+      else {
+        put(t === OBJ ? '{' : '[');
+        let i = 0;
+        for (let k = c.first[id]; k >= 0; k = c.next[k], i++) {
+          nl(d + 1);
+          if (t === OBJ) { const ks = c.keyStart[k]; keyStart[k] = off; str(ks, strEnd(text, ks)); put(sep); }
+          walk(k, d + 1);
+          if (i < n - 1) put(',');
+        }
+        nl(d);
+        put(t === OBJ ? '}' : ']');
       }
-      if (!minify) out.push(pad(d));
-      out.push(t === OBJ ? '}' : ']');
-    } else if (t === STR) out.push(str(c.start[id], c.end[id]));
-    else if (t === NUM) out.push(rawOf(c, id));
-    else out.push(t === TRUE ? 'true' : t === FALSE ? 'false' : 'null');
+    } else if (t === STR) str(c.start[id], c.end[id]);
+    else if (t === NUM) put(rawOf(c, id));
+    else put(t === TRUE ? 'true' : t === FALSE ? 'false' : 'null');
+    end[id] = off;
   }
 }
 
