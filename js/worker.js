@@ -15,7 +15,7 @@ import { detectKind } from './preview.js';
 import { jsonPath } from './jsonpath.js';
 import { diff } from './diff.js';
 import { MAX_TEXT, tooLarge } from './limits.js';
-import { parseCompact, lineCol, BAIL } from './json-compact.js';
+import { parseCompact, editCompact, lineCol, BAIL } from './json-compact.js';
 import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, formatCompact } from './compact-query.js';
 
 // A valid document is held as the compact tree (typed arrays: ~13% of the
@@ -90,6 +90,9 @@ self.onmessage = async (e) => {
         t = t.slice(0, from) + ins + t.slice(to);
       }
       if (t.length !== len) { self.postMessage({ id, stale: true }); return; }
+      // a valid tree re-parses only the container around the changes
+      const spliced = compact && changes.length ? editCompact(compact, t, changes[0][0], changes[changes.length - 1][1]) : null;
+      if (spliced) { self.postMessage({ id, spliced: true, ...takeCompact(spliced) }); return; }
       self.postMessage({ id, ...parseResult(t) });
     } else if (cmd === 'parseShare') {
       const t = await decodeShare(e.data.payload);

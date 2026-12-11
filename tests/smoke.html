@@ -159,6 +159,18 @@ if (adoc) {
   ok(Number(ds.reparseDelta || 0) > 0 && !ds.reparseFull, `app edits re-parse from their changes, never the full-text fallback [delta=${ds.reparseDelta} full=${ds.reparseFull}]`);
   ok(loaded.startsWith('[') && grown && /\bvalid$/.test(adoc.getElementById('status').textContent),
     `app an edit near the end re-parses from its changes (= a full parse, valid) [nodes ${nodes0} -> ${nodes()}, full parse ${want.nodes}]`);
+  // a key typed inside a string of the first element re-parses only that
+  // object (spliced into the tree), and the tree shows the new value
+  const spl0 = Number(ds.reparseSpliced || 0);
+  key('Home', { ctrlKey: true }); key('ArrowDown'); // line 2, column 0 (Home would stop after the indent)
+  for (let i = 0; i < '  {"id":1,"name":"alpha'.length; i++) key('ArrowRight');
+  adoc.execCommand('insertText', false, 'Q');
+  const want2 = parse(cmText()).stats;
+  let splicedOk = false;
+  for (let i = 0; i < 40 && !splicedOk; i++) { await new Promise((res) => setTimeout(res, 100)); splicedOk = Number(ds.reparseSpliced || 0) === spl0 + 1 && adoc.getElementById('status').textContent.startsWith(`${want2.bytes} B · ${want2.nodes.toLocaleString()} nodes`); }
+  await new Promise((res) => setTimeout(res, 200));
+  ok(splicedOk && /alphaQ/.test(cmText()) && /alphaQ/.test(adoc.getElementById('tree').textContent),
+    `app a key inside a string re-parses only its container, and the tree shows it [spliced +${Number(ds.reparseSpliced || 0) - spl0}, editor ${/alphaQ/.test(cmText())}, tree ${JSON.stringify(adoc.getElementById('tree').textContent.slice(0, 120))}]`);
   adoc.getElementById('edit').click();
   await new Promise((res) => setTimeout(res, 200));
   const roText = [...adoc.querySelectorAll('#code .code-row')].map((r) => r.textContent).join('\n');

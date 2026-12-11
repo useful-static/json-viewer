@@ -12,9 +12,11 @@ const MAX_DEPTH = 1000;
 // Returns { text, len, type, start, end, first, next, count, keyStart,
 // lineStarts, nodes, depth, dups } -- dups: [keyStart, key, member id] per repeated key,
 // in parse()'s warning order. Throws BAIL.
-export function parseCompact(text) {
-  const n = text.length;
-  let cap = 1024 + (n >> 3);
+// range { from, to, depth }: parse only the one value spanning [from, to)
+// (a container, at that depth); lineStarts then lists the lines inside it.
+export function parseCompact(text, range = null) {
+  const n = range ? range.to : text.length;
+  let cap = 1024 + ((n - (range ? range.from : 0)) >> 3);
   let type = new Uint8Array(cap);
   let start = new Uint32Array(cap);
   let end = new Uint32Array(cap);
@@ -25,8 +27,8 @@ export function parseCompact(text) {
   let len = 0;
   let keys = 0;
   let maxDepth = 0;
-  let pos = 0;
-  const lines = [0];
+  let pos = range ? range.from : 0;
+  const lines = range ? [] : [0];
   const dups = [];
 
   function grow() {
@@ -172,17 +174,125 @@ export function parseCompact(text) {
     return id;
   }
 
-  ws();
-  if (pos >= n) throw BAIL;
-  value(0);
-  ws();
-  if (pos !== n) throw BAIL;
+  if (range) {
+    value(range.depth);
+    if (pos !== n) throw BAIL;
+  } else {
+    ws();
+    if (pos >= n) throw BAIL;
+    value(0);
+    ws();
+    if (pos !== n) throw BAIL;
+  }
   return {
     text, len,
     type: type.slice(0, len), start: start.slice(0, len), end: end.slice(0, len),
     first: first.slice(0, len), next: next.slice(0, len), count: count.slice(0, len), keyStart: keyStart.slice(0, len),
     lineStarts: Uint32Array.from(lines), nodes: len + keys, depth: maxDepth, dups,
   };
+}
+
+// The tree of `text` (= c.text with [from, to) replaced; to is in c.text),
+// re-parsing only the smallest container that holds the change inside its
+// brackets and splicing its subtree into the arrays. Ids are preorder, so a
+// subtree is one id range, and start rises with id. Equals parseCompact(text);
+// null when the change is not inside a container or that container does not
+// parse on its own (the caller parses the whole text).
+export function editCompact(c, text, from, to) {
+  const delta = text.length - c.text.length;
+  const { type, start, end, first, next, count, keyStart } = c;
+  // descend to the deepest container whose brackets enclose [from, to)
+  const inside = (v) => (type[v] === OBJ || type[v] === ARR) && start[v] < from && to < end[v];
+  if (!c.len || !inside(0)) return null;
+  let C = 0, depthC = 0;
+  const ancestors = [];
+  for (;;) {
+    let v = first[C];
+    while (v >= 0 && end[v] <= from) v = next[v];
+    if (v < 0 || !inside(v)) break;
+    ancestors.push(C);
+    C = v; depthC++;
+  }
+  const oldEnd = end[C];
+  let sub;
+  try { sub = parseCompact(text, { from: start[C], to: oldEnd + delta, depth: depthC }); } catch (err) { if (err === BAIL) return null; throw err; }
+  // the old subtree: ids [C, C + oldSize); its keys and deepest value
+  let lo = C + 1, hi = c.len;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (start[m] < oldEnd) lo = m + 1; else hi = m; }
+  const oldSize = lo - C;
+  let oldKeys = 0, oldSubDepth = 0;
+  const stack = [];
+  for (let x = C; x < C + oldSize; x++) {
+    while (stack.length && stack[stack.length - 1] <= start[x]) stack.pop();
+    const d = depthC + stack.length;
+    if (d > oldSubDepth) oldSubDepth = d;
+    if (type[x] === OBJ) oldKeys += count[x];
+    if (type[x] === OBJ || type[x] === ARR) stack.push(end[x]);
+  }
+  const newSize = sub.len, diff = newSize - oldSize, len = c.len + diff, tail = C + oldSize;
+  const startC = start[C], keyC = keyStart[C], nextC = next[C];
+  const shift = (o) => (o >= oldEnd ? o + delta : o); // an offset after the container
+  const remap = (id) => (id >= tail ? id + diff : id); // an id after the subtree
+  // duplicate keys, in completion order (= order of the member's end): the
+  // subtree's own replace the old ones there; the rest keep their places
+  // (read from the old arrays, before they change)
+  const before = [], after = [];
+  for (const d of c.dups) {
+    const v = d[2];
+    if (v > C && v < tail) continue;
+    if (end[v] <= startC) before.push(d);
+    else after.push([shift(d[0]), d[1], remap(v)]);
+  }
+  const dups = before.concat(sub.dups.map(([ks, key, v]) => [ks, key, v + C]), after);
+  // The same node count (typing inside a string or a number, mostly) keeps
+  // every id: the arrays are updated IN PLACE -- c is consumed -- instead of
+  // copying seven arrays of the whole tree.
+  const inPlace = diff === 0;
+  const T = inPlace ? type : new Uint8Array(len), S = inPlace ? start : new Uint32Array(len), E = inPlace ? end : new Uint32Array(len);
+  const F = inPlace ? first : new Int32Array(len), N = inPlace ? next : new Int32Array(len);
+  const K = inPlace ? count : new Uint32Array(len), KS = inPlace ? keyStart : new Int32Array(len);
+  const y0 = C + newSize;
+  if (!inPlace) {
+    // before the subtree: earlier values are unchanged (each ends before it, and
+    // its first child and next sibling are at most C); after it, every pointer
+    // is -1 or another id after it
+    T.set(type.subarray(0, C)); S.set(start.subarray(0, C)); E.set(end.subarray(0, C));
+    F.set(first.subarray(0, C)); N.set(next.subarray(0, C)); K.set(count.subarray(0, C)); KS.set(keyStart.subarray(0, C));
+    T.set(type.subarray(tail), y0); K.set(count.subarray(tail), y0);
+    S.set(start.subarray(tail), y0); E.set(end.subarray(tail), y0);
+    F.set(first.subarray(tail), y0); N.set(next.subarray(tail), y0); KS.set(keyStart.subarray(tail), y0);
+    for (let y = y0; y < len; y++) { if (F[y] >= 0) F[y] += diff; if (N[y] >= 0) N[y] += diff; }
+  }
+  // only the ancestors end after the subtree, and only they have a next sibling after it
+  for (const x of ancestors) { E[x] = end[x] + delta; N[x] = remap(next[x]); }
+  // after it, every offset moves by delta
+  if (delta) for (let y = y0; y < len; y++) { S[y] += delta; E[y] += delta; if (KS[y] >= 0) KS[y] += delta; }
+  // the new subtree, ids moved up by C; its root keeps its key and next sibling
+  T.set(sub.type, C); S.set(sub.start, C); E.set(sub.end, C); K.set(sub.count, C); KS.set(sub.keyStart, C);
+  for (let i = 0; i < newSize; i++) { const f = sub.first[i], nx = sub.next[i]; F[C + i] = f < 0 ? f : f + C; N[C + i] = nx < 0 ? nx : nx + C; }
+  KS[C] = keyC; N[C] = remap(nextC);
+  // line starts: those before the container, its own, those after it moved
+  // (in place too when the container keeps its line count)
+  const ls = c.lineStarts, sl = sub.lineStarts;
+  const firstAbove = (o, i, j) => { while (i < j) { const m = (i + j) >> 1; if (ls[m] <= o) i = m + 1; else j = m; } return i; };
+  const a = firstAbove(startC, 0, ls.length), b = firstAbove(oldEnd, a, ls.length);
+  let L = ls;
+  if (b - a === sl.length) L.set(sl, a);
+  else { L = new Uint32Array(a + sl.length + ls.length - b); L.set(ls.subarray(0, a)); L.set(sl, a); L.set(ls.subarray(b), a + sl.length); }
+  if (delta) for (let j = a + sl.length; j < L.length; j++) L[j] += delta;
+  // depth: the new subtree's, unless the old deepest value was outside it
+  let depth;
+  if (sub.depth >= c.depth || oldSubDepth < c.depth) depth = Math.max(sub.depth, c.depth);
+  else {
+    depth = 0; stack.length = 0;
+    for (let x = 0; x < len; x++) {
+      while (stack.length && stack[stack.length - 1] <= S[x]) stack.pop();
+      if (stack.length > depth) depth = stack.length;
+      if (T[x] === OBJ || T[x] === ARR) stack.push(E[x]);
+    }
+  }
+  const nodes = c.nodes - oldSize - oldKeys + sub.nodes;
+  return { text, len, type: T, start: S, end: E, first: F, next: N, count: K, keyStart: KS, lineStarts: L, nodes, depth, dups };
 }
 
 // 1-based line/col of an offset (col counts UTF-16 units, as parse() does)

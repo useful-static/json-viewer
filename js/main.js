@@ -72,7 +72,7 @@ async function flushEdits() {
   if (!delta) return;
   performance.mark('jp:reparse-start');
   let res;
-  // which path ran, counted on <html data-reparse-delta/-full> for the tests:
+  // which path ran, counted on <html data-reparse-delta/-full/-spliced> for the tests:
   // a fallback hides a broken patch, so a test asserts it did not happen
   const count = (k) => { const d = document.documentElement.dataset; d[k] = String(Number(d[k] || 0) + 1); };
   try {
@@ -81,7 +81,7 @@ async function flushEdits() {
       if (!code.isEditor || code.isFilling()) return; // a new text is going in; it brings its own parse
       count('reparseFull'); res = await ask('parse', { text: code.getText() });
     }
-    else count('reparseDelta');
+    else { count('reparseDelta'); if (res.spliced) count('reparseSpliced'); } // spliced: only the container around the edit re-parsed
   } catch (err) { tell(err.message); return; }
   performance.mark('jp:reparse-parsed');
   applyParsed(res, null, { fromEdit: true, keepTree: true, len: delta.len });
