@@ -5,9 +5,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { parseCompact, BAIL } from '../js/json-compact.js';
-import { formatC } from '../js/compact-query.js';
-import { loadWasm, parseFast, wasmParse } from '../js/wasm-parse.js';
+import { parseCompact, editCompact, BAIL } from '../js/json-compact.js';
+import { formatC, formatCompact } from '../js/compact-query.js';
+import { loadWasm, parseFast, wasmParse, formatFast, wasmFormat } from '../js/wasm-parse.js';
 import { generatedDoc, fixtures, scalars } from './sample-docs.mjs';
 
 const WASM = new URL('../wasm/parse.wasm', import.meta.url);
@@ -75,6 +75,42 @@ test('no instance (address space short): the JS parser runs, same tree', () => {
   } finally { WebAssembly.Instance = Instance; }
 });
 
+// every escape JSON has, alone and in pairs (a pair is one char; a lone
+// surrogate stays escaped, lowercase), in values and in keys
+const ESC = '"\\" \\\\ \\/ \\b \\f \\n \\r \\t \\u0000 \\u001F \\u0041 \\u00e9 \\u4E2D \\u2028 \\ud83d\\ude00 \\uD83D\\uDE00 \\ud83d \\ude00 \\ud83dx \\ud83d\\u0041 \\ude00\\ud83d é😀\\u00e9"';
+const FMT = [...DOCS, ['escapes', `{${ESC}: [${ESC}, {"\\u0061": 1, "a\\tb": ${ESC}}], "😀\\n": "x"}`]];
+const OPTS = [{ indent: 2 }, { indent: 4 }, { minify: true }];
+function sameFormat(c, o, what) {
+  const runs = wasmFormat.runs;
+  assert.deepEqual(formatFast(c, o), formatCompact(c, o), what);
+  return wasmFormat.runs - runs;
+}
+
+test('the WebAssembly format equals formatCompact', () => {
+  let runs = 0, n = 0;
+  // a tree from the JS parser (its text encoded in) and from the module (its
+  // UTF-8 copied over from the parse's instance)
+  for (const parse of [parseCompact, parseFast]) {
+    for (const [name, src] of FMT) for (const o of OPTS) { runs += sameFormat(parse(src), o, `${parse.name}: ${name} ${JSON.stringify(o)}`); n++; }
+  }
+  assert.equal(runs, n, 'every format went through the module');
+});
+
+test('the WebAssembly format of an edited tree (ids out of text order) equals formatCompact', () => {
+  let c = parseCompact(generatedDoc()), text = c.text, edits = 0;
+  const ins = ['{"n": [1, "é", {"\\u0061": "\\ud83d"}]}', '"x😀"', '[[], {}, -1.5e3]', 'null'];
+  for (let i = 0; edits < 40; i++) {
+    const id = 1 + ((i * 7919) % (c.len - 1)); // a node not the root
+    if (c.type[id] === 1 || c.type[id] === 2) continue; // a scalar
+    const s = ins[i % ins.length], from = c.start[id], to = c.end[id];
+    text = text.slice(0, from) + s + text.slice(to);
+    const got = editCompact(c, text, from, to);
+    assert.ok(got && !got.errors, `edit ${i} spliced`);
+    c = got; edits++;
+    if (edits % 10 === 0) for (const o of OPTS) assert.equal(sameFormat(c, o, `after ${edits} edits ${JSON.stringify(o)}`), 1);
+  }
+});
+
 test('a large text: the UTF-8 room grows, the node arrays grow', () => {
   // mostly 3-byte chars: more than 1.5 bytes a char (the first room); and
   // many small values: past the module's first node estimate
@@ -82,4 +118,12 @@ test('a large text: the UTF-8 room grows, the node arrays grow', () => {
   const tiny = '[' + Array.from({ length: 60000 }, (_, i) => i % 10).join(',') + ']';
   const lines = '[\n' + Array.from({ length: 60000 }, () => '0').join(',\n') + '\n]';
   for (const [name, s] of [['wide', wide], ['tiny values', tiny], ['many lines', lines]]) assert.equal(same(s, name), 1, name);
+  // the formatter's room too (a JS parser's tree: its text encoded in), and its output growing
+  for (const [name, s] of [['wide', wide], ['deep', '['.repeat(1000) + '"é"' + ']'.repeat(1000)]]) {
+    assert.equal(sameFormat(parseCompact(s), { indent: 4 }, `format ${name}`), 1, `format ${name}`);
+  }
+});
+
+test('a text with a lone surrogate is formatted in JS', () => {
+  for (const s of ['{"\ud800": 1, "a": ["x\udc00"]}']) assert.equal(sameFormat(parseCompact(s), {}, JSON.stringify(s)), 0);
 });

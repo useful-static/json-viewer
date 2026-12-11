@@ -64,7 +64,7 @@ Headless Chromium, `./tests/perf-probe.sh` (`EDIT=1` adds the editing arm),
 - `js/format.js` — pretty-print / minify from the tree.
 - `js/path.js`, `js/fuzzy.js`, `js/share.js`, `js/limits.js` — paths, search, share links, input caps.
 - `js/json-compact.js`, `js/compact-query.js` — the worker's tree as typed arrays (strict and recovering parsers, the edit splice) and its queries and formatter.
-- `wasm/parse.c`, `js/wasm-parse.js`, `build-wasm.sh` — the strict whole-text parser in WebAssembly, the same arrays; JS when it is not built.
+- `wasm/parse.c`, `js/wasm-parse.js`, `build-wasm.sh` — the strict whole-text parser and the formatter in WebAssembly, the same arrays and text; JS when it is not built.
 - `js/piece-text.js` — an edited text as pieces (no whole-text copy per edit).
 - `js/worker.js` — parse/search/format/share off the main thread; the parsed tree stays here.
 - `js/tree-query.js`, `js/tree-model.js` — worker-side tree queries (child windows, locate, offset) and the main-side segment row model.

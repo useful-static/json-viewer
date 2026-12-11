@@ -74,7 +74,8 @@ if (!booted) {
       return ok ? performance.now() - t : NaN;
     };
     const readFmtMs = await fmtOnce();
-    line += ` read_format_ms=${Number.isFinite(readFmtMs) ? readFmtMs.toFixed(0) : 'TIMEOUT'}`;
+    const fd = adoc.documentElement.dataset; // the worker's formatter and its own ms
+    line += ` read_format_ms=${Number.isFinite(readFmtMs) ? readFmtMs.toFixed(0) : 'TIMEOUT'} formatter=${fd.formatter} format_worker_ms=${fd.formatMs} format_steps=${fd.formatSteps}`;
     const longAt = []; // each stall as start@duration, ms from the Edit click (the app frame's clock)
     let tbApp = 0;
     try { new app.contentWindow.PerformanceObserver((l) => { for (const e of l.getEntries()) { if (gcWindows.some(([s, t]) => e.startTime <= t && e.startTime + e.duration >= s)) continue; longs.push(e.duration); longAt.push(`${(e.startTime - tbApp).toFixed(0)}@${e.duration.toFixed(0)}`); } }).observe({ type: 'longtask' }); } catch {}

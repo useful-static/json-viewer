@@ -16,10 +16,10 @@ import { jsonPath } from './jsonpath.js';
 import { diff } from './diff.js';
 import { MAX_TEXT, tooLarge } from './limits.js';
 import { parseCompact, parseLoose, editCompact, lineCol, BAIL, INVALID } from './json-compact.js';
-import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, formatCompact } from './compact-query.js';
+import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC } from './compact-query.js';
 import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
-import { loadWasm, parseFast, wasmParse } from './wasm-parse.js';
+import { loadWasm, parseFast, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
 
 // the WebAssembly parser (wasm/parse.wasm, built at deploy): a whole-text
 // parse waits for it to compile (a few ms); without it the JS parser runs
@@ -167,8 +167,11 @@ self.onmessage = async (e) => {
       }
       if (compact) {
         // written from the typed arrays, with the new tree built while writing
-        const fc = formatCompact(compact, opts);
-        reply(fc.text, takeCompact(fc.compact));
+        const t0 = performance.now(), runs = wasmFormat.runs;
+        const fc = formatFast(compact, opts); // (the module, else formatCompact)
+        // which formatter ran and its ms (the perf probe prints them)
+        const formatter = wasmFormat.runs > runs ? 'wasm' : 'js', formatMs = Math.round(performance.now() - t0);
+        reply(fc.text, { ...takeCompact(fc.compact), formatter, formatMs, formatSteps: formatter === 'wasm' ? wasmFormat.steps : null });
         return;
       }
       if (!root) { self.postMessage({ id, error: 'no document' }); return; }

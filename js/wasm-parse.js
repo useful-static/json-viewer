@@ -1,6 +1,6 @@
-// json.place: parseCompact for a whole text through wasm/parse.wasm (C, see
-// wasm/parse.c), ~3x faster at 50 MB, else the JS parser. The result equals
-// parseCompact(text) in every field, and a syntax error throws BAIL as it does.
+// json.place: parseCompact for a whole text, and formatCompact, through
+// wasm/parse.wasm (C, see wasm/parse.c), else in JS. The results equal the JS
+// ones in every field, and a syntax error throws BAIL as parseCompact does.
 //
 // The text goes in as UTF-8 (encodeInto); offsets come back in UTF-16 units.
 // The JS parser runs instead when the module is not loaded (not built, or no
@@ -9,7 +9,7 @@
 // module runs out of memory. Each parse gets its own instance, dropped after:
 // its memory (text, arrays) goes with it.
 import { parseCompact, BAIL } from './json-compact.js';
-import { strEnd, strValue } from './compact-query.js';
+import { strEnd, strValue, formatCompact } from './compact-query.js';
 
 let mod = null;
 // min: chars below which the JS parser runs (about as fast as an instance);
@@ -35,6 +35,69 @@ export function parseFast(text) {
   if (!mod || text.length < wasmParse.min || !(text.isWellFormed ? text.isWellFormed() : false)) return parseCompact(text);
   const got = run(text);
   return got || parseCompact(text); // (no instance, or out of memory)
+}
+
+// formatCompact(c, opts) through the module: the same text and tree. The JS
+// formatter runs for a recovered tree, a small or not well-formed text, one
+// deeper than the parsers allow, or no module or instance. The text and the
+// tree's arrays are copied in; the new offsets are copied out, so the
+// instance's memory goes when this returns.
+export const wasmFormat = { runs: 0, steps: null };
+// tree -> its text's UTF-8 (a view of the parse's instance), for the trees the
+// module parsed; an edit makes a new tree object, which has none
+const utf8 = new WeakMap();
+export function formatFast(c, opts = {}) {
+  const text = String(c.text);
+  if (!mod || c.errors || text.length < wasmParse.min || c.depth > 1000 || !(text.isWellFormed ? text.isWellFormed() : false)) return formatCompact(c, opts);
+  return fmt(c, text, opts) || formatCompact(c, opts);
+}
+
+function fmt(c, text, opts) {
+  const t = [performance.now()];
+  let x;
+  try { x = new WebAssembly.Instance(mod, {}).exports; } catch { return null; }
+  const len = c.len, u8 = utf8.get(c);
+  let room = u8 ? u8.length : text.length + (text.length >> 1), optr = x.fsetup(room, len), wrote;
+  if (!optr) return null;
+  const at = (i) => new Uint32Array(x.memory.buffer, optr, 12)[i];
+  // a tree the module parsed: its UTF-8 is still in that instance (a copy,
+  // not an encode); else encoded
+  if (u8) { new Uint8Array(x.memory.buffer, at(0), room).set(u8); wrote = { read: text.length, written: room }; }
+  else wrote = new TextEncoder().encodeInto(text, new Uint8Array(x.memory.buffer, at(0), room));
+  if (wrote.read < text.length) {
+    room = 3 * text.length; optr = x.fsetup(room, len);
+    if (!optr) return null;
+    wrote = new TextEncoder().encodeInto(text, new Uint8Array(x.memory.buffer, at(0), room));
+  }
+  t.push(performance.now());
+  let b = x.memory.buffer;
+  new Uint8Array(b, at(1), len).set(c.type.subarray(0, len));
+  new Uint32Array(b, at(2), len).set(c.start.subarray(0, len));
+  new Uint32Array(b, at(3), len).set(c.end.subarray(0, len));
+  new Int32Array(b, at(4), len).set(c.first.subarray(0, len));
+  new Int32Array(b, at(5), len).set(c.next.subarray(0, len));
+  new Uint32Array(b, at(6), len).set(c.count.subarray(0, len));
+  new Int32Array(b, at(7), len).set(c.keyStart.subarray(0, len));
+  t.push(performance.now());
+  if (x.format(wrote.written, opts.minify ? 0 : (opts.indent ?? 2))) return null;
+  t.push(performance.now());
+  b = x.memory.buffer; // (it may have grown)
+  const out = new TextDecoder().decode(new Uint8Array(b, at(8), at(9)));
+  t.push(performance.now());
+  const start = new Uint32Array(b, at(2), len).slice(), end = new Uint32Array(b, at(3), len).slice();
+  const keyStart = new Int32Array(b, at(7), len).slice(), lineStarts = new Uint32Array(b, at(10), at(11)).slice();
+  t.push(performance.now());
+  wasmFormat.runs++;
+  const ms = (i) => Math.round(t[i + 1] - t[i]);
+  wasmFormat.steps = { textIn: ms(0), treeIn: ms(1), format: ms(2), decode: ms(3), treeOut: ms(4) };
+  return {
+    text: out,
+    compact: {
+      text: out, len, type: c.type, first: c.first, next: c.next, count: c.count,
+      start, end, keyStart, lineStarts, nodes: c.nodes, depth: c.depth,
+      dups: c.dups.map(([, key, v]) => [keyStart[v], key, v]),
+    },
+  };
 }
 
 function run(text) {
@@ -91,10 +154,12 @@ function run(text) {
   t.push(performance.now());
   const ms = (i) => Math.round(t[i + 1] - t[i]);
   wasmParse.steps = { instance: ms(0), textIn: ms(1), parse: ms(2), keys: ms(3) };
-  return {
+  const tree = {
     text, len,
     type: new Uint8Array(b, o[1], len), start: new Uint32Array(b, o[2], len), end,
     first, next, count: new Uint32Array(b, o[6], len), keyStart,
     lineStarts: new Uint32Array(b, o[8], o[14]), nodes: len + o[12], depth: o[13], dups,
   };
+  utf8.set(tree, new Uint8Array(b, o[0], wrote.written));
+  return tree;
 }

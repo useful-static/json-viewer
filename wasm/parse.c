@@ -1,5 +1,5 @@
 // json.place: parseCompact (js/json-compact.js, the whole-text strict parse)
-// in C for WebAssembly, ~3x faster at 50 MB. Built by build-wasm.sh into
+// and formatCompact (js/compact-query.js) in C for WebAssembly. Built by build-wasm.sh into
 // wasm/parse.wasm (not in git); js/wasm-parse.js drives it and falls back to
 // the JS parser when it is missing.
 //
@@ -236,4 +236,177 @@ __attribute__((export_name("parse"))) u32 parse(u32 n) {
   out[7] = (u32)keyStart; out[8] = (u32)lines; out[9] = (u32)dups; out[10] = (u32)big;
   out[11] = len; out[12] = keys; out[13] = maxDepth; out[14] = nLines; out[15] = nDups; out[16] = nBig;
   return fail;
+}
+
+// ---- formatCompact (js/compact-query.js) for a strict tree, in its own
+// instance: the text's UTF-8 and the tree's arrays are copied in, and the
+// output is the formatted text's UTF-8 plus the new start/end/keyStart (written
+// over the old, each read before it is written) and line starts. Offsets in and
+// out are UTF-16 units: the walk visits nodes in text order, so one cursor
+// (byte sb, unit su) moves forward over the source to each offset asked for.
+static u8 *O; // output bytes
+static u32 bp, oCap, off, ind, sb, su, fLen;
+// O is the heap's last allocation, so it grows in place (no copy); memory past
+// what is written is never touched, so a generous size costs nothing
+static int fmtGrow(u32 n) {
+  u32 c2 = oCap * 2 + n;
+  if (c2 < oCap || !take((u32)O + c2 - heapTop)) return 0;
+  oCap = c2;
+  return 1;
+}
+#define ROOM(n) do { if (bp + (n) > oCap && !fmtGrow(n)) return 0; } while (0)
+// the cursor to unit u, the start of a token: from the end of the last one
+// (or the text's start) it crosses only white space and punctuation, all
+// ASCII, one byte a unit (a string moves the cursor over itself, in str())
+static inline void to(u32 u) { sb += u - su; su = u; }
+static int nl(u32 d) {
+  if (!ind) return 1;
+  lines[nLines++] = off + 1; // (room for all: one a member, one a container)
+  u32 n = 1 + ind * d;
+  ROOM(n);
+  // (locals: a store through a u8 * may alias O and bp, which would be
+  // reloaded after every byte)
+  u8 *o = O + bp, *e = o + n;
+  *o++ = 10;
+  while (o < e) *o++ = 32;
+  bp += n; off += n;
+  return 1;
+}
+static const char HEX[] = "0123456789abcdef";
+static void uEsc(u32 u) { // \uxxxx, lowercase as JSON.stringify writes it
+  O[bp++] = '\\'; O[bp++] = 'u';
+  O[bp++] = HEX[u >> 12]; O[bp++] = HEX[(u >> 8) & 15]; O[bp++] = HEX[(u >> 4) & 15]; O[bp++] = HEX[u & 15];
+  off += 6;
+}
+static u32 hexAt(u32 p) {
+  u32 u = 0;
+  for (int i = 0; i < 4; i++) { u8 h = T[p + i]; u = u * 16 + (h <= '9' ? h - '0' : (h | 32) - 'a' + 10); }
+  return u;
+}
+// the string whose opening quote is at the cursor: copied as it is, or, when
+// it holds an escape, written as JSON.stringify(its value) writes it; the
+// cursor ends past it
+static int str(void) {
+  const u8 *s = T + sb + 1, *p = s;
+  u32 units = 2; // (the quotes)
+  for (;;) { // its end, unless an escape comes first
+    u8 c = *p;
+    if (c == '"') break;
+    if (c == '\\') goto escaped;
+    p++;
+    if (c >= 0x80) units -= (c & 0xc0) == 0x80 ? 1 : c >= 0xf0 ? -1 : 0; // a continuation byte, a 4-byte lead
+    units++;
+  }
+  {
+    u32 n = (u32)(p - s) + 2;
+    ROOM(n);
+    u8 *o = O + bp;
+    for (const u8 *q = s - 1, *e = p + 1; q < e;) *o++ = *q++;
+    bp += n; off += units; su += units; sb += n;
+    return 1;
+  }
+escaped:;
+  u32 b;
+  ROOM(1); O[bp++] = '"'; off++;
+  b = sb + 1; units = 1;
+  for (;;) {
+    ROOM(12);
+    u8 c = T[b];
+    if (c == '"') { b++; units++; break; }
+    if (c != '\\') { // a raw char: as it is
+      u32 n = c < 0x80 ? 1 : c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : 2, k = c >= 0xf0 ? 2 : 1;
+      for (u32 i = 0; i < n; i++) O[bp++] = T[b + i];
+      b += n; units += k; off += k;
+      continue;
+    }
+    u8 d = T[b + 1];
+    u32 u;
+    if (d != 'u') {
+      b += 2; units += 2;
+      u = d == 'b' ? 8 : d == 'f' ? 12 : d == 'n' ? 10 : d == 'r' ? 13 : d == 't' ? 9 : d; // '"' '\' '/' are themselves
+    } else {
+      u = hexAt(b + 2); b += 6; units += 6;
+      if (u >= 0xd800 && u < 0xdc00 && T[b] == '\\' && T[b + 1] == 'u') { // a pair: one 4-byte char
+        u32 lo = hexAt(b + 2);
+        if (lo >= 0xdc00 && lo < 0xe000) {
+          u32 cp = 0x10000 + ((u - 0xd800) << 10) + (lo - 0xdc00);
+          O[bp++] = 0xf0 | (cp >> 18); O[bp++] = 0x80 | ((cp >> 12) & 63); O[bp++] = 0x80 | ((cp >> 6) & 63); O[bp++] = 0x80 | (cp & 63);
+          b += 6; units += 6; off += 2;
+          continue;
+        }
+      }
+    }
+    if (u == '"' || u == '\\') { O[bp++] = '\\'; O[bp++] = (u8)u; off += 2; }
+    else if (u == 8 || u == 9 || u == 10 || u == 12 || u == 13) { O[bp++] = '\\'; O[bp++] = "btn?fr"[u - 8]; off += 2; }
+    else if (u < 0x20 || (u >= 0xd800 && u < 0xe000)) uEsc(u); // a control char, a lone surrogate
+    else if (u < 0x80) { O[bp++] = (u8)u; off++; }
+    else if (u < 0x800) { O[bp++] = 0xc0 | (u >> 6); O[bp++] = 0x80 | (u & 63); off++; }
+    else { O[bp++] = 0xe0 | (u >> 12); O[bp++] = 0x80 | ((u >> 6) & 63); O[bp++] = 0x80 | (u & 63); off++; }
+  }
+  ROOM(1); O[bp++] = '"'; off++;
+  su += units; sb = b;
+  return 1;
+}
+static int walk(u32 id, u32 d) {
+  u8 t = type[id];
+  u32 s = start[id], e = end_[id];
+  start[id] = off;
+  if (t == OBJ || t == ARR) {
+    u32 n = count[id];
+    ROOM(1); O[bp++] = t == OBJ ? '{' : '['; off++;
+    if (n) {
+      u32 i = 0;
+      for (i32 k = first[id]; k >= 0; k = next[k], i++) {
+        if (!nl(d + 1)) return 0;
+        if (t == OBJ) {
+          to((u32)keyStart[k]); keyStart[k] = off;
+          if (!str()) return 0;
+          ROOM(2); O[bp++] = ':'; off++;
+          if (ind) { O[bp++] = ' '; off++; }
+        }
+        if (!walk(k, d + 1)) return 0;
+        if (i + 1 < n) { ROOM(1); O[bp++] = ','; off++; }
+      }
+      if (!nl(d)) return 0;
+    }
+    ROOM(1); O[bp++] = t == OBJ ? '}' : ']'; off++;
+  } else if (t == STR) { to(s); if (!str()) return 0; }
+  else if (t == NUM) {
+    to(s);
+    u32 n = e - s; // (ASCII: units are bytes)
+    ROOM(n);
+    u8 *o = O + bp;
+    for (const u8 *q = T + sb, *qe = q + n; q < qe;) *o++ = *q++;
+    bp += n; sb += n; su += n; off += n;
+  } else {
+    const char *w = t == TRUE_ ? "true" : t == FALSE_ ? "false" : "null";
+    u32 n = t == FALSE_ ? 5 : 4;
+    ROOM(n);
+    for (u32 i = 0; i < n; i++) O[bp++] = (u8)w[i];
+    off += n;
+  }
+  end_[id] = off;
+  return 1;
+}
+// room for `bytes` of UTF-8 text and a tree of n nodes; returns out, with
+// out[0..7]: where to write the text, type, start, end, first, next, count, keyStart
+__attribute__((export_name("fsetup"))) u32 *fsetup(u32 bytes, u32 n) {
+  heapTop = (u32)&__heap_base; fail = 0; fLen = n;
+  if (!(T = take(bytes + 8)) || !(type = take(n)) || !(start = take(4 * n)) || !(end_ = take(4 * n)) || !(first = take(4 * n))
+      || !(next = take(4 * n)) || !(count = take(4 * n)) || !(keyStart = take(4 * n))) return 0;
+  out[0] = (u32)T; out[1] = (u32)type; out[2] = (u32)start; out[3] = (u32)end_; out[4] = (u32)first; out[5] = (u32)next;
+  out[6] = (u32)count; out[7] = (u32)keyStart;
+  return out;
+}
+// format the tree over the n bytes written, `indent` spaces a level (0:
+// minified): 0 ok, 2 out of memory. out[8..11]: the output bytes, their
+// count, the line starts, their count
+__attribute__((export_name("format"))) u32 format(u32 n, u32 indent) {
+  ind = indent; bp = 0; off = 0; sb = 0; su = 0;
+  linesCap = 2 * fLen + 2; oCap = 2 * n + 4096;
+  if (!(lines = take(4 * linesCap)) || !(O = take(oCap))) return 2; // (O last: it grows in place)
+  nLines = 0; lines[nLines++] = 0;
+  if (!walk(0, 0)) return 2;
+  out[8] = (u32)O; out[9] = bp; out[10] = (u32)lines; out[11] = nLines;
+  return 0;
 }

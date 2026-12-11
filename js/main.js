@@ -328,6 +328,7 @@ async function doFormat(minify) {
   const diff = code.isEditor && !code.isFilling();
   try { res = await ask('format', { minify, indent: 2, diff }); } catch (err) { tell(err.message); return; }
   performance.mark('jp:edit-format-answered');
+  if (res.formatter) Object.assign(document.documentElement.dataset, { formatter: res.formatter, formatMs: res.formatMs, formatSteps: JSON.stringify(res.formatSteps) });
   if (res.mid != null) {
     // the editor must still hold the text the worker formatted (no typing since)
     if (code.isEditor && !code.isFilling() && !code.hasChanges() && code.length() === res.base) {
