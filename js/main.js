@@ -236,8 +236,11 @@ function applyParsed(res, text, opts = {}) {
 async function loadText(text, opts = {}) {
   if (text.length > MAX_TEXT) { tell(tooLarge(text.length)); return; }
   let res;
+  performance.mark('jp:load-asked');
   try { res = await ask('parse', { text }); } catch (err) { tell(err.message); return; }
+  performance.mark('jp:load-parsed');
   applyParsed(res, text, opts);
+  performance.mark('jp:load-applied');
 }
 
 function renderLint() {
@@ -292,7 +295,7 @@ async function fetchCapped(url) {
 async function loadUrl(url) {
   if (!url) return;
   tell('fetching…');
-  try { loadText(await fetchCapped(url), { name: url }); }
+  try { const t = await fetchCapped(url); performance.mark('jp:load-fetched'); loadText(t, { name: url }); }
   catch (err) { tell(`could not fetch ${url}: ${err.message}. If the host sends no CORS header, download the file and drop it here instead.`); }
 }
 async function boot() {

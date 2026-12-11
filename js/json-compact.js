@@ -12,6 +12,7 @@ const SPAN = Symbol('span');
 export const INVALID = Symbol('invalid');
 export const OBJ = 1, ARR = 2, STR = 3, NUM = 4, TRUE = 5, FALSE = 6, NUL = 7;
 const MAX_DEPTH = 1000;
+const SMALL = 16; // keys an object compares in place before it takes a Set
 
 // Returns { text, len, type, start, end, first, next, count, keyStart,
 // lineStarts, nodes, depth, dups } -- dups: [keyStart, key, member id] per repeated key,
@@ -33,8 +34,11 @@ export function parseCompact(text, range = null) {
   let keys = 0;
   let maxDepth = 0;
   let pos = range ? range.from : 0;
-  const lines = range ? [] : [0];
+  // line starts, in a typed buffer that doubles (a formatted text has one per ~14 chars)
+  let lines = new Uint32Array(range ? 256 : 1024), nLines = 0;
+  if (!range) lines[nLines++] = 0;
   const dups = [];
+  let kSpan = new Int32Array(256), kTop = 0; // key spans of the open small objects
 
   function grow() {
     cap *= 2;
@@ -51,7 +55,7 @@ export function parseCompact(text, range = null) {
     for (;;) {
       const c = text.charCodeAt(pos);
       if (c === 32 || c === 9 || c === 13) pos++;
-      else if (c === 10) { pos++; lines.push(pos); }
+      else if (c === 10) { pos++; if (nLines === lines.length) { const g = new Uint32Array(nLines * 2); g.set(lines); lines = g; } lines[nLines++] = pos; }
       else return;
     }
   }
@@ -123,8 +127,13 @@ export function parseCompact(text, range = null) {
     if (text.charCodeAt(pos) === 125) { pos++; end[id] = pos; return id; }
     let last = -1;
     let cnt = 0;
+    // Duplicate keys: while the object is small and no key has an escape,
+    // each key's text is compared with the earlier ones in place (its span
+    // [ks, ke) kept on a stack shared by the nested objects) -- no string per
+    // key, no Set; past SMALL keys, or at an escape (two spellings of one
+    // key), a Set of the decoded keys takes over.
     let seen = null;
-    let only = null; // the first key, before a Set is needed
+    const k0 = kTop;
     for (;;) {
       ws();
       if (text.charCodeAt(pos) !== 34) throw BAIL;
@@ -137,11 +146,30 @@ export function parseCompact(text, range = null) {
       pos++;
       const v = value(depth + 1);
       keyStart[v] = ks;
-      const key = esc ? JSON.parse(text.slice(ks, ke)) : text.slice(ks + 1, ke - 1);
-      if (cnt === 0) only = key;
-      else {
-        if (!seen) { seen = new Set(); seen.add(only); }
+      if (!seen && (esc || cnt === SMALL)) {
+        seen = new Set();
+        for (let i = k0; i < kTop; i += 2) seen.add(text.slice(kSpan[i] + 1, kSpan[i + 1] - 1));
+        kTop = k0;
+      }
+      if (seen) {
+        const key = esc ? JSON.parse(text.slice(ks, ke)) : text.slice(ks + 1, ke - 1);
         if (seen.has(key)) dups.push([ks, key, v]); else seen.add(key);
+      } else {
+        const kl = ke - ks;
+        let dup = false;
+        for (let i = k0; i < kTop && !dup; i += 2) {
+          const s = kSpan[i];
+          if (kSpan[i + 1] - s !== kl) continue;
+          let q = 1;
+          while (q < kl && text.charCodeAt(s + q) === text.charCodeAt(ks + q)) q++;
+          dup = q === kl;
+        }
+        if (dup) dups.push([ks, text.slice(ks + 1, ke - 1), v]);
+        else {
+          // (kTop never passes SMALL pairs a level, so the stack only grows with depth)
+          if (kTop + 2 > kSpan.length) { const g = new Int32Array(kSpan.length * 2); g.set(kSpan); kSpan = g; }
+          kSpan[kTop++] = ks; kSpan[kTop++] = ke;
+        }
       }
       if (last < 0) first[id] = v; else next[last] = v;
       last = v;
@@ -152,6 +180,7 @@ export function parseCompact(text, range = null) {
       if (c === 125) { pos++; break; }
       throw BAIL;
     }
+    kTop = k0;
     count[id] = cnt;
     end[id] = pos;
     return id;
@@ -217,7 +246,7 @@ export function parseCompact(text, range = null) {
     text, len,
     type: type.slice(0, len), start: start.slice(0, len), end: end.slice(0, len),
     first: first.slice(0, len), next: next.slice(0, len), count: count.slice(0, len), keyStart: keyStart.slice(0, len),
-    lineStarts: Uint32Array.from(lines), nodes: len + keys, depth: maxDepth, dups, ...(top && { top }),
+    lineStarts: lines.slice(0, nLines), nodes: len + keys, depth: maxDepth, dups, ...(top && { top }),
   };
 }
 

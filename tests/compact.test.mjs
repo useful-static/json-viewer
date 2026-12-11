@@ -67,6 +67,26 @@ function check(src, label, { loose = false } = {}) {
 
 test('compact tree = parse() on the fixtures', () => { for (const [f, src] of fixtures()) check(src, f); });
 test('compact tree = parse() on a generated document', () => check(generatedDoc(), 'generated'));
+// Repeated keys (the warnings and their order): parseCompact compares a
+// small object's keys in place and takes a Set past 16 keys or at an escape
+test('compact tree = parse() on repeated keys, small and large objects', () => {
+  const keys = (n, f) => Array.from({ length: n }, (_, i) => `"${f(i)}": ${i}`).join(', ');
+  const docs = [
+    '{"a": 1, "a": 2, "b": 3, "a": 4}',
+    '{"ab": 1, "ba": 2, "ab": 3, "abc": 4, "ab ": 5, "a": 6}', // same length, other chars; prefixes
+    '{"a": 1, "\\u0061": 2}', '{"\\u0061": 1, "a": 2, "a": 3}', '{"é": 1, "\\u00e9": 2, "é": 3}',
+    '{"k": {"k": 1, "k": 2}, "k": {"k": 3}, "j": [{"k": 1}, {"k": 1, "k": 2}]}', // nested: no repeat across levels
+    `{${keys(16, (i) => `k${i}`)}, "k3": 99}`, // the 17th key repeats one compared in place
+    `{${keys(15, (i) => `k${i}`)}, "k3": 99, "k3": 100}`, // repeats at the switch
+    `{${keys(40, (i) => `k${i % 13}`)}}`, // many repeats past the switch
+    `{${keys(20, (i) => `k${i}`)}, "x": {${keys(20, (i) => `k${i % 3}`)}}, "k0": 1}`,
+    `[${Array.from({ length: 30 }, (_, i) => `{${keys(1 + (i % 18), (j) => `f${j % (2 + (i % 5))}`)}}`).join(', ')}]`,
+    // 20 open objects of 15 keys each: the compared spans outgrow their first stack
+    Array.from({ length: 20 }, () => `{${keys(15, (i) => `k${i}`)}, "n": `).join('') + '{"k0": 1, "k0": 2}' + '}'.repeat(20),
+  ];
+  for (const d of docs) check(d, d.slice(0, 40));
+});
+
 test('compact tree = parse() on scalars and empties', () => { for (const s of scalars) check(s, JSON.stringify(s)); });
 
 test('parseCompact bails on what is not strict JSON (the full parser reports it)', () => {
