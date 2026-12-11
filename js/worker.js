@@ -18,6 +18,7 @@ import { MAX_TEXT, tooLarge } from './limits.js';
 import { parseCompact, parseLoose, editCompact, lineCol, BAIL, INVALID } from './json-compact.js';
 import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, formatCompact } from './compact-query.js';
 import { commonEnds } from './common-ends.js';
+import { PieceText, flatText } from './piece-text.js';
 
 // A valid document is held as the compact tree (typed arrays: ~13% of the
 // object tree's memory, parsed ~5x faster); a document with syntax errors as
@@ -27,10 +28,20 @@ import { commonEnds } from './common-ends.js';
 // per request, so nothing rebuilds the object tree for good.
 let compact = null;
 let root = null;
+// the document's text: a string, or after edits a PieceText (piece-text.js),
+// which the small queries (a window of children, a location, the node at an
+// offset, a table window) read as is; the rest take flat() first
 let text = '';
-const R = () => (compact ? view(compact, 0) : root);
-const resolve = (parts) => {
+const MAX_PIECES = 256; // past this an edited text is flattened (its lookups stay short)
+function flat() {
+  if (typeof text !== 'string') { text = text.toString(); if (compact) compact.text = text; }
+  return text;
+}
+const R = () => (compact ? (flat(), view(compact, 0)) : root);
+// { all: true }: the caller reads the whole value (schema, CSV), not a few of its chars
+const resolve = (parts, { all = false } = {}) => {
   if (!compact) return resolvePath(root, parts);
+  if (all) flat();
   const nid = resolveC(compact, parts);
   return nid < 0 ? null : view(compact, nid);
 };
@@ -46,7 +57,7 @@ function takeCompact(c) {
 // { invalid: true }: the text is known not to parse (editCompact said so),
 // so the compact attempt -- up to its syntax error -- is skipped
 function parseResult(t, { invalid = false } = {}) {
-  text = t;
+  text = t = flatText(t);
   if (!invalid) {
     try {
       return takeCompact(parseCompact(t));
@@ -94,11 +105,13 @@ self.onmessage = async (e) => {
       const { base, len, changes } = e.data;
       if (len > MAX_TEXT) { self.postMessage({ id, error: tooLarge(len) }); return; }
       if (text.length !== base) { self.postMessage({ id, stale: true }); return; }
-      let t = text;
+      // as pieces: no copy of the whole text (a parse reads a window of it)
+      let t = typeof text === 'string' ? PieceText.of(text) : text;
       for (let i = changes.length - 1; i >= 0; i--) {
         const [from, to, ins] = changes[i];
-        t = t.slice(0, from) + ins + t.slice(to);
+        t = t.edit(from, to, ins);
       }
+      if (t.pieces > MAX_PIECES) t = t.toString();
       if (t.length !== len) { self.postMessage({ id, stale: true }); return; }
       // re-parse only the container around the changes, into a tree with
       // errors or not, its new text valid or not (its own recovery)
@@ -126,7 +139,7 @@ self.onmessage = async (e) => {
       // { diff: true } (the editor holds the text): only what changed goes
       // back -- [from, to) of the old text and its replacement -- when that is
       // under half the text (a formatted document with a few edits)
-      const old = text;
+      const old = flat(); // (and compact.text: Format reads it all)
       const reply = (out, res) => {
         if (e.data.diff && old != null) {
           const [p, s] = commonEnds(old, out);
@@ -155,18 +168,18 @@ self.onmessage = async (e) => {
       root = fp.root; text = fp.text;
       reply(fp.text, { ok: fp.ok, errors: fp.errors, stats: fp.stats, root: descOf(fp.root) });
     } else if (cmd === 'share') {
-      self.postMessage({ id, payload: await encodeShare(text) });
+      self.postMessage({ id, payload: await encodeShare(flat()) });
     } else if (cmd === 'inspect') {
       const node = resolve(e.data.parts);
       const value = primitiveValue(node);
       self.postMessage({ id, desc: descOf(node), value, preview: detectKind(value) });
     } else if (cmd === 'schema') {
-      const node = resolve(e.data.parts);
+      const node = resolve(e.data.parts, { all: true });
       self.postMessage({ id, schema: e.data.parts.length ? inferSchema(node) : inferDocumentSchema(R()) });
     } else if (cmd === 'census') {
       self.postMessage({ id, census: relatedValues(R(), e.data.parts) });
     } else if (cmd === 'csv') {
-      self.postMessage({ id, text: toCSV(resolve(e.data.parts)) });
+      self.postMessage({ id, text: toCSV(resolve(e.data.parts, { all: true })) });
     } else if (cmd === 'table') {
       const { parts, from, count } = e.data;
       self.postMessage({ id, ...(compact ? tableWindowC(compact, parts, from, count) : tableWindow(root, parts, from, count)) });
@@ -174,7 +187,7 @@ self.onmessage = async (e) => {
       self.postMessage({ id, ...(await validate(e.data.schemaText)) });
     } else if (cmd === 'repair') {
       const { jsonrepair } = await import('../vendor/jsonrepair.mjs');
-      const out = jsonrepair(text);
+      const out = jsonrepair(flat());
       self.postMessage({ id, text: out, ...parseResult(out) });
     } else if (cmd === 'jsonpath') {
       const matches = jsonPath(toPlain(R()), e.data.expr);

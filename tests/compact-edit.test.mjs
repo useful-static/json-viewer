@@ -4,11 +4,35 @@
 // text does not parse it must answer null or INVALID, and INVALID only then.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCompact, parseLoose, editCompact, editStats, BAIL, INVALID } from '../js/json-compact.js';
+import { parseCompact, parseLoose, editCompact, editStats, editWindow, BAIL, INVALID } from '../js/json-compact.js';
+import { PieceText } from '../js/piece-text.js';
 import { formatC } from '../js/compact-query.js';
 import { generatedDoc, fixtures, scalars } from './sample-docs.mjs';
 
-const full = (t) => { try { return parseCompact(t); } catch (e) { if (e === BAIL) return null; throw e; } };
+const full = (t) => { try { return parseCompact(String(t)); } catch (e) { if (e === BAIL) return null; throw e; } };
+const loose = (t) => parseLoose(String(t));
+
+// Each chain runs three ways: the text a string (windows reach its end in
+// these small documents), and as the worker holds it -- a PieceText -- with
+// parse windows cut a few chars past where the parse must end, so a parse
+// that fails at the cut runs again on the whole text. The outcome of every
+// step (and so the tally) must be the same.
+const MODES = [{ name: 'string' }, { name: 'pieces, pad 1', pieces: true, pad: 1 }, { name: 'pieces, pad 9', pieces: true, pad: 9 }];
+function inMode(mode, f) {
+  const pad0 = editWindow.pad, cut0 = editStats.cut, again0 = editStats.again;
+  if (mode.pad) editWindow.pad = mode.pad;
+  let tally;
+  try { tally = f(); } finally { editWindow.pad = pad0; }
+  // the cut windows, and the re-runs on the whole text, happened (and only with a pad)
+  const cut = editStats.cut - cut0, again = editStats.again - again0;
+  if (mode.pad) assert.ok(cut > 100 && again > 10 && again < cut, `${mode.name}: cut ${cut}, again ${again}`);
+  else assert.equal(cut + again, 0, `${mode.name}: cut ${cut}, again ${again}`);
+  return tally;
+}
+// c.text with [from, to) replaced, as the mode holds texts
+const edited = (mode, T, from, to, ins) => (mode.pieces ? (typeof T === 'string' ? PieceText.of(T) : T).edit(from, to, ins) : T.slice(0, from) + ins + T.slice(to));
+// a spliced tree, its text as a string (to compare with a full parse's)
+const flat = (got) => (typeof got.text === 'string' ? got : { ...got, text: String(got.text) });
 const VALUES = ['0', '"s"', '{}', '[]', 'null', '-1.5e3', '"\\u00e9\\n"', '"😀"', '[1, {"a": 1, "a": [2,\n 3]}]',
   '{"x": {"y": {"z": [[[0]]]}}}', '{"doc": 1, "doc": 2, "k": {"k": 0, "k": 1}}', '[\n\n]', '{\r\n "p": true\r\n}'];
 
@@ -39,6 +63,11 @@ function edits(c, rnd) {
 // stray char, a trailing comma, bad text that recovery skips. Each result
 // equals a whole-text parse (strict, or recovered when the text has errors).
 test('editCompact on long arrays: a run of elements equals a full parse', (t) => {
+  const tallies = MODES.map((mode) => inMode(mode, () => longArrays(mode)));
+  t.diagnostic(tallies[0]);
+  for (let i = 1; i < MODES.length; i++) assert.equal(tallies[i], tallies[0], MODES[i].name);
+});
+function longArrays(mode) {
   let seed = 41;
   const rnd = (k) => { seed = (seed * 1103515245 + 12345) % 2147483648; return (seed >>> 8) % k; };
   const el = (i) => [`${i}`, `"s${i}"`, `{"id": ${i}, "t": [${i}, "x"]}`, `[${i}, [${i + 1}]]`, 'null', `{"k": {"k": ${i}}, "k": 1}`][i % 6];
@@ -68,12 +97,12 @@ test('editCompact on long arrays: a run of elements equals a full parse', (t) =>
         [c.start[ids[ids.length - 1]], c.end[ids[ids.length - 1]], ''], // the last element, its comma left (trailing)
       ][rnd(10)];
       const [from, to, ins] = edit;
-      const text = T.slice(0, from) + ins + T.slice(to);
-      const want = full(text) || parseLoose(text);
+      const text = edited(mode, T, from, to, ins);
+      const want = full(text) || loose(text);
       const got = editCompact(c, text, from, to);
-      const where = `${name} step ${step} [${from},${to}) <- ${JSON.stringify(ins)}`;
+      const where = `${mode.name}: ${name} step ${step} [${from},${to}) <- ${JSON.stringify(ins)}`;
       if (got === INVALID) { assert.ok(want.errors, `${where}: INVALID, but the text parses`); invalid++; }
-      else if (got) { assert.deepEqual(got, want, where); if (got.errors) broken++; else spliced++; }
+      else if (got) { assert.deepEqual(flat(got), want, where); if (got.errors) broken++; else spliced++; }
       else declined++;
       c = got && got !== INVALID ? got : want;
       // back to valid text now and then (the chain would drift into one broken blob)
@@ -82,11 +111,16 @@ test('editCompact on long arrays: a run of elements equals a full parse', (t) =>
   }
   const runs = editStats.runs - runs0;
   const tally = `runs ${runs}; spliced ${spliced}, with errors ${broken}, INVALID ${invalid}, declined ${declined}`;
-  t.diagnostic(tally);
   assert.ok(runs > 200 && spliced > 100 && broken > 50, tally);
-});
+  return tally;
+}
 
 test('editCompact equals a full parse after each of a chain of random edits', (t) => {
+  const tallies = MODES.map((mode) => inMode(mode, () => strictChain(mode)));
+  t.diagnostic(tallies[0]);
+  for (let i = 1; i < MODES.length; i++) assert.equal(tallies[i], tallies[0], MODES[i].name);
+});
+function strictChain(mode) {
   let seed = 11;
   // the high bits: an LCG's low bits cycle (seed % 8 repeats every 8 calls)
   const rnd = (k) => { seed = (seed * 1103515245 + 12345) % 2147483648; return (seed >>> 8) % k; };
@@ -99,13 +133,13 @@ test('editCompact equals a full parse after each of a chain of random edits', (t
     let c = parseCompact(src);
     for (let step = 0; step < 60; step++) {
       const [from, to, ins] = edits(c, rnd);
-      const text = c.text.slice(0, from) + ins + c.text.slice(to);
+      const text = edited(mode, c.text, from, to, ins);
       const want = full(text);
       const got = editCompact(c, text, from, to);
-      const where = `${name} step ${step} [${from},${to}) <- ${JSON.stringify(ins)}`;
+      const where = `${mode.name}: ${name} step ${step} [${from},${to}) <- ${JSON.stringify(ins)}`;
       if (got === INVALID) { assert.equal(want, null, `${where}: INVALID, but the text parses`); invalid++; }
-      else if (got && got.errors) { assert.equal(want, null, `${where}: errors, but the text parses`); assert.deepEqual(got, parseLoose(text), where); broke++; }
-      else if (got) { assert.deepEqual(got, want, where); spliced++; }
+      else if (got && got.errors) { assert.equal(want, null, `${where}: errors, but the text parses`); assert.deepEqual(flat(got), loose(text), where); broke++; }
+      else if (got) { assert.deepEqual(flat(got), want, where); spliced++; }
       else declined++;
       if (got === null && want) renested++; // declined, and only the full parse could tell it parses
       // the chain continues from the new text when it parses, or from the
@@ -114,18 +148,23 @@ test('editCompact equals a full parse after each of a chain of random edits', (t
     }
   }
   const tally = `spliced ${spliced}, spliced with new errors ${broke}, INVALID ${invalid}, declined ${declined} (of which the text parsed: ${renested})`;
-  t.diagnostic(tally);
   // each path must actually carry its share, not decline them all
   assert.ok(spliced > 150 && broke > 100 && invalid > 0 && renested > 0, tally);
-});
+  return tally;
+}
 
 // A tree WITH syntax errors (parseLoose) splices too: the result must equal
 // the whole text's tree -- parseCompact's when it parses, else parseLoose's,
 // errors, their raising positions and the recovered values included.
 test('editCompact on a tree with errors equals a full parse after each of a chain of random edits', (t) => {
+  const tallies = MODES.map((mode) => inMode(mode, () => looseChain(mode)));
+  t.diagnostic(tallies[0]);
+  for (let i = 1; i < MODES.length; i++) assert.equal(tallies[i], tallies[0], MODES[i].name);
+});
+function looseChain(mode) {
   let seed = 23;
   const rnd = (k) => { seed = (seed * 1103515245 + 12345) % 2147483648; return (seed >>> 8) % k; };
-  const treeOf = (s) => full(s) || parseLoose(s);
+  const treeOf = (s) => full(s) || loose(s);
   const gen = formatC(parseCompact(generatedDoc()), { indent: 2 });
   const stray = (s, k) => { const p = Math.floor(s.length * k); return s.slice(0, p) + ['x', ',', '"', '{', ']', "'q'", 'a:'][Math.floor(k * 70) % 7] + s.slice(p); };
   const docs = [['generated pretty', gen], ...fixtures()].flatMap(([name, s]) => [0.2, 0.5, 0.8].map((k) => [`${name} + stray @${k}`, stray(s, k)]))
@@ -146,15 +185,15 @@ test('editCompact on a tree with errors equals a full parse after each of a chai
         edit = v < c.len && rnd(2) ? [c.start[v], c.end[v], '0'] : [e.offset, Math.min(c.text.length, e.offset + 1), ''];
       }
       const [from, to, ins] = edit;
-      const text = c.text.slice(0, from) + ins + c.text.slice(to);
+      const text = edited(mode, c.text, from, to, ins);
       const want = treeOf(text);
       if (!want) continue; // an empty text has no tree
       const wasLoose = !!c.errors;
       const got = editCompact(c, text, from, to);
-      const where = `${name} step ${step} [${from},${to}) <- ${JSON.stringify(ins)}`;
+      const where = `${mode.name}: ${name} step ${step} [${from},${to}) <- ${JSON.stringify(ins)}`;
       if (got === INVALID) { assert.ok(want.errors, `${where}: INVALID, but the text parses`); invalid++; }
       else if (got) {
-        assert.deepEqual(got, want, where);
+        assert.deepEqual(flat(got), want, where);
         spliced++;
         if (wasLoose) { looseSpliced++; if (!got.errors) fixed++; }
       }
@@ -162,10 +201,10 @@ test('editCompact on a tree with errors equals a full parse after each of a chai
     }
   }
   const tally = `${started} broken documents; spliced ${spliced} (into a tree with errors ${looseSpliced}, of which left none ${fixed}), INVALID ${invalid}`;
-  t.diagnostic(tally);
   // (a chain that repairs its document goes on splicing into a valid tree)
   assert.ok(started >= 6 && looseSpliced > 60 && fixed > 0 && invalid > 50, tally);
-});
+  return tally;
+}
 
 // A container the text ended inside (its "unterminated" error is raised at
 // the very end) is never spliced, even when the new text of its span parses:

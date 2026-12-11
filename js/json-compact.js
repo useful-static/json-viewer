@@ -214,6 +214,8 @@ export function parseCompact(text, range = null) {
     return id;
   }
 
+  try { return finish(); } finally { reach = pos; }
+  function finish() {
   let top = null;
   if (range && range.run) {
     // a run of array elements (range.depth is theirs), read as the array's
@@ -254,7 +256,11 @@ export function parseCompact(text, range = null) {
     first: first.slice(0, len), next: next.slice(0, len), count: count.slice(0, len), keyStart: keyStart.slice(0, len),
     lineStarts: lines.slice(0, nLines), nodes: len + keys, depth: maxDepth, dups, ...(top && { top }),
   };
+  }
 }
+// where the last parse stopped (returned or threw): editCompact tells a parse
+// that failed for the end of its window from one that failed inside it
+let reach = 0;
 
 // The tree of `text` (= c.text with [from, to) replaced; to is in c.text),
 // re-parsing only the smallest container that holds the change inside its
@@ -274,9 +280,52 @@ export function parseCompact(text, range = null) {
 // Equals parseLoose(text) when an error is left, else parseCompact(text).
 // INVALID then means the new container text neither parses nor recovers to
 // the same closing bracket.
-export const editStats = { runs: 0 }; // splices of a run of array elements (for the tests)
+// for the tests: splices of a run of array elements; parses in a window cut
+// short of the text's end, and those run again on the whole text
+export const editStats = { runs: 0, cut: 0, again: 0 };
+// pad: chars a parse window reaches past where the parse must end (the tests
+// cut windows short with a few)
+export const editWindow = { pad: 1 << 16 };
+const WINDOW_LOOK = 8; // the most a parse reads ahead of where it stops ('Infinity')
+// a range parse's tree, read in a window starting at offset d: its offsets in the whole text
+function moveBy(s, d) {
+  if (!d) return s;
+  const { start, end, keyStart, lineStarts } = s;
+  for (let i = 0; i < s.len; i++) { start[i] += d; end[i] += d; if (keyStart[i] >= 0) keyStart[i] += d; }
+  for (let i = 0; i < lineStarts.length; i++) lineStarts[i] += d;
+  if (s.dups) for (const x of s.dups) x[0] += d;
+  if (s.errors) { for (const e of s.errors) e.offset += d; for (const m of s.errMeta) m.emit += d; }
+  return s;
+}
 export function editCompact(c, text, from, to) {
   const delta = text.length - c.text.length;
+  // The parsers read one flat string; text may be a PieceText (piece-text.js),
+  // whose flat copy costs the whole text. So a parse reads a window: from its
+  // start to editWindow.pad past where it must end (a run's stop, else
+  // rng.to), cut from the pieces, its offsets moved back after.
+  // A parse that succeeds reads nothing past that end, so in the window it is
+  // the whole text's. One that fails within WINDOW_LOOK of a cut short of the text's end may have
+  // failed for the cut: it runs again on the whole text (as it does without
+  // a window, and the outcome is the same).
+  let whole = null;
+  const parseAt = (P, rng) => {
+    const N = text.length;
+    const e = rng.run && rng.run.stop >= 0 ? rng.run.stop : rng.to;
+    const w0 = rng.from, w1 = Math.min(N, e + editWindow.pad);
+    const w = text.slice(w0, w1);
+    const r = { from: 0, to: rng.to - w0, depth: rng.depth };
+    if (rng.run) r.run = { ...rng.run, stop: rng.run.stop >= 0 ? rng.run.stop - w0 : -1 };
+    if (w1 < N) editStats.cut++;
+    const again = () => w1 < N && reach + WINDOW_LOOK >= w.length;
+    const onWhole = () => { editStats.again++; return P(whole ??= String(text), rng); };
+    let s;
+    try { s = P(w, r); } catch (err) {
+      if ((err !== BAIL && err !== SPAN) || !again()) throw err;
+      return onWhole();
+    }
+    if (!s && again()) return onWhole();
+    return s && moveBy(s, w0);
+  };
   const { type, start, end, first, next, count, keyStart } = c;
   const loose = !!c.errors;
   if (loose && c.depth >= MAX_DEPTH) return null; // a value past the limit is not in its depth
@@ -337,8 +386,8 @@ export function editCompact(c, text, from, to) {
     const afterComma = prev >= 0;
     const rng = { from: r0, to: oldEnd + delta, depth: depthC + 1, run: { stop: j >= 0 ? start[j] + delta : -1, atOpen, afterComma } };
     let s = null, sl = false;
-    try { s = parseCompact(text, rng); } catch (err) {
-      if (err === BAIL) { s = parseLoose(text, rng); sl = true; if (s && s.depth >= MAX_DEPTH) s = null; }
+    try { s = parseAt(parseCompact, rng); } catch (err) {
+      if (err === BAIL) { s = parseAt(parseLoose, rng); sl = true; if (s && s.depth >= MAX_DEPTH) s = null; }
       else if (err !== SPAN) throw err;
     }
     if (s) { sub = s; subLoose = sl; A = atOpen ? C + 1 : p; B = j >= 0 ? j : tailOf(C); R0 = r0; R1 = r1; run = { prev, j, oldTop }; editStats.runs++; }
@@ -352,10 +401,10 @@ export function editCompact(c, text, from, to) {
   // same way (nothing inside a container depends on the ones around it until
   // it closes), so when it closes at the same bracket it splices like valid text.
   if (!sub) {
-    try { sub = parseCompact(text, { from: start[C], to: oldEnd + delta, depth: depthC }); } catch (err) {
+    try { sub = parseAt(parseCompact, { from: start[C], to: oldEnd + delta, depth: depthC }); } catch (err) {
       if (err === SPAN) return null;
       if (err !== BAIL) throw err;
-      sub = parseLoose(text, { from: start[C], to: oldEnd + delta, depth: depthC });
+      sub = parseAt(parseLoose, { from: start[C], to: oldEnd + delta, depth: depthC });
       if (!sub || sub.depth >= MAX_DEPTH) return INVALID; // (a value past the limit is not in its depth)
       subLoose = true;
     }
@@ -752,6 +801,8 @@ export function parseLoose(text, range = null) {
     return id;
   }
 
+  try { return finish(); } finally { reach = pos; }
+  function finish() {
   const lines = [];
   if (range && range.run) {
     // parseCompact's run mode, with array()'s recovery: null unless the
@@ -819,6 +870,7 @@ export function parseLoose(text, range = null) {
   c.errors = errors.map((e) => ({ message: e.message, ...lineCol(c, e.offset), offset: e.offset, severity: e.severity }));
   c.ok = !errors.some((e) => e.severity === 'error');
   return c;
+  }
 }
 
 // 1-based line/col of an offset (col counts UTF-16 units, as parse() does)
