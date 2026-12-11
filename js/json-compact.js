@@ -204,13 +204,16 @@ export function parseCompact(text, range = null) {
 // to the recovering parser); null when the change is not inside a container
 // or that container closes elsewhere (the caller parses the whole text).
 //
-// A tree with syntax errors (parseLoose's) splices too, when the container's
-// new text is valid: the recovery reads left to right, so it reaches the
-// container in the same state, reads valid text there exactly as the strict
-// parser does, and -- the container closing at the same bracket -- goes on
-// past it as before. The errors raised inside the old container go (each
+// Syntax errors splice too, in the old tree (parseLoose's) or the new text:
+// the recovery reads left to right, so it reaches the container in the same
+// state, reads it with nothing around it mattering (valid text exactly as the
+// strict parser does; else its own recovery, parseLoose's range mode) and --
+// the container closing at the same bracket -- goes on past it as before. The
+// errors raised inside the old container are replaced by the new text's (each
 // error knows where the parse was when it was raised); those after it move.
-// Equals parseLoose(text) then -- or parseCompact(text) once no error is left.
+// Equals parseLoose(text) when an error is left, else parseCompact(text).
+// INVALID then means the new container text neither parses nor recovers to
+// the same closing bracket.
 export function editCompact(c, text, from, to) {
   const delta = text.length - c.text.length;
   const { type, start, end, first, next, count, keyStart } = c;
@@ -237,10 +240,16 @@ export function editCompact(c, text, from, to) {
   // text before it is unchanged), with the same depth, and reads the same
   // characters up to the error. A container that closes early or late may
   // have changed the brackets around it: only a full parse can tell.
+  // Then the container's own recovery: a whole-text parse reads it the same
+  // way (nothing inside a container depends on the ones around it until it
+  // closes), so when it closes at the same bracket it splices like valid text.
+  let subLoose = false;
   try { sub = parseCompact(text, { from: start[C], to: oldEnd + delta, depth: depthC }); } catch (err) {
-    if (err === BAIL) return INVALID;
     if (err === SPAN) return null;
-    throw err;
+    if (err !== BAIL) throw err;
+    sub = parseLoose(text, { from: start[C], to: oldEnd + delta, depth: depthC });
+    if (!sub || sub.depth >= MAX_DEPTH) return INVALID; // (a value past the limit is not in its depth)
+    subLoose = true;
   }
   // the old subtree: ids [C, C + oldSize); what it counted in nodes (its
   // values but not error nodes, and its quoted keys) and its deepest value
@@ -264,33 +273,38 @@ export function editCompact(c, text, from, to) {
   // duplicate keys, in completion order (= order of the member's end): the
   // subtree's own replace the old ones there; the rest keep their places
   // (read from the old arrays, before they change)
-  const before = [], after = [];
-  for (const d of c.dups) {
-    const v = d[2];
-    if (v > C && v < tail) continue;
-    if (end[v] <= startC) before.push(d);
-    else after.push([shift(d[0]), d[1], remap(v)]);
-  }
-  let dups = before.concat(sub.dups.map(([ks, key, v]) => [ks, key, v + C]), after);
-  // a recovered tree's errors, by where they were raised: before the
-  // container (kept), inside it (replaced by the new text's duplicate keys),
-  // after it (moved); and its recovered values and keys, ids moved
-  let errs = null, vals = null, keys = null;
-  if (loose) {
+  let dups = [], errs = null, vals = null, keys = null;
+  if (!loose && !subLoose) {
+    const before = [], after = [];
+    for (const d of c.dups) {
+      const v = d[2];
+      if (v > C && v < tail) continue;
+      if (end[v] <= startC) before.push(d);
+      else after.push([shift(d[0]), d[1], remap(v)]);
+    }
+    dups = before.concat(sub.dups.map(([ks, key, v]) => [ks, key, v + C]), after);
+  } else {
+    // errors (a valid tree's are its duplicate keys, each raised as its
+    // member ends), by where they were raised: before the container (kept),
+    // inside it (replaced by the new text's), after it (moved); recovered
+    // values and keys: the rest moved with their ids, the new text's added
+    const asErrs = (ds, ends, base) => ds.map(([ks, key, v]) => [{ message: `duplicate key "${key}"`, offset: ks, severity: 'warning' }, { emit: ends[v], member: v + base, key }]);
+    const old = loose ? c.errors.map((e, i) => [e, c.errMeta[i]]) : asErrs(c.dups, end, 0);
+    const mine = subLoose ? sub.errors.map((e, i) => { const m = sub.errMeta[i], mm = { emit: m.emit, member: m.member < 0 ? -1 : m.member + C }; if (m.key !== undefined) mm.key = m.key; return [e, mm]; }) : asErrs(sub.dups, sub.end, C);
     errs = [];
     let i = 0;
-    const E0 = c.errors, M0 = c.errMeta;
-    for (; i < E0.length && M0[i].emit <= startC; i++) errs.push([E0[i], M0[i]]);
-    while (i < E0.length && M0[i].emit < oldEnd) i++;
-    for (const [ks, key, v] of sub.dups) errs.push([{ message: `duplicate key "${key}"`, offset: ks, severity: 'warning' }, { emit: sub.end[v], member: v + C, key }]);
-    for (; i < E0.length; i++) {
-      const m = M0[i];
+    for (; i < old.length && old[i][1].emit <= startC; i++) errs.push(old[i]);
+    while (i < old.length && old[i][1].emit < oldEnd) i++;
+    for (const x of mine) errs.push(x);
+    for (; i < old.length; i++) {
+      const [e, m] = old[i];
       const mm = { emit: m.emit + delta, member: m.member < 0 ? -1 : remap(m.member) };
       if (m.key !== undefined) mm.key = m.key;
-      errs.push([{ ...E0[i], offset: shift(E0[i].offset) }, mm]);
+      errs.push([{ ...e, offset: shift(e.offset) }, mm]);
     }
-    const moved = (mp, keepC) => { const out = new Map(); for (const [id, v] of mp) { if (id > C && id < tail) continue; if (id === C && !keepC) continue; out.set(remap(id), v); } return out; };
+    const moved = (mp, keepC) => { const out = new Map(); if (mp) for (const [id, v] of mp) { if (id > C && id < tail) continue; if (id === C && !keepC) continue; out.set(remap(id), v); } return out; };
     vals = moved(c.vals, false); keys = moved(c.keys, true);
+    if (subLoose) { for (const [id, v] of sub.vals) vals.set(id + C, v); for (const [id, v] of sub.keys) if (id > 0) keys.set(id + C, v); }
   }
   // The same node count (typing inside a string or a number, mostly) keeps
   // every id: the arrays are updated IN PLACE -- c is consumed -- instead of
@@ -341,7 +355,7 @@ export function editCompact(c, text, from, to) {
   }
   const nodes = c.nodes - oldCounted + sub.nodes;
   const out = { text, len, type: T, start: S, end: E, first: F, next: N, count: K, keyStart: KS, lineStarts: L, nodes, depth, dups };
-  if (loose) {
+  if (errs) {
     if (errs.some(([e]) => e.severity === 'error')) {
       out.dups = []; out.vals = vals; out.keys = keys;
       out.errors = errs.map(([e]) => ({ message: e.message, ...lineCol(out, e.offset), offset: e.offset, severity: e.severity }));
@@ -366,13 +380,19 @@ export function editCompact(c, text, from, to) {
 // be null), errors and ok. Line/col come from lineStarts, which here holds
 // EVERY line break (recovery skips over text that is not whitespace).
 // Returns null for an empty document (parse() has no root there).
+//
+// range { from, to, depth }: the recovery of only the container at `from`,
+// at that depth (as a whole-text parse reaches it: inside a container nothing
+// depends on the containers around it until it closes); null unless it closes
+// with its own bracket exactly at `to`. Its errors then carry no line/col
+// (the caller places them) and its line starts list the breaks inside it.
 export const ERR = 8;
-export function parseLoose(text) {
+export function parseLoose(text, range = null) {
   const n = text.length;
-  let cap = 1024 + (n >> 3);
+  let cap = 1024 + ((range ? range.to - range.from : n) >> 3);
   let type = new Uint8Array(cap), start = new Uint32Array(cap), end = new Uint32Array(cap);
   let first = new Int32Array(cap), next = new Int32Array(cap), count = new Uint32Array(cap), keyStart = new Int32Array(cap);
-  let len = 0, nodes = 0, maxDepth = 0, pos = 0;
+  let len = 0, nodes = 0, maxDepth = 0, pos = range ? range.from : 0;
   const errors = [];
   const vals = new Map(), keys = new Map();
   // per error, where the parse was when it was raised (raising order = text
@@ -606,12 +626,26 @@ export function parseLoose(text) {
     return id;
   }
 
+  const lines = [];
+  if (range) {
+    value(range.depth);
+    // closed by its own bracket at `to` (the text ending inside it raises
+    // "unterminated" with its start as the offset)
+    if (pos !== range.to || errors.some((e) => e.offset === range.from && /^unterminated (object|array):/.test(e.message))) return null;
+    for (let p = text.indexOf('\n', range.from); p >= 0 && p < range.to; p = text.indexOf('\n', p + 1)) lines.push(p + 1);
+    return {
+      text, len,
+      type: type.slice(0, len), start: start.slice(0, len), end: end.slice(0, len),
+      first: first.slice(0, len), next: next.slice(0, len), count: count.slice(0, len), keyStart: keyStart.slice(0, len),
+      lineStarts: Uint32Array.from(lines), nodes, depth: maxDepth, vals, keys, errMeta, errors,
+    };
+  }
   ws();
   if (pos >= n) return null;
   value(0);
   ws();
   if (pos < n) { error('unexpected trailing content after the top-level value'); pos = n; }
-  const lines = [0];
+  lines.push(0);
   for (let p = text.indexOf('\n'); p >= 0; p = text.indexOf('\n', p + 1)) lines.push(p + 1);
   const c = {
     text, len,

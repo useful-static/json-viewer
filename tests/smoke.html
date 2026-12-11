@@ -177,9 +177,9 @@ if (adoc) {
   const waitFor = async (cond) => { for (let i = 0; i < 40 && !cond(); i++) await new Promise((res) => setTimeout(res, 100)); return cond(); };
   key('Home', { ctrlKey: true }); key('ArrowDown');
   for (let i = 0; i < 3; i++) key('ArrowRight');
+  const spl1 = Number(ds.reparseSpliced || 0) + 1;
   adoc.execCommand('insertText', false, 'x'); // {x"id":1, ...: a key must be quoted
-  const broke = await waitFor(() => /problem/.test(st()));
-  const spl1 = Number(ds.reparseSpliced || 0);
+  const broke = await waitFor(() => Number(ds.reparseSpliced || 0) === spl1 && /problem/.test(st()));
   key('ArrowDown'); // line 3, column 4 (the goal column)
   for (let i = 0; i < '  {"id":2,"name":"beta'.length - 4; i++) key('ArrowRight');
   adoc.execCommand('insertText', false, 'Z');
@@ -189,7 +189,7 @@ if (adoc) {
   key('Delete');
   const repaired = await waitFor(() => Number(ds.reparseSpliced || 0) === spl1 + 2 && /\bvalid$/.test(st()));
   ok(broke && keptErr && repaired && /betaZ/.test(cmText()) && !/\{x"id"/.test(cmText()),
-    `app edits to a document with an error are spliced, and so is the one that fixes it [broke ${broke}, kept ${keptErr}, repaired ${repaired}, spliced +${Number(ds.reparseSpliced || 0) - spl1}, status ${JSON.stringify(st())}]`);
+    `app the edit that breaks a document, one to a document with an error and the one that fixes it are each spliced [broke ${broke}, kept ${keptErr}, repaired ${repaired}, spliced +${Number(ds.reparseSpliced || 0) - spl1}, status ${JSON.stringify(st())}]`);
   adoc.getElementById('edit').click();
   await new Promise((res) => setTimeout(res, 200));
   const roText = [...adoc.querySelectorAll('#code .code-row')].map((r) => r.textContent).join('\n');

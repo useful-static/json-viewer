@@ -39,7 +39,9 @@ test('editCompact equals a full parse after each of a chain of random edits', (t
   const rnd = (k) => { seed = (seed * 1103515245 + 12345) % 2147483648; return (seed >>> 8) % k; };
   const gen = generatedDoc();
   const docs = [['generated', gen], ['generated pretty', formatC(parseCompact(gen), { indent: 2 })], ...fixtures(), ...scalars.map((s, i) => [`scalar ${i}`, s])];
-  let spliced = 0, declined = 0, invalid = 0, renested = 0;
+  // an edit that breaks the text splices too (the container's own recovery):
+  // that result must equal parseLoose of the whole text
+  let spliced = 0, broke = 0, declined = 0, invalid = 0, renested = 0;
   for (const [name, src] of docs) {
     let c = parseCompact(src);
     for (let step = 0; step < 60; step++) {
@@ -49,18 +51,19 @@ test('editCompact equals a full parse after each of a chain of random edits', (t
       const got = editCompact(c, text, from, to);
       const where = `${name} step ${step} [${from},${to}) <- ${JSON.stringify(ins)}`;
       if (got === INVALID) { assert.equal(want, null, `${where}: INVALID, but the text parses`); invalid++; }
+      else if (got && got.errors) { assert.equal(want, null, `${where}: errors, but the text parses`); assert.deepEqual(got, parseLoose(text), where); broke++; }
       else if (got) { assert.deepEqual(got, want, where); spliced++; }
       else declined++;
-      if (!want) assert.ok(got === null || got === INVALID, where);
       if (got === null && want) renested++; // declined, and only the full parse could tell it parses
-      if (want) c = want; // the chain continues from the new text when it parses
+      // the chain continues from the new text when it parses, or from the
+      // spliced tree with errors (the splice consumed c)
+      if (want) c = want; else if (got && got !== INVALID) c = got;
     }
   }
-  // the splice must actually carry most valid edits, not decline them all
-  const tally = `spliced ${spliced}, INVALID ${invalid}, declined ${declined} (of which the text parsed: ${renested})`;
+  const tally = `spliced ${spliced}, spliced with new errors ${broke}, INVALID ${invalid}, declined ${declined} (of which the text parsed: ${renested})`;
   t.diagnostic(tally);
   // each path must actually carry its share, not decline them all
-  assert.ok(spliced > 150 && invalid > 150 && renested > 0, tally);
+  assert.ok(spliced > 150 && broke > 100 && invalid > 0 && renested > 0, tally);
 });
 
 // A tree WITH syntax errors (parseLoose) splices too: the result must equal
