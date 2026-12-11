@@ -84,6 +84,7 @@ async function flushEdits() {
     else { count('reparseDelta'); if (res.spliced) count('reparseSpliced'); } // spliced: only the container around the edit re-parsed
   } catch (err) { tell(err.message); return; }
   performance.mark('jp:reparse-parsed');
+  if (res.editMs) { const d = document.documentElement.dataset; d.editMs = (d.editMs ? d.editMs + ';' : '') + JSON.stringify(res.editMs); } // (the perf probe)
   applyParsed(res, null, { fromEdit: true, keepTree: true, len: delta.len });
   performance.mark('jp:reparse-applied');
 }

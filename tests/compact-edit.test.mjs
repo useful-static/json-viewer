@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseCompact, parseLoose, editCompact, editStats, editWindow, BAIL, INVALID } from '../js/json-compact.js';
 import { PieceText } from '../js/piece-text.js';
-import { formatC } from '../js/compact-query.js';
+import { formatC, formatCompact } from '../js/compact-query.js';
 import { generatedDoc, fixtures, scalars } from './sample-docs.mjs';
 
 const full = (t) => { try { return parseCompact(String(t)); } catch (e) { if (e === BAIL) return null; throw e; } };
@@ -32,7 +32,14 @@ function inMode(mode, f) {
 // c.text with [from, to) replaced, as the mode holds texts
 const edited = (mode, T, from, to, ins) => (mode.pieces ? (typeof T === 'string' ? PieceText.of(T) : T).edit(from, to, ins) : T.slice(0, from) + ins + T.slice(to));
 // a spliced tree, its text as a string (to compare with a full parse's)
-const flat = (got) => (typeof got.text === 'string' ? got : { ...got, text: String(got.text) });
+// the tree as a whole-text parse makes it: a flat text, the arrays cut to len
+// (an edit's arrays have room past it)
+const ARRS = ['type', 'start', 'end', 'first', 'next', 'count', 'keyStart'];
+const flat = (got) => {
+  const out = { ...got, text: String(got.text) };
+  for (const k of ARRS) out[k] = got[k].slice(0, got.len);
+  return out;
+};
 const VALUES = ['0', '"s"', '{}', '[]', 'null', '-1.5e3', '"\\u00e9\\n"', '"😀"', '[1, {"a": 1, "a": [2,\n 3]}]',
   '{"x": {"y": {"z": [[[0]]]}}}', '{"doc": 1, "doc": 2, "k": {"k": 0, "k": 1}}', '[\n\n]', '{\r\n "p": true\r\n}'];
 
@@ -73,7 +80,7 @@ function longArrays(mode) {
   const el = (i) => [`${i}`, `"s${i}"`, `{"id": ${i}, "t": [${i}, "x"]}`, `[${i}, [${i + 1}]]`, 'null', `{"k": {"k": ${i}}, "k": 1}`][i % 6];
   const minified = '[' + Array.from({ length: 120 }, (_, i) => el(i)).join(',') + ']';
   const docs = [['minified', minified], ['pretty', formatC(parseCompact(minified), { indent: 2 })], ['nested', `{"rows": ${minified}, "n": 1}`]];
-  const runs0 = editStats.runs;
+  const runs0 = editStats.runs, moved0 = editStats.moved, grew0 = editStats.grew;
   let spliced = 0, broken = 0, invalid = 0, declined = 0;
   for (const [name, src] of docs) {
     let c = parseCompact(src);
@@ -110,8 +117,10 @@ function longArrays(mode) {
     }
   }
   const runs = editStats.runs - runs0;
-  const tally = `runs ${runs}; spliced ${spliced}, with errors ${broken}, INVALID ${invalid}, declined ${declined}`;
-  assert.ok(runs > 200 && spliced > 100 && broken > 50, tally);
+  // moved: node count changed within the arrays' room (the ids after shifted in place)
+  const moved = editStats.moved - moved0, grew = editStats.grew - grew0;
+  const tally = `runs ${runs}; spliced ${spliced}, with errors ${broken}, INVALID ${invalid}, declined ${declined}, moved ${moved} (grew ${grew})`;
+  assert.ok(runs > 200 && spliced > 100 && broken > 50 && moved > 50 && grew > 20, tally);
   return tally;
 }
 
@@ -219,12 +228,33 @@ test('editCompact: a container without its closing bracket is not spliced', () =
   assert.equal(parseCompact(text).len, 3);
 });
 
+// The smoke's path: edits that add nodes (arrays made with room), Format (a
+// tree sharing type/first/next/count, room and all, with new exact-length
+// start/end/keyStart), then edits again: each tree equals a whole-text parse.
+test('editCompact: edit, Format, edit -- arrays of different lengths', () => {
+  let text = '[{"a": 1}, {"b": [2, 3]}, "x"]', c = parseCompact(text);
+  const insert = (at, s) => {
+    const t = text.slice(0, at) + s + text.slice(at);
+    const got = editCompact(c, t, at, at);
+    assert.ok(got && !got.errors, `insert ${s} at ${at}`);
+    assert.deepEqual(flat(got), parseCompact(t), `insert ${s} at ${at}`);
+    text = t; c = got;
+  };
+  for (let round = 0; round < 4; round++) {
+    insert(1, '{"q": [1, 2]}, ');
+    insert(1, '[[0], {"r": null}], ');
+    const f = formatCompact(c, { indent: round % 2 ? 2 : 0, minify: round % 2 === 0 });
+    assert.deepEqual(f.compact.dups, parseCompact(f.text).dups);
+    c = f.compact; text = f.text;
+  }
+});
+
 test('editCompact: depth falls when the deepest value is replaced', () => {
   const src = '{"a": [[[[1]]]], "b": [2]}';
   const c = parseCompact(src);
   const at = src.indexOf('[[[[1]]]]');
   const text = src.slice(0, at) + '0' + src.slice(at + 9);
   const got = editCompact(c, text, at, at + 9);
-  assert.deepEqual(got, parseCompact(text));
+  assert.deepEqual(flat(got), parseCompact(text));
   assert.equal(got.depth, 2); // was 5; now the 2 inside "b"
 });

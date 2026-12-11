@@ -114,6 +114,7 @@ self.onmessage = async (e) => {
       // that does not match means the two copies differ: 'stale', and the
       // caller sends the whole text instead.
       const { base, len, changes } = e.data;
+      const t0 = performance.now();
       if (len > MAX_TEXT) { self.postMessage({ id, error: tooLarge(len) }); return; }
       if (text.length !== base) { self.postMessage({ id, stale: true }); return; }
       // as pieces: no copy of the whole text (a parse reads a window of it)
@@ -126,10 +127,15 @@ self.onmessage = async (e) => {
       if (t.length !== len) { self.postMessage({ id, stale: true }); return; }
       // re-parse only the container around the changes, into a tree with
       // errors or not, its new text valid or not (its own recovery)
+      const t1 = performance.now();
       const spliced = compact && changes.length ? editCompact(compact, t, changes[0][0], changes[changes.length - 1][1]) : null;
-      if (spliced === INVALID) { self.postMessage({ id, ...parseResult(t, { invalid: true }) }); return; }
-      if (spliced) { self.postMessage({ id, spliced: true, ...takeCompact(spliced) }); return; }
-      self.postMessage({ id, ...parseResult(t) });
+      const t2 = performance.now();
+      // the worker's ms (the perf probe prints them): text, splice, the rest
+      const ms = () => ({ text: Math.round(t1 - t0), splice: Math.round(t2 - t1), reply: Math.round(performance.now() - t2) });
+      if (spliced === INVALID) { const r = parseResult(t, { invalid: true }); self.postMessage({ id, ...r, editMs: ms() }); return; }
+      if (spliced) { const r = takeCompact(spliced); self.postMessage({ id, spliced: true, ...r, editMs: ms() }); return; }
+      const r = parseResult(t);
+      self.postMessage({ id, ...r, editMs: ms() });
     } else if (cmd === 'parseShare') {
       const t = await decodeShare(e.data.payload);
       if (t.length > MAX_TEXT) { self.postMessage({ id, error: tooLarge(t.length) }); return; }

@@ -153,6 +153,7 @@ if (!booted) {
     line += ` enter_ms=${edOk ? f(enterMs) : 'TIMEOUT'} key_ms=${f(keyMs)} burst_mean_ms=${f(mean)} burst_max_ms=${f(max)}`
       + ` reparse_ms=${f(reparseMs)} edit_sel_ms=${f(editSelMs)} edit_format_ms=${f(fmtMs)} reparse_delta=${adoc.documentElement.dataset.reparseDelta || 0} reparse_full=${adoc.documentElement.dataset.reparseFull || 0} longtasks=${longs.length} longtask_max_ms=${longs.length ? f(Math.max(...longs)) : 0}`
       + ` longtask_sum_ms=${f(longs.reduce((a, b) => a + b, 0))} longtask_at=${longAt.join(',') || '-'}`
+      + ` edit_worker_ms=${adoc.documentElement.dataset.editMs || '-'}`
       + ` edit_heap_mb=${heap2} phases_from_click_ms=edit_shown:${f(enterMs)},reparse_done:${f(enterMs + reparseMs)}`
       + ` marks_ms=${app.contentWindow.performance.getEntriesByType('mark').filter((m) => m.name.startsWith('jp:edit-') || m.name.startsWith('jp:reparse-') || m.name.startsWith('jp:load-')).map((m) => `${m.name.slice(3)}:${(m.startTime - tbApp).toFixed(0)}`).join(',') || '-'}`;
   }

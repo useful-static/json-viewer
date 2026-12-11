@@ -282,7 +282,9 @@ let reach = 0;
 // the same closing bracket.
 // for the tests: splices of a run of array elements; parses in a window cut
 // short of the text's end, and those run again on the whole text
-export const editStats = { runs: 0, cut: 0, again: 0 };
+// (moved: edits that changed the node count in arrays with room for it;
+// grew: those that added nodes)
+export const editStats = { runs: 0, cut: 0, again: 0, moved: 0, grew: 0 };
 // pad: chars a parse window reaches past where the parse must end (the tests
 // cut windows short with a few)
 export const editWindow = { pad: 1 << 16 };
@@ -471,22 +473,35 @@ export function editCompact(c, text, from, to) {
   // The same node count (typing inside a string or a number, mostly) keeps
   // every id: the arrays are updated IN PLACE -- c is consumed -- instead of
   // copying seven arrays of the whole tree.
-  const inPlace = diff === 0;
-  const T = inPlace ? type : new Uint8Array(len), S = inPlace ? start : new Uint32Array(len), E = inPlace ? end : new Uint32Array(len);
-  const F = inPlace ? first : new Int32Array(len), N = inPlace ? next : new Int32Array(len);
-  const K = inPlace ? count : new Uint32Array(len), KS = inPlace ? keyStart : new Int32Array(len);
-  const y0 = A + newSize;
+  // So does a new node count when the arrays have room for it (an edit's new
+  // arrays are made with room to spare; the ids after the replaced ones move
+  // within them). Only past len is an array's length more than the tree's:
+  // every reader stops at len.
+  // (each array's own length: a formatted tree shares type/first/next/count
+  // with the tree it was written from, but its start/end/keyStart are new)
+  const room = Math.min(type.length, start.length, end.length, first.length, next.length, count.length, keyStart.length);
+  const inPlace = diff === 0 || room >= len;
+  const cap = inPlace ? 0 : len + (len >> 3) + 1024;
+  const T = inPlace ? type : new Uint8Array(cap), S = inPlace ? start : new Uint32Array(cap), E = inPlace ? end : new Uint32Array(cap);
+  const F = inPlace ? first : new Int32Array(cap), N = inPlace ? next : new Int32Array(cap);
+  const K = inPlace ? count : new Uint32Array(cap), KS = inPlace ? keyStart : new Int32Array(cap);
+  const y0 = A + newSize, n0 = c.len;
   if (!inPlace) {
     // before the replaced ids: earlier values are unchanged (each ends before
     // them, and its first child and next sibling are at most A -- but the
     // links fixed below); after them, every pointer is -1 or another id after
     T.set(type.subarray(0, A)); S.set(start.subarray(0, A)); E.set(end.subarray(0, A));
     F.set(first.subarray(0, A)); N.set(next.subarray(0, A)); K.set(count.subarray(0, A)); KS.set(keyStart.subarray(0, A));
-    T.set(type.subarray(B), y0); K.set(count.subarray(B), y0);
-    S.set(start.subarray(B), y0); E.set(end.subarray(B), y0);
-    F.set(first.subarray(B), y0); N.set(next.subarray(B), y0); KS.set(keyStart.subarray(B), y0);
-    for (let y = y0; y < len; y++) { if (F[y] >= 0) F[y] += diff; if (N[y] >= 0) N[y] += diff; }
+    T.set(type.subarray(B, n0), y0); K.set(count.subarray(B, n0), y0);
+    S.set(start.subarray(B, n0), y0); E.set(end.subarray(B, n0), y0);
+    F.set(first.subarray(B, n0), y0); N.set(next.subarray(B, n0), y0); KS.set(keyStart.subarray(B, n0), y0);
+  } else if (diff) {
+    editStats.moved++;
+    if (diff > 0) editStats.grew++;
+    T.copyWithin(y0, B, n0); K.copyWithin(y0, B, n0); S.copyWithin(y0, B, n0); E.copyWithin(y0, B, n0);
+    F.copyWithin(y0, B, n0); N.copyWithin(y0, B, n0); KS.copyWithin(y0, B, n0);
   }
+  if (diff) for (let y = y0; y < len; y++) { if (F[y] >= 0) F[y] += diff; if (N[y] >= 0) N[y] += diff; }
   // only the containers around the replaced text end after it, and only they
   // have a next sibling after it (a run's array is one of them)
   for (const x of ancestors) { E[x] = end[x] + delta; N[x] = remap(next[x]); }
