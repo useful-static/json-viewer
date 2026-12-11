@@ -21,32 +21,55 @@
 <header class="toolbar">
   <div id="tb">
   <span id="siteswitch"></span>
+  <!-- the document controls: three menus (File / Format / Tools, js/menus.js)
+       and the direct buttons used most. Every control is a real button with
+       its own id; js/fold.js drops the labels, then folds whole items behind
+       More, when the row does not fit. -->
   <div class="tools">
-    <button id="open" title="Open a file (Ctrl/Cmd+O)">Open</button>
-    <button id="new" title="New document">New</button>
+    <div class="menu" id="filemenu" data-label="File">
+      <button class="menu-btn" id="filebtn" aria-haspopup="true" aria-expanded="false" aria-controls="filepanel" aria-label="File" title="Open, save, share and export"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg><span class="lbl">File</span></button>
+      <div class="menu-panel" id="filepanel" role="group" aria-label="File" hidden>
+        <button id="open" title="Open a file (Ctrl/Cmd+O)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="lbl">Open…</span></button>
+        <button id="new" title="New document"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 11v6M9 14h6"/></svg><span class="lbl">New</span></button>
+        <button id="download" title="Download (Ctrl/Cmd+S)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span class="lbl">Download</span></button>
+        <button id="copy" title="Copy text (Ctrl/Cmd+Shift+C)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h4"/></svg><span class="lbl">Copy</span></button>
+        <button id="sharebtn" title="Copy a share link (the document stays in the URL fragment)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg><span class="lbl">Share link</span></button>
+        <button id="csv" title="Export the selected array (or root) as CSV"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8 13h8M8 17h8"/></svg><span class="lbl">Export CSV</span></button>
+        <span class="sep"></span>
+        <button id="saveshelf" title="Save this document to the local shelf"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg><span class="lbl">Save to shelf</span></button>
+        <button id="shelf" title="Local shelf (saved documents, on-device)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9M10 13h4"/></svg><span class="lbl">Shelf</span></button>
+      </div>
+    </div>
+    <div class="menu" id="formatmenu" data-label="Format">
+      <button class="menu-btn" id="formatbtn" aria-haspopup="true" aria-expanded="false" aria-controls="formatpanel" aria-label="Format" title="Pretty-print, minify, repair"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M8 10h12M8 14h12M4 18h16"/></svg><span class="lbl">Format</span></button>
+      <div class="menu-panel" id="formatpanel" role="group" aria-label="Format" hidden>
+        <button id="format" title="Pretty-print"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M10 10h10M10 14h10M4 18h16M4 10l3 2-3 2"/></svg><span class="lbl">Pretty-print</span></button>
+        <button id="minify" title="Minify (Ctrl/Cmd+Shift+M)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M9 6l3 3 3-3M9 18l3-3 3 3"/></svg><span class="lbl">Minify</span></button>
+        <button id="repair" title="Repair malformed JSON (jsonrepair)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg><span class="lbl">Repair</span></button>
+      </div>
+    </div>
+    <div class="menu" id="toolsmenu" data-label="Tools">
+      <button class="menu-btn" id="toolsbtn" aria-haspopup="true" aria-expanded="false" aria-controls="toolspanel" aria-label="Tools" title="Table, graph, insight, schema, transform, diff"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg><span class="lbl">Tools</span></button>
+      <div class="menu-panel" id="toolspanel" role="group" aria-label="Tools" hidden>
+        <button id="table" title="Table view of the selected array of objects"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16"/></svg><span class="lbl">Table</span></button>
+        <button id="graph" title="Graph view of the document structure"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="9" cy="18" r="2.5"/><path d="M8.5 6.4l7 1.2M6.6 8.4l1.8 7.2M16.4 10l-5.8 6.2"/></svg><span class="lbl">Graph</span></button>
+        <button id="insight" title="Insight: value preview, related values, node schema"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span class="lbl">Insight</span></button>
+        <button id="schema" title="Inferred JSON Schema + validation"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6h10M10 12h10M10 18h10M3.5 6l1.5 1.5 2.5-2.5M3.5 12l1.5 1.5 2.5-2.5M3.5 18l1.5 1.5 2.5-2.5"/></svg><span class="lbl">Schema</span></button>
+        <button id="transform" title="Transform: JSONPath query or jq filter"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v6l-4 2v-8z"/></svg><span class="lbl">Transform</span></button>
+        <button id="diff" title="Diff against a second document"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v13M17 8v13M4 13l3 3 3-3M14 11l3-3 3 3"/></svg><span class="lbl">Diff</span></button>
+      </div>
+    </div>
     <span class="sep"></span>
-    <button id="format" title="Pretty-print">Format</button>
-    <button id="minify" title="Minify (Ctrl/Cmd+Shift+M)">Minify</button>
-    <button id="edit" title="Toggle editing (CodeMirror); reading is the fast default" aria-pressed="false">Edit</button>
-    <button id="undo" title="Undo (Ctrl/Cmd+Z)">Undo</button>
-    <button id="redo" title="Redo (Ctrl/Cmd+Shift+Z)">Redo</button>
-    <button id="repair" title="Repair malformed JSON (jsonrepair)">Repair</button>
-    <button id="copy" title="Copy text (Ctrl/Cmd+Shift+C)">Copy</button>
-    <button id="download" title="Download (Ctrl/Cmd+S)">Download</button>
-    <button id="share" title="Copy a share link (the document stays in the URL fragment)">Share</button>
-    <button id="csv" title="Export the selected array (or root) as CSV">CSV</button>
+    <button id="edit" title="Toggle editing (CodeMirror); reading is the fast default" aria-pressed="false" aria-label="Edit"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg><span class="lbl">Edit</span></button>
+    <button id="undo" title="Undo (Ctrl/Cmd+Z)" aria-label="Undo" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg><span class="lbl">Undo</span></button>
+    <button id="redo" title="Redo (Ctrl/Cmd+Shift+Z)" aria-label="Redo" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg><span class="lbl">Redo</span></button>
     <span class="sep"></span>
-    <button id="table" title="Table view of the selected array of objects">Table</button>
-    <button id="insight" title="Insight: value preview, related values, node schema">Insight</button>
-    <button id="schema" title="Inferred JSON Schema + validation">Schema</button>
-    <button id="transform" title="Transform: JSONPath query or jq filter">Transform</button>
-    <button id="diff" title="Diff against a second document">Diff</button>
-    <button id="graph" title="Graph view of the document structure">Graph</button>
-    <button id="shelf" title="Local shelf (saved documents, on-device)">Shelf</button>
-    <button id="saveshelf" title="Save this document to the local shelf">Save</button>
-    <span class="sep"></span>
-    <button id="searchtoggle" title="Search (Ctrl/Cmd+F)">Search</button>
-    <button id="linttoggle" title="Problems">Problems <span id="lintcount" class="badge"></span></button>
+    <button id="searchtoggle" title="Search (Ctrl/Cmd+F)" aria-label="Search"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><span class="lbl">Search</span></button>
+    <button id="linttoggle" title="Problems" aria-label="Problems"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4L2.5 20h19z"/><path d="M12 10v4M12 17.5v.01"/></svg><span class="lbl">Problems</span><span id="lintcount" class="badge"></span></button>
+  </div>
+  <div id="more" class="more" hidden>
+    <button id="morebtn" aria-haspopup="true" aria-expanded="false" aria-controls="morepanel" title="More controls" aria-label="More controls"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg></button>
+    <div id="morepanel" class="morepanel" role="group" aria-label="More controls" hidden></div>
   </div>
   </div>
   <div id="hdend">

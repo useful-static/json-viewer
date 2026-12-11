@@ -13,6 +13,8 @@ import { collectValues } from './tree-query.js';
 import { createEditor } from './editor.js';
 import { previewLabel } from './preview.js';
 import { shelfSave, shelfList, shelfLoad, shelfDelete } from './shelf.js';
+import { createFold } from './fold.js';
+import { createMenus } from './menus.js';
 
 const $ = (id) => document.getElementById(id);
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
@@ -80,7 +82,7 @@ async function toggleEdit() {
     code = makeReadOnly(); code.setSource(state.text, state.errors); state.editMode = false;
   }
   $('edit').setAttribute('aria-pressed', String(state.editMode));
-  $('edit').textContent = state.editMode ? 'Reading' : 'Edit';
+  setEditLabel();
   syncEditButtons();
 }
 
@@ -108,10 +110,15 @@ function focusPanel(id) {
   const f = p.querySelector('input:not([readonly]), textarea, button');
   if (f) f.focus();
 }
-// Undo/Redo only act in edit mode; disable them otherwise so they are not no-ops.
+// Undo/Redo only act in edit mode; they show (and work) only while editing.
 function syncEditButtons() {
-  $('undo').disabled = !state.editMode;
-  $('redo').disabled = !state.editMode;
+  for (const id of ['undo', 'redo']) { $(id).disabled = !state.editMode; $(id).hidden = !state.editMode; }
+}
+// the Edit toggle keeps its icon; only its label (and accessible name) change
+function setEditLabel() {
+  const label = state.editMode ? 'Done' : 'Edit';
+  $('edit').querySelector('.lbl').textContent = label;
+  $('edit').setAttribute('aria-label', label === 'Done' ? 'Done editing' : 'Edit');
 }
 
 function selectNode(parts, desc) {
@@ -255,7 +262,7 @@ async function doShare() {
   $('sharewarn').hidden = payload.length <= SHARE_SOFT_CAP;
 }
 function newDoc() {
-  if (state.editMode) { if (code.destroy) code.destroy(); $('code').replaceChildren(); code = makeReadOnly(); state.editMode = false; $('edit').setAttribute('aria-pressed', 'false'); $('edit').textContent = 'Edit'; }
+  if (state.editMode) { if (code.destroy) code.destroy(); $('code').replaceChildren(); code = makeReadOnly(); state.editMode = false; $('edit').setAttribute('aria-pressed', 'false'); setEditLabel(); }
   syncEditButtons();
   state.text = ''; state.rootDesc = null; state.errors = []; state.selectedPath = null; state.selectedParts = []; state.tableView = false; state.graphView = false;
   code.clear(); tree.clear(); table.clear(); graph.clear();
@@ -481,7 +488,7 @@ $('format').addEventListener('click', () => doFormat(false));
 $('minify').addEventListener('click', () => doFormat(true));
 $('copy').addEventListener('click', doCopy);
 $('download').addEventListener('click', doDownload);
-$('share').addEventListener('click', doShare);
+$('sharebtn').addEventListener('click', doShare);
 $('shareclose').addEventListener('click', () => { $('share').hidden = true; });
 $('csv').addEventListener('click', doCSV);
 $('table').addEventListener('click', toggleTable);
@@ -550,6 +557,9 @@ const SAMPLE = JSON.stringify({
 
 Theme.mount($('theme')); // the family's shared theme toggle (theme.js boots the page theme before paint)
 Switcher.mount($('siteswitch'), 'json.place'); // the family site switcher (switcher.js)
+// after the switcher, whose width the row's room depends on
+createMenus(document.querySelector('#tb .tools'));
+createFold({ row: document.querySelector('#tb .tools'), more: $('more'), btn: $('morebtn'), panel: $('morepanel') });
 initA11y();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
 boot();

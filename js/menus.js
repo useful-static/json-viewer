@@ -1,0 +1,77 @@
+// The bar's menus (File / Format / Tools): a button that opens a panel of the
+// real controls below it. Click opens and closes; while one menu is open,
+// hovering another switches to it; an item click, Esc or a click elsewhere
+// closes. Down/Up arrows move through a panel's buttons. A menu that js/fold.js
+// has moved into the More panel shows its items inline there (CSS), so every
+// handler here ignores a menu inside .morepanel.
+
+export function createMenus(root) {
+  const menus = [...root.querySelectorAll('.menu')];
+  let openMenu = null;
+
+  const parts = (m) => ({ btn: m.querySelector('.menu-btn'), panel: m.querySelector('.menu-panel') });
+  const folded = (m) => !!m.closest('.morepanel');
+  const items = (panel) => [...panel.querySelectorAll('button')].filter((b) => !b.hidden && !b.disabled);
+
+  function place(m) {
+    const { btn, panel } = parts(m);
+    const r = btn.getBoundingClientRect();
+    const vw = document.documentElement.clientWidth;
+    panel.style.top = Math.round(r.bottom + 4) + 'px';
+    panel.style.left = '0px';
+    const w = panel.offsetWidth;
+    panel.style.left = Math.round(Math.max(8, Math.min(r.left, vw - w - 8))) + 'px';
+  }
+  function close() {
+    if (!openMenu) return;
+    const { btn, panel } = parts(openMenu);
+    panel.hidden = true;
+    btn.setAttribute('aria-expanded', 'false');
+    openMenu.classList.remove('open');
+    openMenu = null;
+  }
+  function open(m, focusFirst) {
+    if (openMenu === m) return;
+    close();
+    const { btn, panel } = parts(m);
+    panel.hidden = false;
+    btn.setAttribute('aria-expanded', 'true');
+    m.classList.add('open');
+    openMenu = m;
+    place(m);
+    if (focusFirst) { const f = items(panel)[0]; if (f) f.focus(); }
+  }
+
+  for (const m of menus) {
+    const { btn, panel } = parts(m);
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (folded(m)) return;
+      if (openMenu === m) close(); else open(m, e.detail === 0); // keyboard activation focuses the first item
+    });
+    btn.addEventListener('pointerenter', (e) => {
+      if (e.pointerType === 'mouse' && openMenu && openMenu !== m && !folded(m)) open(m, false);
+    });
+    btn.addEventListener('keydown', (e) => {
+      if (folded(m)) return;
+      if (e.key === 'ArrowDown') { e.preventDefault(); open(m, true); }
+    });
+    panel.addEventListener('click', (e) => {
+      if (!folded(m) && e.target.closest('button')) { const b = parts(m).btn; close(); b.focus({ preventScroll: true }); }
+    });
+    panel.addEventListener('keydown', (e) => {
+      if (folded(m) || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+      e.preventDefault();
+      const list = items(panel);
+      const i = list.indexOf(document.activeElement);
+      const n = e.key === 'ArrowDown' ? (i + 1) % list.length : (i - 1 + list.length) % list.length;
+      if (list[n]) list[n].focus();
+    });
+  }
+  document.addEventListener('click', (e) => { if (openMenu && !openMenu.contains(e.target)) close(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && openMenu) { const b = parts(openMenu).btn; close(); b.focus(); }
+  });
+  window.addEventListener('resize', close);
+  return { close };
+}

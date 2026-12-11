@@ -1,0 +1,79 @@
+// The bar's fold: the document controls stay one row. When they do not fit,
+// the row first drops its labels (icons only, the `compact` class), and then
+// moves whole items -- a direct button or a whole menu -- behind a More button
+// in priority order (the family bar contract: "the left controls fold into
+// menus in priority order; the logo stays visible"). The real elements move,
+// so their ids and listeners are unchanged; a folded menu shows its items
+// inline in the More panel (CSS).
+
+// first to fold → last to fold; an item not named folds after all of these
+const FOLD_ORDER = ['redo', 'undo', 'toolsmenu', 'formatmenu', 'edit', 'linttoggle', 'searchtoggle', 'filemenu'];
+
+export function createFold({ row, more, btn, panel }) {
+  const items = [...row.children]; // buttons, menus and separators, in row order
+  const isItem = (el) => el.tagName === 'BUTTON' || el.classList.contains('menu');
+  const rank = (el) => { const i = FOLD_ORDER.indexOf(el.id); return i < 0 ? FOLD_ORDER.length : i; };
+  const foldable = items.filter(isItem).sort((a, b) => rank(a) - rank(b));
+
+  const setOpen = (open) => {
+    panel.hidden = !open;
+    btn.setAttribute('aria-expanded', String(open));
+    if (open) place();
+  };
+  const place = () => {
+    const r = btn.getBoundingClientRect();
+    panel.style.top = Math.round(r.bottom + 4) + 'px';
+    panel.style.right = Math.max(8, Math.round(document.documentElement.clientWidth - r.right)) + 'px';
+  };
+  const overflows = () => row.scrollWidth > row.clientWidth + 1;
+
+  function refold() {
+    const wasOpen = !panel.hidden;
+    for (const el of items) { el.classList.remove('folded-out'); row.appendChild(el); } // all back, in order
+    panel.replaceChildren();
+    more.hidden = true;
+    row.classList.remove('compact');
+    if (!overflows()) { if (wasOpen) setOpen(false); return; }
+    row.classList.add('compact'); // icons only
+    if (!overflows()) { if (wasOpen) setOpen(false); return; }
+    more.hidden = false; // its button takes room too
+    const out = new Set();
+    for (const el of foldable) {
+      if (!overflows()) break;
+      if (el.hidden) continue; // a hidden button takes no room; folding it frees none
+      out.add(el);
+      el.classList.add('folded-out'); // display:none in the row while measuring
+    }
+    // the folded items go into the panel in ROW order; a separator whose
+    // neighbours on one side are all gone leaves the row with them
+    for (const el of items) if (out.has(el)) { el.classList.remove('folded-out'); panel.appendChild(el); }
+    const kept = [...row.children];
+    for (let i = 0; i < kept.length; i++) {
+      const el = kept[i];
+      if (isItem(el)) continue;
+      const shown = (e) => isItem(e) && !e.hidden;
+      const before = kept.slice(0, i).some(shown);
+      const after = kept.slice(i + 1).some(shown);
+      el.classList.toggle('folded-out', !(before && after));
+    }
+    if (wasOpen) place();
+  }
+
+  btn.addEventListener('click', (e) => { e.stopPropagation(); setOpen(panel.hidden); });
+  panel.addEventListener('click', (e) => { if (e.target.closest('button')) setOpen(false); });
+  document.addEventListener('click', (e) => { if (!panel.hidden && !more.contains(e.target)) setOpen(false); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !panel.hidden) { setOpen(false); btn.focus(); }
+  });
+  new ResizeObserver(() => refold()).observe(row.parentElement);
+  // a direct button's label or visibility can change (Edit ↔ Done, the
+  // Problems count, Undo/Redo shown only while editing); each is observed alone,
+  // so refold's own moves do not re-trigger it
+  const mo = new MutationObserver(() => refold());
+  for (const b of items.filter((el) => el.tagName === 'BUTTON')) {
+    mo.observe(b, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden'] });
+  }
+  if (document.fonts) document.fonts.ready.then(refold);
+  refold();
+  return { refold };
+}

@@ -108,7 +108,9 @@ if (adoc) {
   let editOk = false;
   for (let i = 0; i < 40; i++) { await new Promise((res) => setTimeout(res, 100)); if (adoc.querySelector('#code .cm-content')) { editOk = true; break; } }
   ok(editOk, 'app edit mode activates CodeMirror');
+  ok(!adoc.getElementById('undo').hidden && adoc.getElementById('edit').querySelector('.lbl').textContent === 'Done', 'app edit mode shows Undo and a Done label');
   adoc.getElementById('edit').click();
+  ok(adoc.getElementById('undo').hidden && adoc.getElementById('edit').querySelector('.ico'), 'app read mode hides Undo, Edit keeps its icon');
   adoc.getElementById('table').click();
   let tableOk = false;
   for (let i = 0; i < 30; i++) { await new Promise((res) => setTimeout(res, 100)); if (adoc.querySelectorAll('#tablepane .table-row').length > 0) { tableOk = true; break; } }
@@ -143,6 +145,28 @@ if (adoc) {
   for (let i = 0; i < 60; i++) { await new Promise((res) => setTimeout(res, 100)); if (/alpha/.test(adoc.getElementById('transformresults').textContent)) { jqOk = true; break; } }
   ok(jqOk, 'app jq filter');
   adoc.getElementById('transformclose').click();
+  // the bar's menus: a click opens the panel under its button, Esc closes it
+  const fileBtn = adoc.getElementById('filebtn'), filePanel = adoc.getElementById('filepanel');
+  fileBtn.click();
+  ok(!filePanel.hidden && filePanel.offsetHeight > 0 && fileBtn.getAttribute('aria-expanded') === 'true', 'app File menu opens');
+  adoc.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  ok(filePanel.hidden && fileBtn.getAttribute('aria-expanded') === 'false', 'app File menu closes on Esc');
+  // Share link opens the share DIALOG (the button and the dialog once shared an id)
+  adoc.getElementById('sharebtn').click();
+  let shareOk = false;
+  for (let i = 0; i < 30; i++) { await new Promise((res) => setTimeout(res, 100)); if (!adoc.getElementById('share').hidden && adoc.getElementById('shareurl').value.includes('#')) { shareOk = true; break; } }
+  ok(shareOk && !adoc.getElementById('sharebtn').hidden, 'app Share link opens the share dialog');
+  adoc.getElementById('shareclose').click();
+  // a phone-width bar: labels drop, then items fold behind More; the row never overflows
+  const wide = app.style.width;
+  app.style.width = '360px';
+  await new Promise((res) => setTimeout(res, 400));
+  const row = adoc.querySelector('#tb .tools');
+  ok(row.classList.contains('compact') && row.scrollWidth <= row.clientWidth + 1, 'app narrow bar is icons-only and fits');
+  app.style.width = '1200px';
+  await new Promise((res) => setTimeout(res, 400));
+  ok(!row.classList.contains('compact') && adoc.getElementById('more').hidden, 'app wide bar shows labels, nothing folded');
+  app.style.width = wide;
 }
 
 const verdict = fails.length ? ('SMOKE ' + 'FAIL: ' + fails.join('; ')) : ('SMOKE ' + 'OK (' + checks + ' checks)');
