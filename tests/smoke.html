@@ -17,6 +17,10 @@ import { descOf, childrenWindow, locate } from '../js/tree-query.js';
 
 const fails = [];
 let checks = 0;
+// a throw ends this module before its verdict: report it as the failure it is
+const threw = (m) => { document.getElementById('result').textContent = 'SMOKE ' + 'FAIL: threw ' + m + (fails.length ? '; ' + fails.join('; ') : ''); };
+window.addEventListener('error', (e) => threw(e.message));
+window.addEventListener('unhandledrejection', (e) => threw(String(e.reason && e.reason.message || e.reason)));
 function ok(cond, name) { checks++; if (!cond) fails.push(name); }
 
 // parser
@@ -86,6 +90,7 @@ ok(document.querySelectorAll('#code .code-row').length > 0, 'code renders rows')
 // under virtual time; the share-fragment codec is unit-tested above)
 const app = document.getElementById('app');
 const sampleUrl = new URL('array-sample.json', import.meta.url).href;
+localStorage.removeItem('jp.mode'); // the app's remembered Done (same origin): start from the default
 await new Promise((res) => { app.onload = res; app.src = '../index.html?url=' + encodeURIComponent(sampleUrl); });
 let adoc = null;
 for (let i = 0; i < 60; i++) {
@@ -93,10 +98,19 @@ for (let i = 0; i < 60; i++) {
   adoc = app.contentDocument;
   if (adoc && adoc.getElementById('viewer') && adoc.getElementById('viewer').hidden === false) break;
 }
+// the code pane: read-only rows, or the editor taking over (a small document)
+for (let i = 0; i < 40 && adoc && !adoc.querySelector('#code .cm-line, #code .code-row'); i++) await new Promise((res) => setTimeout(res, 100));
 ok(adoc && adoc.querySelectorAll('#tree .tree-row').length > 0, 'app tree rendered');
 ok(adoc && adoc.querySelectorAll('#code .cm-line, #code .code-row').length > 0, 'app code rendered');
 ok(adoc && /nodes/.test(adoc.getElementById('status').textContent), 'app status shows nodes');
 ok(adoc && adoc.getElementById('viewer').hidden === false, 'app viewer visible');
+// a small document opens in the editor; leaving it with Done is remembered
+let autoEdit = false;
+for (let i = 0; i < 40 && adoc && !autoEdit; i++) { await new Promise((res) => setTimeout(res, 100)); autoEdit = !!adoc.querySelector('#code .cm-content'); }
+ok(autoEdit && adoc.getElementById('edit').getAttribute('aria-pressed') === 'true', 'app a small document opens in the editor');
+if (adoc) adoc.getElementById('edit').click();
+await new Promise((res) => setTimeout(res, 200));
+ok(adoc && adoc.querySelector('#code .code-row') && !adoc.querySelector('#code .cm-content') && localStorage.getItem('jp.mode') === 'read', 'app Done shows the read-only view and is remembered');
 // selection sync: clicking a tree child row updates the path readout
 const treeRows = adoc ? adoc.querySelectorAll('#tree .tree-row') : [];
 if (treeRows.length > 1) { treeRows[1].click(); await new Promise((res) => setTimeout(res, 200)); }
@@ -108,6 +122,7 @@ if (adoc) {
   let editOk = false;
   for (let i = 0; i < 40; i++) { await new Promise((res) => setTimeout(res, 100)); if (adoc.querySelector('#code .cm-content')) { editOk = true; break; } }
   ok(editOk, 'app edit mode activates CodeMirror');
+  ok(localStorage.getItem('jp.mode') === null, 'app pressing Edit forgets a remembered Done');
   ok(!adoc.getElementById('undo').hidden && adoc.getElementById('edit').querySelector('.lbl').textContent === 'Done', 'app edit mode shows Undo and a Done label');
   // Undo right after Edit has nothing to undo: loading the document into the
   // editor is not an edit, so it must not empty the editor
@@ -221,6 +236,8 @@ if (adoc) {
   dt.items.add(new W.File(['{\r\n  "a": 1,\r\n  "b": [1, 2]\r\n}\r\n'], 'crlf.json', { type: 'application/json' }));
   W.dispatchEvent(new W.DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
   for (let i = 0; i < 40 && !/· 6 nodes/.test(adoc.getElementById('status').textContent); i++) await new Promise((res) => setTimeout(res, 100));
+  await new Promise((res) => setTimeout(res, 300));
+  ok(localStorage.getItem('jp.mode') === 'read' && adoc.querySelector('#code .code-row') && !adoc.querySelector('#code .cm-content'), 'app a document loaded after Done opens read-only');
   adoc.getElementById('edit').click();
   for (let i = 0; i < 40 && !adoc.querySelector('#code .cm-content'); i++) await new Promise((res) => setTimeout(res, 100));
   await new Promise((res) => setTimeout(res, 100));
@@ -235,6 +252,7 @@ if (adoc) {
     `app a CRLF document re-parses an edit from its changes [delta +${Number(ds2.reparseDelta || 0) - delta0}, full +${Number(ds2.reparseFull || 0) - full0}]`);
   adoc.getElementById('edit').click();
 }
+localStorage.removeItem('jp.mode');
 
 const verdict = fails.length ? ('SMOKE ' + 'FAIL: ' + fails.join('; ')) : ('SMOKE ' + 'OK (' + checks + ' checks)');
 document.getElementById('result').textContent = verdict;

@@ -4,7 +4,7 @@
 // and lint in sync. Nothing is uploaded; inputs are capped.
 import { parsePath, formatPath } from './path.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP } from './share.js';
-import { MAX_TEXT, SHARE_HARD_CAP, tooLarge } from './limits.js';
+import { MAX_TEXT, SHARE_HARD_CAP, EDIT_DEFAULT_MAX, tooLarge } from './limits.js';
 import { createTree } from './tree-view.js';
 import { createCode } from './code-view.js';
 import { createTable } from './table-view.js';
@@ -50,10 +50,11 @@ const tree = createTree($('tree'), { query, onSelect: (parts, desc) => selectNod
 const table = createTable($('tablepane'), { query });
 const graph = createGraph($('graphpane'), { onSelect: (path) => tree.select(parsePath(path)) });
 
-// The code pane defaults to the fast read-only virtualized view; CodeMirror
-// editing is opt-in (the Edit toggle): building the editor's copy of a large
-// document freezes the page (~0.85 s for a formatted 50 MB one, tests/perf-probe.sh
-// EDIT=1), which a reader should not pay. Edits re-parse in the worker
+// A document up to EDIT_DEFAULT_MAX opens in the CodeMirror editor; a larger
+// one opens in the fast read-only virtualized view, and editing it is opt-in
+// (the Edit toggle): the editor's copy of a large document costs ~6x its size
+// in memory and a fill of ~0.75-1 s at 50 MB (tests/perf-probe.sh EDIT=1),
+// which a reader should not pay. Edits re-parse in the worker
 // (debounced) from the CHANGES alone: the worker holds the text it last parsed and patches it, so a pause in typing neither
 // builds the whole document as a string nor copies it across (at 50 MB those
 // two cost ~0.5 s of frozen page). While editing, state.text is null and
@@ -96,14 +97,25 @@ async function initCode() {
   code = makeReadOnly();
   syncEditButtons();
 }
+// A document up to EDIT_DEFAULT_MAX opens in the editor, unless the user last
+// left it with Done: that choice is kept (localStorage) until they press Edit.
+const MODE_KEY = 'jp.mode';
+function editByDefault() { try { return localStorage.getItem(MODE_KEY) !== 'read'; } catch { return true; } }
+function rememberMode(read) { try { if (read) localStorage.setItem(MODE_KEY, 'read'); else localStorage.removeItem(MODE_KEY); } catch { /* private mode: not kept */ } }
+function onEditClick() { rememberMode(state.editMode); toggleEdit(); }
+let entering = false; // an editor is being created: a second enter must not make another
 async function toggleEdit() {
   if (!state.editMode) {
+    if (entering) return;
+    entering = true;
     $('code').replaceChildren();
-    const ed = await createEditor($('code'), { onChange: scheduleEdit });
+    let ed;
+    try { ed = await createEditor($('code'), { onChange: scheduleEdit }); } finally { entering = false; }
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); tell('editing needs the vendored CodeMirror — run fetch-deps.sh'); return; }
     performance.mark('jp:edit-created');
     code = ed; state.editMode = true;
-    if (state.text.includes('\r')) {
+    const hadCR = state.text.includes('\r'); // its offsets shift with the line breaks
+    if (hadCR) {
       // the editor holds \n line breaks only; the worker must hold the same text
       const lf = toLF(state.text);
       try { applyParsed(await ask('parse', { text: lf }), lf, { fromEdit: true, keepTree: true }); }
@@ -113,7 +125,13 @@ async function toggleEdit() {
     $('edit').setAttribute('aria-pressed', 'true');
     setEditLabel();
     syncEditButtons();
-    if (await filled) { code.focus(); performance.mark('jp:edit-filled'); }
+    if (await filled) {
+      // the caret starts at the node selected before the editor came (a ?path=
+      // link): a caret, not the node's range, or the first key would replace it
+      const d = state.selectedDesc;
+      if (d && state.selectedParts.length && !hadCR) { code.selectRange(d.start, d.start); code.scrollToOffset(d.start); }
+      code.focus(); performance.mark('jp:edit-filled');
+    }
   } else {
     // leaving: the editor's text becomes the loaded text now; unsent edits
     // re-parse from it in the background (the switch does not wait)
@@ -169,7 +187,7 @@ function setEditLabel() {
 
 function selectNode(parts, desc) {
   state.selectedPath = formatPath(parts);
-  state.selectedParts = parts;
+  state.selectedParts = parts; state.selectedDesc = desc;
   if (desc) { code.selectRange(desc.start, desc.end); code.scrollToOffset(desc.start); }
   const sp = '$' + (state.selectedPath ? '.' + state.selectedPath : '');
   $('selpath').textContent = sp;
@@ -212,6 +230,7 @@ function applyParsed(res, text, opts = {}) {
   document.title = 'json.place' + (opts.name ? ` — ${opts.name}` : '');
   if (!opts.fromEdit) { if (opts.path) tree.select(parsePath(opts.path)); else tree.select([]); }
   if (state.graphView) refreshGraph();
+  if (!opts.fromEdit && !state.editMode && state.len <= EDIT_DEFAULT_MAX && editByDefault()) toggleEdit();
 }
 
 async function loadText(text, opts = {}) {
@@ -326,7 +345,7 @@ async function doShare() {
 function newDoc() {
   if (state.editMode) { if (code.destroy) code.destroy(); $('code').replaceChildren(); code = makeReadOnly(); state.editMode = false; $('edit').setAttribute('aria-pressed', 'false'); setEditLabel(); }
   syncEditButtons();
-  state.text = ''; state.len = 0; state.rootDesc = null; state.errors = []; state.selectedPath = null; state.selectedParts = []; state.tableView = false; state.graphView = false;
+  state.text = ''; state.len = 0; state.rootDesc = null; state.errors = []; state.selectedPath = null; state.selectedParts = []; state.selectedDesc = null; state.tableView = false; state.graphView = false;
   code.clear(); tree.clear(); table.clear(); graph.clear();
   $('tablepane').hidden = true; $('graphpane').hidden = true; $('tree').hidden = false;
   $('insightpanel').hidden = true; $('schemapanel').hidden = true; $('transformpanel').hidden = true; $('diffpanel').hidden = true; $('shelfpanel').hidden = true;
@@ -562,7 +581,7 @@ $('schemaclose').addEventListener('click', () => { $('schemapanel').hidden = tru
 $('schemadl').addEventListener('click', downloadSchema);
 $('validatebtn').addEventListener('click', doValidate);
 $('undo').addEventListener('click', doUndo);
-$('edit').addEventListener('click', toggleEdit);
+$('edit').addEventListener('click', onEditClick);
 $('redo').addEventListener('click', doRedo);
 $('repair').addEventListener('click', doRepair);
 $('transform').addEventListener('click', toggleTransform);

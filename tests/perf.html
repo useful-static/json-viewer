@@ -28,6 +28,9 @@ const heapMB = () => {
   return (performance.memory.usedJSHeapSize / 1048576).toFixed(0) + (typeof gc === 'function' ? '' : '~');
 };
 const url = new URL(`perf-data/${mb}mb.json`, import.meta.url).href;
+// boot and the read arms measure the read-only view: a remembered Done (the
+// app's localStorage, same origin) keeps a <= 10 MB document out of the editor
+localStorage.setItem('jp.mode', 'read');
 const t0 = performance.now();
 await new Promise((res) => { const done = () => { app.onload = null; res(); }; app.onload = done; app.src = '../index.html?url=' + encodeURIComponent(url); setTimeout(done, 60000); });
 let adoc = null;
