@@ -1,0 +1,71 @@
+/* useful-static shared theme — canonical source: https://github.com/useful-static/theme
+ * Vendored verbatim into each site. Do not edit a site's copy: edit here, then
+ * re-sync every site in one engagement (see README.md). Match on ROLE, never on
+ * a colour literal; call sites read the alias, never a raw value.
+ *
+ * Theme: data-theme on <html> — absent or "auto" follows the system, "light"
+ * and "dark" override it. Dark is the base; light applies when the OS asks for
+ * it (auto) or when explicitly chosen.
+ */
+:root {
+  color-scheme: dark;
+  --ground: #0f1115;
+  --panel: #191c23;
+  --bar: #0f1115;
+  --fill: #14171d;
+  --line: #2a2f3a;
+  --line-strong: #3a4150;
+  --ink: #e7e9ee;
+  --ink-dim: #9aa2b1;
+  --accent: #e5484d;
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
+  --link: #8ab4ff;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --ground: #f4f5f7;
+  --panel: #ffffff;
+  --bar: #f4f5f7;
+  --fill: #eceef2;
+  --line: #e2e5ea;
+  --line-strong: #cdd2da;
+  --ink: #1a1d24;
+  --ink-dim: #5b616e;
+  --accent: #e5484d;
+  --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
+  --link: #1f5fd1;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]):not([data-theme="light"]) {
+    color-scheme: light;
+    --ground: #f4f5f7;
+    --panel: #ffffff;
+    --bar: #f4f5f7;
+    --fill: #eceef2;
+    --line: #e2e5ea;
+    --line-strong: #cdd2da;
+    --ink: #1a1d24;
+    --ink-dim: #5b616e;
+    --accent: #e5484d;
+    --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
+    --link: #1f5fd1;
+  }
+}
+
+/* The one focus ring and the one motion rule, shared by every site. */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+
+/* The theme toggle: a fixed-width glyph (A / ☀ / ☾) that never resizes with the
+ * mode. Sites place it in the top bar's right end; the glyph and the load-bearing
+ * tooltip are set by theme.js. */
+.theme-toggle {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 2em; min-height: 2em; padding: 0 .4em;
+  font: inherit; line-height: 1; cursor: pointer;
+  color: var(--ink); background: transparent;
+  border: 1px solid var(--line); border-radius: 6px;
+}
+.theme-toggle:hover { border-color: var(--accent); }

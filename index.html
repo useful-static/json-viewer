@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,8 +7,12 @@
 <meta name="description" content="A private, fast JSON viewer. Paste or drop JSON, read it as code or a tree, search, format and share a link that never uploads your document. Everything runs in your browser.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="theme-color" content="#1d2127">
+<meta name="theme-color" content="#0f1115">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: http: https:; connect-src 'self' http: https:; font-src 'self'; object-src 'none'; base-uri 'self'">
+<!-- the family's shared theme (useful-static/theme, vendored): the tokens and
+     the auto/light/dark boot, before paint -->
+<link rel="stylesheet" href="theme.css">
+<script src="theme.js" data-key="jp.theme"></script>
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -44,7 +48,7 @@
   </div>
   </div>
   <div id="hdend">
-    <button id="theme" title="Toggle theme">☾</button>
+    <button id="theme" aria-label="Theme"></button>
     <button id="help" title="Help (?)">?</button>
   </div>
 </header>

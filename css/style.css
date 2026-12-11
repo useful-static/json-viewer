@@ -1,20 +1,24 @@
+/* The family palette (theme.css, useful-static/theme) by role; this page's own
+   names alias it (--line, --accent are the family's own). The syntax-token and
+   error/warn colours are json's functional palette, mode-aware via the shared
+   component's resolved theme. */
 :root {
-  --bg: #ffffff; --fg: #1a1d21; --muted: #6b7280; --line: #e5e7eb;
-  --pane: #fbfbfc; --sel: #e8f0fe; --accent: #2563eb; --err: #dc2626; --warn: #d97706;
-  --tk-key: #9333ea; --tk-str: #16a34a; --tk-num: #2563eb; --tk-lit: #ea580c; --tk-punc: #6b7280;
-  --toolbar: #f3f4f6; --shadow: 0 6px 24px rgba(0,0,0,.12);
-}
-[data-theme="dark"] {
-  --bg: #1d2127; --fg: #e6e8eb; --muted: #9aa1ab; --line: #333a44;
-  --pane: #22262e; --sel: #2d3a52; --accent: #60a5fa; --err: #f87171; --warn: #fbbf24;
+  --bg: var(--ground); --fg: var(--ink); --muted: var(--ink-dim);
+  --pane: var(--panel); --toolbar: var(--bar); --sel: var(--accent-soft);
+  --err: #f87171; --warn: #fbbf24;
   --tk-key: #c084fc; --tk-str: #4ade80; --tk-num: #60a5fa; --tk-lit: #fb923c; --tk-punc: #9aa1ab;
-  --toolbar: #262b33; --shadow: 0 6px 24px rgba(0,0,0,.5);
+  --shadow: 0 6px 24px rgba(0,0,0,.5);
+}
+[data-theme-resolved="light"] {
+  --err: #dc2626; --warn: #d97706;
+  --tk-key: #9333ea; --tk-str: #16a34a; --tk-num: #2563eb; --tk-lit: #ea580c; --tk-punc: #6b7280;
+  --shadow: 0 6px 24px rgba(0,0,0,.12);
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
-body { background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; display: flex; flex-direction: column; }
-button { font: inherit; color: var(--fg); background: var(--toolbar); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+body { background: var(--bg); color: var(--fg); font: 15px/1.55 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; display: flex; flex-direction: column; }
+button { font: inherit; color: var(--fg); background: var(--fill); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
 button:hover { border-color: var(--accent); }
 button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
 input, textarea { font: inherit; color: var(--fg); background: var(--pane); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
@@ -74,7 +78,7 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; }
 .lint li { cursor: pointer; padding: 2px 0; font-size: 13px; }
 .lint-error { color: var(--err); } .lint-warning { color: var(--warn); }
 
-.panel { position: fixed; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); z-index: 20; }
+.panel { position: fixed; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); z-index: 20; }
 .panelhead { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .x { border: none; background: none; font-size: 18px; line-height: 1; padding: 2px 6px; }
 .search { top: 56px; right: 16px; width: 380px; max-width: calc(100vw - 32px); display: flex; flex-direction: column; max-height: 70vh; }
@@ -93,7 +97,7 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; }
 .help td { padding: 3px 12px; font-size: 13px; }
 .help td:first-child { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--accent); white-space: nowrap; }
 
-.drop { position: fixed; inset: 0; background: rgba(37,99,235,.12); border: 3px dashed var(--accent); display: flex; align-items: center; justify-content: center; font-size: 24px; color: var(--accent); z-index: 50; }
+.drop { position: fixed; inset: 0; background: color-mix(in srgb, var(--accent) 12%, transparent); border: 3px dashed var(--accent); display: flex; align-items: center; justify-content: center; font-size: 24px; color: var(--accent); z-index: 50; }
 .tell { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 8px 16px; border-radius: 8px; font-size: 13px; z-index: 60; max-width: calc(100vw - 32px); }
 
 @media (max-width: 700px) {

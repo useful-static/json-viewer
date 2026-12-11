@@ -468,7 +468,7 @@ async function doShelfSave() {
 }
 
 // -- theme / help / tell ---------------------------------------------------
-function applyTheme(t) { document.documentElement.dataset.theme = t; localStorage.setItem('jp-theme', t); $('theme').textContent = t === 'dark' ? '☀' : '☾'; }
+// (the page theme is the family's shared component, theme.js: Theme.mount below)
 let tellTimer = null;
 function tell(msg) { const el = $('tell'); el.textContent = msg; el.hidden = false; clearTimeout(tellTimer); tellTimer = setTimeout(() => { el.hidden = true; }, 4000); }
 function fmtBytes(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
@@ -508,7 +508,6 @@ $('shelfclose').addEventListener('click', () => { $('shelfpanel').hidden = true;
 $('saveshelf').addEventListener('click', doSaveShelf);
 $('shelfsave').addEventListener('click', doShelfSave);
 $('shelfname').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doShelfSave(); } });
-$('theme').addEventListener('click', () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
 $('help').addEventListener('click', () => { $('helpbox').hidden = !$('helpbox').hidden; });
 $('helpclose').addEventListener('click', () => { $('helpbox').hidden = true; });
 $('searchtoggle').addEventListener('click', () => { const p = $('search'); p.hidden = !p.hidden; if (!p.hidden) $('searchinput').focus(); syncPressed(); });
@@ -549,7 +548,7 @@ const SAMPLE = JSON.stringify({
   sample: { id: 9001111111140993, note: 'a big integer kept exactly', tags: ['json', 'viewer'], nested: { ok: true, when: null } },
 }, null, 2);
 
-applyTheme(localStorage.getItem('jp-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+Theme.mount($('theme')); // the family's shared theme toggle (theme.js boots the page theme before paint)
 initA11y();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
 boot();

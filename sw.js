@@ -3,7 +3,7 @@
 // comes fresh from the server; the cache answers only when the network does
 // not. A visitor's documents are never cached here: only the app.
 const APP = [
-  './', 'index.html', 'css/style.css', 'favicon.svg', 'manifest.webmanifest',
+  './', 'index.html', 'theme.css', 'theme.js', 'css/style.css', 'favicon.svg', 'manifest.webmanifest',
   'js/main.js', 'js/json-parse.js', 'js/format.js', 'js/path.js', 'js/fuzzy.js',
   'js/share.js', 'js/worker.js', 'js/tree-view.js', 'js/code-view.js',
 ];
