@@ -9,6 +9,9 @@
  *   <span id="siteswitch"></span>
  *   Switcher.mount(document.getElementById('siteswitch'), 'cad.place');
  *
+ * or, with no script of the page's own, <span id="siteswitch"
+ * data-us-site="cad.place" data-us-home="/"></span> (mountAll, below).
+ *
  * Open: hover (mouse, short grace), tap/click (touch), focus + Enter/Space/Down.
  * Close: Esc, click/tap outside, choosing a row. The mark stays visible at every
  * width; the name carries the `title` class so a site may fold just the name.
@@ -36,8 +39,8 @@
     return '<svg class="' + cls + '" viewBox="' + vb + '" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + MARKS[domain] + "</svg>";
   }
 
-  function mount(container, current) {
-    if (!container || !MARKS[current]) return;
+  function mount(container, current, home) {
+    if (!container || !MARKS[current] || container.classList.contains("siteswitch")) return;
     container.classList.add("siteswitch");
     var trigger = document.createElement("button");
     trigger.type = "button";
@@ -54,7 +57,7 @@
     menu.setAttribute("aria-label", "Useful Static sites");
     menu.hidden = true;
     menu.innerHTML = SITES.map(function (d) {
-      var href = d === current ? "./" : "https://" + d + "/";
+      var href = d === current ? (home || "./") : "https://" + d + "/";
       var cur = d === current ? " current" : "";
       var here = d === current ? '<span class="siteswitch-here">this site</span>' : "";
       return '<a role="menuitem" class="siteswitch-row' + cur + '" href="' + href + '">' +
@@ -105,6 +108,17 @@
     window.addEventListener("resize", function () { if (isOpen()) close(); });
     menu.addEventListener("click", function (e) { if (e.target.closest("a")) close(); });
   }
+
+  /* a page with no script of its own (a help page; a site whose policy allows
+     no inline script) names its site on the container, and it mounts itself:
+       <span id="siteswitch" data-us-site="cad.place" data-us-home="/"></span>
+     data-us-home is where "this site" goes (default ./, from a page below the
+     home it must be /) */
+  function mountAll() {
+    var els = document.querySelectorAll("[data-us-site]");
+    for (var i = 0; i < els.length; i++) mount(els[i], els[i].getAttribute("data-us-site"), els[i].getAttribute("data-us-home"));
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mountAll); else mountAll();
 
   window.Switcher = { mount: mount, sites: SITES, marks: MARKS, names: NAMES };
 })();

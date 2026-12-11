@@ -6,16 +6,23 @@
 <title>How do I share JSON without a server storing it? — json.place</title>
 <meta name="description" content="Share on json.place copies a link whose #data= fragment carries the document. Browsers do not send the fragment to a server.">
 <link rel="canonical" href="https://json.place/help/share">
-<style>body{font:1rem/1.6 system-ui,sans-serif;max-width:38rem;margin:2rem auto;padding:0 1rem;color:#1d2127}a{color:#0b5cad}h1{font-size:1.6rem;line-height:1.3}code{background:#eef1f5;padding:0 .25em;border-radius:3px;overflow-wrap:anywhere}.lead{font-size:1.1rem}:root{color-scheme:light dark}@media (prefers-color-scheme:dark){body{background:#1d2127;color:#d8dde3}a{color:#7cb8ff}code{background:#2a313b}}</style>
+<style>body{font:1rem/1.6 system-ui,sans-serif;margin:0;color:var(--ink);background:var(--ground)}main{max-width:38rem;margin:2rem auto;padding:0 1rem}#tb>a{color:var(--ink);text-decoration:none;font-weight:600;white-space:nowrap}@media (pointer:coarse){#tb>a{padding:10px 0}}main a{color:var(--link)}h1{font-size:1.6rem;line-height:1.3}code{background:var(--fill);padding:0 .25em;border-radius:3px;overflow-wrap:anywhere}.lead{font-size:1.1rem}</style>
 <link rel="icon" href="/favicon.svg">
+<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="/switcher.css">
+<script src="/theme.js" data-key="jp.theme"></script>
+<script src="/switcher.js"></script>
 <script type="application/ld+json">
 {"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"How do I share JSON without a server storing it?","acceptedAnswer":{"@type":"Answer","text":"Press Share on json.place. The link's #data= fragment carries the document. Browsers do not send the fragment to a server, so nothing is stored. Anyone with the link can read it. A long link may be cut by a chat app; for a large document, share the file instead."}}]}
 </script>
 </head>
 <body>
-<p><a href="/help/">Help</a> · <a href="/">Open json.place</a></p>
+<header class="us-bar"><div id="tb" class="us-tb"><span id="siteswitch" data-us-site="json.place" data-us-home="/"></span><span class="us-trail">Help ·</span><a href="/">Open the app</a></div>
+<div id="hdend" data-us-globals><a data-us="help" href="/help/">?</a></div></header>
+<main>
 <h1>How do I share JSON without a server storing it?</h1>
 <p class="lead"><strong>Press Share.</strong> The link's <code>#data=</code> fragment carries the document. Browsers do not send the fragment to a server.</p>
 <p>Anyone with the link can read it. A long link may be cut by a chat app. For a large document, share the file instead. The shelf is a separate store, on this device only.</p>
+</main>
 </body>
 </html>
