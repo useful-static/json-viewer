@@ -20,7 +20,8 @@ const MAX_DEPTH = 1000;
 // (a container, at that depth); lineStarts then lists the lines inside it.
 export function parseCompact(text, range = null) {
   const n = range ? range.to : text.length;
-  let cap = 1024 + ((n - (range ? range.from : 0)) >> 3);
+  // sized for the text read (a run: up to its stop, not the array's end); grows
+  let cap = 1024 + (((range && range.run && range.run.stop >= 0 ? range.run.stop : n) - (range ? range.from : 0)) >> 3);
   let type = new Uint8Array(cap);
   let start = new Uint32Array(cap);
   let end = new Uint32Array(cap);
@@ -434,8 +435,10 @@ export function editCompact(c, text, from, to) {
   let depth;
   if (sub.depth >= c.depth || oldSubDepth < c.depth) depth = Math.max(sub.depth, c.depth);
   else {
+    // it can only have fallen: the first value still at the old depth ends
+    // the scan (in most documents one comes early)
     depth = 0; stack.length = 0;
-    for (let x = 0; x < len; x++) {
+    for (let x = 0; x < len && depth < c.depth; x++) {
       while (stack.length && stack[stack.length - 1] <= S[x]) stack.pop();
       if (stack.length > depth) depth = stack.length;
       if (T[x] === OBJ || T[x] === ARR) stack.push(E[x]);
@@ -477,7 +480,7 @@ export function editCompact(c, text, from, to) {
 export const ERR = 8;
 export function parseLoose(text, range = null) {
   const n = text.length;
-  let cap = 1024 + ((range ? range.to - range.from : n) >> 3);
+  let cap = 1024 + ((range ? (range.run && range.run.stop >= 0 ? range.run.stop : range.to) - range.from : n) >> 3);
   let type = new Uint8Array(cap), start = new Uint32Array(cap), end = new Uint32Array(cap);
   let first = new Int32Array(cap), next = new Int32Array(cap), count = new Uint32Array(cap), keyStart = new Int32Array(cap);
   let len = 0, nodes = 0, maxDepth = 0, pos = range ? range.from : 0;
