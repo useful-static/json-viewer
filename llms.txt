@@ -12,9 +12,9 @@ Example: `https://json.place/?url=https://example.com/data.json`
 
 ## Deep-link a node: `?path=`
 
-`?path=` selects and scrolls to a node after the document loads. The path is dot/bracket: `a.b[0].c`, or Hero-style `a.0.b`. Keys that are not bare identifiers are bracket-quoted: `["weird key"]`.
+`?path=` selects and scrolls to a node after the document loads. A bare name is dotted and an index may be dotted too: `a.b[0].c`, or Hero-style `a.0.b`. A key that is not a bare name is written only inside brackets, with quotes: `items[0]["weird key"]`. A dot segment is never quoted, so `items.0."weird key"` is a different key, one whose name includes the quote marks.
 
-Example: `https://json.place/?url=https://example.com/data.json&path=items[0].name`
+Example: `https://json.place/?url=https://example.com/data.json&path=items[0]["weird key"]`
 
 ## Share a document: `#data=`
 
@@ -49,7 +49,7 @@ A document opened from the device, from a URL, or from a share fragment is read 
 ## Questions
 
 - How do I view a JSON file without uploading it? Open https://json.place/ and drop the file, or paste it. The browser parses it. The document is never uploaded.
-- How do I open a JSON file from a URL? Use `https://json.place/?url=<url>`. The file's host must send CORS headers. A deep link adds `&path=a.b[0].c`.
+- How do I open a JSON file from a URL? Use `https://json.place/?url=<url>`. The file's host must send CORS headers. A deep link adds `&path=items[0]["weird key"]` for a key that is not a bare name, and `&path=a.b[0].c` for bare names.
 - How do I share JSON without storing it on a server? Share copies a link whose fragment (`#data=`) carries the document. Browsers do not send the fragment to the server.
 - Is json.place free? Yes. No account, no ads, no tracking, and it works offline after the page has loaded.
 
