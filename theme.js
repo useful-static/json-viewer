@@ -99,7 +99,9 @@
     return b;
   }
   function globals(box) {
-    if (!box || box.getAttribute("data-us-mounted")) return;
+    /* an embedded instance has no bar: the host page owns the chrome, and the
+       site lays its own controls over its view */
+    if (!box || EMBED || box.getAttribute("data-us-mounted")) return;
     box.setAttribute("data-us-mounted", "1");
     box.classList.add("us-globals");
     var pick = function (k) { return box.querySelector('[data-us="' + k + '"]'); };
