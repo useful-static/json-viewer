@@ -202,9 +202,7 @@ export const formatC = (c, opts) => formatCompact(c, opts).text;
 const SPECIAL = /[\\\ud800-\udfff]/g;
 export function formatCompact(c, opts = {}) {
   const minify = !!opts.minify;
-  const unit = minify ? '' : ' '.repeat(opts.indent ?? 2);
-  const pads = [];
-  const pad = (d) => pads[d] ?? (pads[d] = '\n' + unit.repeat(d));
+  const unit = minify ? '' : ' '.repeat(opts.indent ?? 2); // spaces only: nl writes 32s
   const text = c.text;
   const start = new Uint32Array(c.len);
   const end = new Uint32Array(c.len);
@@ -217,18 +215,49 @@ export function formatCompact(c, opts = {}) {
   SPECIAL.lastIndex = 0;
   for (let m; (m = SPECIAL.exec(text));) special.push(m.index);
   let sc = 0;
-  const out = [];
-  let off = 0;
-  const put = (s) => { out.push(s); off += s.length; };
-  const nl = (d) => { if (!minify) { lines.push(off + 1); put(pad(d)); } };
-  const strOf = (s, e) => {
-    while (sc < special.length && special[sc] <= s) sc++;
-    return sc < special.length && special[sc] < e - 1 ? JSON.stringify(strValue(text, s, e)) : text.slice(s, e);
+  // the output is written as UTF-8 bytes into one growing buffer and decoded
+  // once at the end (no string per piece, nothing to join); off counts its
+  // UTF-16 units, the offsets the tree holds. Every surrogate it writes is
+  // half of a pair (a string holding one is re-encoded by JSON.stringify,
+  // which escapes a lone one), so the bytes are valid UTF-8.
+  let buf = new Uint8Array(Math.max(1024, text.length + (text.length >> 1)));
+  let bp = 0, off = 0;
+  const room = (n) => {
+    if (bp + n <= buf.length) return;
+    const b = new Uint8Array(Math.max(bp + n, buf.length * 2));
+    b.set(buf.subarray(0, bp)); buf = b;
   };
-  const str = (s, e) => put(strOf(s, e));
+  // chars [s, e) of src (each 1-3 bytes; a surrogate pair 4)
+  const copy = (src, s, e) => {
+    room(3 * (e - s));
+    for (let i = s; i < e; i++) {
+      const ch = src.charCodeAt(i);
+      if (ch < 0x80) buf[bp++] = ch;
+      else if (ch < 0x800) { buf[bp++] = 0xc0 | (ch >> 6); buf[bp++] = 0x80 | (ch & 63); }
+      else if (ch >= 0xd800 && ch < 0xdc00 && i + 1 < e) {
+        const cp = 0x10000 + ((ch - 0xd800) << 10) + (src.charCodeAt(++i) - 0xdc00);
+        buf[bp++] = 0xf0 | (cp >> 18); buf[bp++] = 0x80 | ((cp >> 12) & 63); buf[bp++] = 0x80 | ((cp >> 6) & 63); buf[bp++] = 0x80 | (cp & 63);
+      } else { buf[bp++] = 0xe0 | (ch >> 12); buf[bp++] = 0x80 | ((ch >> 6) & 63); buf[bp++] = 0x80 | (ch & 63); }
+    }
+    off += e - s;
+  };
+  const put = (s) => copy(s, 0, s.length);
+  const byte = (b) => { room(1); buf[bp++] = b; off++; };
+  const nl = (d) => {
+    if (minify) return;
+    lines.push(off + 1);
+    const n = 1 + unit.length * d;
+    room(n); buf[bp++] = 10; buf.fill(32, bp, bp + n - 1); bp += n - 1; off += n;
+  };
+  const str = (s, e) => {
+    while (sc < special.length && special[sc] <= s) sc++;
+    if (sc < special.length && special[sc] < e - 1) put(JSON.stringify(strValue(text, s, e)));
+    else copy(text, s, e);
+  };
   const sep = minify ? ':' : ': ';
   walk(0, 0);
-  const out2 = out.join('');
+  const out2 = new TextDecoder().decode(buf.subarray(0, bp));
+  buf = null;
   return {
     text: out2,
     compact: {
@@ -242,21 +271,21 @@ export function formatCompact(c, opts = {}) {
     start[id] = off;
     if (t === OBJ || t === ARR) {
       const n = c.count[id];
-      if (!n) put(t === OBJ ? '{}' : '[]');
-      else {
-        put(t === OBJ ? '{' : '[');
+      const open = t === OBJ ? 123 : 91, close = t === OBJ ? 125 : 93;
+      byte(open);
+      if (n) {
         let i = 0;
         for (let k = c.first[id]; k >= 0; k = c.next[k], i++) {
           nl(d + 1);
           if (t === OBJ) { const ks = c.keyStart[k]; keyStart[k] = off; str(ks, strEnd(text, ks)); put(sep); }
           walk(k, d + 1);
-          if (i < n - 1) put(',');
+          if (i < n - 1) byte(44);
         }
         nl(d);
-        put(t === OBJ ? '}' : ']');
       }
+      byte(close);
     } else if (t === STR) str(c.start[id], c.end[id]);
-    else if (t === NUM) put(rawOf(c, id));
+    else if (t === NUM) copy(text, c.start[id], c.end[id]);
     else put(t === TRUE ? 'true' : t === FALSE ? 'false' : 'null');
     end[id] = off;
   }
