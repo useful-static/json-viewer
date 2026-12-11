@@ -155,6 +155,9 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; }
 @media (pointer: coarse) {
   button { padding: 8px 12px; }
   .x { padding: 6px 10px; }
+  /* the bar's controls: 40 px, as every family bar control on touch (File and
+     More were 34) */
+  #tb button, #tb select { min-height: 40px; box-sizing: border-box; }
 }
 
 /* M2: table view */

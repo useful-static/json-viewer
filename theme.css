@@ -90,6 +90,7 @@
 /* the family's words in the bar are one size on every page, as the switcher's */
 .us-bar > .us-tb > .us-trail, .us-bar > .us-tb > .us-trail + a { font: 400 14px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif; }
 .us-bar > .us-tb > .us-trail + a { font-weight: 600; }
+@media (pointer: coarse) { .us-bar > .us-tb > .us-trail + a { display: inline-flex; align-items: center; min-height: 40px; box-sizing: border-box; } }
 @media (max-width: 480px) { .us-bar > .us-tb > .us-trail { display: none; } }
 /* the link to the app after it gives way with an ellipsis, never running under
  * the global group ("Open the autorouter" on a 320 px phone) */
