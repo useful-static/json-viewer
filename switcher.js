@@ -66,7 +66,17 @@
     container.appendChild(menu);
 
     var graceTimer = null;
-    function open() { clearTimeout(graceTimer); menu.hidden = false; trigger.setAttribute("aria-expanded", "true"); container.classList.add("open"); }
+    /* the menu is position:fixed, placed under the trigger on each open: a bar
+       whose row scrolls sideways (cad, pcb on a phone) clips an absolute menu
+       to the bar's own 48 px, so the rows drew under the page and took no tap */
+    function place() {
+      var r = trigger.getBoundingClientRect(), vw = document.documentElement.clientWidth;
+      var top = Math.round(r.bottom + 6);
+      menu.style.top = top + "px";
+      menu.style.maxHeight = Math.max(120, window.innerHeight - top - 12) + "px";
+      menu.style.left = Math.round(Math.max(12, Math.min(r.left, vw - menu.offsetWidth - 12))) + "px";
+    }
+    function open() { clearTimeout(graceTimer); menu.hidden = false; place(); trigger.setAttribute("aria-expanded", "true"); container.classList.add("open"); }
     function close() { clearTimeout(graceTimer); menu.hidden = true; trigger.setAttribute("aria-expanded", "false"); container.classList.remove("open"); }
     function isOpen() { return !menu.hidden; }
     function rows() { return [].slice.call(menu.querySelectorAll("a")); }
@@ -89,6 +99,10 @@
       else if (e.key === "End") { e.preventDefault(); if (r.length) r[r.length - 1].focus(); }
     });
     document.addEventListener("pointerdown", function (e) { if (!container.contains(e.target)) close(); });
+    /* a fixed menu would part from its trigger when the bar row scrolls or the
+       window changes size: close it instead */
+    document.addEventListener("scroll", function (e) { if (isOpen() && !menu.contains(e.target)) close(); }, true);
+    window.addEventListener("resize", function () { if (isOpen()) close(); });
     menu.addEventListener("click", function (e) { if (e.target.closest("a")) close(); });
   }
 

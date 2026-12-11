@@ -13,9 +13,11 @@
 .siteswitch-mark { width: 20px; height: 20px; color: var(--accent); flex: none; }
 .siteswitch-caret { width: 12px; height: 12px; color: var(--ink-dim); flex: none; transition: transform .12s; }
 .siteswitch.open .siteswitch-caret { transform: rotate(180deg); }
+/* fixed, placed by switcher.js under the trigger: an absolute menu is clipped
+   by a bar row that scrolls sideways (overflow:auto), on cad and pcb phones */
 .siteswitch-menu {
-  position: absolute; top: calc(100% + 6px); left: 0; z-index: 60;
-  min-width: 250px; max-width: calc(100vw - 24px);
+  position: fixed; top: 54px; left: 12px; z-index: 60;
+  min-width: 250px; max-width: calc(100vw - 24px); overflow-y: auto;
   background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
   box-shadow: 0 8px 30px rgba(0,0,0,.28); padding: 6px;
   display: flex; flex-direction: column; gap: 2px;
