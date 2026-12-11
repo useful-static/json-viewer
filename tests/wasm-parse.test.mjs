@@ -142,7 +142,10 @@ test('a large text: the UTF-8 room grows, the node arrays grow', () => {
   const wide = JSON.stringify({ s: '中'.repeat(70000), list: Array.from({ length: 3000 }, (_, i) => ({ ['中' + i]: [i, '文'] })) });
   const tiny = '[' + Array.from({ length: 60000 }, (_, i) => i % 10).join(',') + ']';
   const lines = '[\n' + Array.from({ length: 60000 }, () => '0').join(',\n') + '\n]';
-  for (const [name, s] of [['wide', wide], ['tiny values', tiny], ['many lines', lines]]) assert.equal(same(s, name), 1, name);
+  // a line or more for every few bytes, and objects with repeated keys after
+  // them (the module's key spans sit next to its line starts)
+  const dense = '[\n' + Array.from({ length: 30000 }, () => '{"k":\n1,"k":\n\n2}').join(',\n') + '\n]';
+  for (const [name, s] of [['wide', wide], ['tiny values', tiny], ['many lines', lines], ['dense lines, repeats', dense]]) assert.equal(same(s, name), 1, name);
   // the formatter's room too (a JS parser's tree: its text encoded in), and its output growing
   for (const [name, s] of [['wide', wide], ['deep', '['.repeat(1000) + '"é"' + ']'.repeat(1000)]]) {
     assert.equal(sameFormat(parseCompact(s), { indent: 4 }, `format ${name}`), 1, `format ${name}`);

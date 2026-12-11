@@ -74,7 +74,8 @@ static int wsLoop(void) {
     if (c == 32 || c == 9 || c == 13) pos++;
     else if (c == 10) {
       pos++;
-      GROW(lines, nLines, linesCap, 1);
+      // (no room check: lines has room for a line per byte, see parse() --
+      // with one here the white-space loop ran ~30% of the whole parse slower)
       lines[nLines++] = pos - shift;
       while (at(pos) == 32) pos++;
     } else return 1;
@@ -222,7 +223,9 @@ __attribute__((export_name("setup"))) u32 *setup(u32 bytes) {
 __attribute__((export_name("parse"))) u32 parse(u32 n) {
   N = n; pos = 0; shift = 0; len = 0; keys = 0; maxDepth = 0; kTop = 0; nDups = 0; nBig = 0; fail = 0;
   for (u32 i = 0; i < 8; i++) ((u8 *)T)[n + i] = 0; // the stop after the text (setup left room)
-  cap = (n >> 3) + 1024; linesCap = (n >> 4) + 1024; kCap = 2048; dupsCap = 96; bigCap = 64;
+  // lines: a start per '\n' and the first, so at most n + 1 -- room for all
+  // of them, of which only the pages written are ever touched
+  cap = (n >> 3) + 1024; linesCap = n + 2; kCap = 2048; dupsCap = 96; bigCap = 64;
   if (!(type = take(cap)) || !(start = take(4 * cap)) || !(end_ = take(4 * cap)) || !(count = take(4 * cap)) || !(first = take(4 * cap))
       || !(next = take(4 * cap)) || !(keyStart = take(4 * cap)) || !(lines = take(4 * linesCap)) || !(kSpan = take(4 * kCap))
       || !(dups = take(4 * dupsCap)) || !(big = take(4 * bigCap))) return 2;
