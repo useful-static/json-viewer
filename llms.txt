@@ -26,6 +26,20 @@ Example shape: `https://json.place/#data=<copied from Share>`
 
 A document opened from the device, from a URL, or from a share fragment is read in the browser. Nothing is sent to json.place's server beyond the request for the app's own static files. No analytics on document content.
 
+## Features
+
+- Code and an expandable tree, side by side.
+- Table of an array of objects, and export of that array as CSV.
+- Graph of how the document is structured.
+- Insight: a value preview, related values, and the shape of the selected node.
+- An inferred JSON Schema, and validation against it.
+- Transform: a JSONPath query or a jq filter.
+- Diff against a second document.
+- Repair malformed JSON. Pretty-print and minify.
+- Edit, with undo and redo. Search. A problems list that shows every syntax error at once.
+- A shelf of documents saved in this browser only.
+- Numbers stay lossless, including big integers. The app works offline after it has loaded.
+
 ## Questions
 
 - How do I view a JSON file without uploading it? Open https://json.place/ and drop the file, or paste it. The browser parses it. The document is never uploaded.
