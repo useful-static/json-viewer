@@ -4,7 +4,7 @@
 // text does not parse it must answer null or INVALID, and INVALID only then.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCompact, parseLoose, editCompact, BAIL, INVALID } from '../js/json-compact.js';
+import { parseCompact, parseLoose, editCompact, editStats, BAIL, INVALID } from '../js/json-compact.js';
 import { formatC } from '../js/compact-query.js';
 import { generatedDoc, fixtures, scalars } from './sample-docs.mjs';
 
@@ -32,6 +32,59 @@ function edits(c, rnd) {
     }
   }
 }
+
+// Edits at the element level of long arrays re-parse only a run of elements
+// (from the last one starting at or before the edit to the first one after
+// it): elements deleted, inserted, duplicated, typed between or into, a
+// stray char, a trailing comma, bad text that recovery skips. Each result
+// equals a whole-text parse (strict, or recovered when the text has errors).
+test('editCompact on long arrays: a run of elements equals a full parse', (t) => {
+  let seed = 41;
+  const rnd = (k) => { seed = (seed * 1103515245 + 12345) % 2147483648; return (seed >>> 8) % k; };
+  const el = (i) => [`${i}`, `"s${i}"`, `{"id": ${i}, "t": [${i}, "x"]}`, `[${i}, [${i + 1}]]`, 'null', `{"k": {"k": ${i}}, "k": 1}`][i % 6];
+  const minified = '[' + Array.from({ length: 120 }, (_, i) => el(i)).join(',') + ']';
+  const docs = [['minified', minified], ['pretty', formatC(parseCompact(minified), { indent: 2 })], ['nested', `{"rows": ${minified}, "n": 1}`]];
+  const runs0 = editStats.runs;
+  let spliced = 0, broken = 0, invalid = 0, declined = 0;
+  for (const [name, src] of docs) {
+    let c = parseCompact(src);
+    for (let step = 0; step < 150; step++) {
+      // an element of the biggest array (the root's or "rows")
+      const arr = c.type[0] === 2 ? 0 : (() => { for (let v = c.first[0]; v >= 0; v = c.next[v]) if (c.type[v] === 2) return v; return 0; })();
+      const ids = []; for (let v = c.first[arr]; v >= 0; v = c.next[v]) ids.push(v);
+      if (ids.length < 3) break;
+      const a = ids[rnd(ids.length - 2)], b = ids[ids.indexOf(a) + 1 + rnd(2)];
+      const T = c.text;
+      const edit = [
+        [c.start[a], c.start[b], ''], // elements deleted
+        [c.start[a], c.start[a], T.slice(c.start[a], c.start[b])], // duplicated
+        [c.start[a], c.start[a], 'x'], // a stray char at an element's start
+        [c.end[a], c.end[a], ' x'], // bad text after an element
+        [c.start[a], c.end[a], el(rnd(60))], // replaced
+        [c.end[a], c.end[a], ', ' + el(rnd(60))], // inserted
+        [c.start[a] + 1, c.start[a] + 1, rnd(2) ? '7' : ' '], // typed into
+        [c.end[ids[ids.length - 1]], c.end[ids[ids.length - 1]], rnd(2) ? ',' : ', 5'], // at the end (a trailing comma)
+        [c.start[b] - 1, c.start[b], ''], // the space or comma before an element
+        [c.start[ids[ids.length - 1]], c.end[ids[ids.length - 1]], ''], // the last element, its comma left (trailing)
+      ][rnd(10)];
+      const [from, to, ins] = edit;
+      const text = T.slice(0, from) + ins + T.slice(to);
+      const want = full(text) || parseLoose(text);
+      const got = editCompact(c, text, from, to);
+      const where = `${name} step ${step} [${from},${to}) <- ${JSON.stringify(ins)}`;
+      if (got === INVALID) { assert.ok(want.errors, `${where}: INVALID, but the text parses`); invalid++; }
+      else if (got) { assert.deepEqual(got, want, where); if (got.errors) broken++; else spliced++; }
+      else declined++;
+      c = got && got !== INVALID ? got : want;
+      // back to valid text now and then (the chain would drift into one broken blob)
+      if (c.errors && rnd(4) === 0) c = parseCompact(src);
+    }
+  }
+  const runs = editStats.runs - runs0;
+  const tally = `runs ${runs}; spliced ${spliced}, with errors ${broken}, INVALID ${invalid}, declined ${declined}`;
+  t.diagnostic(tally);
+  assert.ok(runs > 200 && spliced > 100 && broken > 50, tally);
+});
 
 test('editCompact equals a full parse after each of a chain of random edits', (t) => {
   let seed = 11;

@@ -178,7 +178,31 @@ export function parseCompact(text, range = null) {
     return id;
   }
 
-  if (range) {
+  let top = null;
+  if (range && range.run) {
+    // a run of array elements (range.depth is theirs), read as the array's
+    // loop reads them from `from` (an element start, or just past '[' when
+    // atOpen) to `stop` (the next unchanged element's start, at the loop's
+    // top) -- or, stop -1, through the array's ']' ending exactly at `to`.
+    // SPAN when the elements do not end there: the run changed the structure.
+    const { stop, atOpen } = range.run;
+    let tf = -1, last = -1, cnt = 0, closed = false;
+    if (atOpen) { ws(); if (text.charCodeAt(pos) === 93) { pos++; closed = true; } }
+    while (!closed) {
+      ws();
+      if (stop >= 0) { if (pos === stop) break; if (pos > stop) throw SPAN; }
+      const v = value(range.depth);
+      if (last < 0) tf = v; else next[last] = v;
+      last = v; cnt++;
+      ws();
+      const ch = text.charCodeAt(pos);
+      if (ch === 44) { pos++; continue; }
+      if (ch === 93) { pos++; closed = true; break; }
+      throw BAIL;
+    }
+    if (closed ? stop >= 0 || pos !== n : false) throw SPAN;
+    top = { first: tf, last, count: cnt, end: pos };
+  } else if (range) {
     value(range.depth);
     if (pos !== n) throw SPAN;
   } else {
@@ -192,7 +216,7 @@ export function parseCompact(text, range = null) {
     text, len,
     type: type.slice(0, len), start: start.slice(0, len), end: end.slice(0, len),
     first: first.slice(0, len), next: next.slice(0, len), count: count.slice(0, len), keyStart: keyStart.slice(0, len),
-    lineStarts: Uint32Array.from(lines), nodes: len + keys, depth: maxDepth, dups,
+    lineStarts: Uint32Array.from(lines), nodes: len + keys, depth: maxDepth, dups, ...(top && { top }),
   };
 }
 
@@ -214,6 +238,7 @@ export function parseCompact(text, range = null) {
 // Equals parseLoose(text) when an error is left, else parseCompact(text).
 // INVALID then means the new container text neither parses nor recovers to
 // the same closing bracket.
+export const editStats = { runs: 0 }; // splices of a run of array elements (for the tests)
 export function editCompact(c, text, from, to) {
   const delta = text.length - c.text.length;
   const { type, start, end, first, next, count, keyStart } = c;
@@ -234,42 +259,91 @@ export function editCompact(c, text, from, to) {
     C = v; depthC++;
   }
   const oldEnd = end[C];
-  let sub;
-  // A syntax error INSIDE the container (before it closes) is one the whole
-  // text has too: a full parse reaches the container in the same state (the
-  // text before it is unchanged), with the same depth, and reads the same
-  // characters up to the error. A container that closes early or late may
-  // have changed the brackets around it: only a full parse can tell.
-  // Then the container's own recovery: a whole-text parse reads it the same
-  // way (nothing inside a container depends on the ones around it until it
-  // closes), so when it closes at the same bracket it splices like valid text.
-  let subLoose = false;
-  try { sub = parseCompact(text, { from: start[C], to: oldEnd + delta, depth: depthC }); } catch (err) {
-    if (err === SPAN) return null;
-    if (err !== BAIL) throw err;
-    sub = parseLoose(text, { from: start[C], to: oldEnd + delta, depth: depthC });
-    if (!sub || sub.depth >= MAX_DEPTH) return INVALID; // (a value past the limit is not in its depth)
-    subLoose = true;
+  // ids after x's subtree start at its tail (start rises with id)
+  const tailOf = (x) => { let lo = x + 1, hi = c.len; const e = end[x]; while (lo < hi) { const m = (lo + hi) >> 1; if (start[m] < e) lo = m + 1; else hi = m; } return lo; };
+  // What is re-parsed and replaced: the old ids [A, B), the values that
+  // start in the old offsets [R0, R1), by sub (its ids moved up by A).
+  let A, B, R0, R1, sub = null, subLoose = false, run = null;
+  // In an array, only the elements around the edit: each element is read the
+  // same way wherever the loop is (at its top, past '[' or a ',', whitespace
+  // skipped), so from the last element starting at or before the edit, a
+  // parse that is back at the loop's top exactly where the first element
+  // after the edit now starts goes on as before; with none after, one that
+  // closes the array at its old ']'. Typing between, into or over elements
+  // of a large array then costs those elements, not the array.
+  if (type[C] === ARR) {
+    // p: the last element starting at or before the edit that the array's
+    // start or a plain ',' led to. (One that recovery reached by skipping bad
+    // text after the element before it is not: that skip reads on from there,
+    // so what the edit changed decides where it stops. In a valid tree every
+    // element is led to by a plain ','.)
+    const plainComma = (a, b) => {
+      let i = a, ch = c.text.charCodeAt(i);
+      while (ch === 32 || ch === 9 || ch === 10 || ch === 13) ch = c.text.charCodeAt(++i);
+      if (ch !== 44) return false;
+      ch = c.text.charCodeAt(++i);
+      while (ch === 32 || ch === 9 || ch === 10 || ch === 13) ch = c.text.charCodeAt(++i);
+      return i === b;
+    };
+    let prev = -1, p = -1, last = -1, v = first[C];
+    while (v >= 0 && start[v] <= from) {
+      if (last < 0 || !loose || plainComma(end[last], start[v])) { p = v; prev = last; }
+      last = v; v = next[v];
+    }
+    let j = v;
+    while (j >= 0 && start[j] < to) j = next[j];
+    const atOpen = p < 0;
+    let oldTop = 0;
+    for (let x = atOpen ? first[C] : p; x >= 0 && x !== j; x = next[x]) oldTop++;
+    const r0 = atOpen ? start[C] + 1 : start[p], r1 = j >= 0 ? start[j] : oldEnd;
+    // the recovery tells a ']' right after a plain ',' (a trailing comma)
+    // from one right after '[' (an empty array)
+    const afterComma = prev >= 0;
+    const rng = { from: r0, to: oldEnd + delta, depth: depthC + 1, run: { stop: j >= 0 ? start[j] + delta : -1, atOpen, afterComma } };
+    let s = null, sl = false;
+    try { s = parseCompact(text, rng); } catch (err) {
+      if (err === BAIL) { s = parseLoose(text, rng); sl = true; if (s && s.depth >= MAX_DEPTH) s = null; }
+      else if (err !== SPAN) throw err;
+    }
+    if (s) { sub = s; subLoose = sl; A = atOpen ? C + 1 : p; B = j >= 0 ? j : tailOf(C); R0 = r0; R1 = r1; run = { prev, j, oldTop }; editStats.runs++; }
   }
-  // the old subtree: ids [C, C + oldSize); what it counted in nodes (its
-  // values but not error nodes, and its quoted keys) and its deepest value
-  let lo = C + 1, hi = c.len;
-  while (lo < hi) { const m = (lo + hi) >> 1; if (start[m] < oldEnd) lo = m + 1; else hi = m; }
-  const oldSize = lo - C;
+  // Else the whole container. A syntax error INSIDE it (before it closes)
+  // is one the whole text has too: a full parse reaches the container in the
+  // same state (the text before it is unchanged), with the same depth, and
+  // reads the same characters up to the error. A container that closes early
+  // or late may have changed the brackets around it: only a full parse can
+  // tell. Then the container's own recovery: a whole-text parse reads it the
+  // same way (nothing inside a container depends on the ones around it until
+  // it closes), so when it closes at the same bracket it splices like valid text.
+  if (!sub) {
+    try { sub = parseCompact(text, { from: start[C], to: oldEnd + delta, depth: depthC }); } catch (err) {
+      if (err === SPAN) return null;
+      if (err !== BAIL) throw err;
+      sub = parseLoose(text, { from: start[C], to: oldEnd + delta, depth: depthC });
+      if (!sub || sub.depth >= MAX_DEPTH) return INVALID; // (a value past the limit is not in its depth)
+      subLoose = true;
+    }
+    A = C; B = tailOf(C); R0 = start[C]; R1 = oldEnd;
+  }
+  // the old values: what they counted in nodes (values but not error nodes,
+  // and quoted keys -- not C's own, which stays) and the deepest of them
+  const oldSize = B - A;
   let oldCounted = 0, oldSubDepth = 0;
   const stack = [];
-  for (let x = C; x < C + oldSize; x++) {
+  const d0 = run ? depthC + 1 : depthC;
+  for (let x = A; x < B; x++) {
     while (stack.length && stack[stack.length - 1] <= start[x]) stack.pop();
-    const d = depthC + stack.length;
+    const d = d0 + stack.length;
     if (d > oldSubDepth) oldSubDepth = d;
     if (type[x] !== ERR) oldCounted++;
-    if (x > C && keyStart[x] >= 0 && c.text.charCodeAt(keyStart[x]) === 34) oldCounted++;
+    if ((run || x > C) && keyStart[x] >= 0 && c.text.charCodeAt(keyStart[x]) === 34) oldCounted++;
     if (type[x] === OBJ || type[x] === ARR) stack.push(end[x]);
   }
-  const newSize = sub.len, diff = newSize - oldSize, len = c.len + diff, tail = C + oldSize;
-  const startC = start[C], keyC = keyStart[C], nextC = next[C];
-  const shift = (o) => (o >= oldEnd ? o + delta : o); // an offset after the container
-  const remap = (id) => (id >= tail ? id + diff : id); // an id after the subtree
+  const newSize = sub.len, diff = newSize - oldSize, len = c.len + diff;
+  const keyC = keyStart[C], nextC = next[C], countC = count[C];
+  const shift = (o) => (o >= R1 ? o + delta : o); // an offset after the replaced text
+  const remap = (id) => (id >= B ? id + diff : id); // an id after the replaced ones
+  const replaced = (id) => id >= A && id < B && (run || id !== C); // (C itself stays a member)
   // duplicate keys, in completion order (= order of the member's end): the
   // subtree's own replace the old ones there; the rest keep their places
   // (read from the old arrays, before they change)
@@ -278,11 +352,11 @@ export function editCompact(c, text, from, to) {
     const before = [], after = [];
     for (const d of c.dups) {
       const v = d[2];
-      if (v > C && v < tail) continue;
-      if (end[v] <= startC) before.push(d);
+      if (replaced(v)) continue;
+      if (end[v] <= R0) before.push(d);
       else after.push([shift(d[0]), d[1], remap(v)]);
     }
-    dups = before.concat(sub.dups.map(([ks, key, v]) => [ks, key, v + C]), after);
+    dups = before.concat(sub.dups.map(([ks, key, v]) => [ks, key, v + A]), after);
   } else {
     // errors (a valid tree's are its duplicate keys, each raised as its
     // member ends), by where they were raised: before the container (kept),
@@ -290,11 +364,13 @@ export function editCompact(c, text, from, to) {
     // values and keys: the rest moved with their ids, the new text's added
     const asErrs = (ds, ends, base) => ds.map(([ks, key, v]) => [{ message: `duplicate key "${key}"`, offset: ks, severity: 'warning' }, { emit: ends[v], member: v + base, key }]);
     const old = loose ? c.errors.map((e, i) => [e, c.errMeta[i]]) : asErrs(c.dups, end, 0);
-    const mine = subLoose ? sub.errors.map((e, i) => { const m = sub.errMeta[i], mm = { emit: m.emit, member: m.member < 0 ? -1 : m.member + C }; if (m.key !== undefined) mm.key = m.key; return [e, mm]; }) : asErrs(sub.dups, sub.end, C);
+    const mine = subLoose ? sub.errors.map((e, i) => { const m = sub.errMeta[i], mm = { emit: m.emit, member: m.member < 0 ? -1 : m.member + A }; if (m.key !== undefined) mm.key = m.key; return [e, mm]; }) : asErrs(sub.dups, sub.end, A);
     errs = [];
     let i = 0;
-    for (; i < old.length && old[i][1].emit <= startC; i++) errs.push(old[i]);
-    while (i < old.length && old[i][1].emit < oldEnd) i++;
+    // (raised at a run's first element start: by that element, re-read; at
+    // a container's start: before it)
+    for (; i < old.length && (run ? old[i][1].emit < R0 : old[i][1].emit <= R0); i++) errs.push(old[i]);
+    while (i < old.length && old[i][1].emit < R1) i++;
     for (const x of mine) errs.push(x);
     for (; i < old.length; i++) {
       const [e, m] = old[i];
@@ -302,9 +378,10 @@ export function editCompact(c, text, from, to) {
       if (m.key !== undefined) mm.key = m.key;
       errs.push([{ ...e, offset: shift(e.offset) }, mm]);
     }
-    const moved = (mp, keepC) => { const out = new Map(); if (mp) for (const [id, v] of mp) { if (id > C && id < tail) continue; if (id === C && !keepC) continue; out.set(remap(id), v); } return out; };
+    const moved = (mp, keepC) => { const out = new Map(); if (mp) for (const [id, v] of mp) { if (replaced(id) || (id === C && !run && !keepC)) continue; out.set(remap(id), v); } return out; };
     vals = moved(c.vals, false); keys = moved(c.keys, true);
-    if (subLoose) { for (const [id, v] of sub.vals) vals.set(id + C, v); for (const [id, v] of sub.keys) if (id > 0) keys.set(id + C, v); }
+    // (a whole container's root key is C's, kept above)
+    if (subLoose) { for (const [id, v] of sub.vals) vals.set(id + A, v); for (const [id, v] of sub.keys) if (run || id > 0) keys.set(id + A, v); }
   }
   // The same node count (typing inside a string or a number, mostly) keeps
   // every id: the arrays are updated IN PLACE -- c is consumed -- instead of
@@ -313,31 +390,42 @@ export function editCompact(c, text, from, to) {
   const T = inPlace ? type : new Uint8Array(len), S = inPlace ? start : new Uint32Array(len), E = inPlace ? end : new Uint32Array(len);
   const F = inPlace ? first : new Int32Array(len), N = inPlace ? next : new Int32Array(len);
   const K = inPlace ? count : new Uint32Array(len), KS = inPlace ? keyStart : new Int32Array(len);
-  const y0 = C + newSize;
+  const y0 = A + newSize;
   if (!inPlace) {
-    // before the subtree: earlier values are unchanged (each ends before it, and
-    // its first child and next sibling are at most C); after it, every pointer
-    // is -1 or another id after it
-    T.set(type.subarray(0, C)); S.set(start.subarray(0, C)); E.set(end.subarray(0, C));
-    F.set(first.subarray(0, C)); N.set(next.subarray(0, C)); K.set(count.subarray(0, C)); KS.set(keyStart.subarray(0, C));
-    T.set(type.subarray(tail), y0); K.set(count.subarray(tail), y0);
-    S.set(start.subarray(tail), y0); E.set(end.subarray(tail), y0);
-    F.set(first.subarray(tail), y0); N.set(next.subarray(tail), y0); KS.set(keyStart.subarray(tail), y0);
+    // before the replaced ids: earlier values are unchanged (each ends before
+    // them, and its first child and next sibling are at most A -- but the
+    // links fixed below); after them, every pointer is -1 or another id after
+    T.set(type.subarray(0, A)); S.set(start.subarray(0, A)); E.set(end.subarray(0, A));
+    F.set(first.subarray(0, A)); N.set(next.subarray(0, A)); K.set(count.subarray(0, A)); KS.set(keyStart.subarray(0, A));
+    T.set(type.subarray(B), y0); K.set(count.subarray(B), y0);
+    S.set(start.subarray(B), y0); E.set(end.subarray(B), y0);
+    F.set(first.subarray(B), y0); N.set(next.subarray(B), y0); KS.set(keyStart.subarray(B), y0);
     for (let y = y0; y < len; y++) { if (F[y] >= 0) F[y] += diff; if (N[y] >= 0) N[y] += diff; }
   }
-  // only the ancestors end after the subtree, and only they have a next sibling after it
+  // only the containers around the replaced text end after it, and only they
+  // have a next sibling after it (a run's array is one of them)
   for (const x of ancestors) { E[x] = end[x] + delta; N[x] = remap(next[x]); }
+  if (run) { E[C] = oldEnd + delta; N[C] = remap(nextC); }
   // after it, every offset moves by delta
   if (delta) for (let y = y0; y < len; y++) { S[y] += delta; E[y] += delta; if (KS[y] >= 0) KS[y] += delta; }
-  // the new subtree, ids moved up by C; its root keeps its key and next sibling
-  T.set(sub.type, C); S.set(sub.start, C); E.set(sub.end, C); K.set(sub.count, C); KS.set(sub.keyStart, C);
-  for (let i = 0; i < newSize; i++) { const f = sub.first[i], nx = sub.next[i]; F[C + i] = f < 0 ? f : f + C; N[C + i] = nx < 0 ? nx : nx + C; }
-  KS[C] = keyC; N[C] = remap(nextC);
-  // line starts: those before the container, its own, those after it moved
-  // (in place too when the container keeps its line count)
+  // the new values, ids moved up by A
+  T.set(sub.type, A); S.set(sub.start, A); E.set(sub.end, A); K.set(sub.count, A); KS.set(sub.keyStart, A);
+  for (let i = 0; i < newSize; i++) { const f = sub.first[i], nx = sub.next[i]; F[A + i] = f < 0 ? f : f + A; N[A + i] = nx < 0 ? nx : nx + A; }
+  if (!run) { KS[C] = keyC; N[C] = remap(nextC); } // the container keeps its key and next sibling
+  else {
+    // the run's elements between the one before it (or the array's start)
+    // and the first unchanged one (or none)
+    const top = sub.top, after = run.j >= 0 ? remap(run.j) : -1;
+    if (top.last >= 0) N[A + top.last] = after;
+    const head = top.first >= 0 ? top.first + A : after;
+    if (A === C + 1) F[C] = head; else N[run.prev] = head;
+    K[C] = countC - run.oldTop + top.count;
+  }
+  // line starts: those before the replaced text, its own, those after it
+  // moved (in place too when it keeps its line count)
   const ls = c.lineStarts, sl = sub.lineStarts;
   const firstAbove = (o, i, j) => { while (i < j) { const m = (i + j) >> 1; if (ls[m] <= o) i = m + 1; else j = m; } return i; };
-  const a = firstAbove(startC, 0, ls.length), b = firstAbove(oldEnd, a, ls.length);
+  const a = firstAbove(R0, 0, ls.length), b = firstAbove(R1, a, ls.length);
   let L = ls;
   if (b - a === sl.length) L.set(sl, a);
   else { L = new Uint32Array(a + sl.length + ls.length - b); L.set(ls.subarray(0, a)); L.set(sl, a); L.set(ls.subarray(b), a + sl.length); }
@@ -627,6 +715,43 @@ export function parseLoose(text, range = null) {
   }
 
   const lines = [];
+  if (range && range.run) {
+    // parseCompact's run mode, with array()'s recovery: null unless the
+    // elements end at `stop` at the loop's top, or (stop -1) at the array's
+    // own ']' ending exactly at `to`
+    const { stop, atOpen, afterComma } = range.run;
+    let tf = -1, last = -1, cnt = 0, closed = false;
+    if (atOpen) { ws(); if (text.charCodeAt(pos) === 93) { pos++; closed = true; } }
+    else if (afterComma) { ws(); if (text.charCodeAt(pos) === 93) { error('trailing comma in array'); pos++; closed = true; } }
+    while (!closed) {
+      ws();
+      if (stop >= 0) { if (pos === stop) break; if (pos > stop) return null; }
+      if (pos >= n) return null; // unterminated
+      if (text.charCodeAt(pos) === 93) { pos++; closed = true; break; }
+      const v = value(range.depth);
+      if (last < 0) tf = v; else next[last] = v;
+      last = v; cnt++;
+      ws();
+      const ch = text.charCodeAt(pos);
+      if (ch === 44) { pos++; ws(); if (text.charCodeAt(pos) === 93) { error('trailing comma in array'); pos++; closed = true; break; } continue; }
+      if (ch === 93) { pos++; closed = true; break; }
+      if (pos >= n) return null;
+      error('expected "," or "]" after array value');
+      resync(93);
+      if (text.charCodeAt(pos) === 44) { pos++; continue; }
+      if (text.charCodeAt(pos) === 93) { pos++; closed = true; break; }
+      return null; // (pos >= n) unterminated
+    }
+    if (closed ? stop >= 0 || pos !== range.to : false) return null;
+    for (let p = text.indexOf('\n', range.from); p >= 0 && p < pos; p = text.indexOf('\n', p + 1)) lines.push(p + 1);
+    return {
+      text, len,
+      type: type.slice(0, len), start: start.slice(0, len), end: end.slice(0, len),
+      first: first.slice(0, len), next: next.slice(0, len), count: count.slice(0, len), keyStart: keyStart.slice(0, len),
+      lineStarts: Uint32Array.from(lines), nodes, depth: maxDepth, vals, keys, errMeta, errors,
+      top: { first: tf, last, count: cnt, end: pos },
+    };
+  }
   if (range) {
     value(range.depth);
     // closed by its own bracket at `to` (the text ending inside it raises
