@@ -3,10 +3,11 @@
 // too), one-line quoted ones, literal and folded block scalars ("|", ">", "-"
 // or "+"), flow lists and maps (over several lines too), comments, one
 // document or several between "---" lines, a "%YAML 1.1" or "1.2" directive,
-// a closing "..." -- read here directly in one pass, writing the JSON as it
-// reads (in ~10-18% of the yaml library's time); null for anything else (an
-// anchor, alias, tag, merge key, a block scalar's indentation digit, a
-// multi-line quoted scalar, another directive, tab, duplicate key, a number
+// a closing "...", anchors and aliases, a value on the line below its key, a
+// flow collection as the root -- read here directly in one pass, writing the
+// JSON as it reads (in ~10-18% of the yaml library's time); null for anything
+// else (a tag, a 1.1 merge key, an anchored key, a block scalar's indentation
+// digit, a multi-line quoted scalar, another directive, tab, duplicate key, a number
 // the schema reads in a way not handled here, anything the library
 // would warn about or reject), and the library converts it. Its answer must
 // be the library path's exactly (tests/yaml-fast.test.mjs: generated and
@@ -36,7 +37,7 @@ let T = '', N = 0, NLS = 0, NEXT = -1, DOC = -1;
 
 // a plain scalar's JSON (value) or its key text (key)
 function plain(s, key) {
-  if (key && s === '<<') bail(); // (a merge key)
+  if (key && s === '<<' && V11) bail(); // (a merge key: 1.1's; in 1.2 a key)
   if (V11) return plain11(s, key);
   // (a letter other than these starts neither a number, a null nor a bool)
   const c = s.charCodeAt(0);
@@ -261,6 +262,7 @@ function flowWs(q) {
     if (c === 32) q++;
     else if (c === 10) {
       let x = ++q;
+      if (isMarker(x) || isEnd(x)) bail(); // (a document marker)
       while (T.charCodeAt(x) === 32) x++;
       // (a closing bracket may stand at the column itself)
       if (x < N && T.charCodeAt(x) !== 10 && (x - q < FLOWCOL || (x - q === FLOWCOL && !(FDEPTH === 1 && (T[x] === ']' || T[x] === '}'))))) bail();
@@ -273,6 +275,16 @@ function flowWs(q) {
 // written; its end
 function flowValue(p, padN, k) {
   const c = T[p];
+  if (c === '&') {
+    const name = anchorAt(p), idx0 = nv, i0 = out.length;
+    // (its node on its line: an anchored empty one, or one below, the library's)
+    if (AP >= N || T.charCodeAt(AP) === 10 || T.charCodeAt(AP) === 35 || FLOW_STOP.has(T[AP])) bail();
+    openAnchor(name);
+    const e = flowValue(AP, padN, k);
+    closeAnchor(name, idx0, i0, padN);
+    return e;
+  }
+  if (c === '*') return aliasAt(p, padN, k);
   if (c === '[' || c === '{') {
     const isMap = c === '{', close = isMap ? '}' : ']', idx = nv;
     at(p, 0, k);
@@ -334,7 +346,7 @@ function flowValue(p, padN, k) {
   }
   let e = q;
   while (T.charCodeAt(e - 1) === 32) e--;
-  if (e === p) bail();
+  if (e <= p) bail();
   at(p, e, k); put(plain(T.slice(p, e), false));
   return q;
 }
@@ -412,9 +424,11 @@ const nextContentFrom = (p) => { while (T.charCodeAt(p) === 32) p++; return p; }
 // line then ending; NEXT after it, which may not be deeper than col
 function inlineScalar(p, col, padN, k) {
   const c = T[p];
+  ANCH_OFF = false;
   if (c === '|' || c === '>') { blockScalar(p, col, k); return; }
   let end;
-  if (c === '[' || c === '{' || c === '"' || c === "'") { FLOWCOL = col; FDEPTH = 0; end = flowValue(p, padN, k); }
+  if (c === '*') end = aliasAt(p, padN, k);
+  else if (c === '[' || c === '{' || c === '"' || c === "'") { FLOWCOL = col; FDEPTH = 0; end = flowValue(p, padN, k); }
   else {
     if (badFirst(p, false)) bail();
     const le = eol(p);
@@ -457,12 +471,86 @@ function inlineScalar(p, col, padN, k) {
   if (NEXT >= 0 && NEXT - NLS > col) bail();
 }
 
+// -- anchors and aliases ----------------------------------------------------
+// ANCH: name -> the anchored node (its src indices, its JSON's chunks, its
+// pad); OPEN: those being read (an alias to one is recursive: the library's);
+// ANCHORS: where each anchored node and alias is (segs.anchors); ANCH_OFF: the
+// next block collection is anchored (keeps no entries)
+let ANCH = new Map(), OPEN = new Set(), ANCHORS = [], ANCH_OFF = false, AP = 0;
+// an anchor's name at p ("&"); AP: the node after it (on its line)
+function anchorAt(p) {
+  let q = p + 1;
+  while (q < N && !sep(q) && !FLOW_STOP.has(T[q])) q++;
+  if (q === p + 1 || !sep(q)) bail();
+  const name = T.slice(p + 1, q);
+  if (name.includes(':')) bail();
+  while (T.charCodeAt(q) === 32) q++;
+  if (T.charCodeAt(q) === 42 || T.charCodeAt(q) === 38) bail(); // (an anchor on an alias, or two: the library's)
+  AP = q;
+  return name;
+}
+const openAnchor = (name) => { if (OPEN.has(name)) bail(); OPEN.add(name); };
+function closeAnchor(name, idx0, i0, padN) {
+  OPEN.delete(name);
+  ANCH.set(name, { idx0, idx1: nv, i0, i1: out.length, pad: padN });
+  ANCHORS.push(S[idx0]);
+}
+// per value of a JSON text (pre-order), its key as an alias's expansion
+// has it: a map's member, its map's; a list's item, none; the first, k
+function expansionKeys(t, k) {
+  const ks = [], stack = [];
+  const value = () => { const top = stack[stack.length - 1]; const kk = top ? (top.map ? top.k : -1) : k; ks.push(kk); return kk; };
+  for (let i = 0; i < t.length; ) {
+    const c = t[i];
+    if (c === '{' || c === '[') { stack.push({ map: c === '{', k: value() }); i++; }
+    else if (c === '}' || c === ']') { stack.pop(); i++; }
+    else if (c === '"') {
+      let j = i + 1;
+      while (t[j] !== '"') j += t[j] === '\\' ? 2 : 1;
+      j++;
+      if (t[j] === ':') i = j + 1; // (a key)
+      else { value(); i = j; }
+    } else if (c === ',' || c === ' ' || c === '\n' || c === ':') i++;
+    else { value(); while (i < t.length && !',]}\n '.includes(t[i])) i++; }
+  }
+  return ks;
+}
+// an alias at p ("*"): the anchored node's JSON again (at this pad), each
+// value at the alias; its end
+function aliasAt(p, padN, k) {
+  let q = p + 1;
+  while (q < N && !sep(q) && !FLOW_STOP.has(T[q])) q++;
+  const name = T.slice(p + 1, q);
+  if (!name || name.includes(':') || OPEN.has(name)) bail();
+  const a = ANCH.get(name);
+  if (!a) bail(); // (an alias to no anchor: listed by the library)
+  let t = out.slice(a.i0, a.i1).join('');
+  if (padN > a.pad) t = t.replace(/\n/g, '\n' + pad(padN - a.pad));
+  else if (padN < a.pad) t = t.split('\n' + pad(a.pad - padN)).join('\n');
+  const ks = expansionKeys(t, k);
+  if (ks.length !== a.idx1 - a.idx0) bail();
+  put(t);
+  for (let i = 0; i < ks.length; i++) at(p, q, ks[i]);
+  ANCHORS.push(p);
+  return q;
+}
+
 const isDash = (p) => T.charCodeAt(p) === 45 && sep(p + 1);
 
 // a block collection whose first entry is at x (column col, on the line
 // starting at ls), written; its segs or null; NEXT after it
 function collection(x, ls, col, padN, k) {
   return isDash(x) ? seq(x, ls, col, padN, k) : map(x, ls, col, padN, k);
+}
+// a node starting its own line at x, under a parent at parentCol: a block
+// collection there, or a scalar or flow collection
+// (from: the line after the parent's; a comment line between them and a
+// scalar makes the library read the scalar on past its end: the library's)
+function nodeBelow(x, ls, parentCol, padN, k, from) {
+  if (isDash(x) || keyAt(x)) return collection(x, ls, x - ls, padN, k);
+  if (T.lastIndexOf('#', ls) >= from) bail();
+  inlineScalar(x, parentCol, padN, k);
+  return null;
 }
 // a node starting mid-line at p (after "- "): a collection there, or a scalar
 function inlineNode(p, ls, parentCol, padN, k) {
@@ -474,20 +562,25 @@ function seq(x, ls, col, padN, k) {
   const idx = nv, base = ep, inner = pad(padN + 2);
   at(x, 0, k);
   put('[\n');
-  let keep = true, prevEnd = -1, lastVal = -1, prevL = -1;
+  let keep = !ANCH_OFF, prevEnd = -1, lastVal = -1, prevL = -1;
+  ANCH_OFF = false;
   for (let e = x, i = 0; ; i++) {
     if (i) put(',\n');
     const j0 = len, s0 = nv;
     put(inner);
     let p = e + 1;
     while (p < N && T.charCodeAt(p) === 32) p++;
+    let anc = null, i0 = 0;
+    if (T.charCodeAt(p) === 38) { anc = anchorAt(p); p = AP; i0 = out.length; openAnchor(anc); ANCH_OFF = true; }
     const c = p < N ? T.charCodeAt(p) : 10;
     let kid;
     if (c === 10 || c === 35) {
-      const nx = nextContent(eol(p) + 1);
+      const from = eol(p) + 1, nx = nextContent(from);
       if (nx < 0 || nx - NLS <= col) bail(); // (an empty item)
-      kid = collection(nx, NLS, nx - NLS, padN + 2, -1);
-    } else kid = inlineNode(p, ls, col, padN + 2, -1);
+      kid = nodeBelow(nx, NLS, col, padN + 2, -1, from);
+    } else if (anc && (isDash(p) || keyAt(p))) bail(); // (the anchor a key's, or a list's on its line)
+    else kid = inlineNode(p, ls, col, padN + 2, -1);
+    if (anc) closeAnchor(anc, s0, i0, padN + 2);
     lastVal = s0;
     if (keep) {
       if ((i && (ls <= prevL || prevEnd > ls)) || e - ls !== col || !blankBefore(ls, e)) keep = false;
@@ -512,25 +605,32 @@ function map(x, ls, col, padN, k) {
   const idx = nv, base = ep, dbase = dp, inner = pad(padN + 2);
   at(x, 0, k);
   put('{\n');
-  let keep = true, prevEnd = -1, lastVal = -1, prevL = -1;
+  let keep = !ANCH_OFF, prevEnd = -1, lastVal = -1, prevL = -1, many = null;
+  ANCH_OFF = false;
   for (let e = x, i = 0; ; i++) {
     if (i) put(',\n');
     if (!keyAt(e)) bail();
     const kt = KT, ke = KE;
-    if (duplicate(dbase, kt)) bail();
+    // (a large map's keys in a set: a scan of them per key is quadratic)
+    if (many) { if (many.has(kt)) bail(); many.add(kt); }
+    else { if (duplicate(dbase, kt)) bail(); if (dp - dbase > 32) many = new Set(DK.slice(dbase, dp)); }
     const j0 = len, s0 = nv;
     put(inner + qk(kt) + ': ');
     let p = KC + 1;
     while (p < N && T.charCodeAt(p) === 32) p++;
+    let anc = null, i0 = 0;
+    if (T.charCodeAt(p) === 38) { anc = anchorAt(p); p = AP; i0 = out.length; openAnchor(anc); ANCH_OFF = true; }
     const c = p < N ? T.charCodeAt(p) : 10;
     let kid = null;
     if (c === 10 || c === 35) {
-      const nx = nextContent(eol(p) + 1);
-      if (nx >= 0 && nx - NLS > col) kid = collection(nx, NLS, nx - NLS, padN + 2, e);
+      const from = eol(p) + 1, nx = nextContent(from);
+      if (nx >= 0 && nx - NLS > col) kid = nodeBelow(nx, NLS, col, padN + 2, e, from);
       else if (nx >= 0 && nx - NLS === col && isDash(nx)) kid = seq(nx, NLS, col, padN + 2, e);
+      else if (anc) bail(); // (an anchored null)
       else { at(e, ke, e); put('null'); NEXT = nx; } // (no value: null, at its key)
     } else if (isDash(p)) bail();
     else inlineScalar(p, col, padN + 2, e);
+    if (anc) closeAnchor(anc, s0, i0, padN + 2);
     lastVal = s0;
     if (keep) {
       if ((i && (ls <= prevL || prevEnd > ls)) || e - ls !== col || !blankBefore(ls, e)) keep = false;
@@ -558,7 +658,7 @@ export function fastYaml(text, maxLength = Infinity, { pad: rootPad = 0, minSpan
   if (dir ? NOT_HERE.test(dir[1]) || NOT_HERE.test(text.slice(from)) : NOT_HERE.test(text)) return null;
   V11 = !!dir && dir[2] === '1';
   T = text; N = text.length; NEXT = -1; maxLen = maxLength; minSpan = span;
-  out = []; len = 0; nv = 0; ep = 0; dp = 0;
+  out = []; len = 0; nv = 0; ep = 0; dp = 0; ANCH = new Map(); OPEN = new Set(); ANCHORS = []; ANCH_OFF = false;
   cap = 1024; S = new Int32Array(cap); E = new Int32Array(cap); K = new Int32Array(cap);
   ecap = 256; EL = new Int32Array(ecap); EJ = new Int32Array(ecap); EJE = new Int32Array(ecap); ES = new Int32Array(ecap);
   try {
@@ -593,7 +693,9 @@ export function fastYaml(text, maxLength = Infinity, { pad: rootPad = 0, minSpan
       if (docs++) put(',\n');
       if (several) put('  ');
       DOC = -1;
-      segs = collection(x, NLS, x - NLS, several ? 2 : rootPad, -1);
+      ANCH = new Map(); // (an alias names an anchor of its own document)
+      if (T[x] === '[' || T[x] === '{') { FLOWCOL = -1; FDEPTH = 0; inlineScalar(x, -1, several ? 2 : rootPad, -1); segs = null; } // (a flow collection: no segs)
+      else segs = collection(x, NLS, x - NLS, several ? 2 : rootPad, -1);
       if (NEXT >= 0) return null;
       if (DOC >= 0 && T.charCodeAt(DOC) === 46) {
         // (a "...": the end, nothing after it but comments)
@@ -609,13 +711,13 @@ export function fastYaml(text, maxLength = Infinity, { pad: rootPad = 0, minSpan
     put('\n');
     return {
       text: out.join(''), src: { start: S.slice(0, nv), end: E.slice(0, nv), key: K.slice(0, nv) }, errors: [], documents: docs,
-      segs: segs && !several ? { root: segs, anchors: new Int32Array(0), minSpan } : null,
+      segs: segs && !several ? { root: segs, anchors: Int32Array.from(new Set(ANCHORS)).sort(), minSpan } : null,
     };
   } catch (err) {
     if (err === BAIL) return null;
     throw err;
   } finally {
     // (nothing of the text kept between calls)
-    T = ''; V11 = false; out = []; S = E = K = EL = EJ = EJE = ES = null; EK = []; EKID = []; DK = []; QK = new Map();
+    T = ''; V11 = false; ANCH = new Map(); OPEN = new Set(); ANCHORS = []; out = []; S = E = K = EL = EJ = EJE = ES = null; EK = []; EKID = []; DK = []; QK = new Map();
   }
 }

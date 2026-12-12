@@ -24,7 +24,10 @@ export function fastFuzz({ seed: seed0 = 3, docs = 300, mutations = 30, minSpan 
   const KEYS = ['k', 'key one', '"q k"', "'s k'", '1', '01', 'true', 'null', '~', '1.5', 'a-b', '-k', 'k[0]', '"a:b"', 'x#y', 'é', 'a, b', 'x[1], y', 'a{b}', '0x1F', '.5', ':k', '?k', 'a]', 'yes', 'on', 'n', '010', '<<', '"<<"', '<<x'];
   let kid = 0;
   const key = () => (rnd(3) ? `k${kid++}` : pick(KEYS));
-  const scalar = () => pick(clean ? CLEAN : SCALARS) + (rnd(8) ? '' : pick(['  # c', ' #c', '   ']));
+  // (anchors a0-a2 on some values, aliases to them as others; some aliases
+  // come before their anchor, some name none)
+  const ANCHORED = ['*a0', '*a1', '*a2', '*a9', '[&a2 x, *a2]', '{p: *a0}', '&a1 [1, {q: 2}]'];
+  const scalar = () => (rnd(10) ? '' : pick(['&a0 ', '&a1 ', '&a2 ', '&a0  '])) + (rnd(12) ? pick(clean ? CLEAN : SCALARS) : pick(ANCHORED)) + (rnd(8) ? '' : pick(['  # c', ' #c', '   ']));
   // a block scalar's header and lines (deeper than sp by step, some more, some empty)
   const LINES = ['text', 'a b', '# not a comment', '- not an item', 'k: v', '"q"', '  more', '    more2', '', '', ' ', 'x  ', '---', '|'];
   const blockScalar = (sp, step) => {
@@ -43,10 +46,11 @@ export function fastFuzz({ seed: seed0 = 3, docs = 300, mutations = 30, minSpan 
       out.push(blank(sp));
       const head = map ? `${sp}${key()}:` : `${sp}-${pick([' ', ' ', '   '])}`.trimEnd();
       const r = d > 0 ? rnd(7) : 5 + rnd(2);
-      if (r < 2) out.push(`${head}\n${block(ind + step, d - 1)}`);
+      if (r < 2) out.push(`${head}${rnd(6) ? '' : pick([' &a0', ' &a1', ' &a2 # c'])}\n${block(ind + step, d - 1)}`);
       else if (r === 2 && !map) { const b = block(0, d - 1).replace(/^\n+/, ''); out.push(`${head} ${b.replace(/\n(?=.)/g, '\n' + sp + '  ')}`); }
       else if (r === 3 && map) out.push(`${head}\n${block(ind, d - 1).replace(/^(\s*)[^-\s]/, (m0) => m0)}`);
-      else if (r === 4) out.push(`${head}${pick(['', ' ', '  # e'])}\n`);
+      else if (r === 4 && rnd(2)) out.push(`${head}${pick(['', ' ', '  # e'])}\n`);
+      else if (r === 4) out.push(`${head}\n${sp}${' '.repeat(pick([1, 2, step]))}${rnd(3) ? scalar() : blockScalar(sp + ' '.repeat(step), 2).trimEnd()}\n`); // (a value on the next line)
       else if (r === 5 && rnd(2)) out.push(`${head} ${blockScalar(sp, map ? step : 2)}`);
       else if (r === 5) out.push(`${head} ${scalar()}\n${sp}${' '.repeat(1 + rnd(3))}${pick(clean ? ['more words', 'x', '-y', 'a:b', '1'] : ['more words', 'x', '-y', '- z', 'a: b', 'a:b', 'c # d', '#e', '1', 'yes', '[x]', '"q"'])}\n${rnd(3) ? '' : `\n${sp}  last`}\n`);
       else out.push(`${head} ${scalar()}\n`);
@@ -67,7 +71,9 @@ export function fastFuzz({ seed: seed0 = 3, docs = 300, mutations = 30, minSpan 
     const MARKS = ['---\n', '---\n', '--- # c\n', '--- \n', '---\n\n', '---'];
     // (a "%YAML" directive: 1.1 reads some plain scalars otherwise)
     const DIRS = ['%YAML 1.1\n---\n', '%YAML 1.1\n---\n', '%YAML 1.2\n---\n', '%YAML 1.1 # c\n# x\n---\n', '%YAML 1.1\n', '%TAG ! x\n---\n'];
-    let text = (rnd(4) ? '' : '# head\n') + (rnd(6) ? (rnd(4) ? '' : pick(MARKS)) : pick(clean ? DIRS.slice(0, 4) : DIRS)) + block(rnd(4) ? 0 : 2, 3);
+    // (or a flow collection as the root)
+    const FLOWROOTS = ['{\n  "a": 1, # c\n  "b": [2,\n    3]\n}\n', '[1, 2]\n', '{a: 1}\n# c\n', '[\n]\n', '{a: 1}\nb: 2\n'];
+    let text = !rnd(25) ? pick(FLOWROOTS) : (rnd(4) ? '' : '# head\n') + (rnd(6) ? (rnd(4) ? '' : pick(MARKS)) : pick(clean ? DIRS.slice(0, 4) : DIRS)) + block(rnd(4) ? 0 : 2, 3);
     for (let d = rnd(3) ? 0 : 1 + rnd(3); d > 0; d--) text += pick(MARKS).replace(/^---$/, '---\n') + (rnd(5) || clean ? block(0, 2) : rnd(2) ? '' : '# only\n');
     // (a "..." document end, sometimes with more after it)
     if (!rnd(5)) text += pick(['...\n', '...', '... # c\n', '...\n# c\n\n', '...\n---\nz: 1\n', '...\nz: 1\n', '...x\n']);
@@ -95,12 +101,12 @@ test('fastYaml: a text it takes converts exactly as the library path does', () =
 
 test('fastYaml: the common shapes are its own', () => {
   for (const text of ['a: 1\nb:\n  - x\n  - y: [1, "z"]\n    w: {p: q}\n', '- id: 1\n  name: "u 1"\n  tags: [a, b]\n- id: 2\n', 'k:\n- a\n- b\nj: ~\n',
-    'a: |\n  t\n', 'run: |-\n  make\n\n  make test\nnote: >\n  folded\n  text\n', '---\na: 1\n', 'kind: A\n---\nkind: B\nspec:\n  x: 1\n---\n', 'a: b\n  c\n', 'paths: [\n    a,\n    b,\n  ]\n', '%YAML 1.1\n---\nr: 4208x3120\nok: yes\n...\n']) {
+    'a: |\n  t\n', 'run: |-\n  make\n\n  make test\nnote: >\n  folded\n  text\n', '---\na: 1\n', 'kind: A\n---\nkind: B\nspec:\n  x: 1\n---\n', 'a: b\n  c\n', 'paths: [\n    a,\n    b,\n  ]\n', '%YAML 1.1\n---\nr: 4208x3120\nok: yes\n...\n', 'base: &b\n  image: x\njob:\n  <<: *b\n  script: [make]\n']) {
     const f = fastYaml(text);
     assert.ok(f, text);
     assert.deepEqual(f, yamlDocument(Y, text, Infinity, { fast: false }));
   }
-  for (const text of ['a: &x 1\nb: *x\n', 'a: |2\n   t\n', '--- a: 1\n', '...\n', 'a: 1\na: 2\n', 'a: b\n  c: d\n', 'a:\tb\n', 'x: .inf\n', 'x\n']) assert.equal(fastYaml(text), null, text);
+  for (const text of ['a: &x 1\nb: *nope\n', 'a: |2\n   t\n', '--- a: 1\n', '...\n', 'a: 1\na: 2\n', 'a: b\n  c: d\n', 'a:\tb\n', 'x: .inf\n', 'x\n']) assert.equal(fastYaml(text), null, text);
 });
 
 test('fastYaml: a collection spanning exactly minSpan keeps its entries, as the library path', () => {
@@ -117,7 +123,10 @@ test('fastYaml: a collection spanning exactly minSpan keeps its entries, as the 
 test('fastYaml: edge texts, as the library path (or the library\'s)', () => {
   const texts = ['a: "\\ud800"\n', 'a: "\\U0001F41B \\x41 \\e"\n', 'a: 0x1FFFFFFFFFFFFFFFFF\nb: 0o777777777777777777777\n', 'c:\n  <<: {d: 2}\n  e: 3\n',
     '%YAML 1.1\n---\na: e5\n', '%YAML 1.1\n---\na: -0\n', '%YAML 1.1\n---\nc: on\nd: 4208x3120\ne: 1_0\n', '%YAML 1.1\n---\nc:\n  <<: {d: 2}\n  e: 3\n', '%YAML 1.1\n---\na: yes\n---\nb: yes\n', 'a: [[x,\n]\n]\n', 'a: [[x,\n  ]\n]\n',
-    'a: [x, , y]\n', 'a: [x,\n  y,\n]\nb: 1\n', 'a: b  \n  c  \n\n  d\n', 'a: b  \n  c  \n', '- a\n  b\n- c\n', 'k:\n  a: b\n    c # x\n', 'a: b\n  # c\n  d\n', 'a: :16:8\n', '...\n', 'a: 1\n...\n# end\n'];
+    'a: [x, , y]\n', 'a: [x,\n  y,\n]\nb: 1\n', 'a: b  \n  c  \n\n  d\n', 'a: b  \n  c  \n', '- a\n  b\n- c\n', 'k:\n  a: b\n    c # x\n', 'a: b\n  # c\n  d\n', 'a: :16:8\n', '...\n', 'a: 1\n...\n# end\n', 'a: &x 1\nb: &y *x\n', 'a: &x &y 1\n', 'a: [&x 1, &y *x]\n', 'a: [&x\n  , 1]\n', 'a: [&x , 1]\n', 'a: [&x\n  1]\n', 'a: [x, \n  , y]\n', 'a: &x\n  - p: 1\n    q: [2]\n  - 3\nb: *x\nc:\n  - *x\n', 'a: &x 1\nb: &x\n  c: *x\n', 'a: &x 1\n---\nb: *x\n', '- &x a: 1\n', '- &x a: 1\n- *x\n', 'a:\n#c\n    yes\nk: 1\n'];
+  // (large maps: their keys in a set past 32)
+  const big = (n, dup) => Array.from({ length: n }, (_, i) => `k${i}: ${i}\n`).join('') + (dup >= 0 ? `k${dup}: x\n` : '');
+  texts.push(big(40, -1), big(40, 3), big(40, 36), big(33, 32), `a:\n${big(50, 45).replace(/^/gm, '  ')}`);
   for (const text of texts) {
     const f = fastYaml(text, Infinity, { minSpan: 0 });
     if (f) assert.deepEqual(f, yamlDocument(Y, text, Infinity, { minSpan: 0, fast: false }), text);
