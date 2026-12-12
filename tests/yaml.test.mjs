@@ -402,3 +402,37 @@ test('yamlDocumentInPieces: what a piece alone cannot see', () => {
   assert.ok(joined >= 1, `joined ${joined}`); // (the nested region at least)
 });
 
+
+// (repeated keys: found in one pass where the library checks each key against
+// every one before it -- its own answer, the same message at the same place)
+test('yamlDocument: repeated keys are reported where the library reports them', () => {
+  const texts = ['a: 1\na: 2\n', '&x a: 1\na: 2\n', 'a: 1\n&x a: 2\n', 'a: 1\n!!str a: 2\n', '? a\n: 1\n? a\n: 2\n', '{a: 1, a: 2}\n',
+    '1: x\n1.0: y\n', '"a": 1\na: 2\n', '~: 1\nnull: 2\n', '.nan: 1\n.nan: 2\n', 'x:\n  a: 1\n  a: 2\n', '- a: 1\n  a: 2\n',
+    'a: 1\n#c\na: 2\n', 'a: 1\na: 2\na: 3\n', '%YAML 1.1\n---\nyes: 1\ntrue: 2\n', '?k:\n?k:  # e\n', 'k:\n? x\n01:\n? y\n01:\n  - z\n',
+    ': 1\n: 2\n', '{a, a}\n', 'a: 1\na: 2\nb: [\n', 'a: "x\na: 2\n'];
+  for (const t of texts) {
+    const ref = [...Y.parseAllDocuments(t, { intAsBigInt: true, uniqueKeys: true })].flatMap((d) => d.errors.map((e) => e.pos[0]));
+    const got = yamlDocument(Y, t, Infinity, { fast: false }).errors.filter((e) => e.severity === 'error').map((e) => e.offset);
+    assert.deepEqual(got, ref, JSON.stringify(t));
+  }
+  assert.throws(() => formatYaml(Y, 'a: 1\na: 2\n'), /fix the problems/);
+  // (a large map: no longer quadratic)
+  const big = Array.from({ length: 40000 }, (_, i) => `k${i}: ${i}`).join(', ');
+  const t0 = performance.now();
+  assert.equal(yamlDocument(Y, `{${big}, k7: 0}\n`, Infinity, { fast: false }).errors.length, 1);
+  assert.ok(performance.now() - t0 < 2000, `${Math.round(performance.now() - t0)} ms`);
+});
+
+test('yamlDocument: \\r\\n line ends on the fast path, as the library reads them', () => {
+  const docs = [...fixtures().map(([, t]) => t), generatedDoc()].map((t) => jsonToYaml(parse(t).root));
+  docs.push('# c\nk: |\n  a\n\n  b\nl: >-\n  x\n  y\nm:\n  - &a [1, 2]\n  - *a\n  - "q"\nn: plain words\n  more\n');
+  for (const [f, mixed] of docs.flatMap((d) => [[d, false], [d, true]])) {
+    let n = 0;
+    const t = f.replace(/\r?\n/g, () => (mixed && n++ % 3 === 1 ? '\n' : '\r\n')); // (mixed: some lines \n alone)
+    const a = yamlDocument(Y, t), b = yamlDocument(Y, t, Infinity, { fast: false });
+    assert.equal(a.text, b.text);
+    assert.deepEqual(a.errors, b.errors);
+    for (const k of ['start', 'end', 'key']) assert.deepEqual([...a.src[k]], [...b.src[k]], k);
+  }
+  assert.equal(yamlDocument(Y, 'a: 1\rb: 2\n').text, yamlDocument(Y, 'a: 1\rb: 2\n', Infinity, { fast: false }).text); // (a lone \r: the library's)
+});

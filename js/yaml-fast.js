@@ -293,6 +293,7 @@ function flowValue(p, padN, k) {
     let q = flowWs(p + 1);
     if (T[q] === close) { put(isMap ? '{}' : '[]'); E[idx] = q + 1; FDEPTH--; return q + 1; }
     const inner = pad(padN + 2), dbase = dp;
+    let many = null;
     put(isMap ? '{\n' : '[\n');
     for (let i = 0; ; i++) {
       if (i) put(',\n');
@@ -311,7 +312,9 @@ function flowValue(p, padN, k) {
           kt = plain(T.slice(q, e), true); ke = e;
         }
         if (T.charCodeAt(ke) !== 58 || T.charCodeAt(ke + 1) !== 32) bail();
-        if (duplicate(dbase, kt)) bail();
+        // (a large map's keys in a set, as a block map's)
+        if (many) { if (many.has(kt)) bail(); many.add(kt); }
+        else { if (duplicate(dbase, kt)) bail(); if (dp - dbase > 32) many = new Set(DK.slice(dbase, dp)); }
         q = flowWs(ke + 2);
         put(inner + qk(kt) + ': ');
         q = flowValue(q, padN + 2, k0);
@@ -549,7 +552,9 @@ function collection(x, ls, col, padN, k) {
 // scalar makes the library read the scalar on past its end: the library's)
 function nodeBelow(x, ls, parentCol, padN, k, from) {
   if (isDash(x) || keyAt(x)) return collection(x, ls, x - ls, padN, k);
-  if (T.lastIndexOf('#', ls) >= from) bail();
+  // (a '#' between: lastIndexOf from ls scanned back to the text's start
+  // where there was none -- quadratic)
+  for (let q = from; q <= ls; q++) if (T.charCodeAt(q) === 35) bail();
   inlineScalar(x, parentCol, padN, k);
   return null;
 }
@@ -654,7 +659,37 @@ function map(x, ls, col, padN, k) {
 }
 
 // text -> yamlDocument's answer, or null (the library's to convert)
-export function fastYaml(text, maxLength = Infinity, { pad: rootPad = 0, minSpan: span = 16384 } = {}) {
+export function fastYaml(text, maxLength = Infinity, opts = {}) {
+  if (text.includes('\r')) return crlf(text, maxLength, opts);
+  return fastYaml1(text, maxLength, opts);
+}
+// \r\n line ends (a lone \r: not here): the text with \n ones, read as
+// YAML reads them, its offsets mapped back -- each past the \r's strictly
+// before it, so a line's end is at its \r, where the library ends a scalar.
+// No segs: edits are the editor's, which holds \n line ends.
+function crlf(text, maxLength, opts) {
+  if (/\r(?!\n)/.test(text)) return null;
+  // (at: where each \n that had a \r is in the \n text -- some lines may
+  // have none)
+  const lf = text.replace(/\r\n/g, '\n'), at = [];
+  for (let i = text.indexOf('\r'); i >= 0; i = text.indexOf('\r', i + 1)) at.push(i - at.length);
+  const r = fastYaml1(lf, maxLength, opts);
+  if (!r) return null;
+  const nl = Int32Array.from(at), n = nl.length;
+  const back = (a) => {
+    for (let i = 0; i < a.length; i++) {
+      const o = a[i];
+      if (o < 0) continue; // (a key's: none)
+      let lo = 0, hi = n;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (nl[m] < o) lo = m + 1; else hi = m; }
+      a[i] = o + lo;
+    }
+  };
+  back(r.src.start); back(r.src.end); back(r.src.key);
+  r.segs = null;
+  return r;
+}
+function fastYaml1(text, maxLength, { pad: rootPad = 0, minSpan: span = 16384 } = {}) {
   const dir = DIRECTIVE.exec(text), from = dir ? dir[0].length : 0;
   if (dir ? NOT_HERE.test(dir[1]) || NOT_HERE.test(text.slice(from)) : NOT_HERE.test(text)) return null;
   V11 = !!dir && dir[2] === '1';

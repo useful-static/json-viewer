@@ -50,7 +50,15 @@ export function yamlDocument(Y, text, maxLen = Infinity, { pad: rootPad = 0, min
   // (fast 'only': null where yaml-fast.js declines -- refinePiece cuts finer)
   if (fast) { const f = fastYaml(text, maxLen, { pad: rootPad, minSpan }); if (f || fast === 'only') return f; }
   // (keepSourceTokens: an entry's indicator, for yamlEdit's entry boundaries)
-  const docs = [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: true, keepSourceTokens: true })];
+  // (uniqueKeys: false -- the library checks each key against every one
+  // before it, quadratic: duplicateKeys finds them in one pass, where the
+  // library would)
+  let docs = [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: false, keepSourceTokens: true })];
+  let dups = docs.map((d) => duplicateKeys(Y, d));
+  if (dups.includes(null)) {
+    docs = [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: true, keepSourceTokens: true })];
+    dups = docs.map(() => []);
+  }
   // (a problem's line and column: counted in the text -- the library's
   // LineCounter, counting the line breaks its lexer passes, misses one in
   // some recoveries from a parse error)
@@ -74,9 +82,10 @@ export function yamlDocument(Y, text, maxLen = Infinity, { pad: rootPad = 0, min
   // them with parseEnd, where its last parse error is, which yamlEdit does not
   // take; a piece's are taken when they are all inside it: checkPiece)
   let parseErrors = 0, parseStart = Infinity, parseEnd = 0;
-  for (const d of docs) {
-    parseErrors += d.errors.length;
-    for (const e of d.errors) { report(said(e.message), e.pos[0]); parseStart = Math.min(parseStart, e.pos[0]); parseEnd = Math.max(parseEnd, e.pos[0] + 1); }
+  for (const [x, d] of docs.entries()) {
+    const at = [...d.errors.map((e) => [e.pos[0], said(e.message)]), ...dups[x].map((o) => [o, 'Map keys must be unique'])];
+    parseErrors += at.length;
+    for (const [o, msg] of at) { report(msg, o); parseStart = Math.min(parseStart, o); parseEnd = Math.max(parseEnd, o + 1); }
     for (const w of d.warnings) report(said(w.message), w.pos[0], 'warning');
   }
   const out = [];
@@ -253,6 +262,9 @@ export function yamlDocument(Y, text, maxLen = Infinity, { pad: rootPad = 0, min
     const span = adopt && docs.length === 1 ? adoptErrors(Y, text, json, errors, segs, parseStart, parseEnd, maxLen) : null;
     if (span) segs.errorSpan = span; else if (keepSegs) segs.parseEnd = parseEnd; else segs = null;
   }
+  // (a text with \r: no segs, as yaml-fast.js keeps none for one -- edits are
+  // the editor's, which holds \n line ends only)
+  if (segs && text.includes('\r')) segs = null;
   return { text: json, src: { start: Int32Array.from(S), end: Int32Array.from(E), key: Int32Array.from(K) }, errors, documents: docs.length, segs };
 }
 
@@ -529,7 +541,9 @@ function splice(prev, prevText, text, loc, run, maxLen) {
 // -- or none of it, and no parse error of their own: that recovery was
 // checked with any entry around it.)
 export function yamlEdit(Y, prev, prevText, text, from, to, maxLen = Infinity) {
-  const G = prev.segs, loc = !G || G.parseEnd || directed(prevText, G) ? null : locate(G, prevText.length, from, to);
+  // (a \r typed: the text's conversion keeps no segs -- yamlDocument)
+  const typed = text.slice(from, to + text.length - prevText.length);
+  const G = prev.segs, loc = !G || G.parseEnd || typed.includes('\r') || directed(prevText, G) ? null : locate(G, prevText.length, from, to);
   if (!loc) return null;
   const y = editAt(Y, prev, prevText, text, loc, maxLen);
   if (y !== 'up') return y;
@@ -731,13 +745,47 @@ export function yamlDocumentInPieces(Y, text, parts, opts = {}) {
   return yamlJoin(Y, text, outerConv, split, loc, subs);
 }
 
+// A document's repeated keys, as the library's uniqueKeys finds them (a key
+// equal to one before it in its map: the same node, or both scalars with ===
+// values -- NaN never), where it reports them: their offsets, in one pass a
+// map (its own check is one pass per key: quadratic). In a block map that is
+// where the entry's leading tokens end (its anchor, tag, the spaces before
+// its key), or where the entry before it ended when it has none (its value's
+// end, or past the tokens after its key) -- read from
+// the source tokens (keepSourceTokens); in a flow map the key's start. null
+// where only the library's check gives its answer: a repeated empty key in a
+// flow map, or repeated keys in a document with other errors (it puts them
+// in compose order among those).
+function duplicateKeys(Y, d) {
+  const out = [];
+  let exact = true;
+  Y.visit(d, { Map: (_, m) => {
+    if (m.items.length < 2) return;
+    const seen = new Set();
+    m.items.forEach((it, x) => {
+      const k = it.key;
+      if (!Y.isScalar(k) || k.value !== k.value) return;
+      if (!seen.has(k.value)) { seen.add(k.value); return; }
+      if (m.flow) { out.push(k.range[0]); if (k.range[0] === k.range[1]) exact = false; return; }
+      const st = it.srcToken && it.srcToken.start, last = st && st[st.length - 1];
+      if (!st) { exact = false; return; }
+      // (where the entry before ended: its value's end, or past the tokens
+      // after its key when it has no value)
+      const prev = m.items[x - 1], sep = prev.srcToken && prev.srcToken.sep, ps = sep && sep[sep.length - 1];
+      const o = last ? last.offset + last.source.length : prev.value ? prev.value.range[2] : ps ? ps.offset + ps.source.length : prev.key ? prev.key.range[2] : -1;
+      if (o < 0) exact = false; else out.push(o);
+    });
+  } });
+  return out.length && (!exact || d.errors.length) ? null : out;
+}
+
 // Format for a YAML document: the yaml library writes each document again
 // (indent, spacing; comments, anchors, quoting style and block scalars kept),
 // joined as they were (its "---" and "..." markers are kept). Refuses a text
 // with errors, as Format refuses JSON with errors.
 export function formatYaml(Y, text, indent = 2) {
-  const docs = [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: true })];
-  if (docs.some((d) => d.errors.length)) throw new Error('YAML: fix the problems before formatting');
+  const docs = [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: false, keepSourceTokens: true })];
+  if (docs.some((d) => d.errors.length || duplicateKeys(Y, d)?.length !== 0)) throw new Error('YAML: fix the problems before formatting');
   return docs.map((d) => d.toString({ indent, lineWidth: 0, flowCollectionPadding: false })).join('');
 }
 
