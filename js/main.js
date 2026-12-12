@@ -249,7 +249,7 @@ async function loadText(text, opts = {}) {
   if (text.length > MAX_TEXT) { tell(tooLarge(text.length)); return; }
   let res;
   performance.mark('jp:load-asked');
-  const done = busyAfter($('status'), `reading ${fmtBytes(text.length)}…`);
+  const done = busyAfter($('status'), `reading ${fmtBytes(text.length)}…`, 150, $('loadbar'));
   try { res = await ask('parse', { text, yaml: !!opts.yaml }); } catch (err) { done(); tell(err.message); return; }
   done();
   performance.mark('jp:load-parsed');
@@ -287,7 +287,7 @@ async function loadBytes(src, opts, failed) {
   let res;
   performance.mark('jp:load-asked');
   const what = src.file ? `opening ${src.file.name} · ${fmtBytes(src.file.size)}…` : `fetching ${opts.name}…`;
-  const done = busyAfter($('status'), what);
+  const done = busyAfter($('status'), what, 150, $('loadbar'));
   try { res = await ask('load', src); } catch (err) { done(); tell(failed(err)); return; }
   done();
   performance.mark('jp:load-parsed');
