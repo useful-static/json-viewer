@@ -74,6 +74,7 @@ Headless Chromium, `./tests/perf-probe.sh` (`EDIT=1` adds the editing arm),
 - `js/tree-view.js`, `js/code-view.js`, `js/table-view.js`, `js/graph-view.js` — virtualized renderers (code view is the read-only fallback).
 - `js/editor.js` — CodeMirror 6 editor (lazy-loaded) with undo/redo; falls back to the code view.
 - `js/preview.js`, `js/schema.js`, `js/census.js`, `js/csv.js` — insight: value previews, schema inference, related-values census, CSV export.
+- `js/busy.js` — the status bar's "opening big.json · 48.2 MB…" line, shown only for a load that takes over 150 ms.
 - `js/hint.js` — object hints: a collapsed object's tree row names it ("name: item 123"), one rule for both trees' descriptors.
 - `js/yaml.js` — YAML import (to JSON text, via vendor/yaml.mjs) and export (from the JSON tree); YAML is a format at the edges, the document is always JSON.
 - `js/jsonpath.js`, `js/diff.js`, `js/shelf.js` — workbench: JSONPath query, structural diff, IndexedDB local shelf.

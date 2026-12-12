@@ -16,6 +16,7 @@ import { shelfSave, shelfList, shelfLoad, shelfDelete } from './shelf.js';
 import { createFold } from './fold.js';
 import { createMenus } from './menus.js';
 import { looksLikeYaml, isYamlName } from './yaml.js';
+import { busyAfter } from './busy.js';
 
 const $ = (id) => document.getElementById(id);
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
@@ -248,7 +249,9 @@ async function loadText(text, opts = {}) {
   if (text.length > MAX_TEXT) { tell(tooLarge(text.length)); return; }
   let res;
   performance.mark('jp:load-asked');
-  try { res = await ask('parse', { text, yaml: !!opts.yaml }); } catch (err) { tell(err.message); return; }
+  const done = busyAfter($('status'), `reading ${fmtBytes(text.length)}…`);
+  try { res = await ask('parse', { text, yaml: !!opts.yaml }); } catch (err) { done(); tell(err.message); return; }
+  done();
   performance.mark('jp:load-parsed');
   // for the tests: which parser ran in the worker (wasm | js), and its ms
   Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps) });
@@ -283,7 +286,10 @@ function renderLint() {
 async function loadBytes(src, opts, failed) {
   let res;
   performance.mark('jp:load-asked');
-  try { res = await ask('load', src); } catch (err) { tell(failed(err)); return; }
+  const what = src.file ? `opening ${src.file.name} · ${fmtBytes(src.file.size)}…` : `fetching ${opts.name}…`;
+  const done = busyAfter($('status'), what);
+  try { res = await ask('load', src); } catch (err) { done(); tell(failed(err)); return; }
+  done();
   performance.mark('jp:load-parsed');
   // for the tests: which parser ran in the worker (wasm | js), and its ms
   Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps), readMs: res.readMs });

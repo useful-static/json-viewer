@@ -15,6 +15,7 @@ import { createTree } from '../js/tree-view.js';
 import { createCode } from '../js/code-view.js';
 import { descOf, childrenWindow, locate, tableWindow } from '../js/tree-query.js';
 import { createTable } from '../js/table-view.js';
+import { busyAfter } from '../js/busy.js';
 
 const fails = [];
 let checks = 0;
@@ -148,6 +149,26 @@ ok(rowKeys().startsWith('root,id,a'), `tree root selected, its first child row s
   kDelay = 20;
   ok(!seen.includes('d/297'), `tree a toggle drops a keyboard row still loading [${seen.join(' ') || 'none'}]`);
   kdiv.remove();
+}
+// the working line: shown only after its delay, then put back as it was; a
+// quick done() shows nothing; a line written meanwhile (the stats) is kept
+{
+  const st = document.createElement('span'); st.textContent = 'before'; document.body.append(st);
+  const d1 = busyAfter(st, 'opening x…', 30);
+  const early = st.textContent;
+  await new Promise((res) => setTimeout(res, 60));
+  const mid = st.textContent, midBusy = st.getAttribute('aria-busy');
+  d1();
+  const after = st.textContent, afterBusy = st.hasAttribute('aria-busy');
+  const d2 = busyAfter(st, 'quick…', 30); d2();
+  await new Promise((res) => setTimeout(res, 60));
+  const quick = st.textContent;
+  const d3 = busyAfter(st, 'slow…', 10);
+  await new Promise((res) => setTimeout(res, 30));
+  st.textContent = '9 nodes'; d3();
+  ok(early === 'before' && mid === 'opening x…' && midBusy === 'true' && after === 'before' && !afterBusy && quick === 'before' && st.textContent === '9 nodes',
+    `busy line shows late, clears, and keeps a newer line [${[early, mid, midBusy, after, afterBusy, quick, st.textContent].join(' | ')}]`);
+  st.remove();
 }
 // the table: an object says it is no array (no empty grid); an array has its rows, and no note
 const tdiv = document.createElement('div'); tdiv.style.cssText = 'height:200px;display:flex;flex-direction:column'; document.body.append(tdiv);
@@ -591,6 +612,7 @@ if (adoc) {
   // (over 64K chars: the worker parsed it with wasm/parse.wasm, which the
   // deploy builds -- a missing or broken module falls back to JS silently)
   ok(ds2.parser === 'wasm', `app a large document is parsed by the WebAssembly parser [parser ${ds2.parser}]`);
+  ok(!adoc.getElementById('status').hasAttribute('aria-busy') && /nodes/.test(adoc.getElementById('status').textContent), `app a finished load leaves no working line [${adoc.getElementById('status').textContent}]`);
   adoc.getElementById('edit').click();
   // YAML: a dropped .yaml file and a pasted YAML text come in as JSON (big
   // integers as written); Export YAML writes the document back out as YAML
