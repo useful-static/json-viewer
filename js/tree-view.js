@@ -200,7 +200,8 @@ export function createTree(container, opts = {}) {
       for (const a of loc.ancestors) if (!expanded.has(a.path)) expanded.set(a.path, { parts: a.parts, path: a.path, type: a.type, size: a.size, index: a.index, parentPath: parentPathOf(a.parts), desc: a.desc });
       const parentPath = parentPathOf(parts);
       const last = parts[parts.length - 1];
-      cachePut(parentPath, [{ index: loc.index, key: last && last.key !== undefined ? last.key : undefined, desc: loc.desc }]);
+      // (the root is no child: cached as one it took its first child's row)
+      if (parts.length) cachePut(parentPath, [{ index: loc.index, key: last.key !== undefined ? last.key : undefined, desc: loc.desc }]);
       selectedPath = formatPath(parts);
       rebuild();
       const row = parts.length === 0 ? 0 : rowIndexForPath(model, parentPath, loc.index);

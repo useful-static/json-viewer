@@ -82,6 +82,10 @@ const tree = createTree(document.getElementById('tree'), { query: q });
 tree.setRoot(descOf(r.root));
 await new Promise((res) => setTimeout(res, 60));
 ok(document.querySelectorAll('#tree .tree-row').length > 0, 'tree renders rows');
+// selecting the root (the code cursor on its first line does) leaves its children's rows as they are
+await tree.select([]);
+const rowKeys = () => [...document.querySelectorAll('#tree .tree-row .tree-key')].map((e) => e.textContent).join(',');
+ok(rowKeys().startsWith('root,id,a'), `tree root selected, its first child row still its own [${rowKeys()}]`);
 const code = createCode(document.getElementById('code'), {});
 code.setSource('{"id":9001111111140993,\n"a":[1,2]}', []);
 ok(document.querySelectorAll('#code .code-row').length > 0, 'code renders rows');
