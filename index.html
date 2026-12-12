@@ -133,7 +133,7 @@
       <div id="graphpane" class="graph pane" aria-label="JSON graph" hidden></div>
     </div>
     <div class="statusbar">
-      <span id="selpath" class="selpath">$</span>
+      <button id="selpath" class="selpath" title="Copy this path">$</button>
       <span id="status" class="status"></span>
     </div>
   </section>
@@ -163,7 +163,11 @@
     <tr><td>Ctrl/Cmd + Enter</td><td>View pasted text</td></tr>
     <tr><td>Esc</td><td>Close panels</td></tr>
     <tr><td>?</td><td>This help</td></tr>
-    <tr><td>Tree ↑ ↓ ← →</td><td>Move / collapse / expand</td></tr>
+    <tr><td>Tree ↑ ↓ ← →</td><td>Move / out or collapse / expand or in</td></tr>
+    <tr><td>Tree Home End PgUp PgDn</td><td>First / last / a screen up / down</td></tr>
+    <tr><td>Tree Ctrl/Cmd + C</td><td>Copy the selected value</td></tr>
+    <tr><td>Click the path (bottom left)</td><td>Copy the path</td></tr>
+    <tr><td>Search ↑ ↓ Enter</td><td>Pick a result</td></tr>
   </table>
   <p class="fine">Load from a URL: <code>?url=&lt;json-url&gt;</code> (the host must send CORS). Deep-link a node: <code>?path=a.b[0]</code>. Share: <code>#data=…</code>.</p>
 </div>

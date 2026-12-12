@@ -110,6 +110,8 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; }
 .tree-val.t-boolean, .tree-val.t-null { color: var(--tk-lit); } .tree-val.t-error { color: var(--err); }
 
 .statusbar { display: flex; gap: 16px; align-items: center; padding: 4px 12px; border-top: 1px solid var(--line); background: var(--toolbar); font-size: 12px; color: var(--muted); }
+button.selpath { background: none; border: 0; padding: 0; text-align: left; cursor: copy; font-size: inherit; }
+button.selpath:hover { text-decoration: underline; }
 .selpath { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }
 .status { margin-left: auto; white-space: nowrap; flex: 0 0 auto; }
 

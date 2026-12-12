@@ -469,6 +469,19 @@ if (adoc) {
     ok(adoc.getElementById('diffpanel').hidden, 'app Escape closes a panel even after a control took the key');
     adoc.getElementById('diffpanel').hidden = true;
   }
+  {
+    // Ctrl+C in the tree copies the selected value as written; the path button copies the path
+    const clips = [];
+    Object.defineProperty(app.contentWindow.navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { clips.push(t); } } });
+    const nameRow = [...adoc.querySelectorAll('#tree .tree-row')].find((r) => r.querySelector('.tree-key')?.textContent === 'name');
+    nameRow.click();
+    await new Promise((res) => setTimeout(res, 200));
+    const treeEl = adoc.getElementById('tree'); treeEl.focus();
+    treeEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true }));
+    adoc.getElementById('selpath').click();
+    await new Promise((res) => setTimeout(res, 100));
+    ok(clips.length === 2 && /^"alpha/.test(clips[0]) && clips[1] === '$[0].name', `app copies the selected value and its path [${clips.map((c) => JSON.stringify(c)).join(', ')}]`);
+  }
   // M3 UI: graph view + JSONPath transform
   adoc.getElementById('graph').click();
   let graphOk = false;

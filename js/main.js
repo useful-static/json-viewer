@@ -198,7 +198,7 @@ function selectNode(parts, desc) {
   else if (desc) { if (code.clearSelection) code.clearSelection(); else code.selectRange(desc.start, desc.start); }
   const sp = jsonPath(parts);
   $('selpath').textContent = sp;
-  $('selpath').title = sp;
+  $('selpath').title = 'Copy this path: ' + sp;
   if (state.tableView) table.setTarget(nearestArray(parts));
   if (!$('insightpanel').hidden) updateInsight(parts);
 }
@@ -350,6 +350,18 @@ async function doFormat(minify) {
   }
   applyParsed(res, res.text, { keepTree: true, path: keepPath, undoable: true });
   tell(minify ? 'minified' : 'formatted');
+}
+// the selected node: its path (the status bar's button), or its JSON exactly
+// as written (Ctrl/Cmd+C in the tree, when no text is selected)
+async function copyText(text, what) {
+  try { await navigator.clipboard.writeText(text); tell(`copied ${what}`); }
+  catch { tell('clipboard blocked — select the text and copy manually'); }
+}
+function copyNode() {
+  const d = state.selectedDesc;
+  if (!d) return false;
+  copyText(currentText().slice(d.start, d.end), 'value');
+  return true;
 }
 async function doCopy() {
   try { await navigator.clipboard.writeText(currentText()); tell('copied'); }
@@ -679,6 +691,10 @@ $('help').addEventListener('click', () => { $('helpbox').hidden = !$('helpbox').
 $('helpclose').addEventListener('click', () => { $('helpbox').hidden = true; });
 $('searchtoggle').addEventListener('click', () => { const p = $('search'); p.hidden = !p.hidden; if (!p.hidden) $('searchinput').focus(); syncPressed(); });
 $('searchclose').addEventListener('click', () => { $('search').hidden = true; });
+$('selpath').addEventListener('click', () => copyText($('selpath').textContent, 'path'));
+$('tree').addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'c' && String(getSelection()) === '' && copyNode()) e.preventDefault();
+});
 $('searchinput').addEventListener('input', (e) => { clearTimeout(searchTimer); searchTimer = setTimeout(() => runSearch(e.target.value.trim()), 120); });
 listKeys($('searchinput'), $('searchresults'), {
   // Enter before the debounced search ran: search the box's text now, then pick
