@@ -8,3 +8,7 @@ export { keymap } from '@codemirror/view';
 export { json } from '@codemirror/lang-json';
 export { lintGutter, setDiagnostics } from '@codemirror/lint';
 export { undo, redo } from '@codemirror/commands';
+// the page's own token colours (CSS variables, so both themes): basicSetup's
+// default style is a fallback that steps aside for these
+export { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
+export { tags } from '@lezer/highlight';

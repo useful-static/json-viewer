@@ -8,7 +8,7 @@ export async function createEditor(container, opts = {}) {
   performance.mark('jp:edit-import');
   try { CM = await import('../vendor/codemirror.mjs'); } catch { return null; }
   performance.mark('jp:edit-imported');
-  const { EditorView, EditorState, Text, basicSetup, json, lintGutter, setDiagnostics, undo, redo } = CM;
+  const { EditorView, EditorState, Text, basicSetup, json, lintGutter, setDiagnostics, undo, redo, HighlightStyle, syntaxHighlighting, tags: t } = CM;
   let suppress = false;
   // A large text goes in WITHOUT freezing the page: its line split (most of
   // the cost: one string per line) runs in ~8 ms slices, yielding between,
@@ -33,10 +33,28 @@ export async function createEditor(container, opts = {}) {
       pending = pending ? pending.compose(u.changes) : u.changes;
       if (opts.onChange) opts.onChange();
     }),
+    // the read-only view's look, from the page's CSS variables, so the editor
+    // follows the theme (CodeMirror's defaults are light-only: a white gutter
+    // and dark-on-light tokens on the dark page)
+    syntaxHighlighting(HighlightStyle.define([
+      { tag: t.propertyName, color: 'var(--tk-key)' },
+      { tag: t.string, color: 'var(--tk-str)' },
+      { tag: t.number, color: 'var(--tk-num)' },
+      { tag: [t.bool, t.null], color: 'var(--tk-lit)' },
+      { tag: [t.punctuation, t.separator, t.brace, t.squareBracket], color: 'var(--tk-punc)' },
+    ])),
     EditorView.theme({
-      '&': { fontSize: '13px', height: '100%' },
+      '&': { fontSize: '13px', height: '100%', color: 'var(--fg)', backgroundColor: 'var(--bg)' },
       '.cm-scroller': { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', overflow: 'auto' },
       '&.cm-focused': { outline: 'none' },
+      '.cm-gutters': { backgroundColor: 'var(--bg)', color: 'var(--muted)', borderRight: '1px solid var(--line)' },
+      '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'var(--sel)' },
+      '.cm-content': { caretColor: 'var(--fg)' },
+      '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--fg)' },
+      '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground': { backgroundColor: 'color-mix(in srgb, var(--accent) 28%, transparent)' },
+      '.cm-panels': { backgroundColor: 'var(--pane)', color: 'var(--fg)' },
+      '.cm-tooltip': { backgroundColor: 'var(--pane)', color: 'var(--fg)', border: '1px solid var(--line)' },
+      '.cm-foldPlaceholder': { backgroundColor: 'var(--fill)', color: 'var(--muted)', border: '1px solid var(--line)' },
     }),
     EditorView.contentAttributes.of({ 'aria-label': 'JSON source editor', spellcheck: 'false' }),
   ];

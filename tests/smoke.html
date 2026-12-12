@@ -112,6 +112,14 @@ ok(adoc && adoc.getElementById('viewer').hidden === false, 'app viewer visible')
 let autoEdit = false;
 for (let i = 0; i < 40 && adoc && !autoEdit; i++) { await new Promise((res) => setTimeout(res, 100)); autoEdit = !!adoc.querySelector('#code .cm-content'); }
 ok(autoEdit && adoc.getElementById('edit').getAttribute('aria-pressed') === 'true', 'app a small document opens in the editor');
+// the editor's tokens are the page's (a key the colour of the tree's keys), not CodeMirror's light-only defaults
+if (adoc) {
+  const aw = app.contentWindow;
+  const keySpan = [...adoc.querySelectorAll('#code .cm-content span')].find((s) => s.textContent === '"id"');
+  const treeKey = adoc.querySelector('#tree .tree-key');
+  const kc = keySpan && aw.getComputedStyle(keySpan).color, tc = treeKey && aw.getComputedStyle(treeKey).color;
+  ok(kc && kc === tc, `app editor keys take the page's key colour [editor ${kc}, tree ${tc}]`);
+}
 if (adoc) adoc.getElementById('edit').click();
 await new Promise((res) => setTimeout(res, 200));
 ok(adoc && adoc.querySelector('#code .code-row') && !adoc.querySelector('#code .cm-content') && localStorage.getItem('jp.mode') === 'read', 'app Done shows the read-only view and is remembered');
