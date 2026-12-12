@@ -22,6 +22,7 @@ import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
 import { loadYaml, yamlDocument, yamlEdit, yamlSplit, yamlLocate, pieceJob, yamlJoin, formatYaml, jsonToYaml, isYamlName, looksLikeYaml } from './yaml.js';
 import { csvToJson } from './csv-import.js';
+import { PIECES_MIN } from './yaml-helpers.js';
 
 // the WebAssembly parser (wasm/parse.wasm, built at deploy): a whole-text
 // parse waits for it to compile (a few ms); without it the JS parser runs
@@ -134,45 +135,41 @@ let ylast = null;
 // them together -- exactly the whole conversion's answer, or null and the
 // whole text is converted here. The yaml library converts ~1 MB/s; 4 pieces
 // side by side take ~30% of one conversion's time.
-const PIECES_MIN = 1048576;
-const HELPERS = Math.max(0, Math.min(4, ((self.navigator && self.navigator.hardwareConcurrency) || 2) - 1));
-let helpers = null, helpersReady = null, pieceSeq = 0;
-function pieceHelpers() {
-  if (helpers) return helpers;
-  helpers = [];
-  try {
-    for (let i = 0; i < HELPERS && typeof Worker !== 'undefined'; i++) {
-      const w = new Worker(new URL('./yaml-piece-worker.js', import.meta.url), { type: 'module' });
-      // (a helper that fails -- its module will not load -- is ready too, failed)
-      w.ready = new Promise((r) => {
-        const on = (e) => { if (e.data.warmed) { w.removeEventListener('message', on); r(); } };
-        w.addEventListener('message', on);
-        w.addEventListener('error', (e) => { w.failed = true; e.preventDefault && e.preventDefault(); r(); });
-      });
-      w.postMessage({ warm: true });
-      helpers.push(w);
-    }
-  } catch { helpers = []; }
-  helpersReady = Promise.all(helpers.map((w) => w.ready));
-  return helpers;
+// The helpers are the page's (js/yaml-helpers.js: started there, their
+// modules load through the page's idle event loop, not this busy one); this
+// worker gets a message port to each ('helpers'), and hears of one that
+// failed to start ('helperFailed'). Without them, a document converts whole.
+let helpers = [], pieceSeq = 0;
+function setHelpers(ports) {
+  helpers = ports.map((port) => {
+    const h = { port, failed: false, pending: new Map() };
+    port.onmessage = (e) => {
+      const p = h.pending.get(e.data.id);
+      if (!p) return;
+      h.pending.delete(e.data.id);
+      if (e.data.error) p.reject(new Error(e.data.error)); else p.resolve(e.data.conv);
+    };
+    return h;
+  });
 }
-// (a large YAML document coming: the helpers started now, while its bytes
-// are read -- a helper's first start and library load cost ~1 s)
-const warmHelpers = (size) => { if (size >= PIECES_MIN) pieceHelpers(); };
-function askHelper(w, job) {
+function helperFailed(i) {
+  const h = helpers[i];
+  if (!h) return;
+  h.failed = true;
+  for (const [, p] of h.pending) p.reject(new Error('YAML piece worker failed'));
+  h.pending.clear();
+}
+function askHelper(h, job) {
   return new Promise((resolve, reject) => {
-    if (w.failed) { reject(new Error('YAML piece worker failed')); return; }
+    if (h.failed) { reject(new Error('YAML piece worker failed')); return; }
     const id = ++pieceSeq;
-    const done = () => { w.removeEventListener('message', onMsg); w.removeEventListener('error', onErr); };
-    const onMsg = (e) => { if (e.data.id !== id) return; done(); if (e.data.error) reject(new Error(e.data.error)); else resolve(e.data.conv); };
-    const onErr = (e) => { done(); e.preventDefault && e.preventDefault(); reject(new Error('YAML piece worker failed')); };
-    w.addEventListener('message', onMsg); w.addEventListener('error', onErr);
-    w.postMessage({ id, text: job.text, opts: job.opts });
+    h.pending.set(id, { resolve, reject });
+    h.port.postMessage({ id, text: job.text, opts: job.opts });
   });
 }
 async function yamlInPieces(Y, src) {
   const t0 = performance.now();
-  const ws = src.length >= PIECES_MIN ? pieceHelpers() : [];
+  const ws = src.length >= PIECES_MIN ? helpers.filter((h) => !h.failed) : [];
   if (!ws.length) return null;
   const split = yamlSplit(src, ws.length + 1);
   if (!split) return null;
@@ -183,16 +180,13 @@ async function yamlInPieces(Y, src) {
   const n = split.cuts.length - 1;
   const asks = [];
   for (let q = 1; q < n; q++) asks.push(askHelper(ws[(q - 1) % ws.length], pieceJob(src, split, loc, q)));
-  // (a helper's module loads through this worker's event loop: wait, at
-  // most 3 s, for them to be up before this thread converts its own piece)
-  await Promise.race([helpersReady, new Promise((r) => setTimeout(r, 3000))]);
   const job0 = pieceJob(src, split, loc, 0);
   const tb = performance.now();
   const sub0 = yamlDocument(Y, job0.text, MAX_TEXT, job0.opts);
   const tc = performance.now();
   let subs;
   try { subs = [sub0, ...(await Promise.all(asks))]; }
-  catch { for (const w of helpers) w.terminate(); helpers = []; return null; } // (no helpers from here on)
+  catch { helpers = []; return null; } // (no helpers from here on)
   const td = performance.now();
   const y = yamlJoin(src, outerConv, split, loc, subs, MAX_TEXT);
   if (y) { y.pieces = n; y.ms = { helpers: subs.slice(1).map((c) => c.ms).join('/'), split: Math.round(ta - t0), outer: Math.round(tb - ta), piece0: Math.round(tc - tb), helpersAfter: Math.round(td - tc), join: Math.round(performance.now() - td) }; }
@@ -240,14 +234,19 @@ async function validate(schemaText) {
 // bytes, a fetch, YAML pieces in the helpers) holds the next one back, so
 // every command answers about the document the ones before it left.
 let queue = Promise.resolve();
-self.onmessage = (e) => { queue = queue.then(() => handle(e)); };
+// (the helpers' messages are not commands: taken at once, out of the queue)
+self.onmessage = (e) => {
+  if (e.data.cmd === 'helpers') { setHelpers(e.data.ports); return; }
+  if (e.data.cmd === 'helperFailed') { helperFailed(e.data.index); return; }
+  queue = queue.then(() => handle(e));
+};
 const handle = async (e) => {
   const { id, cmd } = e.data;
   await wasmReady;
   try {
     if (cmd === 'parse') {
       if (e.data.text.length > MAX_TEXT) { self.postMessage({ id, error: tooLarge(e.data.text.length) }); return; }
-      if (e.data.yaml) { warmHelpers(e.data.text.length); self.postMessage({ id, ...(await yamlResult(e.data.text)) }); return; }
+      if (e.data.yaml) { self.postMessage({ id, ...(await yamlResult(e.data.text)) }); return; }
       // CSV: converted to JSON text here, which is then the document (its
       // text goes back with the tree)
       const y = await convertIn(e.data, e.data.text);
@@ -260,7 +259,6 @@ const handle = async (e) => {
       // they are (no decode on the page, no encode here), and the text, decoded
       // once, goes back with the tree
       const t0 = performance.now();
-      if (e.data.yaml && e.data.file) warmHelpers(e.data.file.size);
       const bytes = e.data.file ? new Uint8Array(await e.data.file.arrayBuffer()) : await fetchBytes(e.data.url);
       let { text: t, utf8 } = utf8Text(bytes);
       if (t.length > MAX_TEXT) { self.postMessage({ id, error: tooLarge(t.length) }); return; }

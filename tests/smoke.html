@@ -16,6 +16,7 @@ import { createCode } from '../js/code-view.js';
 import { descOf, childrenWindow, locate, tableWindow } from '../js/tree-query.js';
 import { createTable } from '../js/table-view.js';
 import { busyAfter } from '../js/busy.js';
+import { startYamlHelpers } from '../js/yaml-helpers.js';
 
 const fails = [];
 let checks = 0;
@@ -91,11 +92,19 @@ ok(val2.valid === false, 'worker validate invalid');
   const rows = [], want = [];
   for (let i = 0; i < 16000; i++) { rows.push(`- id: ${i}\n  name: "user ${i}"\n  tags: [a, b]\n  addr:\n    city: c${i % 7}\n`); want.push({ id: i, name: `user ${i}`, tags: ['a', 'b'], addr: { city: `c${i % 7}` } }); }
   const yBig = '# rows\n' + rows.join('');
+  startYamlHelpers(worker); // (the page starts them: js/yaml-helpers.js)
   const yb = await askW(192, 'parse', { text: yBig, yaml: true });
   const ybj = await askW(193, 'json', {});
   const ybl = await askW(194, 'locate', { parts: [{ index: 15999 }, { key: 'name' }] });
   ok(yb.yamlPieces >= 2 && ybj.text === JSON.stringify(want, null, 2) + '\n' && ybl.loc && yBig.slice(ybl.loc.desc.start, ybl.loc.desc.end) === '"user 15999"' && yb.yamlEditsInPlace === true,
     `worker a large YAML document converts in pieces, exactly [${yb.yamlPieces} pieces, ${yBig.length} chars, ${ybj.text && ybj.text.length}, ${JSON.stringify(ybl.loc && ybl.loc.desc)}]`);
+  // a worker the page gave no helpers converts it whole: the same answer
+  const w2 = new Worker(new URL('../js/worker.js', import.meta.url), { type: 'module' });
+  const ask2 = (id, cmd, data) => new Promise((res) => { w2.onmessage = (e) => res(e.data); w2.postMessage({ id, cmd, ...data }); });
+  const yw = await ask2(1, 'parse', { text: yBig, yaml: true });
+  const ywj = await ask2(2, 'json', {});
+  w2.terminate();
+  ok(yw.ok && !yw.yamlPieces && ywj.text === ybj.text, `worker without helpers converts a large YAML document whole [${yw.yamlPieces}, ${ywj.text && ywj.text.length}]`);
   await askW(184, 'parse', { text: '[{"s":"a","n":1},{"s":"b","n":2},{"s":"a","n":3}]' });
 }
 const val3 = await askW(161, 'validate', { schemaText: JSON.stringify({ type: 'array', items: { properties: { n: { type: 'string' } } } }) });

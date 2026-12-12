@@ -16,6 +16,7 @@ import { shelfSave, shelfList, shelfLoad, shelfDelete } from './shelf.js';
 import { createFold } from './fold.js';
 import { createMenus } from './menus.js';
 import { looksLikeYaml, isYamlName } from './yaml.js';
+import { maybeStartYamlHelpers } from './yaml-helpers.js';
 import { looksLikeCsv, csvDelimiterOfName } from './csv-import.js';
 import { busyAfter } from './busy.js';
 import { urlFailText } from './url-fail.js';
@@ -40,6 +41,7 @@ function ask(cmd, data = {}) {
     // (a load includes a download, which takes as long as the network does)
     const timer = cmd === 'load' ? null : setTimeout(() => { pending.delete(id); reject(new Error('worker timeout on ' + cmd)); }, REQ_TIMEOUT);
     pending.set(id, { resolve, reject, timer });
+    maybeStartYamlHelpers(worker, cmd, data);
     worker.postMessage({ id, cmd, ...data });
   });
 }
