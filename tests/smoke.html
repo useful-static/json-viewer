@@ -195,6 +195,15 @@ tdiv.remove();
 const code = createCode(document.getElementById('code'), {});
 code.setSource('{"id":9001111111140993,\n"a":[1,2]}', []);
 ok(document.querySelectorAll('#code .code-row').length > 0, 'code renders rows');
+{
+  // a one-line (minified) document puts at most LINE_CAP chars of it in the page, then says how many more
+  const longLine = '[' + Array.from({ length: 40000 }, (_, i) => i).join(',') + ']';
+  code.setSource(longLine, []);
+  const row = document.querySelector('#code .code-row .code-text');
+  const shown = row ? row.textContent.length : -1, more = row && row.querySelector('.code-more');
+  ok(row && shown < 10200 && more && /\+[\d,]+ more characters/.test(more.textContent), `code caps a very long line [${shown} of ${longLine.length} chars; ${more && more.textContent}]`);
+  code.setSource('{"id":9001111111140993,\n"a":[1,2]}', []);
+}
 
 // real app boot in an iframe, via the same-origin ?url= route (deterministic
 // under virtual time; the share-fragment codec is unit-tested above)

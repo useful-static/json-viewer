@@ -5,6 +5,11 @@
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 const ROW_H = COARSE ? 44 : 20;
 
+// a line shows at most LINE_CAP chars, then how many more there are: a whole
+// minified document is one line, and putting 50 MB of it in the page cost
+// seconds of layout on every render (the rest is in the editor, or Format)
+export const LINE_CAP = 10000;
+
 const TOKEN = /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|\b(true|false|null)\b|([{}\[\],:])/g;
 
 function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
@@ -125,12 +130,18 @@ export function createCode(container, opts = {}) {
       if (errorLines.has(i)) { gut.title = errorLines.get(i).join('\n'); gut.classList.add('err'); }
       const code = document.createElement('span');
       code.className = 'code-text';
-      code.innerHTML = highlightLine(line) || '&nbsp;';
+      code.innerHTML = highlightLine(line.length > LINE_CAP ? line.slice(0, LINE_CAP) : line) || '&nbsp;';
       el.append(gut, code);
+      if (line.length > LINE_CAP) {
+        const more = document.createElement('span');
+        more.className = 'code-more';
+        more.textContent = ` … +${(line.length - LINE_CAP).toLocaleString()} more characters (Format splits it into lines)`;
+        code.append(more);
+      }
       el.addEventListener('click', (ev) => {
         const rect = code.getBoundingClientRect();
         let idx = Math.floor((ev.clientX - rect.left) / charWidth());
-        idx = Math.max(0, Math.min(line.length, idx));
+        idx = Math.max(0, Math.min(line.length, LINE_CAP, idx));
         onOffset(lineStarts[i] + idx);
       });
       frag.append(el);

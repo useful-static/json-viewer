@@ -179,6 +179,7 @@ button.selpath:hover { text-decoration: underline; }
 .table-th { padding: 4px 8px; border-right: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .table-body { flex: 1; min-height: 0; overflow: auto; position: relative; }
 .table-note { margin: 0; padding: 24px 16px; color: var(--muted); font-size: 13px; text-align: center; }
+.code-more { color: var(--muted); font-style: italic; }
 .table-note[hidden] { display: none; }
 .table-spacer { width: 1px; }
 .table-layer { position: absolute; top: 0; left: 0; right: 0; }
