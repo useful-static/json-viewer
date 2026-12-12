@@ -245,6 +245,11 @@ function applyParsed(res, text, opts = {}) {
 
 // opts.yaml: the text is YAML, which the worker converts to JSON (its text
 // comes back, and is the document from then on)
+// a worker request the user waits on: the loader (busy.js) if it runs long
+async function work(label, cmd, data) {
+  const done = busyAfter($('status'), label, 150, $('loadbar'));
+  try { return await ask(cmd, data); } finally { done(); }
+}
 async function loadText(text, opts = {}) {
   if (text.length > MAX_TEXT) { tell(tooLarge(text.length)); return; }
   let res;
@@ -318,7 +323,7 @@ async function boot() {
   const params = new URLSearchParams(location.search);
   if (frag) {
     try {
-      const res = await ask('parseShare', { payload: frag });
+      const res = await work('opening the shared document…', 'parseShare', { payload: frag });
       applyParsed(res, res.text, { path: params.get('path') });
     } catch (err) { tell('bad share link: ' + err.message); }
     return;
@@ -338,7 +343,7 @@ async function doFormat(minify) {
   performance.mark('jp:edit-format-asked');
   // editing: only the changed span comes back, and only it goes into the editor
   const diff = code.isEditor && !code.isFilling();
-  try { res = await ask('format', { minify, indent: 2, diff }); } catch (err) { tell(err.message); return; }
+  try { res = await work(minify ? 'minifying…' : 'formatting…', 'format', { minify, indent: 2, diff }); } catch (err) { tell(err.message); return; }
   performance.mark('jp:edit-format-answered');
   if (res.formatter) Object.assign(document.documentElement.dataset, { formatter: res.formatter, formatMs: res.formatMs, formatSteps: JSON.stringify(res.formatSteps) });
   if (res.mid != null) {
@@ -352,7 +357,7 @@ async function doFormat(minify) {
       return;
     }
     // it does not: the whole formatted text (the worker holds it now)
-    try { res = await ask('format', { minify, indent: 2 }); } catch (err) { tell(err.message); return; }
+    try { res = await work(minify ? 'minifying…' : 'formatting…', 'format', { minify, indent: 2 }); } catch (err) { tell(err.message); return; }
   }
   applyParsed(res, res.text, { keepTree: true, path: keepPath, undoable: true });
   tell(minify ? 'minified' : 'formatted');
@@ -386,14 +391,14 @@ async function doExportYaml() {
   if (!state.rootDesc) return;
   if (state.errors.some((e) => e.severity === 'error')) { tell('fix the syntax errors before exporting'); return; }
   let res;
-  try { res = await ask('yaml'); } catch (err) { tell(err.message); return; }
+  try { res = await work('writing YAML…', 'yaml'); } catch (err) { tell(err.message); return; }
   saveAs(res.text, 'application/yaml', 'document.yaml');
   document.documentElement.dataset.yamlOut = res.text; // for the tests
 }
 async function doShare() {
   await flushEdits(); // the worker encodes its copy: give it the last keystrokes
   let payload;
-  try { payload = (await ask('share')).payload; } catch (err) { tell(err.message); return; }
+  try { payload = (await work('making the link…', 'share')).payload; } catch (err) { tell(err.message); return; }
   if (payload.length > SHARE_HARD_CAP) { tell('too large to share as a link — download the file and share that instead'); return; }
   const url = shareUrl(location.href.split('#')[0], payload);
   try { await navigator.clipboard.writeText(url); } catch { /* show it anyway */ }
@@ -514,7 +519,7 @@ function renderPreview(p, value) {
 function toggleInsight() { const p = $('insightpanel'); p.hidden = !p.hidden; if (!p.hidden) { updateInsight(state.selectedParts); focusPanel('insightpanel'); } syncPressed(); }
 async function toggleSchema() {
   const p = $('schemapanel'); p.hidden = !p.hidden;
-  if (!p.hidden && state.rootDesc) { try { const r = await ask('schema', { parts: [] }); $('schematext').value = JSON.stringify(r.schema, null, 2); } catch (err) { tell(err.message); } }
+  if (!p.hidden && state.rootDesc) { try { const r = await work('inferring the schema…', 'schema', { parts: [] }); $('schematext').value = JSON.stringify(r.schema, null, 2); } catch (err) { tell(err.message); } }
   if (!p.hidden) focusPanel('schemapanel');
   syncPressed();
 }
@@ -528,7 +533,7 @@ async function doValidate() {
   const schemaText = $('validatetext').value.trim();
   if (!schemaText) { tell('paste a JSON Schema to validate against'); return; }
   let r;
-  try { r = await ask('validate', { schemaText }); }
+  try { r = await work('validating…', 'validate', { schemaText }); }
   catch (err) { const li = document.createElement('li'); li.className = 'lint-error'; li.textContent = err.message; box.append(li); return; }
   if (r.valid) { box.append(fineLi('✓ valid against the schema')); return; }
   for (const e of r.errors.slice(0, 200)) { const li = document.createElement('li'); li.className = 'lint-error'; li.textContent = `${e.instancePath || '/'} ${e.message}`; box.append(li); }
@@ -536,7 +541,7 @@ async function doValidate() {
 async function doCSV() {
   if (!state.rootDesc) return;
   let r;
-  try { r = await ask('csv', { parts: nearestArray(state.selectedParts) }); } catch (err) { tell(err.message); return; }
+  try { r = await work('writing CSV…', 'csv', { parts: nearestArray(state.selectedParts) }); } catch (err) { tell(err.message); return; }
   const blob = new Blob([r.text], { type: 'text/csv' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'document.csv'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -549,7 +554,7 @@ async function doRepair() {
   if (!state.len) return;
   await flushEdits(); // the worker repairs its copy: give it the last keystrokes
   let res;
-  try { res = await ask('repair'); } catch (err) { tell('repair failed: ' + err.message); return; }
+  try { res = await work('repairing…', 'repair'); } catch (err) { tell('repair failed: ' + err.message); return; }
   applyParsed(res, res.text, { keepTree: true, undoable: true });
   tell('repaired');
 }
@@ -558,7 +563,7 @@ async function runJsonPath() {
   const box = $('transformresults'); box.replaceChildren();
   const expr = $('jpathinput').value.trim();
   if (!expr || !state.rootDesc) return;
-  let r; try { r = await ask('jsonpath', { expr }); } catch (err) { box.append(fineLi(err.message)); return; }
+  let r; try { r = await work('querying…', 'jsonpath', { expr }); } catch (err) { box.append(fineLi(err.message)); return; }
   box.append(fineLi(`${r.total} match${r.total === 1 ? '' : 'es'}`));
   for (const m of r.matches.slice(0, 200)) {
     const li = document.createElement('li');
@@ -572,9 +577,13 @@ async function runJq() {
   const box = $('transformresults'); box.replaceChildren();
   const filter = $('jqinput').value.trim();
   if (!filter || !state.rootDesc) return;
+  const done = busyAfter($('status'), 'running jq…', 150, $('loadbar'));
   try {
-    if (!jqMod) jqMod = (await import('../vendor/jq.mjs')).default;
-    const out = await jqMod.raw(currentText(), filter);
+    let out;
+    try {
+      if (!jqMod) jqMod = (await import('../vendor/jq.mjs')).default;
+      out = await jqMod.raw(currentText(), filter);
+    } finally { done(); }
     const text = typeof out === 'string' ? out : JSON.stringify(out, null, 2);
     const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = text; box.append(pre);
     const apply = document.createElement('button'); apply.textContent = 'Replace document with result';
@@ -592,7 +601,7 @@ async function runDiff() {
   const box = $('diffresults'); box.replaceChildren();
   const otherText = $('difftext').value.trim();
   if (!otherText || !state.rootDesc) { tell('paste a second document to diff against'); return; }
-  let r; try { r = await ask('diff', { otherText }); } catch (err) { box.append(fineLi(err.message)); return; }
+  let r; try { r = await work('comparing…', 'diff', { otherText }); } catch (err) { box.append(fineLi(err.message)); return; }
   if (!r.otherOk) box.append(fineLi('the second document has syntax errors; diffing its parsed structure'));
   box.append(fineLi(`${r.changes.length} change${r.changes.length === 1 ? '' : 's'}`));
   for (const c of r.changes.slice(0, 300)) {
