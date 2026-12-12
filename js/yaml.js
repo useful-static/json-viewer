@@ -46,25 +46,36 @@ export const isYamlName = (name) => /\.ya?ml$/i.test(String(name || '').replace(
 const DEFAULT_MIN_SPAN = 16384;
 // opts.fast: false, the library's conversion even where js/yaml-fast.js
 // reads the text itself (the tests compare the two)
-export function yamlDocument(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan = DEFAULT_MIN_SPAN, fast = true } = {}) {
+export function yamlDocument(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan = DEFAULT_MIN_SPAN, fast = true, keepSegs = false } = {}) {
   if (fast) { const f = fastYaml(text, maxLen, { pad: rootPad, minSpan }); if (f) return f; }
-  const lc = new Y.LineCounter();
   // (keepSourceTokens: an entry's indicator, for yamlEdit's entry boundaries)
-  const docs = [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: true, lineCounter: lc, keepSourceTokens: true })];
+  const docs = [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: true, keepSourceTokens: true })];
+  // (a problem's line and column: counted in the text -- the library's
+  // LineCounter, counting the line breaks its lexer passes, misses one in
+  // some recoveries from a parse error)
+  let starts = null;
+  const linePos = (offset) => {
+    if (!starts) { starts = [0]; for (let x = text.indexOf('\n'); x >= 0; x = text.indexOf('\n', x + 1)) starts.push(x + 1); }
+    let lo = 0, hi = starts.length - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (starts[m] <= offset) lo = m; else hi = m - 1; }
+    return { line: lo + 1, col: offset - starts[lo] + 1 };
+  };
   const errors = [];
   const report = (message, offset, severity = 'error') => {
-    const p = lc.linePos(offset);
+    const p = linePos(offset);
     errors.push({ message, line: p.line, col: p.col, offset, severity });
   };
   // (the library's message without its "at line L, column C": each problem
   // has its own line and column)
   const said = (m) => m.split('\n')[0].replace(/:$/, '').replace(/ at line \d+, column \d+$/, '');
   // (parse errors: the yaml library's recovery from one reads the text around
-  // it, so yamlEdit converts the whole text while there is one)
-  let parseErrors = 0;
+  // it, so a whole conversion with one keeps no segs -- or, keepSegs, keeps
+  // them with parseEnd, where its last parse error is, which yamlEdit does not
+  // take; a piece's are taken when they are all inside it: checkPiece)
+  let parseErrors = 0, parseEnd = 0;
   for (const d of docs) {
     parseErrors += d.errors.length;
-    for (const e of d.errors) report(said(e.message), e.pos[0]);
+    for (const e of d.errors) { report(said(e.message), e.pos[0]); parseEnd = Math.max(parseEnd, e.pos[0] + 1); }
     for (const w of d.warnings) report(said(w.message), w.pos[0], 'warning');
   }
   const out = [];
@@ -232,7 +243,7 @@ export function yamlDocument(Y, text, maxLen = Infinity, { pad: rootPad = 0, min
   put('\n');
   errors.sort((a, b) => a.offset - b.offset);
   // (kept with warnings and values JSON cannot hold -- each one at one node)
-  const segs = rootSegs && !parseErrors ? { root: rootSegs, anchors: Int32Array.from(new Set(anchors)).sort(), minSpan } : null;
+  const segs = rootSegs && (!parseErrors || keepSegs) ? { root: rootSegs, anchors: Int32Array.from(new Set(anchors)).sort(), minSpan, ...(parseErrors ? { parseEnd } : {}) } : null;
   return { text: out.join(''), src: { start: Int32Array.from(S), end: Int32Array.from(E), key: Int32Array.from(K) }, errors, documents: docs.length, segs };
 }
 
@@ -278,23 +289,59 @@ function locate(G, textLen, from, to) {
 // it, as it would the text after).
 const probeFor = (C, end, textLen) => (end < textLen ? ' '.repeat(C.col) + (C.kind === 'map' ? `${PROBE}: 0\n` : '- 0\n') : '');
 // sub (the piece's conversion) -> its entry count, or -1 when it is not C's
-// entries: a parse error, an anchor or alias, another kind or column, the
-// probe not its own entry, none at all
+// entries: a parse error past the piece, an anchor or alias, another kind or
+// column, the probe not its own entry, none at all. (A parse error in the
+// piece with the probe its own entry after it: the library's recovery ended
+// in it -- its next line read at C's column as a line of a document's. One
+// at the piece's end, the text's: it would be the next entry's start once
+// text follows.)
 function checkPiece(sub, C, pieceLen, probe) {
   const SG = sub.segs, sg = SG && SG.root;
-  if (!sg || SG.anchors.length || sub.documents !== 1 || sg.kind !== C.kind || sg.col !== C.col) return -1;
+  if (!sg || SG.parseEnd > pieceLen || SG.anchors.length || sub.documents !== 1 || sg.kind !== C.kind || sg.col !== C.col) return -1;
   const k = sg.ls.length - (probe ? 1 : 0);
   if (k < 1 || (probe && (sg.ls[k] !== pieceLen || (sg.keys && sg.keys[k] !== PROBE)))) return -1;
   return k;
 }
-function convertPiece(Y, text, base, end, C, minSpan, maxLen) {
+function convertPiece(Y, text, base, end, C, minSpan, maxLen, errorsOk = false) {
   const piece = text.slice(base, end);
   // (a document marker or directive in it splits or changes the whole text)
   if (/^(?:---|\.\.\.)(?:[ \t\r\n]|$)|^%/m.test(piece)) return null;
   const probe = probeFor(C, end, text.length);
-  const sub = yamlDocument(Y, piece + probe, maxLen, { pad: C.pad, minSpan });
+  const opts = { pad: C.pad, minSpan, keepSegs: true };
+  const sub = yamlDocument(Y, piece + probe, maxLen, opts);
   const k = checkPiece(sub, C, piece.length, probe);
-  return k < 0 ? null : { sub, k, base, end };
+  if (k < 0) return null;
+  return !sub.segs.parseEnd || (errorsOk && recoversAlone(Y, sub, k, piece, probe, C, maxLen, opts)) ? { sub, k, base, end } : null;
+}
+// A parse error in a piece: the library's recovery from one reads the text
+// around it, so the piece holds no line left of C's column, nor one at it but
+// an entry line of C's kind or a comment (one ends C, and more, in the whole
+// text), and converted after one more entry -- a sibling
+// before it, as the text has unless it is C's first -- its entries' JSON and
+// its problems are the same: the recovery ended in it
+function recoversAlone(Y, sub, k, piece, probe, C, maxLen, opts) {
+  for (let x = 0; x < piece.length;) {
+    let y = x;
+    while (y < piece.length && piece.charCodeAt(y) === 32) y++;
+    const nl = piece.indexOf('\n', y), e = nl < 0 ? piece.length : nl;
+    if (e > y && !/^[ \t\r]*$/.test(piece.slice(y, e))) {
+      if (y - x < C.col) return false;
+      if (y - x === C.col && piece.charCodeAt(y) !== 35) {
+        ENTRY_LINE.lastIndex = y;
+        const m = ENTRY_LINE.exec(piece);
+        if (!m || !!m[1] !== (C.kind === 'seq')) return false;
+      }
+    }
+    x = e + 1;
+  }
+  const pre = ' '.repeat(C.col) + (C.kind === 'map' ? `${PROBE}0: 0\n` : '- 0\n');
+  const chk = yamlDocument(Y, pre + piece + probe, maxLen, opts);
+  const sg = chk.segs && chk.segs.root, sg0 = sub.segs.root;
+  if (!sg || sg.kind !== C.kind || sg.col !== C.col || sg.ls.length !== sg0.ls.length + 1 || sg.ls[1] !== pre.length) return false;
+  if (chk.text.slice(sg.js[1], sg.je[k]) !== sub.text.slice(sg0.js[0], sg0.je[k - 1])) return false;
+  const inPiece = (o) => o >= 0 && (o < piece.length || !probe);
+  const said = (es, d) => JSON.stringify(es.map((e) => [e.offset - d, e.col, e.message, e.severity]).filter((e) => inPiece(e[0])));
+  return chk.errors.every((e) => inPiece(e.offset - pre.length)) && said(chk.errors, pre.length) === said(sub.errors, 0);
 }
 
 // Pieces, each { sub, k, base, end }, side by side in the new text from the
@@ -321,7 +368,8 @@ function joinPieces(text, pieces) {
       if (keys) keys.push(sg.keys[x]);
     }
     for (let x = sa0; x < subT; x++, y++) { S[y] = src.start[x] + off; E[y] = src.end[x] + off; K[y] = src.key[x] < 0 ? -1 : src.key[x] + off; }
-    for (const e of sub.errors) if (e.offset < end - base) errors.push({ ...e, offset: e.offset + off, line: e.line + line });
+    // (not the probe's; at the text's end, no probe: one at the end too)
+    for (const e of sub.errors) if (e.offset < end - base || end === text.length) errors.push({ ...e, offset: e.offset + off, line: e.line + line });
     frags.push(frag); jOff += frag.length;
     line += countLines(text, base, end);
   }
@@ -400,15 +448,17 @@ function splice(prev, prevText, text, loc, run, maxLen) {
     E[A.idx] = E[A.sa[A.sa.length - 1]];
   }
   for (let x = firstAtLeast(G.anchors, oldEnd); x < G.anchors.length; x++) G.anchors[x] += delta;
-  // the problems (warnings, values JSON cannot hold: none of them a parse
-  // error): the replaced entries' by the run's, those after moved by the
+  // the problems (warnings, values JSON cannot hold, parse errors inside
+  // entries): the replaced entries' by the run's, those after moved by the
   // edit's length and lines
   const pe = prev.errors;
   let errors = pe;
   if (pe.length || run.errors.length) {
     let e0 = 0, e1;
     while (e0 < pe.length && pe[e0].offset < base) e0++;
-    for (e1 = e0; e1 < pe.length && pe[e1].offset < oldEnd; e1++);
+    // (the replaced entries' to the text's end: one at the end is theirs too)
+    const tail = oldEnd === prevText.length;
+    for (e1 = e0; e1 < pe.length && (pe[e1].offset < oldEnd || tail); e1++);
     const baseLine = run.errors.length ? countLines(text, 0, base) : 0;
     const dl = e1 < pe.length ? countLines(text, base, end) - countLines(prevText, base, oldEnd) : 0;
     errors = pe.slice(0, e0).concat(
@@ -429,19 +479,29 @@ function splice(prev, prevText, text, loc, run, maxLen) {
 // where its JSON differs from prev's ([from, to) in prev.text). prev.segs is
 // updated in place: the answer replaces prev. null: the edit needs a full
 // conversion -- it touched the text before the first entry, or an anchor or
-// alias, or the text has a parse error; the new entries have one, or an
-// anchor or alias, a document marker, a key repeated outside them, another
-// kind or column, or none at all.
+// alias, or prev is a whole conversion with a parse error (its segs, kept,
+// have parseEnd); the new entries have a parse error past them, or an anchor
+// or alias, a document marker, a key repeated outside them, another kind or
+// column, or none at all. (A parse error the new entries hold stays in the
+// answer, its segs kept: typing a quote does not convert the whole text --
+// when they are the root's: the library's recovery reaches the collections
+// around them. segs.errorSpan: where those entries are; while it is there, an
+// edit converts where it landed only when its entries hold it all -- the
+// recovery read them all, its error may be in another of them than its cause.)
 export function yamlEdit(Y, prev, prevText, text, from, to, maxLen = Infinity) {
-  const G = prev.segs, loc = locate(G, prevText.length, from, to);
+  const G = prev.segs, loc = !G || G.parseEnd ? null : locate(G, prevText.length, from, to);
   if (!loc) return null;
+  const sp = G.errorSpan;
+  if (sp && (loc.C.ls[loc.i] > sp[0] || loc.oldEnd < sp[1])) return null;
   const delta = text.length - prevText.length, base = loc.C.ls[loc.i], end = loc.oldEnd + delta;
   // (the converted piece must end at a line start: the next entry's line whole)
   if (end < text.length && text.charCodeAt(end - 1) !== 10) return null;
   const an = firstAtLeast(G.anchors, base);
   if (an < G.anchors.length && G.anchors[an] < loc.oldEnd) return null;
-  const piece = convertPiece(Y, text, base, end, loc.C, G.minSpan, maxLen);
-  return piece && splice(prev, prevText, text, loc, joinPieces(text, [piece]), maxLen);
+  const piece = convertPiece(Y, text, base, end, loc.C, G.minSpan, maxLen, loc.chain.length === 0);
+  const y = piece && splice(prev, prevText, text, loc, joinPieces(text, [piece]), maxLen);
+  if (y) { if (piece.sub.segs.parseEnd) G.errorSpan = [base, end]; else delete G.errorSpan; }
+  return y;
 }
 
 // A large YAML document converted in pieces side by side (the worker hands

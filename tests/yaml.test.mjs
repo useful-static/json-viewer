@@ -192,7 +192,9 @@ export function yamlEditFuzz(Y, { seed: seed0 = 7, rounds = 16, steps = 60, minS
   const typing = ['x', 'y', '1', '0', ' ', '', '', 'zz', '\n', 'q9: 9\n', '- 4\n', '\n  sub: 1', '  - 5\n', '    w: 2\n'];
   const breaking = ['.inf', ': ', '#', '[', ']', '"', "'", '&a ', '*a', 'k1_0: dup\n', '---\n', '...\n', '%YAML 1.2\n', '  ', '\t', '? ', '- ', '\n- ', '\nk1_1:', '|', '>-', '|2', '{', '}', ',', '!!str ', '!x ', '<<: ', '\r\n', 'a: &b 1\n', 'c: *b\n'];
   const dumpSegs = (g) => g && { kind: g.kind, col: g.col, pad: g.pad, idx: g.idx, tEnd: g.tEnd, ls: [...g.ls], js: [...g.js], je: [...g.je], sa: [...g.sa], keys: g.keys, kids: g.kids.map(dumpSegs) };
-  const conv0 = (t) => yamlDocument(Y, t, Infinity, minSpan === undefined ? {} : { minSpan });
+  // (keepSegs: a parse error's segs too, which an edit converted where it
+  // landed keeps when the error is inside its entries)
+  const conv0 = (t) => yamlDocument(Y, t, Infinity, minSpan === undefined ? { keepSegs: true } : { minSpan, keepSegs: true });
   let joined = 0;
   const conv = (t) => {
     const full = conv0(t);
@@ -209,7 +211,7 @@ export function yamlEditFuzz(Y, { seed: seed0 = 7, rounds = 16, steps = 60, minS
   };
   // eligible: an edit between two documents with no problems; withProblems:
   // edits converted where they landed in a document with a problem elsewhere
-  let incremental = 0, eligible = 0, spliced = 0, withProblems = 0;
+  let incremental = 0, eligible = 0, spliced = 0, withProblems = 0, withParseErrors = 0;
   const missed = [];
   for (let round = 0; round < rounds; round++) {
     let text = doc(), prev = conv(text);
@@ -224,7 +226,7 @@ export function yamlEditFuzz(Y, { seed: seed0 = 7, rounds = 16, steps = 60, minS
       const inc = yamlEdit(Y, prev, text, next, from, to);
       if (could) { eligible++; if (!inc) missed.push(where); }
       if (inc) {
-        incremental++; if (broken) withProblems++;
+        incremental++; if (broken) withProblems++; if (inc.errors.some((e) => e.severity === 'error' && !/JSON|key/.test(e.message))) withParseErrors++;
         assert.equal(inc.text, full.text, where);
         for (const f of ['start', 'end', 'key']) assert.deepEqual([...inc.src[f]], [...full.src[f]], `${where}: src.${f}`);
         assert.deepEqual(inc.errors, full.errors, where);
@@ -247,7 +249,7 @@ export function yamlEditFuzz(Y, { seed: seed0 = 7, rounds = 16, steps = 60, minS
       if (!full.segs || (full.errors.length && rnd(4) === 0)) { text = doc(); prev = conv(text); }
     }
   }
-  return { incremental, eligible, spliced, withProblems, missed, joined };
+  return { incremental, eligible, spliced, withProblems, withParseErrors, missed, joined };
 }
 
 test('yamlEdit: an edit converted where it landed equals a full conversion', () => {
@@ -287,6 +289,34 @@ test('yamlEdit: a quote the yaml library leaves open without a parse error conve
   const r = yamlEdit(Y, yamlDocument(Y, a), a, b, 177, 188);
   assert.ok(!r || r.text === yamlDocument(Y, b).text);
   assert.equal(r, null);
+});
+
+test('yamlEdit: a parse error typed in a root entry converts where it landed, and so do the edits at it after', () => {
+  const rows = [];
+  for (let i = 0; i < 400; i++) rows.push(`- id: ${i}\n  name: "user ${i}"\n  tags: [a, b]\n`);
+  let text = rows.join(''), prev = yamlDocument(Y, text, Infinity, { minSpan: 0 });
+  const at = text.indexOf('"user 7"') + 1;
+  const type = (from, to, s) => {
+    const next = text.slice(0, from) + s + text.slice(to);
+    const r = yamlEdit(Y, prev, text, next, from, to);
+    const full = yamlDocument(Y, next, Infinity, { minSpan: 0, keepSegs: true });
+    assert.ok(r, JSON.stringify(s));
+    assert.equal(r.text, full.text);
+    assert.deepEqual(r.errors, full.errors);
+    text = next; prev = r;
+    return r;
+  };
+  // (a stray quote: a parse error in the entry; typing on, then deleting it)
+  assert.ok(type(at, at, '"').errors.some((e) => e.severity === 'error'));
+  type(at + 1, at + 1, 'x');
+  assert.equal(type(at, at + 2, '').errors.length, 0);
+  // (one past the root's entries -- a nested list's -- or an edit away from
+  // the error while it is there: the whole text)
+  const inner = text.indexOf('[a, b]', text.indexOf('id: 9')) + 1;
+  assert.equal(yamlEdit(Y, prev, text, text.slice(0, inner) + '[' + text.slice(inner), inner, inner), null);
+  type(at, at, '"');
+  const far = text.indexOf('id: 300');
+  assert.equal(yamlEdit(Y, prev, text, text.slice(0, far) + 'z' + text.slice(far), far, far), null);
 });
 
 test('yamlDocumentInPieces: a document converted in pieces equals a whole conversion, and edits on from there', () => {
