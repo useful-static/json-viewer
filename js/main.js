@@ -349,7 +349,8 @@ async function boot() {
     } catch (err) { tell('bad share link: ' + err.message); }
     return;
   }
-  const url = params.get('url');
+  // src is the name, as on cad.place. url still opens a link already shared.
+  const url = params.get('src') || params.get('url');
   if (url) { loadUrl(url); return; }
   $('empty').hidden = false;
 }

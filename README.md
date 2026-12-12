@@ -20,7 +20,7 @@ no tracking. The app works offline (installable PWA).
 
 ## URL API
 
-- `?url=<json-url>` — fetch and open a document (the host must send CORS).
+- `?src=<json-url>` — fetch and open a document (the host must send CORS). A link that still says `?url=` opens too.
 - `?path=a.b[0].c` — select and scroll to a node after load.
 - `#data=…` — a share link carrying the document in the URL fragment, which
   browsers never send to a server. Copy it with the Share button.

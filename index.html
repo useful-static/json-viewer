@@ -118,7 +118,7 @@
     <section class="facts">
       <h2>Questions</h2>
       <p><strong>How do I view a JSON file without uploading it?</strong> Drop the file here, or paste it. The browser parses it. The document is never uploaded.</p>
-      <p><strong>How do I open JSON from a URL?</strong> Use <code>https://json.place/?url=</code> and the address of the file. That host must send CORS headers. Add <code>&amp;path=a.b[0].c</code> to open one node.</p>
+      <p><strong>How do I open JSON from a URL?</strong> Use <code>https://json.place/?src=</code> and the address of the file. That host must send CORS headers. Add <code>&amp;path=a.b[0].c</code> to open one node.</p>
       <p><strong>Can I open YAML?</strong> Yes. Drop or paste YAML and it becomes JSON; File → Export YAML writes it back out. Numbers stay exact both ways. <a href="/help/yaml">More</a></p>
       <p><strong>How do I share JSON without storing it on a server?</strong> Share copies a link whose fragment carries the document. Browsers do not send the fragment to the server.</p>
       <p><a href="/help/">How-to guides</a> · <a href="/llms.txt">llms.txt</a></p>
@@ -172,7 +172,7 @@
     <tr><td>Click the path (bottom left)</td><td>Copy the path</td></tr>
     <tr><td>Search ↑ ↓ Enter</td><td>Pick a result</td></tr>
   </table>
-  <p class="fine">Load from a URL: <code>?url=&lt;json-url&gt;</code> (the host must send CORS). Deep-link a node: <code>?path=a.b[0]</code>. Share: <code>#data=…</code>.</p>
+  <p class="fine">Load from a URL: <code>?src=&lt;json-url&gt;</code> (the host must send CORS). Deep-link a node: <code>?path=a.b[0]</code>. Share: <code>#data=…</code>.</p>
 </div>
 
 <div id="insightpanel" class="search panel" hidden>

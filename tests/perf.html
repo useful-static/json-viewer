@@ -32,7 +32,7 @@ const url = new URL(`perf-data/${mb}mb.json`, import.meta.url).href;
 // app's localStorage, same origin) keeps a <= 10 MB document out of the editor
 localStorage.setItem('jp.mode', 'read');
 const t0 = performance.now();
-await new Promise((res) => { const done = () => { app.onload = null; res(); }; app.onload = done; app.src = '../index.html?url=' + encodeURIComponent(url); setTimeout(done, 60000); });
+await new Promise((res) => { const done = () => { app.onload = null; res(); }; app.onload = done; app.src = '../index.html?src=' + encodeURIComponent(url); setTimeout(done, 60000); });
 let adoc = null;
 const booted = await until(() => { adoc = app.contentDocument; return adoc && adoc.getElementById('viewer') && adoc.getElementById('viewer').hidden === false; }, 60000);
 const bootMs = performance.now() - t0;

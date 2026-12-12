@@ -28,7 +28,7 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (!isApp(url)) return; // ?url= fetches and everything else: the network alone
+  if (!isApp(url)) return; // ?src= fetches and everything else: the network alone
   e.respondWith((async () => {
     const p = url.pathname.slice(scope.length);
     const key = (p === '' || p.endsWith('.html')) ? new Request(new URL(p === '' ? 'index.html' : p, self.location.href)) : req;
