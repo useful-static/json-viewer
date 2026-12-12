@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../js/json-parse.js';
 import { parseCompact, parseLoose, lineCol, BAIL } from '../js/json-compact.js';
-import { view, plainOf, descC, childrenWindowC, locateC, atOffsetC, tableWindowC, formatC, formatCompact } from '../js/compact-query.js';
+import { view, plainOf, descC, childrenWindowC, locateC, atOffsetC, tableWindowC, formatC, formatCompact, searchC } from '../js/compact-query.js';
 import { toPlain, graphModel } from '../js/tree-query.js';
 import { resolvePath } from '../js/path.js';
 import { searchTree } from '../js/fuzzy.js';
@@ -34,6 +34,10 @@ function check(src, label, { loose = false } = {}) {
   // (what the worker posts of a match: everything but the node object)
   const sent = (ms) => ms.map(({ path, kind, score, preview }) => ({ path, kind, score, preview }));
   for (const q of ['a', 'k', 'x', 'doc', '1']) assert.deepEqual(sent(searchTree(view(c, 0), q, { cap: 50 })), sent(searchTree(p.root, q, { cap: 50 })), `${label}: search ${q}`);
+  // searchC (the worker's search of a compact tree) answers what searchTree answers -- case, escapes,
+  // non-ASCII, a quote; cap 2 stops early (past 8 matches) on the same walk
+  for (const q of ['a', 'k', 'x', 'doc', '1', 'A', 'Doc', 'é', 'ü', '\\', '"', 'n', '\u00e9t', ''])
+    for (const cap of [50, 2]) assert.deepEqual(sent(searchC(c, q, { cap })), sent(searchTree(p.root, q, { cap })), `${label}: searchC ${JSON.stringify(q)} cap ${cap}`);
   assert.deepEqual(inferDocumentSchema(view(c, 0)), inferDocumentSchema(p.root), `${label}: document schema`);
   assert.deepEqual(toPlain(view(c, 0)), toPlain(p.root), `${label}: toPlain`);
   assert.deepEqual(graphModel(view(c, 0), [], 200), graphModel(p.root, [], 200), `${label}: graph`);

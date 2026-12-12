@@ -16,7 +16,7 @@ import { jsonPath } from './jsonpath.js';
 import { diff, diffPreview } from './diff.js';
 import { MAX_TEXT, tooLarge } from './limits.js';
 import { parseCompact, parseLoose, editCompact, lineCol, BAIL, INVALID } from './json-compact.js';
-import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC } from './compact-query.js';
+import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, searchC } from './compact-query.js';
 import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
@@ -194,8 +194,9 @@ self.onmessage = async (e) => {
     } else if (cmd === 'atOffset') {
       self.postMessage({ id, hit: compact ? atOffsetC(compact, e.data.offset) : atOffset(root, e.data.offset) });
     } else if (cmd === 'search') {
-      const r = R();
-      const matches = r ? searchTree(r, e.data.query, { cap: e.data.cap ?? 500 }) : [];
+      // the compact tree is searched in place (searchC: no object view of it)
+      const cap = e.data.cap ?? 500;
+      const matches = compact ? (flat(), searchC(compact, e.data.query, { cap })) : root ? searchTree(root, e.data.query, { cap }) : [];
       self.postMessage({ id, matches: matches.map((m) => ({ parts: m.path, kind: m.kind, score: m.score, preview: m.preview })) });
     } else if (cmd === 'format') {
       const opts = { minify: !!e.data.minify, indent: e.data.indent ?? 2 };

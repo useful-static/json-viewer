@@ -427,7 +427,7 @@ async function runSearch(q) {
   const box = $('searchresults');
   const seq = ++searchSeq;
   if (!q || !state.rootDesc) { box.replaceChildren(); box.dataset.q = q || ''; return; }
-  const res = await ask('search', { query: q });
+  const res = await work('searching…', 'search', { query: q });
   if (seq !== searchSeq) return;
   box.dataset.q = q;
   box.replaceChildren(...res.matches.slice(0, 200).map((m) => {

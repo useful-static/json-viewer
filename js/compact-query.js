@@ -7,6 +7,7 @@
 // tree the compact form replaced.
 import { OBJ, ARR, STR, NUM, TRUE, FALSE, ERR, lineCol } from './json-compact.js';
 import { formatPath } from './path.js';
+import { fuzzyScore } from './fuzzy.js';
 import { pickHint, HINT_SCAN } from './hint.js';
 
 const NAMES = [null, 'object', 'array', 'string', 'number', 'boolean', 'boolean', 'null', 'error'];
@@ -30,6 +31,66 @@ export function strValue(text, s, e) {
 const keyOf = (c, id) => { if (c.keys && c.keys.has(id)) return c.keys.get(id); const ks = c.keyStart[id]; return strValue(c.text, ks, strEnd(c.text, ks)); };
 const valueOf = (c, id) => (c.vals && c.vals.has(id) ? c.vals.get(id) : strValue(c.text, c.start[id], c.end[id]));
 const rawOf = (c, id) => c.text.slice(c.start[id], c.end[id]);
+
+// fuzzy search (fuzzy.js searchTree's result, from the typed arrays): the
+// same walk -- document order, a member's key then its value, the same early
+// stop -- without building the object view. A key or value is decoded and
+// scored only when its source text holds the query's chars in order (case
+// folded): most do not, and that check allocates nothing.
+export function searchC(c, query, opts = {}) {
+  const cap = opts.cap ?? 500;
+  const matches = [];
+  const text = c.text;
+  const q = [...query.toLowerCase()].map((ch) => ch.charCodeAt(0));
+  const fold = (code) => (code >= 65 && code <= 90 ? code + 32 : code < 128 ? code : String.fromCharCode(code).toLowerCase().charCodeAt(0));
+  // [from, to) of the source might hold q as a subsequence (escapes: always maybe)
+  const maybe = (from, to) => {
+    let qi = 0;
+    for (let i = from; i < to && qi < q.length; i++) {
+      const code = text.charCodeAt(i);
+      if (code === 92) return true;
+      if (fold(code) === q[qi]) qi++;
+    }
+    return qi === q.length;
+  };
+  const parts = [];
+  const consider = (str, kind) => {
+    const sc = fuzzyScore(query, str);
+    if (sc !== null) matches.push({ path: parts.map((x) => (x.member !== undefined ? { key: keyOf(c, x.member) ?? '' } : x)), kind, score: sc, preview: str.length > 120 ? str.slice(0, 120) + '…' : str });
+  };
+  const walk = (id) => {
+    if (matches.length > cap * 4) return;
+    const t = c.type[id];
+    if (t === OBJ) {
+      for (let k = c.first[id]; k >= 0; k = c.next[k]) {
+        const recovered = c.keys && c.keys.has(k), ks = c.keyStart[k];
+        let key;
+        if (recovered) key = c.keys.get(k);
+        else if (ks >= 0) { const ke = strEnd(text, ks); if (maybe(ks + 1, ke - 1)) key = strValue(text, ks, ke); else key = null; }
+        // (a key's text only when a match needs it; a member with no key at all, in a
+        // recovered tree, is '' and never a match -- as searchTree has it)
+        parts.push(key != null ? { key } : !recovered && ks < 0 ? { key: '' } : { member: k });
+        if (key != null) consider(key, 'key');
+        walk(k);
+        parts.pop();
+      }
+    } else if (t === ARR) {
+      let i = 0;
+      for (let k = c.first[id]; k >= 0; k = c.next[k], i++) {
+        parts.push({ index: i });
+        walk(k);
+        parts.pop();
+      }
+    } else if (t === STR) {
+      if ((c.vals && c.vals.has(id)) || maybe(c.start[id] + 1, c.end[id] - 1)) consider(valueOf(c, id), 'value');
+    } else if (t === NUM) {
+      if (maybe(c.start[id], c.end[id])) consider(rawOf(c, id), 'value');
+    }
+  };
+  walk(0);
+  matches.sort((a, b) => b.score - a.score);
+  return matches.slice(0, cap);
+}
 
 // child ids of a container as an array, for random access; the last few are
 // cached, so scrolling one big array does not re-walk its sibling list
