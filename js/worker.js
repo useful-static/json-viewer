@@ -20,7 +20,7 @@ import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindow
 import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
-import { loadYaml, yamlDocument, yamlEdit, yamlSplit, yamlLocate, pieceJob, yamlJoin, formatYaml, jsonToYaml, isYamlName, looksLikeYaml } from './yaml.js';
+import { loadYaml, yamlDocument, yamlEdit, yamlSplit, yamlLocate, pieceJob, runPieceJob, yamlJoin, formatYaml, jsonToYaml, isYamlName, looksLikeYaml } from './yaml.js';
 import { csvToJson } from './csv-import.js';
 import { PIECES_MIN } from './yaml-helpers.js';
 
@@ -165,7 +165,7 @@ function askHelper(h, job) {
     if (h.failed) { reject(new Error('YAML piece worker failed')); return; }
     const id = ++pieceSeq;
     h.pending.set(id, { resolve, reject });
-    h.port.postMessage({ id, text: job.text, opts: job.opts });
+    h.port.postMessage({ id, job });
   });
 }
 async function yamlInPieces(Y, src) {
@@ -183,7 +183,7 @@ async function yamlInPieces(Y, src) {
   for (let q = 1; q < n; q++) asks.push(askHelper(ws[(q - 1) % ws.length], pieceJob(src, split, loc, q)));
   const job0 = pieceJob(src, split, loc, 0);
   const tb = performance.now();
-  const sub0 = yamlDocument(Y, job0.text, MAX_TEXT, job0.opts);
+  const sub0 = runPieceJob(Y, job0, MAX_TEXT);
   const tc = performance.now();
   let subs;
   try { subs = [sub0, ...(await Promise.all(asks))]; }

@@ -609,17 +609,31 @@ export function yamlLocate(outerConv, split) {
   return loc;
 }
 export function pieceJob(text, split, loc, q) {
-  const base = split.cuts[q], end = split.cuts[q + 1];
-  return { text: text.slice(base, end) + probeFor(loc.C, end, text.length), opts: { pad: loc.C.pad, adopt: false } };
+  const base = split.cuts[q], end = split.cuts[q + 1], C = loc.C;
+  return { text: text.slice(base, end) + probeFor(C, end, text.length), pieceLen: end - base, C: { col: C.col, kind: C.kind, pad: C.pad }, root: !loc.chain.length };
+}
+// A piece job (pieceJob; a helper worker runs it, or the caller) -> the
+// piece's conversion, on yaml-fast.js; where it declines, for the root's
+// entries, { pieces, bad }: the piece cut finer (refinePiece, offsets in the
+// piece) -- a parse error converted in the one entry holding it, the rest
+// on yaml-fast.js or, in small pieces, the library -- else the library's
+// conversion of it all
+export function runPieceJob(Y, job, maxLen = Infinity) {
+  const opts = { pad: job.C.pad, adopt: false };
+  const conv = yamlDocument(Y, job.text, maxLen, { ...opts, fast: 'only' });
+  if (conv) return conv;
+  const pieces = [], bad = [];
+  if (job.root && refinePiece(Y, job.text, job.C, 0, job.pieceLen, maxLen, pieces, bad)) return { pieces, bad, errors: [] };
+  return yamlDocument(Y, job.text, maxLen, opts);
 }
 // [base, end) of the root's entries C, which did not convert as one piece:
 // cut at its entry lines into REFINE_PARTS, each converted on yaml-fast.js
-// alone, one it declines cut again -- down to one entry, which converts as an
-// edit's, a parse error and all (convertPiece): the parse error's span one
-// entry, the library's work one entry's. Its pieces go onto pieces, those
-// with a parse error onto bad as [base, end); false: a piece that does not
-// convert even so.
-const REFINE_PARTS = 8;
+// alone -- or, up to REFINE_LIB, on the library where it declines -- one
+// that does not cut again, down to one entry, which converts as an edit's, a
+// parse error and all (convertPiece): the parse error's span one entry, the
+// library's work little more. Its pieces go onto pieces, those with a parse
+// error onto bad as [base, end); false: a piece that does not convert even so.
+const REFINE_PARTS = 8, REFINE_LIB = 16384;
 function refinePiece(Y, text, C, base, end, maxLen, pieces, bad) {
   const cuts = [base];
   {
@@ -643,7 +657,7 @@ function refinePiece(Y, text, C, base, end, maxLen, pieces, bad) {
     return true;
   }
   for (let q = 0; q + 1 < cuts.length; q++) {
-    const p = convertPiece(Y, text, cuts[q], cuts[q + 1], C, DEFAULT_MIN_SPAN, maxLen, false, 'only');
+    const p = convertPiece(Y, text, cuts[q], cuts[q + 1], C, DEFAULT_MIN_SPAN, maxLen, false, cuts[q + 1] - cuts[q] <= REFINE_LIB || 'only');
     if (p) pieces.push(p);
     else if (!refinePiece(Y, text, C, cuts[q], cuts[q + 1], maxLen, pieces, bad)) return false;
   }
@@ -657,12 +671,15 @@ export function yamlJoin(Y, text, outerConv, split, loc, subs, maxLen = Infinity
   for (let q = 0; q < subs.length; q++) {
     const base = split.cuts[q], end = split.cuts[q + 1];
     if (/^(?:---|\.\.\.)(?:[ \t\r\n]|$)|^%/m.test(text.slice(base, end))) return null;
+    // (a piece cut finer: its pieces, moved to where it is)
+    if (subs[q].pieces) {
+      for (const p of subs[q].pieces) pieces.push({ ...p, base: p.base + base, end: p.end + base });
+      for (const [b0, b1] of subs[q].bad) bad.push([b0 + base, b1 + base]);
+      continue;
+    }
     const k = checkPiece(subs[q], loc.C, end - base, probeFor(loc.C, end, text.length));
-    if (k >= 0) { pieces.push({ sub: subs[q], k, base, end }); continue; }
-    // (a piece of the root's entries that is not: cut finer, a parse error
-    // left in a small one -- refinePiece)
-    const parseError = !subs[q].segs && subs[q].errors.some((e) => e.severity === 'error');
-    if (!parseError || loc.chain.length || !refinePiece(Y, text, loc.C, base, end, maxLen, pieces, bad)) return null;
+    if (k < 0) return null;
+    pieces.push({ sub: subs[q], k, base, end });
   }
   const y = splice(outerConv, split.outer, text, loc, joinPieces(text, pieces), maxLen);
   if (!y) return null;
@@ -680,7 +697,7 @@ export function yamlDocumentInPieces(Y, text, parts, opts = {}) {
   const loc = yamlLocate(outerConv, split);
   if (!loc) return null;
   const subs = [];
-  for (let q = 0; q + 1 < split.cuts.length; q++) { const job = pieceJob(text, split, loc, q); subs.push(yamlDocument(Y, job.text, Infinity, job.opts)); }
+  for (let q = 0; q + 1 < split.cuts.length; q++) subs.push(runPieceJob(Y, pieceJob(text, split, loc, q)));
   return yamlJoin(Y, text, outerConv, split, loc, subs);
 }
 
