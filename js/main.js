@@ -597,11 +597,22 @@ async function runJq() {
   } catch (err) { box.append(fineLi('jq: ' + (err.message || err))); }
 }
 function toggleDiff() { const p = $('diffpanel'); p.hidden = !p.hidden; if (!p.hidden) focusPanel('diffpanel'); syncPressed(); }
+// the second document: what the box holds -- or, kept out of it, a picked
+// file or a paste too large for a textarea (a 60 MB value took the browser
+// 28 s to set and read back)
+const BIG_PASTE = 1 << 20;
+let diffOther = null; // { file } | { text, size }
+function setDiffOther(o, label) {
+  diffOther = o;
+  $('diffsource').hidden = !o;
+  $('diffsource').textContent = o ? `Comparing against ${label} (not shown here). Type or paste in the box to compare against that instead.` : '';
+  if (o) $('difftext').value = '';
+}
 async function runDiff() {
   const box = $('diffresults'); box.replaceChildren();
-  const otherText = $('difftext').value.trim();
-  if (!otherText || !state.rootDesc) { tell('paste a second document to diff against'); return; }
-  let r; try { r = await work('comparing…', 'diff', { otherText }); } catch (err) { box.append(fineLi(err.message)); return; }
+  const req = diffOther ? (diffOther.file ? { otherFile: diffOther.file } : { otherText: diffOther.text }) : { otherText: $('difftext').value.trim() };
+  if ((!req.otherFile && !req.otherText) || !state.rootDesc) { tell('paste a second document to diff against'); return; }
+  let r; try { r = await work('comparing…', 'diff', req); } catch (err) { box.append(fineLi(err.message)); return; }
   if (!r.otherOk) box.append(fineLi('the second document has syntax errors; diffing its parsed structure'));
   box.append(fineLi(`${r.changes.length} change${r.changes.length === 1 ? '' : 's'}`));
   for (const c of r.changes.slice(0, 300)) {
@@ -696,6 +707,15 @@ $('jqgo').addEventListener('click', runJq);
 $('diff').addEventListener('click', toggleDiff);
 $('diffclose').addEventListener('click', () => { $('diffpanel').hidden = true; });
 $('diffgo').addEventListener('click', runDiff);
+$('difffile').addEventListener('click', () => $('difffilein').click());
+$('difffilein').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) { setDiffOther({ file: f }, `${f.name} · ${fmtBytes(f.size)}`); runDiff(); } });
+$('difftext').addEventListener('paste', (e) => {
+  const t = e.clipboardData.getData('text');
+  if (t.length <= BIG_PASTE) return;
+  e.preventDefault(); e.stopPropagation(); // (not into the box, nor the page's paste-to-open)
+  setDiffOther({ text: t }, `the pasted ${fmtBytes(t.length)}`);
+});
+$('difftext').addEventListener('input', () => { if (diffOther) setDiffOther(null); });
 $('graph').addEventListener('click', toggleGraph);
 $('shelf').addEventListener('click', toggleShelf);
 $('shelfclose').addEventListener('click', () => { $('shelfpanel').hidden = true; });

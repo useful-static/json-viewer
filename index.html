@@ -204,9 +204,11 @@
 
 <div id="diffpanel" class="panel dialog" hidden>
   <div class="panelhead"><strong>Diff</strong><button id="diffclose" class="x" title="Close (Esc)">×</button></div>
-  <p class="fine">Paste a second document to compare against the current one.</p>
+  <p class="fine">Paste a second document, or pick its file, to compare against the current one.</p>
   <textarea id="difftext" class="schemata" placeholder="Paste the second JSON document…" spellcheck="false"></textarea>
-  <div class="emptyrow"><button id="diffgo" class="primary">Diff</button></div>
+  <p id="diffsource" class="fine" hidden></p>
+  <div class="emptyrow"><button id="diffgo" class="primary">Diff</button><button id="difffile">Compare with a file…</button></div>
+  <input id="difffilein" type="file" accept=".json,application/json,text/plain" hidden>
   <ul id="diffresults" class="results"></ul>
 </div>
 

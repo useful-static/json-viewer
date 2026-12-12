@@ -264,13 +264,24 @@ self.onmessage = async (e) => {
       const matches = jsonPath(plainDoc(), e.data.expr);
       self.postMessage({ id, matches: matches.slice(0, 1000), total: matches.length });
     } else if (cmd === 'diff') {
-      const other = parse(e.data.otherText);
+      // the second document: a valid one through the fast parser and straight
+      // to a plain value (plainC); one with errors through parse()'s recovery
+      let otherPlain, otherOk = true;
+      // (a picked file: read here, as a load reads one)
+      const otherText = e.data.otherFile ? utf8Text(new Uint8Array(await e.data.otherFile.arrayBuffer())).text : e.data.otherText;
+      if (otherText.length > MAX_TEXT) { self.postMessage({ id, error: tooLarge(otherText.length) }); return; }
+      try { otherPlain = plainC(parseFast(otherText), 0); }
+      catch (err) {
+        if (err !== BAIL) throw err;
+        const other = parse(otherText);
+        otherPlain = toPlain(other.root); otherOk = other.ok;
+      }
       // each change's values as previews (a removed subtree is not posted whole)
-      const changes = diff(plainDoc(), toPlain(other.root)).map((c) => ({
+      const changes = diff(plainDoc(), otherPlain).map((c) => ({
         kind: c.kind, path: c.path, parts: c.parts,
         ...('old' in c ? { old: diffPreview(c.old) } : {}), ...('new' in c ? { new: diffPreview(c.new) } : {}),
       }));
-      self.postMessage({ id, changes, otherOk: other.ok });
+      self.postMessage({ id, changes, otherOk });
     } else if (cmd === 'graph') {
       self.postMessage({ id, ...graphModel(R(), e.data.parts, e.data.maxNodes ?? 200) });
     } else {

@@ -68,6 +68,8 @@ const jp = await askW(17, 'jsonpath', { expr: '$[*].s' });
 ok(jp.matches && jp.matches.length === 3, 'worker jsonpath');
 const df = await askW(18, 'diff', { otherText: '[{"s":"a","n":1},{"s":"b","n":2},{"s":"X","n":3}]' });
 ok(df.changes && df.changes.length === 1, 'worker diff');
+const dfBad = await askW(181, 'diff', { otherText: '[{"s":"a","n":1},{"s":"b","n":2},{"s":"X","n":3},' });
+ok(dfBad.otherOk === false && Array.isArray(dfBad.changes), `worker diff against a second document with errors says so [otherOk ${dfBad.otherOk}, ${dfBad.changes && dfBad.changes.length} changes]`);
 const gr = await askW(19, 'graph', { parts: [], maxNodes: 50 });
 ok(gr.nodes && gr.nodes.length > 0 && gr.links.length > 0, 'worker graph');
 await askW(20, 'parse', { text: '{a:1,}' });
@@ -462,6 +464,28 @@ if (adoc) {
   if (dRow) { dRow.click(); await new Promise((res) => setTimeout(res, 300)); }
   const dSel = adoc.getElementById('selpath').textContent;
   ok(dRow && /^− \$\[1\]: \{\d+\}$/.test(dRow.textContent) && dSel === '$[1]', `app diff row shows its value and goes to it [${dRow && dRow.textContent}; selected ${dSel}]`);
+  {
+    // a second document kept out of the box: a picked file, and a paste over 1 MiB
+    const DW = app.contentWindow;
+    const fin = adoc.getElementById('difffilein'), fdt = new DW.DataTransfer();
+    fdt.items.add(new DW.File(['[]'], 'other.json', { type: 'application/json' }));
+    fin.files = fdt.files; fin.dispatchEvent(new Event('change'));
+    let fRows = 0;
+    for (let i = 0; i < 30 && !fRows; i++) { await new Promise((res) => setTimeout(res, 100)); fRows = adoc.querySelectorAll('#diffresults li.diff-removed').length; }
+    const fNote = adoc.getElementById('diffsource').textContent;
+    const big = '[' + JSON.stringify('x'.repeat(1100000)) + ']';
+    const pdt = new DW.DataTransfer(); pdt.setData('text/plain', big);
+    const ta = adoc.getElementById('difftext'); ta.focus();
+    ta.dispatchEvent(new DW.ClipboardEvent('paste', { clipboardData: pdt, bubbles: true, cancelable: true }));
+    const pNote = adoc.getElementById('diffsource').textContent, boxEmpty = ta.value === '';
+    adoc.getElementById('diffgo').click();
+    let pHead = '';
+    for (let i = 0; i < 30 && !/changes?$/.test(pHead); i++) { await new Promise((res) => setTimeout(res, 100)); pHead = adoc.querySelector('#diffresults li')?.textContent || ''; }
+    const stillMain = /nodes/.test(adoc.getElementById('status').textContent) && !/1\.0 MB|1\.1 MB/.test(adoc.getElementById('status').textContent);
+    ok(fRows > 0 && /other\.json/.test(fNote) && /pasted 1\.\d MB/.test(pNote) && boxEmpty && /changes?$/.test(pHead) && stillMain,
+      `app diff takes a file or a big paste without the box [file rows ${fRows}, notes ${JSON.stringify(fNote.slice(0, 40))} / ${JSON.stringify(pNote.slice(0, 40))}, box empty ${boxEmpty}, ${pHead}, doc kept ${stillMain}]`);
+    ta.value = 'x'; ta.dispatchEvent(new Event('input')); ta.value = '';
+  }
   adoc.getElementById('diffclose').click();
   // the search box drives its results: Down, Down, Enter picks the second;
   // Enter in a transform box runs it
