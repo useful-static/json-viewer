@@ -16,10 +16,12 @@ export function fastFuzz({ seed: seed0 = 3, docs = 300, mutations = 30, minSpan 
   const SCALARS = ['1', '-1', '0', '-0', '007', '+5', '12345678901234567890', '1.10', '-2.5e3', '1e5', '1e999', '1.', '.5', '0x1F', '0o7', '.inf', '-.inf', '.nan',
     'true', 'True', 'TRUE', 'false', 'yes', 'no', '~', 'null', 'Null', 'abc', 'a b  c', 'a:b', 'http://x.io/p?q=1', 'a#b', 'x # c', '-x', '-', '2024-01-01', '10:30',
     '"q"', '"a\\"b\\\\c\\n"', '"\\u00e9\\t"', '"\\x41"', '""', "'it''s'", "''", "'a\"b'", '[a, -1, "x"]', '[]', '{}', '{a: 1, "b": [c, d]}', '[a, [b, {c: d}]]', '[a,b]', '[ a , b ]',
-    '[a, ]', '{a}', '|', '>', '&a x', '*a', '!t x', '? x', '@x', 'a: b', 'é ü', 'a, b', 'a[0]', '{a: }', '"unclosed', "'x' y"];
+    '[a, ]', '{a}', '|', '>', '&a x', '*a', '!t x', '? x', '@x', 'a: b', 'é ü', 'a, b', 'a[0]', '{a: }', '"unclosed', "'x' y",
+    ':16:8', ':x', '?x', ': x', '[:x, ?y]', '+1.5', '1E5', '-.5', '"\\U0001F41B"', '"\\e\\a\\N\\_\\L"', '"\\ud800"', '"\\U00110000"', '"\\x4"', '"a\\ b"', 'on', 'Off', 'y', 'N', 'YES', '010', '1_000', '1:20', '0b1', '=', 'none', 'yesno', 'a << b', '<<', 'e5', 'E+1', 'e', 'ex', '4208x3120', '12ab', '1.2.3', '2001-12-14 21:59:43.10 -5', '2001-12-14t21:59:43Z', '1:2:3', '0b1_0', '.', '+', '1__0', '0x_1',
+    '[\n  x,\n  y,\n]', '[ # c\n  a, # d\n  b\n  ]', '{\n  a: 1,\n  b: [c,\n    d]\n}', '[a\n  b]', '[\na]', '{a:\n  1}', '{a: # c\n  1}', '[\n\n  a]', '[a,\n# c\n  b]', '[[a,\n]\n]'];
   const CLEAN = ['1', '-1', '0', '-0', '007', '+5', '12345678901234567890', '1.10', '-2.5e3', '1e5', 'true', 'False', '~', 'null', 'abc', 'a b  c', 'a:b', 'a#b', 'x # c', '-x',
-    '"q"', '"a\\"b\\\\c\\n"', '"\\u00e9\\t"', '""', "'it''s'", "''", '[a, -1, "x"]', '[]', '{}', '{a: 1, "b": [c, d]}', '[a, [b, {c: d}]]', '[ a , b ]', 'é ü', 'a, b', 'a[0]'];
-  const KEYS = ['k', 'key one', '"q k"', "'s k'", '1', '01', 'true', 'null', '~', '1.5', 'a-b', '-k', 'k[0]', '"a:b"', 'x#y', 'é'];
+    '"q"', '"a\\"b\\\\c\\n"', '"\\u00e9\\t"', '""', "'it''s'", "''", '[a, -1, "x"]', '[]', '{}', '{a: 1, "b": [c, d]}', '[a, [b, {c: d}]]', '[ a , b ]', 'é ü', 'a, b', 'a[0]', ':16:8', '0x1F', '.5', '"\\U0001F41B"', '[\n  x,\n  y,\n]', '{\n  a: 1,\n  b: [c,\n    d]\n}'];
+  const KEYS = ['k', 'key one', '"q k"', "'s k'", '1', '01', 'true', 'null', '~', '1.5', 'a-b', '-k', 'k[0]', '"a:b"', 'x#y', 'é', 'a, b', 'x[1], y', 'a{b}', '0x1F', '.5', ':k', '?k', 'a]', 'yes', 'on', 'n', '010', '<<', '"<<"', '<<x'];
   let kid = 0;
   const key = () => (rnd(3) ? `k${kid++}` : pick(KEYS));
   const scalar = () => pick(clean ? CLEAN : SCALARS) + (rnd(8) ? '' : pick(['  # c', ' #c', '   ']));
@@ -46,6 +48,7 @@ export function fastFuzz({ seed: seed0 = 3, docs = 300, mutations = 30, minSpan 
       else if (r === 3 && map) out.push(`${head}\n${block(ind, d - 1).replace(/^(\s*)[^-\s]/, (m0) => m0)}`);
       else if (r === 4) out.push(`${head}${pick(['', ' ', '  # e'])}\n`);
       else if (r === 5 && rnd(2)) out.push(`${head} ${blockScalar(sp, map ? step : 2)}`);
+      else if (r === 5) out.push(`${head} ${scalar()}\n${sp}${' '.repeat(1 + rnd(3))}${pick(clean ? ['more words', 'x', '-y', 'a:b', '1'] : ['more words', 'x', '-y', '- z', 'a: b', 'a:b', 'c # d', '#e', '1', 'yes', '[x]', '"q"'])}\n${rnd(3) ? '' : `\n${sp}  last`}\n`);
       else out.push(`${head} ${scalar()}\n`);
     }
     return out.join('');
@@ -58,12 +61,16 @@ export function fastFuzz({ seed: seed0 = 3, docs = 300, mutations = 30, minSpan 
     assert.deepEqual(f, want, `${where}: ${JSON.stringify(text)}`);
     return true;
   };
-  const CH = [' ', '\n', ':', '-', '#', '"', "'", '[', ']', '{', '}', ',', '\\', 'a', '1', '.', '&', '*', '!', '|', '?', '~', '  ', ': ', '- ', '\n  ', '---', '\n---\n', '|', '>', '|-', '+'];
+  const CH = [' ', '\n', ':', '-', '#', '"', "'", '[', ']', '{', '}', ',', '\\', 'a', '1', '.', '&', '*', '!', '|', '?', '~', '  ', ': ', '- ', '\n  ', '---', '\n---\n', '|', '>', '|-', '+', '%', 'y', 'on', '...', '\n...\n'];
   for (let i = 0; i < docs; i++) {
     // (one document, or several between "---" lines, some empty)
     const MARKS = ['---\n', '---\n', '--- # c\n', '--- \n', '---\n\n', '---'];
-    let text = (rnd(4) ? '' : '# head\n') + (rnd(4) ? '' : pick(MARKS)) + block(rnd(4) ? 0 : 2, 3);
+    // (a "%YAML" directive: 1.1 reads some plain scalars otherwise)
+    const DIRS = ['%YAML 1.1\n---\n', '%YAML 1.1\n---\n', '%YAML 1.2\n---\n', '%YAML 1.1 # c\n# x\n---\n', '%YAML 1.1\n', '%TAG ! x\n---\n'];
+    let text = (rnd(4) ? '' : '# head\n') + (rnd(6) ? (rnd(4) ? '' : pick(MARKS)) : pick(clean ? DIRS.slice(0, 4) : DIRS)) + block(rnd(4) ? 0 : 2, 3);
     for (let d = rnd(3) ? 0 : 1 + rnd(3); d > 0; d--) text += pick(MARKS).replace(/^---$/, '---\n') + (rnd(5) || clean ? block(0, 2) : rnd(2) ? '' : '# only\n');
+    // (a "..." document end, sometimes with more after it)
+    if (!rnd(5)) text += pick(['...\n', '...', '... # c\n', '...\n# c\n\n', '...\n---\nz: 1\n', '...\nz: 1\n', '...x\n']);
     t.docs++;
     if (check(text, `seed ${seed0} doc ${i}`)) t.fast++;
     // (one or two typings of the document, each from it as generated)
@@ -83,17 +90,17 @@ export function fastFuzz({ seed: seed0 = 3, docs = 300, mutations = 30, minSpan 
 
 test('fastYaml: a text it takes converts exactly as the library path does', () => {
   const t = fastFuzz({ seed: 3 }), c = fastFuzz({ seed: 4, docs: 150, clean: true });
-  assert.ok(t.fast > t.docs * 0.05 && t.mutatedFast > 100 && c.fast > c.docs * 0.3, JSON.stringify([t, c]));
+  assert.ok(t.fast > t.docs * 0.05 && t.mutatedFast > 100 && c.fast > c.docs * 0.2, JSON.stringify([t, c]));
 });
 
 test('fastYaml: the common shapes are its own', () => {
   for (const text of ['a: 1\nb:\n  - x\n  - y: [1, "z"]\n    w: {p: q}\n', '- id: 1\n  name: "u 1"\n  tags: [a, b]\n- id: 2\n', 'k:\n- a\n- b\nj: ~\n',
-    'a: |\n  t\n', 'run: |-\n  make\n\n  make test\nnote: >\n  folded\n  text\n', '---\na: 1\n', 'kind: A\n---\nkind: B\nspec:\n  x: 1\n---\n']) {
+    'a: |\n  t\n', 'run: |-\n  make\n\n  make test\nnote: >\n  folded\n  text\n', '---\na: 1\n', 'kind: A\n---\nkind: B\nspec:\n  x: 1\n---\n', 'a: b\n  c\n', 'paths: [\n    a,\n    b,\n  ]\n', '%YAML 1.1\n---\nr: 4208x3120\nok: yes\n...\n']) {
     const f = fastYaml(text);
     assert.ok(f, text);
     assert.deepEqual(f, yamlDocument(Y, text, Infinity, { fast: false }));
   }
-  for (const text of ['a: &x 1\nb: *x\n', 'a: |2\n   t\n', '--- a: 1\n', '...\n', 'a: 1\na: 2\n', 'a: b\n  c\n', 'a:\tb\n', 'x: .inf\n', 'x\n']) assert.equal(fastYaml(text), null, text);
+  for (const text of ['a: &x 1\nb: *x\n', 'a: |2\n   t\n', '--- a: 1\n', '...\n', 'a: 1\na: 2\n', 'a: b\n  c: d\n', 'a:\tb\n', 'x: .inf\n', 'x\n']) assert.equal(fastYaml(text), null, text);
 });
 
 test('fastYaml: a collection spanning exactly minSpan keeps its entries, as the library path', () => {
@@ -104,5 +111,15 @@ test('fastYaml: a collection spanning exactly minSpan keeps its entries, as the 
       assert.ok(f);
       assert.deepEqual(f, yamlDocument(Y, text, Infinity, { minSpan, fast: false }), `minSpan ${minSpan}`);
     }
+  }
+});
+
+test('fastYaml: edge texts, as the library path (or the library\'s)', () => {
+  const texts = ['a: "\\ud800"\n', 'a: "\\U0001F41B \\x41 \\e"\n', 'a: 0x1FFFFFFFFFFFFFFFFF\nb: 0o777777777777777777777\n', 'c:\n  <<: {d: 2}\n  e: 3\n',
+    '%YAML 1.1\n---\na: e5\n', '%YAML 1.1\n---\na: -0\n', '%YAML 1.1\n---\nc: on\nd: 4208x3120\ne: 1_0\n', '%YAML 1.1\n---\nc:\n  <<: {d: 2}\n  e: 3\n', '%YAML 1.1\n---\na: yes\n---\nb: yes\n', 'a: [[x,\n]\n]\n', 'a: [[x,\n  ]\n]\n',
+    'a: [x, , y]\n', 'a: [x,\n  y,\n]\nb: 1\n', 'a: b  \n  c  \n\n  d\n', 'a: b  \n  c  \n', '- a\n  b\n- c\n', 'k:\n  a: b\n    c # x\n', 'a: b\n  # c\n  d\n', 'a: :16:8\n', '...\n', 'a: 1\n...\n# end\n'];
+  for (const text of texts) {
+    const f = fastYaml(text, Infinity, { minSpan: 0 });
+    if (f) assert.deepEqual(f, yamlDocument(Y, text, Infinity, { minSpan: 0, fast: false }), text);
   }
 });

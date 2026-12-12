@@ -1,12 +1,13 @@
 // json.place YAML fast path: yamlDocument's answer (js/yaml.js) for the
-// common YAML -- block maps and lists, plain and quoted one-line scalars,
-// literal and folded block scalars ("|", ">", "-" or "+"), one-line flow lists
-// and maps, comments, one document or several between "---" lines -- read
-// here directly in one pass, writing the JSON as it reads (in ~10-18% of the
-// yaml library's time); null for anything else (an anchor, alias, tag, a block
-// scalar's indentation digit, multi-line plain or quoted scalar, "...",
-// directive, tab, duplicate key, a number
-// the core schema reads in a way not handled here, anything the library
+// common YAML -- block maps and lists, plain scalars (over several lines
+// too), one-line quoted ones, literal and folded block scalars ("|", ">", "-"
+// or "+"), flow lists and maps (over several lines too), comments, one
+// document or several between "---" lines, a "%YAML 1.1" or "1.2" directive,
+// a closing "..." -- read here directly in one pass, writing the JSON as it
+// reads (in ~10-18% of the yaml library's time); null for anything else (an
+// anchor, alias, tag, merge key, a block scalar's indentation digit, a
+// multi-line quoted scalar, another directive, tab, duplicate key, a number
+// the schema reads in a way not handled here, anything the library
 // would warn about or reject), and the library converts it. Its answer must
 // be the library path's exactly (tests/yaml-fast.test.mjs: generated and
 // mutated documents, side by side).
@@ -20,7 +21,7 @@ const CORE_NUM = /^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+|[-+]?(?:\.[0-9]+|[0-9]
 const NULLS = new Set(['~', 'null', 'Null', 'NULL']);
 const TRUES = new Set(['true', 'True', 'TRUE']), FALSES = new Set(['false', 'False', 'FALSE']);
 // (a text this path does not read at all)
-const NOT_HERE = /[\t\r\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\ufeff]|^\.\.\.(?=[ \n]|$)|^%|<</m;
+const NOT_HERE = /[\t\r\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\ufeff]|^%/m;
 
 // (a document marker)
 const MARK = /^---(?=[ \n]|$)/gm;
@@ -35,6 +36,8 @@ let T = '', N = 0, NLS = 0, NEXT = -1, DOC = -1;
 
 // a plain scalar's JSON (value) or its key text (key)
 function plain(s, key) {
+  if (key && s === '<<') bail(); // (a merge key)
+  if (V11) return plain11(s, key);
   // (a letter other than these starts neither a number, a null nor a bool)
   const c = s.charCodeAt(0);
   if (((c >= 97 && c <= 122) || (c >= 65 && c <= 90)) && !'nNtTfF'.includes(s[0])) return key ? s : JSON.stringify(s);
@@ -44,13 +47,53 @@ function plain(s, key) {
   if (FALSES.has(s)) return 'false';
   if (INT.test(s)) return String(BigInt(s));
   if (JSON_NUM.test(s)) { const v = Number(s); if (!Number.isFinite(v)) bail(); return key ? String(v) : s; }
-  if (CORE_NUM.test(s)) bail();
+  if (CORE_NUM.test(s)) {
+    // (0x1F, 0o17: integers, read exactly; 1., .5, +1.5: the number's JSON)
+    if (s.charCodeAt(0) === 48 && (s[1] === 'x' || s[1] === 'o')) return String(BigInt(s));
+    const v = Number(s);
+    if (!Number.isFinite(v)) bail(); // (.inf, .nan: listed by the library)
+    return key ? String(v) : JSON.stringify(v);
+  }
   return key ? s : JSON.stringify(s);
 }
+
+// Under "%YAML 1.1" (the library's yaml-1.1 schema): yes/no/on/off/y/n are
+// booleans, 010 octal, 1_000 and 1:20 numbers, a date a Date -- read here
+// only the words and the numbers already in JSON form
+let V11 = false;
+const TRUE11 = new Set(['y', 'Y', 'yes', 'Yes', 'YES', 'on', 'On', 'ON', ...TRUES]);
+const FALSE11 = new Set(['n', 'N', 'no', 'No', 'NO', 'off', 'Off', 'OFF', ...FALSES]);
+function plain11(s, key) {
+  const c = s.charCodeAt(0);
+  if ((c >= 97 && c <= 122) || (c >= 65 && c <= 90)) {
+    if (TRUE11.has(s)) return 'true';
+    if (FALSE11.has(s)) return 'false';
+    if (NULLS.has(s)) return 'null';
+    if ((c === 101 || c === 69) && /^[eE][-+]?[0-9]+$/.test(s)) bail(); // (a 1.1 float: e5)
+    return key ? s : JSON.stringify(s);
+  }
+  if (s === '~') return 'null';
+  if (CANON_INT.test(s)) return s;
+  if (s === '-0') return '0'; // (an integer)
+  if (JSON_NUM.test(s)) { const v = Number(s); if (!Number.isFinite(v)) bail(); return key ? String(v) : s; }
+  if (NUM11.test(s)) bail();
+  return key ? s : JSON.stringify(s);
+}
+// (the yaml-1.1 schema's numbers and timestamps, as the library tests them)
+const NUM11 = new RegExp([
+  '[-+]?0[0-7_]+', '[-+]?[0-9][0-9_]*', '[-+]?0b[0-1_]+', '[-+]?0x[0-9a-fA-F_]+', '[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+',
+  '[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+\\.[0-9_]*', '[-+]?(?:[0-9][0-9_]*)?\\.[0-9_]*', '[-+]?(?:[0-9][0-9_]*)?(?:\\.[0-9_]*)?[eE][-+]?[0-9]+',
+  '[-+]?\\.(?:inf|Inf|INF)', '\\.nan|\\.NaN|\\.NAN',
+  '[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:(?:t|T|[ \\t]+)[0-9]{1,2}:[0-9]{1,2}:[0-9]{1,2}(?:\\.[0-9]+)?(?:[ \\t]*(?:Z|[-+][012]?[0-9](?::[0-9]{2})?))?)?',
+].map((r) => `^(?:${r})$`).join('|'));
+// (a "%YAML 1.1" or "1.2" directive before the text's first "---", after
+// comments only; 1: its minor version)
+const DIRECTIVE = /^((?:[ ]*(?:#[^\n]*)?\n)*)%YAML 1\.([12])(?:[ ]+#[^\n]*|[ ]*)\n/;
 
 const sep = (p) => p >= N || T.charCodeAt(p) === 32 || T.charCodeAt(p) === 10;
 const eol = (p) => { const nl = T.indexOf('\n', p); return nl < 0 ? N : nl; };
 const isMarker = (p) => T.charCodeAt(p) === 45 && T.charCodeAt(p + 1) === 45 && T.charCodeAt(p + 2) === 45 && sep(p + 3);
+const isEnd = (p) => T.charCodeAt(p) === 46 && T.charCodeAt(p + 1) === 46 && T.charCodeAt(p + 2) === 46 && sep(p + 3);
 // the next content line's first character from p (a line start), or -1 (the
 // end, or a document marker: DOC)
 function nextContent(p) {
@@ -59,7 +102,7 @@ function nextContent(p) {
     while (x < N && T.charCodeAt(x) === 32) x++;
     if (x >= N) return -1;
     const c = T.charCodeAt(x);
-    if (x === p && c === 45 && isMarker(x)) { DOC = x; return -1; }
+    if (x === p && ((c === 45 && isMarker(x)) || (c === 46 && isEnd(x)))) { DOC = x; return -1; }
     if (c === 10) { p = x + 1; continue; }
     if (c === 35) { p = eol(x) + 1; continue; }
     NLS = p;
@@ -78,7 +121,8 @@ function restOfLine(p) {
 
 // quoted scalars, on one line: the end after the closing quote; QV: the value
 let QV = '';
-const ESC = { '\\': '\\', '"': '"', '/': '/', n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', 0: '\0' };
+const ESC = { '\\': '\\', '"': '"', '/': '/', n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', 0: '\0', a: '\x07', v: '\x0b', e: '\x1b', ' ': ' ', N: '\x85', _: '\xa0', L: '\u2028', P: '\u2029' };
+const HEX = { x: 2, u: 4, U: 8 };
 function dquoted(p) {
   let out = '', q = p + 1, from = q;
   for (;;) {
@@ -89,10 +133,14 @@ function dquoted(p) {
     if (c === 92) {
       out += T.slice(from, q);
       const d = T[q + 1];
-      if (d === 'u') {
-        const h = T.slice(q + 2, q + 6);
-        if (!/^[0-9a-fA-F]{4}$/.test(h)) bail();
-        out += String.fromCharCode(parseInt(h, 16)); q += 6;
+      const n = HEX[d];
+      if (n) {
+        const h = T.slice(q + 2, q + 2 + n);
+        if (h.length !== n || !/^[0-9a-fA-F]+$/.test(h)) bail();
+        const cp = parseInt(h, 16);
+        // (a lone surrogate half, or past Unicode: the library's to say)
+        if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) bail();
+        out += String.fromCodePoint(cp); q += 2 + n;
       } else if (d !== undefined && Object.prototype.hasOwnProperty.call(ESC, d)) { out += ESC[d]; q += 2; }
       else bail();
       from = q;
@@ -123,8 +171,8 @@ const quoted = (p) => (T.charCodeAt(p) === 34 ? dquoted(p) : squoted(p));
 // (a plain scalar may not start with these)
 const PLAIN_NOT_FIRST = new Set([...'-?:,[]{}#&*!|>\'"%@`']);
 const FLOW_STOP = new Set([...',[]{}']);
-// (a "-" may start one when what follows it is not a space -- or, in a flow, an indicator)
-const badFirst = (p, flow) => PLAIN_NOT_FIRST.has(T[p]) && !(T[p] === '-' && p + 1 < N && !sep(p + 1) && !(flow && FLOW_STOP.has(T[p + 1])));
+// (a "-", "?" or ":" may start one when what follows it is not a space -- or, in a flow, an indicator)
+const badFirst = (p, flow) => PLAIN_NOT_FIRST.has(T[p]) && !((T[p] === '-' || T[p] === '?' || T[p] === ':') && p + 1 < N && !sep(p + 1) && !(flow && FLOW_STOP.has(T[p + 1])));
 
 // a block map's key at p: true, and KE (its end), KT (its text), KC (its
 // colon); false when there is none
@@ -150,7 +198,6 @@ function keyAt(p) {
   let ke = q;
   while (T.charCodeAt(ke - 1) === 32) ke--;
   const s = T.slice(p, ke);
-  for (let i = 0; i < s.length; i++) if (FLOW_STOP.has(s[i])) bail();
   KE = ke; KT = plain(s, true); KC = q;
   return true;
 }
@@ -205,15 +252,33 @@ function segsOf(idx, isSeq, col, padN, base) {
 // collection's column, after the previous entry's line and value)
 const blankBefore = (l, a) => { for (let x = l; x < a; x++) if (T.charCodeAt(x) !== 32) return false; return true; };
 
-// a one-line flow scalar or collection at p, written; its end
+// (in a flow: spaces, line breaks, comments; each line deeper than FLOWCOL,
+// the block collection's column, or at it with the outermost's closing bracket)
+let FLOWCOL = 0, FDEPTH = 0;
+function flowWs(q) {
+  for (;;) {
+    const c = T.charCodeAt(q);
+    if (c === 32) q++;
+    else if (c === 10) {
+      let x = ++q;
+      while (T.charCodeAt(x) === 32) x++;
+      // (a closing bracket may stand at the column itself)
+      if (x < N && T.charCodeAt(x) !== 10 && (x - q < FLOWCOL || (x - q === FLOWCOL && !(FDEPTH === 1 && (T[x] === ']' || T[x] === '}'))))) bail();
+      q = x;
+    } else if (c === 35 && (T.charCodeAt(q - 1) === 32 || T.charCodeAt(q - 1) === 10)) q = eol(q);
+    else return q;
+  }
+}
+// a flow scalar or collection at p (a plain or quoted scalar on one line),
+// written; its end
 function flowValue(p, padN, k) {
   const c = T[p];
   if (c === '[' || c === '{') {
     const isMap = c === '{', close = isMap ? '}' : ']', idx = nv;
     at(p, 0, k);
-    let q = p + 1;
-    while (T.charCodeAt(q) === 32) q++;
-    if (T[q] === close) { put(isMap ? '{}' : '[]'); E[idx] = q + 1; return q + 1; }
+    FDEPTH++;
+    let q = flowWs(p + 1);
+    if (T[q] === close) { put(isMap ? '{}' : '[]'); E[idx] = q + 1; FDEPTH--; return q + 1; }
     const inner = pad(padN + 2), dbase = dp;
     put(isMap ? '{\n' : '[\n');
     for (let i = 0; ; i++) {
@@ -234,22 +299,27 @@ function flowValue(p, padN, k) {
         }
         if (T.charCodeAt(ke) !== 58 || T.charCodeAt(ke + 1) !== 32) bail();
         if (duplicate(dbase, kt)) bail();
-        q = ke + 2;
-        while (T.charCodeAt(q) === 32) q++;
+        q = flowWs(ke + 2);
         put(inner + qk(kt) + ': ');
         q = flowValue(q, padN + 2, k0);
       } else {
         put(inner);
         q = flowValue(q, padN + 2, -1);
       }
-      while (T.charCodeAt(q) === 32) q++;
-      if (T[q] === ',') { q++; while (T.charCodeAt(q) === 32) q++; if (T[q] === ']' || T[q] === '}' || T[q] === ',') bail(); continue; }
+      q = flowWs(q);
+      if (T[q] === ',') {
+        q = flowWs(q + 1);
+        if (T[q] === close) break; // (a trailing comma)
+        if (T[q] === ']' || T[q] === '}' || T[q] === ',') bail();
+        continue;
+      }
       if (T[q] === close) break;
       bail();
     }
     dp = dbase;
     put('\n' + pad(padN) + close);
     E[idx] = q + 1;
+    FDEPTH--;
     return q + 1;
   }
   if (c === '"' || c === "'") { const e = quoted(p); at(p, e, k); put(JSON.stringify(QV)); return e; }
@@ -257,7 +327,9 @@ function flowValue(p, padN, k) {
   let q = p;
   while (q < N && !FLOW_STOP.has(T[q])) {
     const d = T.charCodeAt(q);
-    if (d === 10 || d === 35 || d === 58) bail();
+    // (the line's end or a comment ends it; what follows must be a "," or the close)
+    if (d === 10 || (d === 35 && T.charCodeAt(q - 1) === 32)) break;
+    if (d === 35 || d === 58) bail();
     q++;
   }
   let e = q;
@@ -342,7 +414,7 @@ function inlineScalar(p, col, padN, k) {
   const c = T[p];
   if (c === '|' || c === '>') { blockScalar(p, col, k); return; }
   let end;
-  if (c === '[' || c === '{' || c === '"' || c === "'") end = flowValue(p, padN, k);
+  if (c === '[' || c === '{' || c === '"' || c === "'") { FLOWCOL = col; FDEPTH = 0; end = flowValue(p, padN, k); }
   else {
     if (badFirst(p, false)) bail();
     const le = eol(p);
@@ -354,7 +426,30 @@ function inlineScalar(p, col, padN, k) {
     }
     let e = q;
     while (T.charCodeAt(e - 1) === 32) e--;
-    at(p, e, k); put(plain(T.slice(p, e), false));
+    // (lines deeper than col continue it, unless a comment ended it: a line
+    // break folds to a space, empty lines to line breaks)
+    let parts = null;
+    if (q === le) {
+      let pos = le + 1, empty = 0;
+      while (pos < N) {
+        let x = pos;
+        while (T.charCodeAt(x) === 32) x++;
+        if (x >= N) break;
+        if (T.charCodeAt(x) === 10) { empty++; pos = x + 1; continue; }
+        if (x - pos <= col || T.charCodeAt(x) === 35) break; // (a comment line ends it)
+        if (badFirst(x, false)) bail();
+        const cle = eol(x);
+        for (let y = x; y < cle; y++) {
+          const d = T.charCodeAt(y);
+          if ((d === 58 && sep(y + 1)) || (d === 35 && T.charCodeAt(y - 1) === 32)) bail();
+        }
+        let ce = cle;
+        while (T.charCodeAt(ce - 1) === 32) ce--;
+        (parts ??= [T.slice(p, e)]).push(empty ? '\n'.repeat(empty) : ' ', T.slice(x, ce));
+        empty = 0; e = ce; pos = cle + 1;
+      }
+    }
+    at(p, e, k); put(plain(parts ? parts.join('') : T.slice(p, e), false));
     end = e;
   }
   const le = restOfLine(end);
@@ -459,7 +554,9 @@ function map(x, ls, col, padN, k) {
 
 // text -> yamlDocument's answer, or null (the library's to convert)
 export function fastYaml(text, maxLength = Infinity, { pad: rootPad = 0, minSpan: span = 16384 } = {}) {
-  if (NOT_HERE.test(text)) return null;
+  const dir = DIRECTIVE.exec(text), from = dir ? dir[0].length : 0;
+  if (dir ? NOT_HERE.test(dir[1]) || NOT_HERE.test(text.slice(from)) : NOT_HERE.test(text)) return null;
+  V11 = !!dir && dir[2] === '1';
   T = text; N = text.length; NEXT = -1; maxLen = maxLength; minSpan = span;
   out = []; len = 0; nv = 0; ep = 0; dp = 0;
   cap = 1024; S = new Int32Array(cap); E = new Int32Array(cap); K = new Int32Array(cap);
@@ -467,17 +564,19 @@ export function fastYaml(text, maxLength = Infinity, { pad: rootPad = 0, minSpan
   try {
     // (documents: one, its "---" or none; or several, one array)
     DOC = -1;
-    let x = nextContent(0), docs = 0;
+    let x = nextContent(from), docs = 0;
     const lead = x < 0 ? DOC : -1; // (a "---" before any content)
     if (x < 0 && lead < 0) return null;
     MARK.lastIndex = lead < 0 ? 0 : lead + 3;
     const several = MARK.test(T);
+    if (dir && (lead < 0 || several)) return null; // (a directive: one document, after its "---")
     let segs = null;
     if (several) { ROOT_IDX = -1; minSpan = Infinity; at(0, N, -1); put('[\n'); } else ROOT_IDX = 0;
     for (;;) {
       if (x < 0) {
         // (a "---": the rest of its line, then the document's content)
         const m = DOC;
+        if (T.charCodeAt(m) === 46) bail(); // (a "..." with no document before it)
         DOC = -1;
         const le = restOfLine(m + 3);
         x = nextContent(le + 1);
@@ -496,6 +595,13 @@ export function fastYaml(text, maxLength = Infinity, { pad: rootPad = 0, minSpan
       DOC = -1;
       segs = collection(x, NLS, x - NLS, several ? 2 : rootPad, -1);
       if (NEXT >= 0) return null;
+      if (DOC >= 0 && T.charCodeAt(DOC) === 46) {
+        // (a "...": the end, nothing after it but comments)
+        const m = DOC;
+        DOC = -1;
+        if (nextContent(restOfLine(m + 3) + 1) >= 0 || DOC >= 0) bail();
+        break;
+      }
       if (DOC < 0) break;
       x = -1;
     }
@@ -510,6 +616,6 @@ export function fastYaml(text, maxLength = Infinity, { pad: rootPad = 0, minSpan
     throw err;
   } finally {
     // (nothing of the text kept between calls)
-    T = ''; out = []; S = E = K = EL = EJ = EJE = ES = null; EK = []; EKID = []; DK = []; QK = new Map();
+    T = ''; V11 = false; out = []; S = E = K = EL = EJ = EJE = ES = null; EK = []; EKID = []; DK = []; QK = new Map();
   }
 }
