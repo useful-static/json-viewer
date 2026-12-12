@@ -47,8 +47,13 @@ export function segmentAt(segments, row) {
   return { seg, offset: row - seg.rowStart, childIndex: seg.from + (row - seg.rowStart) };
 }
 
-// The row of a child given its parent's path and its index (parent expanded).
+// The row of a child given its parent's path and its index (parent expanded):
+// the parent's segment holding that index -- an expanded earlier sibling's rows
+// sit between the parent's first child row and this one.
 export function rowIndexForPath(model, parentPath, index) {
-  const start = model.childRowStart.get(parentPath);
-  return start === undefined ? null : start + index;
+  if (!model.childRowStart.has(parentPath)) return null;
+  for (const seg of model.segments) {
+    if (!seg.root && seg.path === parentPath && index >= seg.from && index < seg.from + seg.count) return seg.rowStart + (index - seg.from);
+  }
+  return null;
 }

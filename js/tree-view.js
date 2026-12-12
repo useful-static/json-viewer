@@ -21,6 +21,7 @@ export function createTree(container, opts = {}) {
   const inflight = new Set();
   let selectedPath = null;
   let cursorRow = 0;
+  let pendingRow = null; // the keyboard cursor's row, not yet fetched: selected when its window arrives
   let generation = 0;
 
   const spacer = document.createElement('div');
@@ -53,6 +54,7 @@ export function createTree(container, opts = {}) {
       inflight.delete(key);
       if (gen !== generation) return;
       cachePut(path, res.items);
+      if (pendingRow !== null) selectRow(pendingRow);
       render();
     }).catch(() => inflight.delete(key));
   }
@@ -107,7 +109,7 @@ export function createTree(container, opts = {}) {
       // a collapsed object says which one it is (its name, id...: hint.js)
       if (desc && desc.hint && !isOpen) { const h = document.createElement('span'); h.className = 'tree-hint'; h.textContent = desc.hint; el.append(h); }
       if (hasChildren) toggle.addEventListener('click', (ev) => { ev.stopPropagation(); toggleRow(parts, desc, childIndex, seg); });
-      el.addEventListener('click', () => { if (parts && desc) { cursorRow = row; selectedPath = formatPath(parts); onSelect(parts, desc); render(); } });
+      el.addEventListener('click', () => { if (parts && desc) { pendingRow = null; cursorRow = row; selectedPath = formatPath(parts); onSelect(parts, desc); render(); } });
       el.addEventListener('dblclick', () => { if (hasChildren) toggleRow(parts, desc, childIndex, seg); });
       frag.append(el);
     }
@@ -139,39 +141,60 @@ export function createTree(container, opts = {}) {
     else if (y + ROW_H > container.scrollTop + container.clientHeight) container.scrollTop = y + ROW_H - container.clientHeight;
   }
 
+  // a row's node: { seg, childIndex, desc, parts } (desc and parts null while its window is unfetched)
+  function rowInfo(row) {
+    const at = segmentAt(model.segments, row);
+    if (!at) return null;
+    const { seg, childIndex } = at;
+    if (seg.root) return { seg, childIndex, desc: rootDesc, parts: [] };
+    if (seg.single) return { seg, childIndex, desc: seg.single.desc, parts: seg.single.parts };
+    const item = cacheGet(seg.path, childIndex);
+    return { seg, childIndex, desc: item ? item.desc : null, parts: item ? [...seg.parts, item.key !== undefined ? { key: item.key } : { index: childIndex }] : null };
+  }
+  function selectRow(row) {
+    const r = rowInfo(row);
+    if (!r) return;
+    if (r.desc && r.parts) { pendingRow = null; selectedPath = formatPath(r.parts); onSelect(r.parts, r.desc); render(); }
+    else if (!r.seg.root && !r.seg.single) { pendingRow = row; fetchWindow(r.seg.path, r.seg.parts, Math.floor(r.childIndex / WINDOW) * WINDOW, WINDOW); }
+  }
+  function goTo(row) {
+    if (!model.totalRows) return;
+    cursorRow = Math.min(model.totalRows - 1, Math.max(0, row));
+    ensureVisible(cursorRow);
+    selectRow(cursorRow);
+    render();
+  }
+  const isOpenable = (desc) => desc && (desc.type === 'object' || desc.type === 'array') && desc.size > 0;
+
+  // the ARIA tree keys: Up/Down a row, PageUp/PageDown a screen, Home/End the
+  // ends; Right opens a closed node, else steps into its first child; Left
+  // closes an open node, else steps out to its parent
   container.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      cursorRow = Math.min(model.totalRows - 1, Math.max(0, cursorRow + (e.key === 'ArrowDown' ? 1 : -1)));
-      const at = segmentAt(model.segments, cursorRow);
-      if (at) {
-        const { seg, childIndex } = at;
-        let desc = null, parts = null;
-        if (seg.root) { desc = rootDesc; parts = []; }
-        else if (seg.single) { desc = seg.single.desc; parts = seg.single.parts; }
-        else { const item = cacheGet(seg.path, childIndex); if (item) { desc = item.desc; parts = [...seg.parts, item.key !== undefined ? { key: item.key } : { index: childIndex }]; } else fetchWindow(seg.path, seg.parts, Math.floor(childIndex / WINDOW) * WINDOW, WINDOW); }
-        if (desc && parts) { selectedPath = formatPath(parts); onSelect(parts, desc); }
-      }
-      ensureVisible(cursorRow); render();
-    } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-      const at = segmentAt(model.segments, cursorRow);
-      if (!at) return;
-      const { seg, childIndex } = at;
-      let desc = null, parts = null;
-      if (seg.root) { desc = rootDesc; parts = []; }
-      else if (seg.single) { desc = seg.single.desc; parts = seg.single.parts; }
-      else { const item = cacheGet(seg.path, childIndex); if (item) { desc = item.desc; parts = [...seg.parts, item.key !== undefined ? { key: item.key } : { index: childIndex }]; } }
-      if (!desc || !(desc.type === 'object' || desc.type === 'array') || !desc.size) return;
-      e.preventDefault();
-      const path = formatPath(parts);
-      const want = e.key === 'ArrowRight';
-      if (want !== expanded.has(path)) toggleRow(parts, desc, childIndex, seg);
+    const page = Math.max(1, Math.floor(container.clientHeight / ROW_H) - 1);
+    const step = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page }[e.key];
+    if (step !== undefined) { e.preventDefault(); goTo(cursorRow + step); return; }
+    if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); goTo(e.key === 'Home' ? 0 : model.totalRows - 1); return; }
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    const r = rowInfo(cursorRow);
+    if (!r || !r.desc || !r.parts) return;
+    e.preventDefault();
+    const open = isOpenable(r.desc) && expanded.has(formatPath(r.parts));
+    if (e.key === 'ArrowRight') {
+      if (!isOpenable(r.desc)) return;
+      if (open) goTo(cursorRow + 1);
+      else toggleRow(r.parts, r.desc, r.childIndex, r.seg);
+    } else if (open) toggleRow(r.parts, r.desc, r.childIndex, r.seg);
+    else if (r.parts.length) {
+      const up = r.parts.slice(0, -1);
+      const entry = expanded.get(formatPath(up));
+      const row = up.length === 0 ? 0 : entry ? rowIndexForPath(model, parentPathOf(up), entry.index) : null;
+      if (row != null) goTo(row);
     }
   });
 
   return {
     setRoot(desc) {
-      generation++; rootDesc = desc; expanded = new Map(); cache.clear(); selectedPath = null; cursorRow = 0;
+      generation++; rootDesc = desc; expanded = new Map(); cache.clear(); selectedPath = null; cursorRow = 0; pendingRow = null;
       if (desc && (desc.type === 'object' || desc.type === 'array')) {
         expanded.set('', entryFor([], desc, 0, null));
         rebuild();
@@ -207,11 +230,12 @@ export function createTree(container, opts = {}) {
       selectedPath = formatPath(parts);
       rebuild();
       const row = parts.length === 0 ? 0 : rowIndexForPath(model, parentPath, loc.index);
+      pendingRow = null;
       if (row != null) { cursorRow = row; ensureVisible(row); }
       render();
       onSelect(parts, loc.desc);
       return loc.desc;
     },
-    clear() { generation++; rootDesc = null; expanded = new Map(); cache.clear(); model = { segments: [], totalRows: 0, childRowStart: new Map() }; selectedPath = null; spacer.style.height = '0px'; layer.replaceChildren(); },
+    clear() { generation++; rootDesc = null; expanded = new Map(); cache.clear(); model = { segments: [], totalRows: 0, childRowStart: new Map() }; selectedPath = null; pendingRow = null; spacer.style.height = '0px'; layer.replaceChildren(); },
   };
 }

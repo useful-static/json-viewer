@@ -35,6 +35,11 @@ test('nested expansion splits the parent range and shifts later rows', () => {
   assert.equal(m.totalRows, 1 + 3 + 1 + 4 + 6);
   assert.equal(m.childRowStart.get('[3]'), 5);
   assert.equal(rowIndexForPath(m, '[3]', 2), 7);
+  // a root child after the expanded [3] sits below [3]'s 4 children
+  assert.equal(rowIndexForPath(m, '', 3), 4);
+  assert.equal(rowIndexForPath(m, '', 4), 9);
+  assert.equal(rowIndexForPath(m, '', 9), 14);
+  assert.equal(rowIndexForPath(m, '', 10), null);
   const at4 = segmentAt(m.segments, 4);
   assert.equal(at4.seg.single.path, '[3]');
   const at7 = segmentAt(m.segments, 7);
