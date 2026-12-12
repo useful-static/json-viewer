@@ -166,7 +166,7 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; }
 
 /* M2: table view */
 .table { display: flex; flex-direction: column; overflow: hidden; }
-.table-head { display: grid; border-bottom: 1px solid var(--line); background: var(--toolbar); font-weight: 600; font-size: 12px; }
+.table-head { display: grid; overflow: hidden; flex: none; border-bottom: 1px solid var(--line); background: var(--toolbar); font-weight: 600; font-size: 12px; }
 .table-th { padding: 4px 8px; border-right: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .table-body { flex: 1; min-height: 0; overflow: auto; position: relative; }
 .table-note { margin: 0; padding: 24px 16px; color: var(--muted); font-size: 13px; text-align: center; }

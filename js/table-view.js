@@ -4,12 +4,14 @@
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 const ROW_H = COARSE ? 44 : 24;
 const WINDOW = 64;
+const MIN_COL = 48, MAX_COL = 320, PAD = 18; // px; PAD: a cell's padding + border
 
 export function createTable(container, opts = {}) {
   const query = opts.query;
   let parts = [];
   let columns = [];
   let total = 0;
+  let template = '';
   const cache = new Map();
   const inflight = new Set();
   let generation = 0;
@@ -29,7 +31,31 @@ export function createTable(container, opts = {}) {
   note.hidden = true;
   note.textContent = 'Not an array. Select an array (in the tree or the code) to see it as a table.';
   container.append(head, note, body); // (above the body, which takes the pane's height)
-  body.addEventListener('scroll', () => requestAnimationFrame(render));
+  body.addEventListener('scroll', () => { head.scrollLeft = body.scrollLeft; requestAnimationFrame(render); });
+
+  // each column as wide as its header and its first window's cells (clamped);
+  // the last one also takes what is left of the pane. The body scrolls across
+  // the whole width, and the header follows it.
+  let measure = null;
+  function textWidth(text, font) {
+    if (!measure) measure = document.createElement('canvas').getContext('2d');
+    measure.font = font;
+    return measure.measureText(text).width;
+  }
+  function sizeColumns() {
+    const cellFont = getComputedStyle(body).font || '12px sans-serif';
+    const headFont = getComputedStyle(head).font || cellFont;
+    const widths = columns.map((c, j) => {
+      let w = textWidth(String(c), headFont);
+      for (let i = 0; i < WINDOW; i++) { const row = cache.get(i); if (row && row[j] != null) w = Math.max(w, textWidth(String(row[j]).slice(0, 80), cellFont)); }
+      return Math.round(Math.min(MAX_COL, Math.max(MIN_COL, w + PAD)));
+    });
+    const full = widths.reduce((a, b) => a + b, 0);
+    template = widths.map((w, j) => j === widths.length - 1 ? `minmax(${w}px, 1fr)` : `${w}px`).join(' ');
+    head.style.gridTemplateColumns = template;
+    head.style.paddingRight = (body.offsetWidth - body.clientWidth) + 'px'; // (the body's scrollbar: so both scroll as far)
+    layer.style.minWidth = spacer.style.width = full + 'px';
+  }
 
   function rebuildHead() {
     head.replaceChildren(...columns.map((c) => {
@@ -38,8 +64,7 @@ export function createTable(container, opts = {}) {
       el.textContent = c;
       return el;
     }));
-    head.style.gridTemplateColumns = `repeat(${columns.length}, minmax(120px, 1fr))`;
-    layer.style.gridTemplateColumns = head.style.gridTemplateColumns;
+    sizeColumns();
   }
 
   function fetchWindow(from) {
@@ -50,10 +75,11 @@ export function createTable(container, opts = {}) {
     query.table(parts, from, WINDOW).then((res) => {
       inflight.delete(key);
       if (gen !== generation) return;
+      const fresh = String(res.columns) !== String(columns) || !template;
       columns = res.columns; total = res.total;
       note.hidden = columns.length > 0;
       res.rows.forEach((row, i) => cache.set(from + i, row));
-      rebuildHead();
+      if (fresh) rebuildHead();
       spacer.style.height = total * ROW_H + 'px';
       render();
     }).catch(() => inflight.delete(key));
@@ -71,7 +97,7 @@ export function createTable(container, opts = {}) {
       el.className = 'table-row';
       el.style.top = i * ROW_H + 'px';
       el.style.height = ROW_H + 'px';
-      el.style.gridTemplateColumns = `repeat(${columns.length}, minmax(120px, 1fr))`;
+      el.style.gridTemplateColumns = template;
       if (row) {
         el.replaceChildren(...row.map((cell) => {
           const c = document.createElement('span');
@@ -92,11 +118,11 @@ export function createTable(container, opts = {}) {
 
   return {
     setTarget(p) {
-      generation++; parts = p; cache.clear(); columns = []; total = 0; note.hidden = true;
-      head.replaceChildren(); layer.replaceChildren(); spacer.style.height = '0px';
-      body.scrollTop = 0;
+      generation++; parts = p; cache.clear(); columns = []; total = 0; template = ''; note.hidden = true;
+      head.replaceChildren(); layer.replaceChildren(); spacer.style.height = '0px'; spacer.style.width = '1px'; layer.style.minWidth = '';
+      body.scrollTop = 0; body.scrollLeft = 0; head.scrollLeft = 0;
       fetchWindow(0);
     },
-    clear() { generation++; parts = []; cache.clear(); columns = []; total = 0; note.hidden = true; head.replaceChildren(); layer.replaceChildren(); spacer.style.height = '0px'; },
+    clear() { generation++; parts = []; cache.clear(); columns = []; total = 0; template = ''; note.hidden = true; head.replaceChildren(); layer.replaceChildren(); spacer.style.height = '0px'; },
   };
 }

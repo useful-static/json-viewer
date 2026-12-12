@@ -339,6 +339,20 @@ if (adoc) {
   for (let i = 0; i < 30; i++) { await new Promise((res) => setTimeout(res, 100)); if (adoc.querySelectorAll('#tablepane .table-row').length > 0) { tableOk = true; break; } }
   ok(tableOk, 'app table renders rows');
   ok(adoc.querySelectorAll('#tablepane .table-th').length >= 6, 'app table has columns');
+  {
+    // columns as wide as their cells (none cut short below the 320 px cap),
+    // and the last one reachable: scrolled to the far right it is in view,
+    // under its header
+    const tb = adoc.querySelector('#tablepane .table-body'), th = [...adoc.querySelectorAll('#tablepane .table-th')];
+    const row0 = [...adoc.querySelectorAll('#tablepane .table-row')].find((r) => r.style.top === '0px');
+    const cut = [...row0.children].filter((td) => td.scrollWidth > td.clientWidth + 1 && td.getBoundingClientRect().width < 319).map((td) => td.textContent);
+    tb.scrollLeft = tb.scrollWidth;
+    await new Promise((res) => setTimeout(res, 100));
+    const lastTd = [...adoc.querySelectorAll('#tablepane .table-row')].find((r) => r.children.length)?.lastElementChild;
+    const bR = tb.getBoundingClientRect(), tR = lastTd.getBoundingClientRect(), hR = th[th.length - 1].getBoundingClientRect();
+    const inView = tR.left >= bR.left - 1 && tR.right <= bR.right + 1, under = Math.abs(tR.left - hR.left) <= 1;
+    ok(cut.length === 0 && inView && under, `app table sizes its columns and scrolls to the last [cut ${JSON.stringify(cut)}, last ${Math.round(tR.left)}-${Math.round(tR.right)} in ${Math.round(bR.left)}-${Math.round(bR.right)}, header ${Math.round(hR.left)}]`);
+  }
   adoc.getElementById('table').click();
   adoc.getElementById('insight').click();
   let insightOk = false;
