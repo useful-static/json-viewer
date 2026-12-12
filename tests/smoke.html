@@ -86,6 +86,16 @@ ok(val2.valid === false, 'worker validate invalid');
   const yj = await askW(189, 'json', {});
   ok(ye.yamlSpliced === true && JSON.parse(yj.text).b[1] === 'yzz' && yl.loc && yl.loc.desc.start === y0.indexOf('c: 3') + 3 + 2,
     `worker a YAML edit converts its entry only [${ye.yamlSpliced}, ${yj.text && yj.text.replace(/\s+/g, '')}, ${JSON.stringify(yl.loc)}]`);
+  // a large YAML document converts in pieces side by side (helper workers),
+  // the answer exactly the whole conversion's: its JSON, a position in the last piece
+  const rows = [], want = [];
+  for (let i = 0; i < 16000; i++) { rows.push(`- id: ${i}\n  name: "user ${i}"\n  tags: [a, b]\n  addr:\n    city: c${i % 7}\n`); want.push({ id: i, name: `user ${i}`, tags: ['a', 'b'], addr: { city: `c${i % 7}` } }); }
+  const yBig = '# rows\n' + rows.join('');
+  const yb = await askW(192, 'parse', { text: yBig, yaml: true });
+  const ybj = await askW(193, 'json', {});
+  const ybl = await askW(194, 'locate', { parts: [{ index: 15999 }, { key: 'name' }] });
+  ok(yb.yamlPieces >= 2 && ybj.text === JSON.stringify(want, null, 2) + '\n' && ybl.loc && yBig.slice(ybl.loc.desc.start, ybl.loc.desc.end) === '"user 15999"' && yb.yamlEditsInPlace === true,
+    `worker a large YAML document converts in pieces, exactly [${yb.yamlPieces} pieces, ${yBig.length} chars, ${ybj.text && ybj.text.length}, ${JSON.stringify(ybl.loc && ybl.loc.desc)}]`);
   await askW(184, 'parse', { text: '[{"s":"a","n":1},{"s":"b","n":2},{"s":"a","n":3}]' });
 }
 const val3 = await askW(161, 'validate', { schemaText: JSON.stringify({ type: 'array', items: { properties: { n: { type: 'string' } } } }) });

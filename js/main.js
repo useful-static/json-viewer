@@ -346,7 +346,7 @@ async function loadBytes(src, opts, failed) {
   done();
   performance.mark('jp:load-parsed');
   // for the tests: which parser ran in the worker (wasm | js), and its ms
-  Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps), readMs: res.readMs });
+  Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps), readMs: res.readMs, yamlMs: res.yamlMs ? JSON.stringify(res.yamlMs) : '' });
   applyParsed(res, res.text, opts);
   if (res.from) toldFrom(res.from);
   performance.mark('jp:load-applied');

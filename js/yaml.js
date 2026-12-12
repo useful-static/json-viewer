@@ -41,7 +41,8 @@ export const isYamlName = (name) => /\.ya?ml$/i.test(String(name || '').replace(
 // have the alias's range. Several documents are one array (range: the text).
 // opts.pad: the root's JSON indent (yamlEdit's pieces); opts.minSpan: the
 // least YAML a nested block map or list spans to keep its entries (segs)
-export function yamlDocument(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan = 16384 } = {}) {
+const DEFAULT_MIN_SPAN = 16384;
+export function yamlDocument(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan = DEFAULT_MIN_SPAN } = {}) {
   const lc = new Y.LineCounter();
   // (keepSourceTokens: an entry's indicator, for yamlEdit's entry boundaries)
   const docs = [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: true, lineCounter: lc, keepSourceTokens: true })];
@@ -205,39 +206,28 @@ export function yamlDocument(Y, text, maxLen = Infinity, { pad: rootPad = 0, min
   return { text: out.join(''), src: { start: Int32Array.from(S), end: Int32Array.from(E), key: Int32Array.from(K) }, errors, documents: docs.length, segs };
 }
 
-// (yamlEdit's moves of a kept collection and all kept below it: text offsets,
-// JSON offsets and src indices, each by its own amount)
 // (yamlEdit's probe entry's key)
 const PROBE = '__json_place_probe__';
+// (yamlEdit's moves of a kept collection and all kept below it: text offsets,
+// JSON offsets and src indices, each by its own amount)
 function moveSegs(g, dt, dj, ds) {
   if (!g) return;
   for (let m = 0; m < g.ls.length; m++) { g.ls[m] += dt; g.js[m] += dj; g.je[m] += dj; g.sa[m] += ds; moveSegs(g.kids[m], dt, dj, ds); }
   g.idx += ds; g.tEnd += ds;
 }
 const firstAtLeast = (a, v) => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < v) lo = m + 1; else hi = m; } return lo; };
+const countLines = (t, a0, a1) => { let c = 0; for (let x = t.indexOf('\n', a0); x >= 0 && x < a1; x = t.indexOf('\n', x + 1)) c++; return c; };
 
-// An edit to a YAML document, converted where it landed: prev is the last
-// conversion (yamlDocument's or this function's answer) of the text before
-// the edit, and [from, to) the edit's span in that text. The edit goes down
-// prev.segs to the smallest kept block map or list whose one entry holds it;
-// only the entries it touches there are converted -- their new text alone,
-// as a document of the same kind at the same column and JSON indent -- and
-// spliced into the JSON text and the positions, the rest moved. The answer
-// is yamlDocument's for the new text, exactly (tests/yaml.test.mjs checks it
-// against a full conversion), plus jsonEdit: where its JSON differs from
-// prev's ([from, to) in prev.text). prev.segs is updated in place: the
-// answer replaces prev. null: the edit needs a full conversion -- it touched
-// the text before the first entry, or an anchor or alias, or the text has a
-// parse error; the new entries have one, or an anchor or alias, a document marker, a key repeated
-// outside them, another kind or column, or none at all.
-export function yamlEdit(Y, prev, prevText, text, from, to, maxLen = Infinity) {
-  const G = prev.segs;
+// The kept collection and its entries [i, j] that [from, to) of a text
+// falls in, going down from the root to the smallest one whose one entry
+// holds it (an edit ending AT an entry's start touches it too: a deleted line
+// break joins it to the line before); regionEnd: where its last entry's text
+// ends. null: before the root's first entry.
+function locate(G, textLen, from, to) {
   if (!G || from < G.root.ls[0]) return null;
-  const delta = text.length - prevText.length, hiOff = Math.max(from, to);
+  const hiOff = Math.max(from, to);
   const find = (g, off) => { let lo = 0, hi = g.ls.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (g.ls[m] <= off) lo = m; else hi = m - 1; } return lo; };
-  // (an edit ending AT an entry's start touches it too: a deleted line break
-  // joins it to the line before)
-  let C = G.root, regionEnd = prevText.length, i, j;
+  let C = G.root, regionEnd = textLen, i, j;
   const chain = [];
   for (;;) {
     i = find(C, from); j = find(C, hiOff);
@@ -247,35 +237,84 @@ export function yamlEdit(Y, prev, prevText, text, from, to, maxLen = Infinity) {
     if (i + 1 < C.ls.length) regionEnd = C.ls[i + 1];
     C = D;
   }
-  const n = C.ls.length, base = C.ls[i];
-  const oldEnd = j + 1 < n ? C.ls[j + 1] : regionEnd, end = oldEnd + delta;
-  // (the converted piece must end at a line start: the next entry's line whole)
-  if (end < text.length && text.charCodeAt(end - 1) !== 10) return null;
-  const an = firstAtLeast(G.anchors, base);
-  if (an < G.anchors.length && G.anchors[an] < oldEnd) return null;
+  return { C, chain, i, j, regionEnd, oldEnd: j + 1 < C.ls.length ? C.ls[j + 1] : regionEnd };
+}
+
+// A piece of the new text -- whole entries of C at [base, end) -- converted
+// alone, as a document of C's kind at its column and JSON indent. When text
+// follows, with a probe entry after it -- one more sibling at its column --
+// which must read as its own entry: the entries close where they end (an
+// unclosed quote the yaml library takes without a parse error would swallow
+// it, as it would the text after).
+const probeFor = (C, end, textLen) => (end < textLen ? ' '.repeat(C.col) + (C.kind === 'map' ? `${PROBE}: 0\n` : '- 0\n') : '');
+// sub (the piece's conversion) -> its entry count, or -1 when it is not C's
+// entries: a parse error, an anchor or alias, another kind or column, the
+// probe not its own entry, none at all
+function checkPiece(sub, C, pieceLen, probe) {
+  const SG = sub.segs, sg = SG && SG.root;
+  if (!sg || SG.anchors.length || sub.documents !== 1 || sg.kind !== C.kind || sg.col !== C.col) return -1;
+  const k = sg.ls.length - (probe ? 1 : 0);
+  if (k < 1 || (probe && (sg.ls[k] !== pieceLen || (sg.keys && sg.keys[k] !== PROBE)))) return -1;
+  return k;
+}
+function convertPiece(Y, text, base, end, C, minSpan, maxLen) {
   const piece = text.slice(base, end);
   // (a document marker or directive in it splits or changes the whole text)
   if (/^(?:---|\.\.\.)(?:[ \t\r\n]|$)|^%/m.test(piece)) return null;
-  // (text follows: the piece is converted with a probe entry after it -- one
-  // more sibling at its column. The probe read as its own entry shows the
-  // new entries close where they end; an unclosed quote the library takes
-  // without a parse error would swallow it, as it would the text after.)
-  const probe = end < text.length ? ' '.repeat(C.col) + (C.kind === 'map' ? `${PROBE}: 0\n` : '- 0\n') : '';
-  const sub = yamlDocument(Y, piece + probe, maxLen, { pad: C.pad, minSpan: G.minSpan });
-  const SG = sub.segs, sg = SG && SG.root;
-  if (!sg || SG.anchors.length || sub.documents !== 1 || sg.kind !== C.kind || sg.col !== C.col) return null;
-  const k = sg.ls.length - (probe ? 1 : 0);
-  if (k < 1 || (probe && (sg.ls[k] !== piece.length || (sg.keys && sg.keys[k] !== PROBE)))) return null;
-  const newKeys = sg.keys && sg.keys.slice(0, k);
-  // (the new keys must not repeat a key outside the edited entries)
-  if (C.keys) {
-    const leaving = new Map();
-    for (let m = i; m <= j; m++) leaving.set(C.keys[m], (leaving.get(C.keys[m]) || 0) + 1);
-    for (const key of newKeys) if ((C.keyCount.get(key) || 0) - (leaving.get(key) || 0) > 0) return null;
+  const probe = probeFor(C, end, text.length);
+  const sub = yamlDocument(Y, piece + probe, maxLen, { pad: C.pad, minSpan });
+  const k = checkPiece(sub, C, piece.length, probe);
+  return k < 0 ? null : { sub, k, base, end };
+}
+
+// Pieces, each { sub, k, base, end }, side by side in the new text from the
+// first's base -> one run of entries: its JSON (the entries' pieces joined
+// as a whole conversion writes them), its entries and values, offsets from
+// the first base, JSON offsets in the run, src indices from 0.
+function joinPieces(text, pieces) {
+  const base0 = pieces[0].base;
+  let n = 0, T = 0;
+  for (const p of pieces) { n += p.k; const sg = p.sub.segs.root; T += (p.k < sg.ls.length ? sg.sa[p.k] : p.sub.src.start.length) - sg.sa[0]; }
+  const ls = new Int32Array(n), js = new Int32Array(n), je = new Int32Array(n), sa = new Int32Array(n), kids = new Array(n);
+  const S = new Int32Array(T), E = new Int32Array(T), K = new Int32Array(T);
+  const keys = pieces[0].sub.segs.root.keys ? [] : null, frags = [], errors = [];
+  let m = 0, y = 0, jOff = 0, line = 0;
+  for (let q = 0; q < pieces.length; q++) {
+    const { sub, k, base, end } = pieces[q], sg = sub.segs.root, src = sub.src;
+    const off = base - base0, sa0 = sg.sa[0], subT = k < sg.ls.length ? sg.sa[k] : src.start.length;
+    const frag = sub.text.slice(sg.js[0], sg.je[k - 1]);
+    if (q) jOff += 2; // (',\n' between two entries)
+    const jd = jOff - sg.js[0], sd = y - sa0;
+    for (let x = 0; x < k; x++, m++) {
+      ls[m] = sg.ls[x] + off; js[m] = sg.js[x] + jd; je[m] = sg.je[x] + jd; sa[m] = sg.sa[x] + sd;
+      kids[m] = sg.kids[x]; moveSegs(sg.kids[x], off, jd, sd);
+      if (keys) keys.push(sg.keys[x]);
+    }
+    for (let x = sa0; x < subT; x++, y++) { S[y] = src.start[x] + off; E[y] = src.end[x] + off; K[y] = src.key[x] < 0 ? -1 : src.key[x] + off; }
+    for (const e of sub.errors) if (e.offset < end - base) errors.push({ ...e, offset: e.offset + off, line: e.line + line });
+    frags.push(frag); jOff += frag.length;
+    line += countLines(text, base, end);
   }
-  // the JSON: the edited entries' piece replaced by the new entries' piece
-  const o0 = C.js[i], o1 = C.je[j];
-  const frag = sub.text.slice(sg.js[0], sg.je[k - 1]);
+  return { base: base0, end: pieces[pieces.length - 1].end, frag: frags.join(',\n'), n, ls, js, je, sa, kids, keys, S, E, K, start0: pieces[0].sub.src.start[0], errors };
+}
+
+// The entries [i, j] of loc.C in prev replaced by a run (joinPieces) in the
+// new text: JSON text, src, segs (prev's, updated in place) and problems as a
+// whole conversion of the new text has them. null: a key the run repeats,
+// in itself or outside the replaced entries.
+function splice(prev, prevText, text, loc, run, maxLen) {
+  const G = prev.segs, { C, chain, i, j, oldEnd } = loc, n = C.ls.length;
+  const { base, end, n: k } = run, delta = text.length - prevText.length;
+  if (C.keys) {
+    const leaving = new Map(), seen = new Set();
+    for (let m = i; m <= j; m++) leaving.set(C.keys[m], (leaving.get(C.keys[m]) || 0) + 1);
+    for (const key of run.keys) {
+      if (seen.has(key) || (C.keyCount.get(key) || 0) - (leaving.get(key) || 0) > 0) return null;
+      seen.add(key);
+    }
+  }
+  // the JSON: the replaced entries' piece replaced by the run's
+  const o0 = C.js[i], o1 = C.je[j], frag = run.frag;
   const json = prev.text.slice(0, o0) + frag + prev.text.slice(o1);
   if (json.length > maxLen) throw new Error('YAML: the JSON it makes is too large');
   const jd = frag.length - (o1 - o0);
@@ -285,31 +324,27 @@ export function yamlEdit(Y, prev, prevText, text, from, to, maxLen = Infinity) {
   const fl = frag.length, ol = o1 - o0;
   while (pre < fl && pre < ol && frag.charCodeAt(pre) === prev.text.charCodeAt(o0 + pre)) pre++;
   while (suf < fl - pre && suf < ol - pre && frag.charCodeAt(fl - 1 - suf) === prev.text.charCodeAt(o1 - 1 - suf)) suf++;
-  // the positions: the new entries' (moved to where they are), the rest's
-  // after them moved by the edit's length change
-  const P = prev.src, T = P.start.length;
+  // the positions: the run's (moved to where it is), the rest's after it
+  // moved by the edit's length change
+  const P = prev.src, T = P.start.length, RT = run.S.length;
   const a = C.sa[i], b = j + 1 < n ? C.sa[j + 1] : C.tEnd;
-  const sa0 = sg.sa[0], subT = probe ? sg.sa[k] : sub.src.start.length; // (not the probe's)
-  const sd = (subT - sa0) - (b - a), T2 = T + sd;
+  const sd = RT - (b - a), T2 = T + sd;
   const S = new Int32Array(T2), E = new Int32Array(T2), K = new Int32Array(T2);
   S.set(P.start.subarray(0, a)); E.set(P.end.subarray(0, a)); K.set(P.key.subarray(0, a));
-  for (let x = sa0, y = a; x < subT; x++, y++) {
-    S[y] = sub.src.start[x] + base; E[y] = sub.src.end[x] + base;
-    K[y] = sub.src.key[x] < 0 ? -1 : sub.src.key[x] + base;
-  }
-  for (let x = b, y = a + subT - sa0; x < T; x++, y++) {
+  for (let x = 0, y = a; x < RT; x++, y++) { S[y] = run.S[x] + base; E[y] = run.E[x] + base; K[y] = run.K[x] < 0 ? -1 : run.K[x] + base; }
+  for (let x = b, y = a + RT; x < T; x++, y++) {
     S[y] = P.start[x] + delta; E[y] = P.end[x] + delta;
     K[y] = P.key[x] < 0 ? -1 : P.key[x] + delta;
   }
-  // the collection's entries: the edited ones replaced by the new, the rest
-  // (and all kept below them) moved
-  const n2 = n - (j - i + 1) + k, jsd = o0 - sg.js[0], sad = a - sa0;
+  // the collection's entries: the replaced ones by the run's, the rest (and
+  // all kept below them) moved
+  const n2 = n - (j - i + 1) + k;
   const ls = new Int32Array(n2), js = new Int32Array(n2), je = new Int32Array(n2), sa = new Int32Array(n2), kids = new Array(n2);
   ls.set(C.ls.subarray(0, i)); js.set(C.js.subarray(0, i)); je.set(C.je.subarray(0, i)); sa.set(C.sa.subarray(0, i));
   for (let m = 0; m < i; m++) kids[m] = C.kids[m];
   for (let m = 0; m < k; m++) {
-    ls[i + m] = sg.ls[m] + base; js[i + m] = sg.js[m] + jsd; je[i + m] = sg.je[m] + jsd; sa[i + m] = sg.sa[m] + sad;
-    kids[i + m] = sg.kids[m]; moveSegs(sg.kids[m], base, jsd, sad);
+    ls[i + m] = run.ls[m] + base; js[i + m] = run.js[m] + o0; je[i + m] = run.je[m] + o0; sa[i + m] = run.sa[m] + a;
+    kids[i + m] = run.kids[m]; moveSegs(run.kids[m], base, o0, a);
   }
   for (let m = j + 1, y = i + k; m < n; m++, y++) {
     ls[y] = C.ls[m] + delta; js[y] = C.js[m] + jd; je[y] = C.je[m] + jd; sa[y] = C.sa[m] + sd;
@@ -318,14 +353,14 @@ export function yamlEdit(Y, prev, prevText, text, from, to, maxLen = Infinity) {
   if (C.keys) {
     const keyCount = C.keyCount;
     for (let m = i; m <= j; m++) { const c = keyCount.get(C.keys[m]) - 1; if (c) keyCount.set(C.keys[m], c); else keyCount.delete(C.keys[m]); }
-    for (const key of newKeys) keyCount.set(key, 1);
-    C.keys = C.keys.slice(0, i).concat(newKeys, C.keys.slice(j + 1));
+    for (const key of run.keys) keyCount.set(key, 1);
+    C.keys = C.keys.slice(0, i).concat(run.keys, C.keys.slice(j + 1));
   }
   Object.assign(C, { ls, js, je, sa, kids, tEnd: C.tEnd + sd });
   // (its range: from its first entry to its last value's end)
-  if (i === 0) S[C.idx] = sub.src.start[0] + base;
+  if (i === 0) S[C.idx] = run.start0 + base;
   E[C.idx] = E[sa[n2 - 1]];
-  // the collections around it: the entries after the edited one moved, its
+  // the collections around it: the entries after the replaced one moved, its
   // JSON end moved, their ends again
   for (let c = chain.length - 1; c >= 0; c--) {
     const [A, m] = chain[c];
@@ -336,23 +371,154 @@ export function yamlEdit(Y, prev, prevText, text, from, to, maxLen = Infinity) {
   }
   for (let x = firstAtLeast(G.anchors, oldEnd); x < G.anchors.length; x++) G.anchors[x] += delta;
   // the problems (warnings, values JSON cannot hold: none of them a parse
-  // error): the edited entries' replaced by the new ones', those after moved
-  // by the edit's length and lines
+  // error): the replaced entries' by the run's, those after moved by the
+  // edit's length and lines
   const pe = prev.errors;
   let errors = pe;
-  const subErrors = sub.errors.filter((x) => x.offset < piece.length);
-  if (pe.length || subErrors.length) {
-    const lines = (t, a0, a1) => { let c = 0; for (let x = t.indexOf('\n', a0); x >= 0 && x < a1; x = t.indexOf('\n', x + 1)) c++; return c; };
+  if (pe.length || run.errors.length) {
     let e0 = 0, e1;
     while (e0 < pe.length && pe[e0].offset < base) e0++;
     for (e1 = e0; e1 < pe.length && pe[e1].offset < oldEnd; e1++);
-    const baseLine = subErrors.length ? lines(text, 0, base) : 0;
-    const dl = e1 < pe.length ? lines(text, base, end) - lines(prevText, base, oldEnd) : 0;
+    const baseLine = run.errors.length ? countLines(text, 0, base) : 0;
+    const dl = e1 < pe.length ? countLines(text, base, end) - countLines(prevText, base, oldEnd) : 0;
     errors = pe.slice(0, e0).concat(
-      subErrors.map((x) => ({ ...x, offset: x.offset + base, line: x.line + baseLine })),
+      run.errors.map((x) => ({ ...x, offset: x.offset + base, line: x.line + baseLine })),
       pe.slice(e1).map((x) => ({ ...x, offset: x.offset + delta, line: x.line + dl })));
   }
   return { text: json, jsonEdit: [o0 + pre, o1 - suf], src: { start: S, end: E, key: K }, errors, documents: 1, segs: G };
+}
+
+// An edit to a YAML document, converted where it landed: prev is the last
+// conversion (yamlDocument's or this function's answer) of the text before
+// the edit, and [from, to) the edit's span in that text. The edit goes down
+// prev.segs to the smallest kept block map or list whose one entry holds it;
+// only the entries it touches there are converted -- their new text alone
+// (convertPiece) -- and spliced into the JSON text and the positions, the
+// rest moved. The answer is yamlDocument's for the new text, exactly
+// (tests/yaml.test.mjs checks it against a full conversion), plus jsonEdit:
+// where its JSON differs from prev's ([from, to) in prev.text). prev.segs is
+// updated in place: the answer replaces prev. null: the edit needs a full
+// conversion -- it touched the text before the first entry, or an anchor or
+// alias, or the text has a parse error; the new entries have one, or an
+// anchor or alias, a document marker, a key repeated outside them, another
+// kind or column, or none at all.
+export function yamlEdit(Y, prev, prevText, text, from, to, maxLen = Infinity) {
+  const G = prev.segs, loc = locate(G, prevText.length, from, to);
+  if (!loc) return null;
+  const delta = text.length - prevText.length, base = loc.C.ls[loc.i], end = loc.oldEnd + delta;
+  // (the converted piece must end at a line start: the next entry's line whole)
+  if (end < text.length && text.charCodeAt(end - 1) !== 10) return null;
+  const an = firstAtLeast(G.anchors, base);
+  if (an < G.anchors.length && G.anchors[an] < loc.oldEnd) return null;
+  const piece = convertPiece(Y, text, base, end, loc.C, G.minSpan, maxLen);
+  return piece && splice(prev, prevText, text, loc, joinPieces(text, [piece]), maxLen);
+}
+
+// A large YAML document converted in pieces side by side (the worker hands
+// them to helper workers): yamlSplit finds one block collection holding most
+// of the text -- the root's entries at column 0, or a nested one's at a
+// deeper column -- and cuts its entries into up to `parts` runs, each
+// starting an entry line; the outer text is the document with that region
+// one placeholder entry. yamlLocate finds the placeholder in the outer text's
+// conversion (minSpan 0: every collection keeps its entries); the pieces are
+// converted (pieceJob says how), and yamlJoin puts them in where it was --
+// an edit replacing the placeholder, as yamlEdit makes one. The answer is
+// yamlDocument's for the text, exactly; null wherever a piece or the outer
+// text is not what the split took it for (the caller converts the whole
+// text). Lines that look like entries, by indent and a "- " or "key:" start:
+const ENTRY_LINE = /(?:(-)(?=[ \t\r\n]|$)|[^\s#'"[\]{},&*!|>%@`?:-][^\n]*?:(?=[ \t\r\n]|$))/y;
+const SPLIT_COLS = [0, 2, 4, 6];
+export function yamlSplit(text, parts, { minPiece = 65536 } = {}) {
+  if (parts < 2 || /^(?:---|\.\.\.)(?:[ \t\r\n]|$)|^%/m.test(text)) return null;
+  // one pass over the lines: at each of SPLIT_COLS, the runs of lines at least
+  // that deep (a region: one collection's entries) and their entry lines
+  const st = SPLIT_COLS.map((col) => ({ col, r0: -1, kind: null, cands: [], ok: true }));
+  const best = { span: 0 };
+  const close = (c, r1) => {
+    if (c.r0 >= 0 && c.ok && c.cands.length >= parts && r1 - c.r0 > best.span) Object.assign(best, { span: r1 - c.r0, col: c.col, kind: c.kind, r0: c.r0, r1, cands: c.cands });
+    c.r0 = -1; c.kind = null; c.cands = []; c.ok = true;
+  };
+  const N = text.length;
+  for (let at = 0; at < N;) {
+    let x = at;
+    while (x < N && text.charCodeAt(x) === 32) x++;
+    const ind = x - at, ch = x < N ? text.charCodeAt(x) : 10;
+    let nl = text.indexOf('\n', x);
+    if (nl < 0) nl = N;
+    // (blank and comment lines belong to the entry before them)
+    if (ch !== 10 && ch !== 13 && ch !== 35) {
+      for (const c of st) {
+        if (ind < c.col) close(c, at);
+        else if (ind === c.col) {
+          ENTRY_LINE.lastIndex = x;
+          const m = ENTRY_LINE.exec(text);
+          const k = m && m.index === x && m.index + m[0].length <= nl + 1 ? (m[1] ? 'seq' : 'map') : null;
+          if (!k) { if (c.r0 >= 0) c.ok = false; }
+          else if (c.r0 < 0) { c.r0 = at; c.kind = k; c.cands.push(at); }
+          else if (k !== c.kind) c.ok = false;
+          else c.cands.push(at);
+        }
+      }
+    }
+    at = nl + 1;
+  }
+  for (const c of st) close(c, N);
+  if (!best.span || best.span < minPiece * 2) return null;
+  const { col, kind, r0, r1, cands } = best;
+  const n = Math.min(parts, Math.floor(best.span / minPiece));
+  const cuts = [r0];
+  for (let q = 1; q < n; q++) {
+    const want = r0 + Math.floor((r1 - r0) * q / n);
+    const c = cands[Math.min(cands.length - 1, firstAtLeast(cands, want))];
+    if (c > cuts[cuts.length - 1]) cuts.push(c);
+  }
+  cuts.push(r1);
+  if (cuts.length < 3) return null;
+  const ph = ' '.repeat(col) + (kind === 'map' ? `${PROBE}: 0\n` : '- 0\n');
+  return { col, kind, r0, r1, cuts, ph, outer: text.slice(0, r0) + ph + text.slice(r1) };
+}
+// the placeholder's collection in the outer conversion, or null; pieceJob(q):
+// what to convert for piece q -- its text with a probe when text follows, and
+// the options -- for yamlDocument (a helper worker, or the caller)
+export function yamlLocate(outerConv, split) {
+  if (!outerConv.segs) return null; // (a parse error)
+  const loc = locate(outerConv.segs, split.outer.length, split.r0, split.r0);
+  if (!loc || loc.i !== loc.j || loc.C.ls[loc.i] !== split.r0 || loc.oldEnd !== split.r0 + split.ph.length) return null;
+  if (loc.C.col !== split.col || loc.C.kind !== split.kind) return null;
+  return loc;
+}
+export function pieceJob(text, split, loc, q) {
+  const base = split.cuts[q], end = split.cuts[q + 1];
+  return { text: text.slice(base, end) + probeFor(loc.C, end, text.length), opts: { pad: loc.C.pad } };
+}
+export function yamlJoin(text, outerConv, split, loc, subs, maxLen = Infinity) {
+  const G = outerConv.segs;
+  const an = firstAtLeast(G.anchors, split.r0);
+  if (an < G.anchors.length && G.anchors[an] < split.r0 + split.ph.length) return null;
+  const pieces = [];
+  for (let q = 0; q < subs.length; q++) {
+    const base = split.cuts[q], end = split.cuts[q + 1];
+    if (/^(?:---|\.\.\.)(?:[ \t\r\n]|$)|^%/m.test(text.slice(base, end))) return null;
+    const k = checkPiece(subs[q], loc.C, end - base, probeFor(loc.C, end, text.length));
+    if (k < 0) return null;
+    pieces.push({ sub: subs[q], k, base, end });
+  }
+  const y = splice(outerConv, split.outer, text, loc, joinPieces(text, pieces), maxLen);
+  if (!y) return null;
+  G.minSpan = DEFAULT_MIN_SPAN; // (the outer text's 0: later edits keep only large collections)
+  delete y.jsonEdit;
+  return y;
+}
+// in-thread, for tests: the same pieces converted one after another
+export function yamlDocumentInPieces(Y, text, parts, opts = {}) {
+  const split = yamlSplit(text, parts, opts);
+  if (!split) return null;
+  const outerConv = yamlDocument(Y, split.outer, Infinity, { minSpan: 0 });
+  const loc = yamlLocate(outerConv, split);
+  if (!loc) return null;
+  const subs = [];
+  for (let q = 0; q + 1 < split.cuts.length; q++) { const job = pieceJob(text, split, loc, q); subs.push(yamlDocument(Y, job.text, Infinity, job.opts)); }
+  return yamlJoin(text, outerConv, split, loc, subs);
 }
 
 // Format for a YAML document: the yaml library writes each document again

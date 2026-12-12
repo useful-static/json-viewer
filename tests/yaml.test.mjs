@@ -3,7 +3,7 @@
 // and what JSON cannot hold is a listed error at its line.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadYaml, yamlDocument, yamlEdit, formatYaml, jsonToYaml, looksLikeYaml, isYamlName } from '../js/yaml.js';
+import { loadYaml, yamlDocument, yamlDocumentInPieces, yamlEdit, formatYaml, jsonToYaml, looksLikeYaml, isYamlName } from '../js/yaml.js';
 import { parse } from '../js/json-parse.js';
 import { parseCompact, editCompact } from '../js/json-compact.js';
 import { view, atOffsetC, descC, locateC } from '../js/compact-query.js';
@@ -144,7 +144,9 @@ test('YAML tree queries: the node at a YAML offset, positions in the YAML', () =
 
 // (yamlEdit's fuzz: random documents of nested block maps and lists, random
 // typing; each edit's answer must be a full conversion's, exactly)
-export function yamlEditFuzz(Y, { seed: seed0 = 7, rounds = 16, steps = 60, minSpan } = {}) {
+// (inPieces: each document first converted in pieces -- yamlSplit, yamlJoin --
+// which must equal a whole conversion, and edited from there)
+export function yamlEditFuzz(Y, { seed: seed0 = 7, rounds = 16, steps = 60, minSpan, inPieces = false } = {}) {
   let seed = seed0;
   // (the high bits: an LCG's low bits cycle)
   const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >>> 15) % n; };
@@ -171,7 +173,21 @@ export function yamlEditFuzz(Y, { seed: seed0 = 7, rounds = 16, steps = 60, minS
   const typing = ['x', 'y', '1', '0', ' ', '', '', 'zz', '\n', 'q9: 9\n', '- 4\n', '\n  sub: 1', '  - 5\n', '    w: 2\n'];
   const breaking = ['.inf', ': ', '#', '[', ']', '"', "'", '&a ', '*a', 'k1_0: dup\n', '---\n', '...\n', '%YAML 1.2\n', '  ', '\t', '? ', '- ', '\n- ', '\nk1_1:', '|', '>-', '|2', '{', '}', ',', '!!str ', '!x ', '<<: ', '\r\n', 'a: &b 1\n', 'c: *b\n'];
   const dumpSegs = (g) => g && { kind: g.kind, col: g.col, pad: g.pad, idx: g.idx, tEnd: g.tEnd, ls: [...g.ls], js: [...g.js], je: [...g.je], sa: [...g.sa], keys: g.keys, kids: g.kids.map(dumpSegs) };
-  const conv = (t) => yamlDocument(Y, t, Infinity, minSpan === undefined ? {} : { minSpan });
+  const conv0 = (t) => yamlDocument(Y, t, Infinity, minSpan === undefined ? {} : { minSpan });
+  let joined = 0;
+  const conv = (t) => {
+    const full = conv0(t);
+    if (!inPieces || minSpan !== undefined) return full;
+    const y = yamlDocumentInPieces(Y, t, 2 + rnd(3), { minPiece: 1 });
+    if (!y) return full;
+    joined++;
+    const where = `seed ${seed0} in pieces: ${JSON.stringify(t)}`;
+    assert.equal(y.text, full.text, where);
+    for (const f of ['start', 'end', 'key']) assert.deepEqual([...y.src[f]], [...full.src[f]], `${where}: src.${f}`);
+    assert.deepEqual(y.errors, full.errors, where);
+    assert.deepEqual([...y.segs.anchors], [...full.segs.anchors], `${where}: anchors`);
+    return y;
+  };
   // eligible: an edit between two documents with no problems; withProblems:
   // edits converted where they landed in a document with a problem elsewhere
   let incremental = 0, eligible = 0, spliced = 0, withProblems = 0;
@@ -194,7 +210,8 @@ export function yamlEditFuzz(Y, { seed: seed0 = 7, rounds = 16, steps = 60, minS
         for (const f of ['start', 'end', 'key']) assert.deepEqual([...inc.src[f]], [...full.src[f]], `${where}: src.${f}`);
         assert.deepEqual(inc.errors, full.errors, where);
         assert.ok(full.segs, `${where}: the full conversion takes edits too`);
-        assert.deepEqual(dumpSegs(inc.segs.root), dumpSegs(full.segs.root), `${where}: segs`);
+        // (a joined document keeps more collections' entries than a whole conversion: its outer text's)
+        if (!inPieces) assert.deepEqual(dumpSegs(inc.segs.root), dumpSegs(full.segs.root), `${where}: segs`);
         assert.deepEqual([...inc.segs.anchors], [...full.segs.anchors], `${where}: anchors`);
         // (jsonEdit: the JSON's change, and the tree spliced over it is a parse's)
         const [jf, jt] = inc.jsonEdit, jd = inc.text.length - prevText.length;
@@ -211,7 +228,7 @@ export function yamlEditFuzz(Y, { seed: seed0 = 7, rounds = 16, steps = 60, minS
       if (!full.segs || (full.errors.length && rnd(4) === 0)) { text = doc(); prev = conv(text); }
     }
   }
-  return { incremental, eligible, spliced, withProblems, missed };
+  return { incremental, eligible, spliced, withProblems, missed, joined };
 }
 
 test('yamlEdit: an edit converted where it landed equals a full conversion', () => {
@@ -251,5 +268,34 @@ test('yamlEdit: a quote the yaml library leaves open without a parse error conve
   const r = yamlEdit(Y, yamlDocument(Y, a), a, b, 177, 188);
   assert.ok(!r || r.text === yamlDocument(Y, b).text);
   assert.equal(r, null);
+});
+
+test('yamlDocumentInPieces: a document converted in pieces equals a whole conversion, and edits on from there', () => {
+  const r = yamlEditFuzz(Y, { seed: 11, inPieces: true });
+  assert.ok(r.joined >= 50 && r.incremental >= 100, `joined ${r.joined}, incremental ${r.incremental}`);
+});
+
+test('yamlDocumentInPieces: what a piece alone cannot see', () => {
+  const rows = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join('');
+  const cases = {
+    // a key repeated in two pieces: a parse error in the whole text, none in either piece
+    'a key in two pieces': rows(400, (i) => `k${i}: ${i}\n`) + 'k3: again\n',
+    // the region's collection anchored, its entries under an alias's reach
+    'an anchored region': 'rows: &r\n' + rows(400, (i) => `  - n${i}\n`) + 'ref: *r\n',
+    // lines that look like entries inside a block scalar
+    'a block scalar': 'x: |\n' + rows(400, (i) => `  k${i}: v\n`) + 'y: 1\n',
+    // a nested region with text after it
+    'a nested region': 'head: 1\nrows:\n' + rows(400, (i) => `  - id: ${i}\n    t: [a, ${i}]\n`) + 'tail: 2\n',
+  };
+  let joined = 0;
+  for (const [what, t] of Object.entries(cases)) {
+    const full = yamlDocument(Y, t), y = yamlDocumentInPieces(Y, t, 4, { minPiece: 64 });
+    if (!y) continue;
+    joined++;
+    assert.equal(y.text, full.text, what);
+    assert.deepEqual(y.errors, full.errors, what);
+    for (const f of ['start', 'end', 'key']) assert.deepEqual([...y.src[f]], [...full.src[f]], `${what}: src.${f}`);
+  }
+  assert.ok(joined >= 1, `joined ${joined}`); // (the nested region at least)
 });
 
