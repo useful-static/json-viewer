@@ -311,13 +311,15 @@ function checkPiece(sub, C, pieceLen, probe) {
   if (k < 1 || (probe && (sg.ls[k] !== pieceLen || (sg.keys && sg.keys[k] !== PROBE)))) return -1;
   return k;
 }
-function convertPiece(Y, text, base, end, C, minSpan, maxLen, errorsOk = false, fast = true) {
+// (why: told .parse when its conversion had a parse error)
+function convertPiece(Y, text, base, end, C, minSpan, maxLen, errorsOk = false, fast = true, why = null) {
   const piece = text.slice(base, end);
   // (a document marker or directive in it splits or changes the whole text)
   if (/^(?:---|\.\.\.)(?:[ \t\r\n]|$)|^%/m.test(piece)) return null;
   const probe = probeFor(C, end, text.length);
   const opts = { pad: C.pad, minSpan, keepSegs: true, adopt: false, fast };
   const sub = yamlDocument(Y, piece + probe, maxLen, opts);
+  if (why && sub && (!sub.segs || sub.segs.parseEnd)) why.parse = true;
   const k = sub ? checkPiece(sub, C, piece.length, probe) : -1;
   if (k < 0) return null;
   return !sub.segs.parseEnd || (errorsOk && recoversAlone(Y, sub, k, piece, probe, C, maxLen, opts)) ? { sub, k, base, end } : null;
@@ -520,16 +522,32 @@ function splice(prev, prevText, text, loc, run, maxLen) {
 export function yamlEdit(Y, prev, prevText, text, from, to, maxLen = Infinity) {
   const G = prev.segs, loc = !G || G.parseEnd ? null : locate(G, prevText.length, from, to);
   if (!loc) return null;
+  const y = editAt(Y, prev, prevText, text, loc, maxLen);
+  if (y !== 'up') return y;
+  // (in a nested collection, a parse error there or a kept one's span in
+  // part: the root entry holding it, converted as the root's -- the library
+  // reads it twice, recoversAlone: when it is at most a quarter of the text,
+  // else the whole text is less)
+  const R = G.root, m = loc.chain[0][1], oldEnd = m + 1 < R.ls.length ? R.ls[m + 1] : prevText.length;
+  if ((oldEnd - R.ls[m]) * 4 > prevText.length) return null;
+  return editAt(Y, prev, prevText, text, { C: R, chain: [], i: m, j: m, regionEnd: prevText.length, oldEnd }, maxLen) || null;
+}
+// loc's entries converted and spliced -> the answer, null, or 'up': nested,
+// and the root entry holding it may convert where this did not
+function editAt(Y, prev, prevText, text, loc, maxLen) {
+  const G = prev.segs, nested = loc.chain.length > 0;
   const sp = G.errorSpan, b0 = loc.C.ls[loc.i];
   const covers = !sp || (b0 <= sp[0] && loc.oldEnd >= sp[1]), clear = sp && (loc.oldEnd <= sp[0] || b0 >= sp[1]);
-  if (!covers && !clear) return null;
+  if (!covers && !clear) return nested ? 'up' : null;
   const delta = text.length - prevText.length, base = loc.C.ls[loc.i], end = loc.oldEnd + delta;
   // (the converted piece must end at a line start: the next entry's line whole)
   if (end < text.length && text.charCodeAt(end - 1) !== 10) return null;
   const an = firstAtLeast(G.anchors, base);
   if (an < G.anchors.length && G.anchors[an] < loc.oldEnd) return null;
-  const piece = convertPiece(Y, text, base, end, loc.C, G.minSpan, maxLen, covers && loc.chain.length === 0);
-  const y = piece && splice(prev, prevText, text, loc, joinPieces(text, [piece]), maxLen);
+  const why = {};
+  const piece = convertPiece(Y, text, base, end, loc.C, G.minSpan, maxLen, covers && !nested, true, why);
+  if (!piece) return nested && why.parse ? 'up' : null;
+  const y = splice(prev, prevText, text, loc, joinPieces(text, [piece]), maxLen);
   if (y && covers) { if (piece.sub.segs.parseEnd) G.errorSpan = [base, end]; else delete G.errorSpan; }
   else if (y && loc.oldEnd <= sp[0]) G.errorSpan = [sp[0] + delta, sp[1] + delta];
   return y;

@@ -310,8 +310,13 @@ test('yamlEdit: a parse error typed in a root entry converts where it landed, an
   assert.ok(type(at, at, '"').errors.some((e) => e.severity === 'error'));
   type(at + 1, at + 1, 'x');
   assert.equal(type(at, at + 2, '').errors.length, 0);
-  // (one past the root's entries -- a nested list's -- or an edit away from
-  // the error while it is there: the whole text)
+  // (one in a nested collection -- a row's map, kept at minSpan 0: the root
+  // entry holding it converts; a flow left open, swallowing the rows after
+  // it: the whole text)
+  const nq = text.indexOf('"user 9"') + 1;
+  assert.ok(type(nq, nq, '"').errors.some((e) => e.severity === 'error'));
+  type(nq + 1, nq + 1, 'w');
+  assert.equal(type(nq, nq + 2, '').errors.length, 0);
   const inner = text.indexOf('[a, b]', text.indexOf('id: 9')) + 1;
   assert.equal(yamlEdit(Y, prev, text, text.slice(0, inner) + '[' + text.slice(inner), inner, inner), null);
   type(at, at, '"');
