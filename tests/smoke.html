@@ -73,6 +73,19 @@ ok(val2.valid === false, 'worker validate invalid');
   const { encodeShare } = await import('../js/share.js');
   const ys = await askW(183, 'parseShare', { payload: await encodeShare('# c\na: [1, 2]\n'), kind: 'yaml' });
   ok(ys.kind === 'yaml' && ys.text === '# c\na: [1, 2]\n' && ys.root && ys.root.type === 'object' && ys.root.start === 4, `worker a YAML share opens as YAML [${ys.kind}, ${JSON.stringify(ys.root)}]`);
+  // an edit to one top-level entry converts that entry only, its values and
+  // positions as a whole conversion's
+  const y0 = '# c\na: 1\nb:\n  - x\n  - y\nc: 3\n';
+  const yp = await askW(186, 'parse', { text: y0, yaml: true });
+  const ypBad = await askW(190, 'parse', { text: 'a: [1,\nb: 2\n', yaml: true });
+  ok(yp.yamlEditsInPlace === true && ypBad.yamlEditsInPlace === false, `worker says whether a YAML document's edits convert where they land [${yp.yamlEditsInPlace}, ${ypBad.yamlEditsInPlace}]`);
+  await askW(191, 'parse', { text: y0, yaml: true });
+  const at = y0.indexOf('- y') + 2;
+  const ye = await askW(187, 'edit', { base: y0.length, len: y0.length + 2, changes: [[at, at + 1, 'yzz']] });
+  const yl = await askW(188, 'locate', { parts: [{ key: 'c' }] });
+  const yj = await askW(189, 'json', {});
+  ok(ye.yamlSpliced === true && JSON.parse(yj.text).b[1] === 'yzz' && yl.loc && yl.loc.desc.start === y0.indexOf('c: 3') + 3 + 2,
+    `worker a YAML edit converts its entry only [${ye.yamlSpliced}, ${yj.text && yj.text.replace(/\s+/g, '')}, ${JSON.stringify(yl.loc)}]`);
   await askW(184, 'parse', { text: '[{"s":"a","n":1},{"s":"b","n":2},{"s":"a","n":3}]' });
 }
 const val3 = await askW(161, 'validate', { schemaText: JSON.stringify({ type: 'array', items: { properties: { n: { type: 'string' } } } }) });
@@ -83,6 +96,8 @@ const jp = await askW(17, 'jsonpath', { expr: '$[*].s' });
 ok(jp.matches && jp.matches.length === 3, 'worker jsonpath');
 const df = await askW(18, 'diff', { otherText: '[{"s":"a","n":1},{"s":"b","n":2},{"s":"X","n":3}]' });
 ok(df.changes && df.changes.length === 1, 'worker diff');
+const dfY = await askW(185, 'diff', { otherText: '- {s: a, n: 1}\n- {s: b, n: 2}\n- {s: a, n: 30}\n' });
+ok(dfY.otherOk === true && dfY.changes.length === 1 && dfY.changes[0].path === '$[2].n', `worker diff against a YAML second document [${JSON.stringify(dfY.changes)}]`);
 const dfBad = await askW(181, 'diff', { otherText: '[{"s":"a","n":1},{"s":"b","n":2},{"s":"X","n":3},' });
 ok(dfBad.otherOk === false && Array.isArray(dfBad.changes), `worker diff against a second document with errors says so [otherOk ${dfBad.otherOk}, ${dfBad.changes && dfBad.changes.length} changes]`);
 const gr = await askW(19, 'graph', { parts: [], maxNodes: 50 });

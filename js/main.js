@@ -74,8 +74,18 @@ function scheduleEdit() {
   clearTimeout(editTimer);
   editTimer = setTimeout(flushEdits, 300);
 }
+// One edit in flight at a time: changes made meanwhile collect in the editor
+// and go together when it lands (a YAML edit that converts the whole text
+// takes seconds on a large one; each queued alone would convert it again).
+// A caller awaiting this has every change so far applied.
+let flushing = null;
 async function flushEdits() {
   clearTimeout(editTimer);
+  if (flushing) { await flushing; return flushEdits(); }
+  flushing = flushOnce();
+  try { await flushing; } finally { flushing = null; }
+}
+async function flushOnce() {
   if (!code || !code.isEditor) return;
   const delta = code.takeChanges();
   if (!delta) return;
@@ -266,7 +276,10 @@ function applyParsed(res, text, opts = {}) {
   document.title = 'json.place' + (opts.name ? ` — ${opts.name}` : '');
   if (!opts.fromEdit) { if (opts.path) tree.select(parsePath(opts.path)); else tree.select([]); }
   if (state.graphView) refreshGraph();
-  if (!opts.fromEdit && !state.editMode && state.len <= (state.kind === 'yaml' ? YAML_EDIT_DEFAULT_MAX : EDIT_DEFAULT_MAX) && editByDefault()) toggleEdit();
+  // (a YAML document whose edits cannot convert where they land: converting
+  // the whole of it per edit, the editor only for a small one)
+  const editMax = state.kind === 'yaml' && !res.yamlEditsInPlace ? YAML_EDIT_DEFAULT_MAX : EDIT_DEFAULT_MAX;
+  if (!opts.fromEdit && !state.editMode && state.len <= editMax && editByDefault()) toggleEdit();
 }
 
 // a worker request the user waits on: the loader (busy.js) if it runs long

@@ -3,9 +3,9 @@
 // and what JSON cannot hold is a listed error at its line.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadYaml, yamlDocument, formatYaml, jsonToYaml, looksLikeYaml, isYamlName } from '../js/yaml.js';
+import { loadYaml, yamlDocument, yamlEdit, formatYaml, jsonToYaml, looksLikeYaml, isYamlName } from '../js/yaml.js';
 import { parse } from '../js/json-parse.js';
-import { parseCompact } from '../js/json-compact.js';
+import { parseCompact, editCompact } from '../js/json-compact.js';
 import { view, atOffsetC, descC, locateC } from '../js/compact-query.js';
 import { fixtures, scalars, generatedDoc } from './sample-docs.mjs';
 
@@ -115,7 +115,7 @@ test('YAML positions: each value, its key and an alias, in the YAML text', () =>
   // compact ids are the values in written order (pre-order), as src's are
   const got = []; for (let id = 0; id < d.src.start.length; id++) got.push([c.text.slice(c.start[id], c.end[id]).replace(/\s+/g, ''), at(id), key(id)]);
   assert.deepEqual(got.slice(1), [
-    ['1', '1', 'a'], ['["x",{"k":"v"}]', '- x\n  - &r {k: v}\n', 'b'], ['"x"', 'x', null], ['{"k":"v"}', '{k: v}', null], ['"v"', 'v', 'k'],
+    ['1', '1', 'a'], ['["x",{"k":"v"}]', '- x\n  - &r {k: v}', 'b'], ['"x"', 'x', null], ['{"k":"v"}', '{k: v}', null], ['"v"', 'v', 'k'],
     ['{"k":"v"}', '*r', 'c'], ['"v"', '*r', 'c'], ['null', 'd', 'd'],
   ]);
 });
@@ -138,6 +138,118 @@ test('YAML tree queries: the node at a YAML offset, positions in the YAML', () =
   assert.equal(pathAt('*a'), '[{"key":"again"}]');
   const loc = locateC(c, [{ key: 'list' }, { index: 1 }]);
   assert.equal(src.slice(loc.desc.start, loc.desc.end), '{k: v}');
-  assert.equal(src.slice(descC(c, 0).start, descC(c, 0).end), src);
+  // (a block collection: from its first entry to its last value's end)
+  assert.equal(src.slice(descC(c, 0).start, descC(c, 0).end), src.trimEnd());
+});
+
+// (yamlEdit's fuzz: random documents of nested block maps and lists, random
+// typing; each edit's answer must be a full conversion's, exactly)
+export function yamlEditFuzz(Y, { seed: seed0 = 7, rounds = 16, steps = 60, minSpan } = {}) {
+  let seed = seed0;
+  // (the high bits: an LCG's low bits cycle)
+  const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >>> 15) % n; };
+  const pick = (a) => a[rnd(a.length)];
+  // (.inf and an unknown tag: a problem at one value, the rest converting)
+  const scalarV = (i) => (rnd(25) ? pick([`${i}`, `n${i}`, `"q ${i}"`, '1.10', 'true', '~', `[a, ${i}]`, `{x: ${i}}`, `'s ${i}'`]) : pick(['.inf', '!x 2']));
+  // a block value at indent ind, depth d left
+  const block = (ind, d, i) => {
+    const sp = ' '.repeat(ind), n = (ind ? 1 : 3) + rnd(4), out = [];
+    const map = rnd(2) === 0;
+    for (let m = 0; m < n; m++) {
+      const head = map ? `${sp}k${i}_${m}:` : `${sp}-`;
+      const r = d > 0 ? rnd(6) : 5;
+      if (rnd(6) === 0) out.push(`${sp}# note ${m}\n`);
+      if (r < 2) out.push(`${head}\n${block(ind + 2, d - 1, i * 10 + m)}`);
+      else if (r === 2 && !map) out.push(`${head} ${block(0, 0, m).replace(/^\s+/, '').replace(/\n(?=.)/g, '\n' + sp + '  ')}`);
+      else if (r === 3) out.push(`${head} |\n${sp}  line ${m}\n${sp}  two\n`);
+      else out.push(`${head} ${scalarV(m)}${rnd(5) ? '' : '  # c'}\n`);
+    }
+    return out.join('');
+  };
+  const doc = () => (rnd(3) ? '' : '# head\n') + block(0, 3, 1);
+  // mostly typing (letters, digits, a new entry, a deletion), sometimes a break
+  const typing = ['x', 'y', '1', '0', ' ', '', '', 'zz', '\n', 'q9: 9\n', '- 4\n', '\n  sub: 1', '  - 5\n', '    w: 2\n'];
+  const breaking = ['.inf', ': ', '#', '[', ']', '"', "'", '&a ', '*a', 'k1_0: dup\n', '---\n', '...\n', '%YAML 1.2\n', '  ', '\t', '? ', '- ', '\n- ', '\nk1_1:', '|', '>-', '|2', '{', '}', ',', '!!str ', '!x ', '<<: ', '\r\n', 'a: &b 1\n', 'c: *b\n'];
+  const dumpSegs = (g) => g && { kind: g.kind, col: g.col, pad: g.pad, idx: g.idx, tEnd: g.tEnd, ls: [...g.ls], js: [...g.js], je: [...g.je], sa: [...g.sa], keys: g.keys, kids: g.kids.map(dumpSegs) };
+  const conv = (t) => yamlDocument(Y, t, Infinity, minSpan === undefined ? {} : { minSpan });
+  // eligible: an edit between two documents with no problems; withProblems:
+  // edits converted where they landed in a document with a problem elsewhere
+  let incremental = 0, eligible = 0, spliced = 0, withProblems = 0;
+  const missed = [];
+  for (let round = 0; round < rounds; round++) {
+    let text = doc(), prev = conv(text);
+    for (let step = 0; step < steps; step++) {
+      const from = rnd(text.length + 1), to = Math.min(text.length, from + (rnd(3) ? 0 : rnd(12)));
+      const next = text.slice(0, from) + (rnd(5) ? pick(typing) : pick(breaking)) + text.slice(to);
+      const full = conv(next);
+      const where = `seed ${seed0} round ${round} step ${step} [${from}, ${to}) of ${JSON.stringify(text)} -> ${JSON.stringify(next)}`;
+      const could = prev.segs && full.segs && !prev.errors.length && !full.errors.length && from >= prev.segs.root.ls[0];
+      const broken = prev.errors.length > 0;
+      const prevText = prev.text;
+      const inc = yamlEdit(Y, prev, text, next, from, to);
+      if (could) { eligible++; if (!inc) missed.push(where); }
+      if (inc) {
+        incremental++; if (broken) withProblems++;
+        assert.equal(inc.text, full.text, where);
+        for (const f of ['start', 'end', 'key']) assert.deepEqual([...inc.src[f]], [...full.src[f]], `${where}: src.${f}`);
+        assert.deepEqual(inc.errors, full.errors, where);
+        assert.ok(full.segs, `${where}: the full conversion takes edits too`);
+        assert.deepEqual(dumpSegs(inc.segs.root), dumpSegs(full.segs.root), `${where}: segs`);
+        assert.deepEqual([...inc.segs.anchors], [...full.segs.anchors], `${where}: anchors`);
+        // (jsonEdit: the JSON's change, and the tree spliced over it is a parse's)
+        const [jf, jt] = inc.jsonEdit, jd = inc.text.length - prevText.length;
+        assert.equal(prevText.slice(0, jf) + inc.text.slice(jf, jt + jd) + prevText.slice(jt), inc.text, `${where}: jsonEdit`);
+        if (jt > jf || jd) {
+          const sp = editCompact(parseCompact(prevText), inc.text, jf, jt), want = parseCompact(inc.text);
+          if (sp && typeof sp === 'object') { spliced++; for (const f of ['type', 'start', 'end', 'keyStart']) assert.deepEqual([...sp[f].subarray(0, sp.len)], [...want[f].subarray(0, want.len)], `${where}: editCompact ${f}`); }
+        }
+        prev = inc;
+      } else prev = full;
+      text = next;
+      // (a broken document mostly stays broken under random typing: after a
+      // while, a fresh one)
+      if (!full.segs || (full.errors.length && rnd(4) === 0)) { text = doc(); prev = conv(text); }
+    }
+  }
+  return { incremental, eligible, spliced, withProblems, missed };
+}
+
+test('yamlEdit: an edit converted where it landed equals a full conversion', () => {
+  for (const minSpan of [undefined, 0]) {
+    const r = yamlEditFuzz(Y, { seed: 7, minSpan });
+    // (nested: more edits change a collection's column or kind, or reach an anchor)
+    assert.ok(r.eligible >= 100 && r.missed.length <= r.eligible / (minSpan === 0 ? 5 : 10) && r.spliced >= r.eligible / 4 && r.withProblems >= 20,
+      `minSpan ${minSpan}: incremental ${r.incremental}, spliced ${r.spliced}, with problems ${r.withProblems}; eligible ${r.eligible}, missed ${r.missed.length}: ${r.missed.slice(0, 4).join(' | ')}`);
+  }
+});
+
+test('yamlEdit: anchors and aliases -- an edit at one converts the whole text', () => {
+  const cases = [
+    // [text, what is replaced, by what, converted in place?]
+    ['a: &b 1\nb: x\nc: *b\n', '&b ', '', false], // (the anchor gone: c's alias has none)
+    ['a: &b 1\nb: x\nc: *b\n', '1', '2', false], // (the anchor's value: c's too)
+    ['a: &b 1\nb: x\nc: *b\n', 'x', 'y', true], // (neither: in place)
+    ['a: 1\nb: x\nc: 3\n', 'x', '*q', false], // (an alias typed: to no anchor)
+    ['base: &m\n  x: 1\n  y: 2\nref: *m\n', '2', '5', false], // (inside an anchored map)
+  ];
+  for (const [t, what, by, inPlace] of cases) {
+    const at = t.indexOf(what), next = t.slice(0, at) + by + t.slice(at + what.length);
+    for (const minSpan of [undefined, 0]) {
+      const opts = minSpan === undefined ? {} : { minSpan };
+      const r = yamlEdit(Y, yamlDocument(Y, t, Infinity, opts), t, next, at, at + what.length);
+      assert.equal(!!r, inPlace, `${JSON.stringify(t)}: ${JSON.stringify(what)} -> ${JSON.stringify(by)} (minSpan ${minSpan})`);
+      if (r) assert.equal(r.text, yamlDocument(Y, next).text);
+    }
+  }
+});
+
+test('yamlEdit: a quote the yaml library leaves open without a parse error converts the whole text', () => {
+  // (the fuzz's seed 458: a ' typed inside an explicit key's list swallows
+  // the entries after it, with no parse error -- the probe entry catches it)
+  const a = "k1_0:\n  k10_0:\n?     - - [a, 0]  # c\n      - true\n      # note 2\n      - true  # c\n      - 1.10\n      - 1.10  # c\n      - 's 5'\n    -\n      k1001_0: ~\n    -\n      # note 0\n      - 0  # c\n      - true\n      # note 2\n      - 1.10\n#  - 5\n1: \"q 1\"  # c\n# note 2\nk1_2: true  # 0c\n# note 3\nk1_3: true\nk1_4: [a, 4]\nk1_5: ~\n";
+  const b = "k1_0:\n  k10_0:\n?     - - [a, 0]  # c\n      - true\n      # note 2\n      - true  # c\n      - 1.10\n      - 1.10  # c\n      - 's 5'\n    -\n      k1001_0: ~\n    -\n      # note 0\n     '     - true\n      # note 2\n      - 1.10\n#  - 5\n1: \"q 1\"  # c\n# note 2\nk1_2: true  # 0c\n# note 3\nk1_3: true\nk1_4: [a, 4]\nk1_5: ~\n";
+  const r = yamlEdit(Y, yamlDocument(Y, a), a, b, 177, 188);
+  assert.ok(!r || r.text === yamlDocument(Y, b).text);
+  assert.equal(r, null);
 });
 

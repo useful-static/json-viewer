@@ -20,7 +20,7 @@ import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindow
 import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
-import { loadYaml, yamlDocument, formatYaml, jsonToYaml } from './yaml.js';
+import { loadYaml, yamlDocument, yamlEdit, formatYaml, jsonToYaml, isYamlName, looksLikeYaml } from './yaml.js';
 import { csvToJson } from './csv-import.js';
 
 // the WebAssembly parser (wasm/parse.wasm, built at deploy): a whole-text
@@ -93,7 +93,7 @@ async function fetchBytes(url) {
 // so the compact attempt -- up to its syntax error -- is skipped;
 // { utf8 }: the text's own UTF-8 bytes (a load read them), for the parser
 function parseResult(t, { invalid = false, utf8 = null } = {}) {
-  ysrc = null; // (a JSON document)
+  ysrc = null; ylast = null; // (a JSON document)
   text = t = flatText(t);
   if (!invalid) {
     try {
@@ -126,11 +126,14 @@ function primitiveValue(node) {
 // (compact.src: the positions the page is told). Its errors are YAML's, at
 // YAML positions; the JSON is always valid. null: a JSON document.
 let ysrc = null;
-async function yamlResult(src) {
-  const y = yamlDocument(await loadYaml(), src, MAX_TEXT);
-  const res = parseResult(y.text);
-  compact.src = y.src; ysrc = src;
-  return { ...res, kind: 'yaml', ok: !y.errors.some((e) => e.severity === 'error'), errors: y.errors, stats: { ...res.stats, bytes: src.length }, root: descC(compact, 0), documents: y.documents };
+// (the last conversion of ysrc: yamlEdit converts an edit from it)
+let ylast = null;
+// (converted: src's conversion already made; res: its JSON's tree already taken)
+async function yamlResult(src, converted, res) {
+  const y = converted ?? yamlDocument(await loadYaml(), src, MAX_TEXT);
+  res ??= parseResult(y.text);
+  compact.src = y.src; ysrc = src; ylast = y;
+  return { ...res, kind: 'yaml', ok: !y.errors.some((e) => e.severity === 'error'), errors: y.errors, stats: { ...res.stats, bytes: src.length }, root: descC(compact, 0), documents: y.documents, yamlEditsInPlace: !!y.segs };
 }
 
 // a load's text in another format -> { text: its JSON text, from: what it
@@ -199,13 +202,31 @@ self.onmessage = async (e) => {
       const t0 = performance.now();
       if (len > MAX_TEXT) { self.postMessage({ id, error: tooLarge(len) }); return; }
       if (ysrc !== null) {
-        // YAML: the changes to its text, then the whole of it converted again
+        // YAML: the changes to its text; then only the top-level entries they
+        // touch converted (yamlEdit), or, when it cannot, the whole text
         if (ysrc.length !== base) { self.postMessage({ id, stale: true }); return; }
-        let y = ysrc;
-        for (let i = changes.length - 1; i >= 0; i--) { const [from, to, ins] = changes[i]; y = y.slice(0, from) + ins + y.slice(to); }
+        let y = ysrc, lo = Infinity, hi = -1;
+        for (let i = changes.length - 1; i >= 0; i--) {
+          const [from, to, ins] = changes[i];
+          y = y.slice(0, from) + ins + y.slice(to);
+          lo = Math.min(lo, from); hi = Math.max(hi, to);
+        }
         if (y.length !== len) { self.postMessage({ id, stale: true }); return; }
-        const t1 = performance.now(), r = await yamlResult(y);
-        self.postMessage({ id, ...r, editMs: { text: Math.round(t1 - t0), splice: 0, reply: Math.round(performance.now() - t1) } });
+        const t1 = performance.now();
+        const Y = await loadYaml();
+        const part = ylast && changes.length ? yamlEdit(Y, ylast, ysrc, y, lo, hi, MAX_TEXT) : null;
+        // (its JSON's tree: spliced where the JSON changed, as a JSON edit's is)
+        let res;
+        if (part && compact && compact.text === ylast.text) {
+          const [jf, jt] = part.jsonEdit;
+          if (jt - jf === 0 && part.text.length === compact.text.length) res = takeCompact(compact); // (only comments or layout)
+          else {
+            const sp = editCompact(compact, part.text, jf, jt);
+            if (sp && sp !== INVALID) res = takeCompact(sp);
+          }
+        }
+        const t2 = performance.now(), r = await yamlResult(y, part ?? undefined, res);
+        self.postMessage({ id, ...r, yamlSpliced: !!part, editMs: { text: Math.round(t1 - t0), splice: Math.round(t2 - t1), reply: Math.round(performance.now() - t2) } });
         return;
       }
       if (text.length !== base) { self.postMessage({ id, stale: true }); return; }
@@ -318,17 +339,23 @@ self.onmessage = async (e) => {
       const matches = jsonPath(plainDoc(), e.data.expr);
       self.postMessage({ id, matches: matches.slice(0, 1000), total: matches.length });
     } else if (cmd === 'diff') {
-      // the second document: a valid one through the fast parser and straight
-      // to a plain value (plainC); one with errors through parse()'s recovery
+      // the second document: YAML (a .yaml/.yml file, or a text that reads as
+      // YAML) through its JSON; a valid JSON one through the fast parser and
+      // straight to a plain value (plainC); one with errors through parse()'s recovery
       let otherPlain, otherOk = true;
       // (a picked file: read here, as a load reads one)
       const otherText = e.data.otherFile ? utf8Text(new Uint8Array(await e.data.otherFile.arrayBuffer())).text : e.data.otherText;
       if (otherText.length > MAX_TEXT) { self.postMessage({ id, error: tooLarge(otherText.length) }); return; }
-      try { otherPlain = plainC(parseFast(otherText), 0); }
-      catch (err) {
-        if (err !== BAIL) throw err;
-        const other = parse(otherText);
-        otherPlain = toPlain(other.root); otherOk = other.ok;
+      if (e.data.otherFile ? isYamlName(e.data.otherFile.name) : looksLikeYaml(otherText)) {
+        const y = yamlDocument(await loadYaml(), otherText, MAX_TEXT);
+        otherPlain = plainC(parseFast(y.text), 0); otherOk = !y.errors.some((x) => x.severity === 'error');
+      } else {
+        try { otherPlain = plainC(parseFast(otherText), 0); }
+        catch (err) {
+          if (err !== BAIL) throw err;
+          const other = parse(otherText);
+          otherPlain = toPlain(other.root); otherOk = other.ok;
+        }
       }
       // each change's values as previews (a removed subtree is not posted whole)
       const changes = diff(plainDoc(), otherPlain).map((c) => ({
