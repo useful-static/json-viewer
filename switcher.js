@@ -23,16 +23,17 @@
   var MARKS = {
     "cad.place": '<path d="M12 2.5l8.5 4.75v9.5L12 21.5l-8.5-4.75v-9.5z"/><path d="M3.5 7.25L12 12l8.5-4.75M12 12v9.5"/>',
     "json.place": '<path d="M9 3c-2.5 0-3.5 1.2-3.5 3.2v2.3c0 1.3-.8 2.2-2 2.5 1.2.3 2 1.2 2 2.5v2.3C5.5 19.8 6.5 21 9 21"/><path d="M15 3c2.5 0 3.5 1.2 3.5 3.2v2.3c0 1.3.8 2.2 2 2.5-1.2.3-2 1.2-2 2.5v2.3c0 1.8-1 3-3.5 3"/>',
+    "ocr.place": '<path d="M3 8V4.5A1.5 1.5 0 0 1 4.5 3H8M16 3h3.5A1.5 1.5 0 0 1 21 4.5V8M21 16v3.5a1.5 1.5 0 0 1-1.5 1.5H16M8 21H4.5A1.5 1.5 0 0 1 3 19.5V16"/><path d="M7.5 9h9M7.5 12h9M7.5 15h5"/>',
     "pcb.place": '<rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M9 7V4M15 7V4M9 20v-3M15 20v-3M7 9H4M7 15H4M20 9h-3M20 15h-3"/>',
     "ruler.free": '<rect x="2" y="7" width="20" height="10" rx="1.5"/><path d="M6 7v4M10 7v3M14 7v4M18 7v3"/>',
     "known.name": '<rect x="4" y="4" width="56" height="56" rx="14" fill="#e5484d" stroke="none"/><path d="M18 44V20h6v24zM30 44V28h6v16zM42 44V14h6v30z" fill="#fff" stroke="none"/>'
   };
   var NAMES = {
-    "cad.place": "CAD Place", "json.place": "JSON Place", "pcb.place": "PCB Place",
+    "cad.place": "CAD Place", "json.place": "JSON Place", "ocr.place": "OCR Place", "pcb.place": "PCB Place",
     "ruler.free": "Ruler", "known.name": "Useful Static"
   };
-  /* the live family, in order; ocr.place joins when it launches */
-  var SITES = ["cad.place", "json.place", "pcb.place", "ruler.free", "known.name"];
+  /* the live family, in order */
+  var SITES = ["cad.place", "json.place", "ocr.place", "pcb.place", "ruler.free", "known.name"];
 
   function markSvg(domain, cls) {
     var vb = domain === "known.name" ? "0 0 64 64" : "0 0 24 24";
