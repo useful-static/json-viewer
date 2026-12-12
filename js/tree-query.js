@@ -106,10 +106,16 @@ export function atOffset(root, offset) {
 
 // toPlain: the whole tree as a plain JS value (for Ajv validation). Bounded by
 // the document size; user-triggered.
+// a member set as JSON.parse sets it: "__proto__" is an own property (a plain
+// assignment would set the object's prototype and drop the member)
+export function setMember(o, key, v) {
+  if (key === '__proto__') Object.defineProperty(o, key, { value: v, enumerable: true, writable: true, configurable: true });
+  else o[key] = v;
+}
 export function toPlain(node) {
   if (!node) return null;
   switch (node.type) {
-    case 'object': { const o = {}; for (const c of node.children) o[c.key ?? ''] = toPlain(c.node); return o; }
+    case 'object': { const o = {}; for (const c of node.children) setMember(o, c.key ?? '', toPlain(c.node)); return o; }
     case 'array': return node.children.map(toPlain);
     case 'string': return node.value;
     case 'number': return Number(node.raw);

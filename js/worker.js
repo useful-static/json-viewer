@@ -16,7 +16,7 @@ import { jsonPath } from './jsonpath.js';
 import { diff, diffPreview } from './diff.js';
 import { MAX_TEXT, tooLarge } from './limits.js';
 import { parseCompact, parseLoose, editCompact, lineCol, BAIL, INVALID } from './json-compact.js';
-import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, searchC, csvC, jsonToYamlC } from './compact-query.js';
+import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, searchC, csvC, jsonToYamlC, plainC } from './compact-query.js';
 import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
@@ -44,6 +44,8 @@ function flat() {
   return text;
 }
 const R = () => (compact ? (flat(), view(compact, 0)) : root);
+// the document as a plain JS value (a compact tree: built straight from its arrays)
+const plainDoc = () => (compact ? (flat(), plainC(compact, 0)) : toPlain(root));
 // { all: true }: the caller reads the whole value (schema, CSV), not a few of its chars
 const resolve = (parts, { all = false } = {}) => {
   if (!compact) return resolvePath(root, parts);
@@ -120,7 +122,7 @@ async function validate(schemaText) {
   const Ajv = (await import('../vendor/ajv2020.mjs')).default;
   const ajv = new Ajv({ allErrors: true, strict: false });
   const validateFn = ajv.compile(JSON.parse(schemaText));
-  const valid = validateFn(toPlain(R()));
+  const valid = validateFn(plainDoc());
   return { valid, errors: validateFn.errors || [] };
 }
 
@@ -259,12 +261,12 @@ self.onmessage = async (e) => {
       const out = jsonrepair(flat());
       self.postMessage({ id, text: out, ...parseResult(out) });
     } else if (cmd === 'jsonpath') {
-      const matches = jsonPath(toPlain(R()), e.data.expr);
+      const matches = jsonPath(plainDoc(), e.data.expr);
       self.postMessage({ id, matches: matches.slice(0, 1000), total: matches.length });
     } else if (cmd === 'diff') {
       const other = parse(e.data.otherText);
       // each change's values as previews (a removed subtree is not posted whole)
-      const changes = diff(toPlain(R()), toPlain(other.root)).map((c) => ({
+      const changes = diff(plainDoc(), toPlain(other.root)).map((c) => ({
         kind: c.kind, path: c.path, parts: c.parts,
         ...('old' in c ? { old: diffPreview(c.old) } : {}), ...('new' in c ? { new: diffPreview(c.new) } : {}),
       }));

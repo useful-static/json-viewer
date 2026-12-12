@@ -100,3 +100,16 @@ test('collectValues parses single and multiple top-level values', () => {
   assert.deepEqual(collectValues(''), []);
   assert.deepEqual(collectValues('   '), []);
 });
+
+test('a "__proto__" member is data: toPlain and plainC keep it, JSONPath finds it', async () => {
+  const { parse } = await import('../js/json-parse.js');
+  const { parseCompact } = await import('../js/json-compact.js');
+  const { toPlain } = await import('../js/tree-query.js');
+  const { plainC } = await import('../js/compact-query.js');
+  const text = '{"__proto__": {"x": 1}, "a": 2}';
+  for (const plain of [toPlain(parse(text).root), plainC(parseCompact(text), 0)]) {
+    assert.deepEqual(Object.keys(plain), ['__proto__', 'a']);
+    assert.equal(Object.getPrototypeOf(plain), Object.prototype);
+    assert.deepEqual(jsonPath(plain, '$.__proto__.x').map((m) => m.value), [1]);
+  }
+});

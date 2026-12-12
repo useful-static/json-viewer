@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../js/json-parse.js';
 import { parseCompact, parseLoose, lineCol, BAIL } from '../js/json-compact.js';
-import { view, plainOf, descC, childrenWindowC, locateC, atOffsetC, tableWindowC, formatC, formatCompact, searchC, csvC, resolveC, jsonToYamlC } from '../js/compact-query.js';
+import { view, plainOf, descC, childrenWindowC, locateC, atOffsetC, tableWindowC, formatC, formatCompact, searchC, csvC, resolveC, jsonToYamlC, plainC } from '../js/compact-query.js';
 import { toPlain, graphModel } from '../js/tree-query.js';
 import { resolvePath } from '../js/path.js';
 import { searchTree } from '../js/fuzzy.js';
@@ -44,6 +44,7 @@ function check(src, label, { loose = false } = {}) {
   const yamlOf = (f) => { try { return f(); } catch (err) { return 'THROWS ' + err.message; } };
   assert.equal(yamlOf(() => jsonToYamlC(c)), yamlOf(() => jsonToYaml(p.root)), `${label}: yaml`);
   assert.deepEqual(toPlain(view(c, 0)), toPlain(p.root), `${label}: toPlain`);
+  assert.deepEqual(plainC(c, 0), toPlain(p.root), `${label}: plainC`);
   assert.deepEqual(graphModel(view(c, 0), [], 200), graphModel(p.root, [], 200), `${label}: graph`);
   every(p.root, (_, parts) => {
     const v = resolvePath(view(c, 0), parts);

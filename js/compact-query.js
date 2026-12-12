@@ -10,6 +10,7 @@ import { formatPath } from './path.js';
 import { fuzzyScore } from './fuzzy.js';
 import { csvCell, COLUMN_SAMPLE } from './csv.js';
 import { yamlString } from './yaml.js';
+import { setMember } from './tree-query.js';
 import { pickHint, HINT_SCAN } from './hint.js';
 
 const NAMES = [null, 'object', 'array', 'string', 'number', 'boolean', 'boolean', 'null', 'error'];
@@ -174,6 +175,24 @@ function plainLiteral(text, s, e) {
     if (code === 92 || code < 32 || (code >= 0xd800 && code <= 0xdfff)) return false;
   }
   return true;
+}
+
+// the node at id as a plain JS value (tree-query toPlain's answer, without
+// the object view): for JSONPath, validation and diff
+export function plainC(c, id) {
+  switch (c.type[id]) {
+    case OBJ: {
+      const o = {};
+      for (let k = c.first[id]; k >= 0; k = c.next[k]) setMember(o, (c.keyStart[k] < 0 && !(c.keys && c.keys.has(k))) ? '' : (keyOf(c, k) ?? ''), plainC(c, k));
+      return o;
+    }
+    case ARR: { const a = []; for (let k = c.first[id]; k >= 0; k = c.next[k]) a.push(plainC(c, k)); return a; }
+    case STR: return valueOf(c, id);
+    case NUM: return Number(rawOf(c, id));
+    case TRUE: return true;
+    case FALSE: return false;
+    default: return null;
+  }
 }
 
 // YAML of the whole tree (yaml.js jsonToYaml's answer, from the typed
