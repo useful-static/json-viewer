@@ -127,7 +127,7 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; }
 .sr-none { color: var(--muted); cursor: default; }
 .dialog { top: 50%; left: 50%; transform: translate(-50%, -50%); width: 520px; max-width: calc(100vw - 32px); padding-bottom: 12px; }
 .dialog input[type=text] { width: calc(100% - 24px); margin: 10px 12px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
-.dialog .fine, .dialog .warn { padding: 0 12px; }
+.dialog .fine, .dialog .warn, .panel > .fine { padding: 0 12px; }
 .warn { color: var(--warn); font-size: 12px; }
 .help { width: 100%; border-collapse: collapse; padding: 8px 12px; }
 .help td { padding: 3px 12px; font-size: 13px; }
@@ -223,5 +223,7 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; }
 #diffresults { max-height: 200px; overflow: auto; }
 
 /* M3: shelf */
-#shelflist li { display: flex; align-items: center; gap: 6px; }
+/* (no row padding: the buttons carry their own, so a name lines up with the input above) */
+#shelflist li { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+#shelflist li:hover { background: none; }
 #shelflist li button:first-child { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

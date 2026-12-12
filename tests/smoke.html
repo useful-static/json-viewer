@@ -295,6 +295,13 @@ if (adoc) {
   adoc.getElementById('graph').click();
   adoc.getElementById('transform').click();
   ok(adoc.activeElement && adoc.activeElement.id === 'jpathinput', 'app a menu item leaves focus in the panel it opened');
+  // the shelf panel's note starts where its input does (both inset from the panel's edge)
+  adoc.getElementById('saveshelf').click();
+  await new Promise((res) => setTimeout(res, 100));
+  const shelfNote = adoc.querySelector('#shelfpanel > .fine'), shelfIn = adoc.getElementById('shelfname');
+  const noteX = shelfNote.getBoundingClientRect().left + parseFloat(app.contentWindow.getComputedStyle(shelfNote).paddingLeft), inX = shelfIn.getBoundingClientRect().left;
+  ok(Math.abs(noteX - inX) <= 1 && inX - adoc.getElementById('shelfpanel').getBoundingClientRect().left >= 8, `app shelf note lines up with its input [note ${Math.round(noteX)}, input ${Math.round(inX)}]`);
+  adoc.getElementById('shelfclose').click();
   // each transform button stands level with its input (none stretched by an input's stray margin)
   const level = [['jpathinput', 'jpathgo'], ['jqinput', 'jqgo']].map(([i, b]) => {
     const ri = adoc.getElementById(i).getBoundingClientRect(), rb = adoc.getElementById(b).getBoundingClientRect();
