@@ -191,7 +191,11 @@ function setEditLabel() {
 function selectNode(parts, desc) {
   state.selectedPath = formatPath(parts);
   state.selectedParts = parts; state.selectedDesc = desc;
-  if (desc) { code.selectRange(desc.start, desc.end); code.scrollToOffset(desc.start); }
+  // the root is the whole text: selected, it is a caret at its start, never
+  // all of it (in the editor that was a whole-document selection after every
+  // load, which the next keystroke replaced), and no highlight in the view
+  if (desc && parts.length) { code.selectRange(desc.start, desc.end); code.scrollToOffset(desc.start); }
+  else if (desc) { if (code.clearSelection) code.clearSelection(); else code.selectRange(desc.start, desc.start); }
   const sp = '$' + (state.selectedPath ? '.' + state.selectedPath : '');
   $('selpath').textContent = sp;
   $('selpath').title = sp;

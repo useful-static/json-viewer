@@ -23,7 +23,12 @@ export function createFold({ row, more, btn, panel }) {
   const place = () => {
     const r = btn.getBoundingClientRect();
     panel.style.top = Math.round(r.bottom + 4) + 'px';
-    panel.style.right = Math.max(8, Math.round(document.documentElement.clientWidth - r.right)) + 'px';
+    const vw = document.documentElement.clientWidth;
+    panel.style.right = Math.max(8, Math.round(vw - r.right)) + 'px';
+    // under its button, unless that puts its left edge off the screen (a
+    // narrow window, the button left of centre): then shifted right to fit
+    const w = panel.getBoundingClientRect().width;
+    if (vw - parseFloat(panel.style.right) - w < 8) panel.style.right = Math.max(8, Math.round(vw - 8 - w)) + 'px';
   };
   const overflows = () => row.scrollWidth > row.clientWidth + 1;
 

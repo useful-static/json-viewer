@@ -122,6 +122,22 @@ ok(adoc && adoc.getElementById('viewer').hidden === false, 'app viewer visible')
 let autoEdit = false;
 for (let i = 0; i < 40 && adoc && !autoEdit; i++) { await new Promise((res) => setTimeout(res, 100)); autoEdit = !!adoc.querySelector('#code .cm-content'); }
 ok(autoEdit && adoc.getElementById('edit').getAttribute('aria-pressed') === 'true', 'app a small document opens in the editor');
+// a load selects the root, which is a caret in the editor -- never the whole
+// text (the next keystroke would replace it); a child selected is its span
+if (adoc) {
+  const selBg = () => adoc.querySelectorAll('#code .cm-selectionBackground').length;
+  await new Promise((res) => setTimeout(res, 150));
+  const afterLoad = selBg();
+  const child = [...adoc.querySelectorAll('#tree .tree-row')].find((r) => /\[\d+\]|\{\d+\}/.test(r.textContent) && !/^.?root/.test(r.textContent));
+  if (child) child.click();
+  await new Promise((res) => setTimeout(res, 200));
+  const afterChild = selBg();
+  adoc.querySelector('#tree .tree-row').click(); // the root again (the checks below expect it): a caret, no span
+  await new Promise((res) => setTimeout(res, 200));
+  const afterRoot = selBg();
+  ok(afterLoad === 0 && afterChild > 0 && afterRoot === 0,
+    `app selecting the root leaves no text selected in the editor; a child node selects its span [after load ${afterLoad}, a child ${afterChild}, the root ${afterRoot}]`);
+}
 // the editor's tokens are the page's (a key the colour of the tree's keys), not CodeMirror's light-only defaults
 if (adoc) {
   const aw = app.contentWindow;
@@ -390,6 +406,17 @@ if (adoc) {
   cd.setData('text/plain', 'pasted: yes\nn: 2\n');
   W.dispatchEvent(new W.ClipboardEvent('paste', { clipboardData: cd, bubbles: true, cancelable: true }));
   ok(await waitFor(() => /"pasted": "yes"/.test(codeText())), `app pasted YAML opens as JSON [${JSON.stringify(codeText().slice(0, 60))}]`);
+  // a phone-wide window: the bar folds into "…", whose menu stays on the screen
+  const w0 = app.style.width;
+  app.style.width = '390px';
+  await waitFor(() => !adoc.getElementById('more').hidden);
+  adoc.getElementById('morebtn').click();
+  await new Promise((res) => setTimeout(res, 150));
+  const mp = adoc.getElementById('morepanel').getBoundingClientRect(), vw = adoc.documentElement.clientWidth;
+  ok(!adoc.getElementById('morepanel').hidden && mp.width > 0 && mp.left >= 0 && mp.right <= vw, `app the "…" menu fits a phone-wide window [left ${Math.round(mp.left)}, right ${Math.round(mp.right)}, of ${vw}]`);
+  adoc.getElementById('morebtn').click();
+  app.style.width = w0;
+  await new Promise((res) => setTimeout(res, 150));
 }
 localStorage.removeItem('jp.mode');
 
