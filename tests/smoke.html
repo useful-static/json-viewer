@@ -133,6 +133,43 @@ ok(adoc && adoc.getElementById('viewer').hidden === false, 'app viewer visible')
 let autoEdit = false;
 for (let i = 0; i < 40 && adoc && !autoEdit; i++) { await new Promise((res) => setTimeout(res, 100)); autoEdit = !!adoc.querySelector('#code .cm-content'); }
 ok(autoEdit && adoc.getElementById('edit').getAttribute('aria-pressed') === 'true', 'app a small document opens in the editor');
+// every text colour holds 4.5:1 (WCAG AA) on the grounds it sits on, a
+// selected row (its translucent tint over the ground) the darkest, both themes
+if (adoc) {
+  const aw = app.contentWindow, root = adoc.documentElement;
+  // rgb(a)(0-255 channels), or color(srgb ...) -- channels 0-1, what a color-mix() resolves to
+  const rgb = (s) => {
+    const k = /^color\(srgb/.test(s) ? 255 : 1, m = s.replace(/^color\(srgb/, '').match(/[\d.]+/g).map(Number);
+    return { r: m[0] * k, g: m[1] * k, b: m[2] * k, a: m.length > 3 ? m[3] : 1 };
+  };
+  const over = (top, under) => ({ r: top.r * top.a + under.r * (1 - top.a), g: top.g * top.a + under.g * (1 - top.a), b: top.b * top.a + under.b * (1 - top.a), a: 1 });
+  const lum = ({ r, g, b }) => [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  const probe = adoc.createElement('span'); adoc.body.append(probe);
+  const colourOf = (v, prop = 'color') => { probe.style[prop] = `var(${v})`; const c = rgb(aw.getComputedStyle(probe)[prop]); probe.style[prop] = ''; return c; };
+  const saved = { theme: root.dataset.theme, resolved: root.dataset.themeResolved };
+  const lows = [];
+  for (const mode of ['light', 'dark']) {
+    root.dataset.theme = mode; root.dataset.themeResolved = mode;
+    const bg = colourOf('--bg', 'backgroundColor'), pane = colourOf('--pane', 'backgroundColor'), sel = over(colourOf('--sel', 'backgroundColor'), bg);
+    for (const v of ['--fg', '--muted', '--tk-key', '--tk-str', '--tk-num', '--tk-lit', '--tk-punc', '--err', '--warn']) {
+      const c = colourOf(v), worst = Math.min(ratio(c, bg), ratio(c, pane), ratio(c, sel));
+      if (worst < 4.5) lows.push(`${mode} ${v} ${worst.toFixed(2)}`);
+    }
+    // the problems badge: its text on its red
+    const badge = adoc.querySelector('.badge');
+    if (badge) { const cs = aw.getComputedStyle(badge), r = ratio(rgb(cs.color), rgb(cs.backgroundColor)); if (r < 4.5) lows.push(`${mode} .badge ${r.toFixed(2)}`); }
+    else lows.push('no .badge');
+  }
+  if (saved.theme === undefined) delete root.dataset.theme; else root.dataset.theme = saved.theme;
+  if (saved.resolved === undefined) delete root.dataset.themeResolved; else root.dataset.themeResolved = saved.resolved;
+  probe.remove();
+  root.dataset.theme = 'light'; root.dataset.themeResolved = 'light';
+  probe.style.backgroundColor = 'var(--sel)'; adoc.body.append(probe); const selRaw = aw.getComputedStyle(probe).backgroundColor; probe.remove();
+  if (saved.theme === undefined) delete root.dataset.theme; else root.dataset.theme = saved.theme;
+  if (saved.resolved === undefined) delete root.dataset.themeResolved; else root.dataset.themeResolved = saved.resolved;
+  ok(lows.length === 0, `app text colours hold 4.5:1 on their grounds, both themes [${lows.join(', ') || 'all'}; light --sel ${selRaw}]`);
+}
 // a load selects the root, which is a caret in the editor -- never the whole
 // text (the next keystroke would replace it); a child selected is its span
 if (adoc) {

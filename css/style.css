@@ -9,9 +9,12 @@
   --tk-key: #c084fc; --tk-str: #4ade80; --tk-num: #60a5fa; --tk-lit: #fb923c; --tk-punc: #9aa1ab;
   --shadow: 0 6px 24px rgba(0,0,0,.5);
 }
+/* light: each the shade of its hue that keeps 4.5:1 (WCAG AA, body text) on
+   the darkest ground it sits on, a selected row (accent-soft over --ground);
+   the brighter 600s were 3.0 (strings) to 4.4 there */
 [data-theme-resolved="light"] {
-  --err: #dc2626; --warn: #d97706;
-  --tk-key: #9333ea; --tk-str: #16a34a; --tk-num: #2563eb; --tk-lit: #ea580c; --tk-punc: #6b7280;
+  --err: #ca2121; --warn: #9d5604;
+  --tk-key: #8f2ce9; --tk-str: #107837; --tk-num: #1c5cea; --tk-lit: #b24309; --tk-punc: #626875;
   --shadow: 0 6px 24px rgba(0,0,0,.12);
 }
 * { box-sizing: border-box; }
@@ -64,7 +67,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .morepanel .menu-btn { display: none !important; }
 .morepanel .menu::before { content: attr(data-label); grid-column: 1 / -1; margin: 4px 2px 0; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 .sep { width: 1px; height: 20px; background: var(--line); }
-.badge { background: var(--err); color: #fff; border-radius: 8px; padding: 0 6px; font-size: 11px; }
+.badge { background: var(--err); color: var(--bg); border-radius: 8px; padding: 0 6px; font-size: 11px; }
 .badge:empty { display: none; }
 
 main { flex: 1; min-height: 0; display: flex; overflow: auto; }
