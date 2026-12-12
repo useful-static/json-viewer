@@ -6,7 +6,7 @@ const APP = [
   './', 'index.html', 'theme.css', 'theme.js', 'switcher.css', 'switcher.js', 'css/style.css', 'favicon.svg', 'manifest.webmanifest',
   'js/main.js', 'js/json-parse.js', 'js/format.js', 'js/path.js', 'js/fuzzy.js',
   'js/share.js', 'js/worker.js', 'js/tree-view.js', 'js/code-view.js', 'js/fold.js', 'js/menus.js',
-  'js/json-compact.js', 'js/compact-query.js', 'js/jq-worker.js',
+  'js/json-compact.js', 'js/compact-query.js', 'js/jq-worker.js', 'js/csv-import.js',
 ];
 const CACHE = 'jp-app-' + [...APP.join('\n')].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7).toString(36);
 

@@ -707,6 +707,20 @@ if (adoc) {
   cd.setData('text/plain', 'pasted: yes\nn: 2\n');
   W.dispatchEvent(new W.ClipboardEvent('paste', { clipboardData: cd, bubbles: true, cancelable: true }));
   ok(await waitFor(() => /"pasted": "yes"/.test(codeText())), `app pasted YAML opens as JSON [${JSON.stringify(codeText().slice(0, 60))}]`);
+  // CSV (not advertised): a dropped ;-separated .csv and a pasted TSV come in
+  // as an array of row objects, numbers as written
+  const dt4 = new W.DataTransfer();
+  dt4.items.add(new W.File(['﻿id;name;big\r\n1;"Ann; ""A""";9001111111140993123\r\n2;Bo;007\r\n'], 'rows.csv', { type: 'text/csv' }));
+  W.dispatchEvent(new W.DragEvent('drop', { dataTransfer: dt4, bubbles: true, cancelable: true }));
+  const csvIn = await waitFor(() => /"name": "Ann; \\"A\\""/.test(codeText()));
+  const csvTell = adoc.getElementById('tell').textContent;
+  ok(csvIn && /"big": 9001111111140993123/.test(codeText()) && /"big": "007"/.test(codeText()) && /converted from CSV: 2 rows, 3 columns/.test(csvTell),
+    `app a dropped .csv file opens as rows [${JSON.stringify(codeText().slice(0, 90))}, tell ${JSON.stringify(csvTell)}]`);
+  adoc.activeElement && adoc.activeElement.blur();
+  const cd2 = new W.DataTransfer();
+  cd2.setData('text/plain', 'sheet\tn\ncell\t3\n');
+  W.dispatchEvent(new W.ClipboardEvent('paste', { clipboardData: cd2, bubbles: true, cancelable: true }));
+  ok(await waitFor(() => /"sheet": "cell", "n": 3/.test(codeText())), `app a pasted TSV table opens as rows [${JSON.stringify(codeText().slice(0, 60))}]`);
   // a phone-wide window: the bar folds into "…", whose menu stays on the screen
   const w0 = app.style.width;
   app.style.width = '390px';

@@ -21,6 +21,7 @@ import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
 import { loadYaml, yamlToJson, jsonToYaml } from './yaml.js';
+import { csvToJson } from './csv-import.js';
 
 // the WebAssembly parser (wasm/parse.wasm, built at deploy): a whole-text
 // parse waits for it to compile (a few ms); without it the JS parser runs
@@ -118,6 +119,21 @@ function primitiveValue(node) {
   }
 }
 
+// a load's text in another format -> { text: its JSON text, from: what it
+// was } (data.yaml: YAML; data.csv: a table, true or its delimiter), or null
+async function convertIn(data, t) {
+  if (data.yaml) {
+    const y = yamlToJson(await loadYaml(), t, MAX_TEXT);
+    return { text: y.text, from: { kind: 'YAML', documents: y.documents } };
+  }
+  if (data.csv) {
+    const c = csvToJson(t, typeof data.csv === 'string' ? data.csv : undefined);
+    if (c.text.length > MAX_TEXT) throw new Error(`CSV: as JSON, ${tooLarge(c.text.length)}`);
+    return { text: c.text, from: { kind: 'CSV', rows: c.rows, columns: c.columns } };
+  }
+  return null;
+}
+
 const SHOWN_ERRORS = 200;
 async function validate(schemaText) {
   const Ajv = (await import('../vendor/ajv2020.mjs')).default;
@@ -140,13 +156,13 @@ self.onmessage = async (e) => {
   try {
     if (cmd === 'parse') {
       if (e.data.text.length > MAX_TEXT) { self.postMessage({ id, error: tooLarge(e.data.text.length) }); return; }
-      // YAML: converted to JSON text here, which is then the document (its
-      // text goes back with the tree)
-      const y = e.data.yaml ? yamlToJson(await loadYaml(), e.data.text, MAX_TEXT) : null;
+      // YAML or CSV: converted to JSON text here, which is then the document
+      // (its text goes back with the tree)
+      const y = await convertIn(e.data, e.data.text);
       const runs = wasmParse.runs, t0 = performance.now();
       const res = parseResult(y ? y.text : e.data.text);
       const wasm = wasmParse.runs > runs;
-      self.postMessage({ id, ...(y ? { text: y.text, fromYaml: { documents: y.documents } } : null), ...res, parser: wasm ? 'wasm' : 'js', parseMs: Math.round(performance.now() - t0), parseSteps: wasm ? wasmParse.steps : null });
+      self.postMessage({ id, ...(y ? { text: y.text, from: y.from } : null), ...res, parser: wasm ? 'wasm' : 'js', parseMs: Math.round(performance.now() - t0), parseSteps: wasm ? wasmParse.steps : null });
     } else if (cmd === 'load') {
       // a dropped file or a URL, read here as bytes: the parser takes them as
       // they are (no decode on the page, no encode here), and the text, decoded
@@ -155,13 +171,13 @@ self.onmessage = async (e) => {
       const bytes = e.data.file ? new Uint8Array(await e.data.file.arrayBuffer()) : await fetchBytes(e.data.url);
       let { text: t, utf8 } = utf8Text(bytes);
       if (t.length > MAX_TEXT) { self.postMessage({ id, error: tooLarge(t.length) }); return; }
-      // a YAML file: its JSON text is the document (no bytes of it to hand the parser)
-      const y = e.data.yaml ? yamlToJson(await loadYaml(), t, MAX_TEXT) : null;
+      // a YAML or CSV file: its JSON text is the document (no bytes of it to hand the parser)
+      const y = await convertIn(e.data, t);
       if (y) { t = y.text; utf8 = null; }
       const runs = wasmParse.runs, t1 = performance.now();
       const res = parseResult(t, { utf8 });
       const wasm = wasmParse.runs > runs;
-      self.postMessage({ id, text: t, ...(y ? { fromYaml: { documents: y.documents } } : null), ...res, parser: wasm ? 'wasm' : 'js', readMs: Math.round(t1 - t0), parseMs: Math.round(performance.now() - t1), parseSteps: wasm ? wasmParse.steps : null });
+      self.postMessage({ id, text: t, ...(y ? { from: y.from } : null), ...res, parser: wasm ? 'wasm' : 'js', readMs: Math.round(t1 - t0), parseMs: Math.round(performance.now() - t1), parseSteps: wasm ? wasmParse.steps : null });
     } else if (cmd === 'edit') {
       // the editor's changes against the text held here: applied back to front
       // (positions are in the base text), then parsed. A base or result length

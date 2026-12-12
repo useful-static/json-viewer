@@ -1,0 +1,62 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { csvToJson, readRows, sniffDelimiter, looksLikeCsv, csvDelimiterOfName } from '../js/csv-import.js';
+import { toCSV } from '../js/csv.js';
+import { parse } from '../js/json-parse.js';
+
+const rowsOf = (text, d = ',') => readRows(text, d).map((r) => r.map((f) => f.v));
+
+test('readRows: RFC 4180 fields, any line ending, blank rows skipped', () => {
+  assert.deepEqual(rowsOf('a,b\r\n1,2\n\n3,4\r5,6'), [['a', 'b'], ['1', '2'], ['3', '4'], ['5', '6']]);
+  assert.deepEqual(rowsOf('"x, ""y""",z\n"multi\nline",\n'), [['x, "y"', 'z'], ['multi\nline', '']]);
+  assert.deepEqual(rowsOf(',a,\n'), [['', 'a', '']]);
+  assert.deepEqual(rowsOf('a,b,'), [['a', 'b', '']]);
+  assert.deepEqual(rowsOf('﻿a,b\n1,2'), [['a', 'b'], ['1', '2']]);
+  assert.throws(() => readRows('a,b\n1,"open\n2,3', ','), /CSV: the quoted field opened on line 2 is never closed/);
+});
+
+test('csvToJson: header keys, cells typed by what they say', () => {
+  const t = 'id,name,big,f,ok,none,zip,quoted,nested,empty\n'
+    + '1,Ann,9001111111140993123,1.10,true,null,007,"42","{""a"":[1,2]}",\n';
+  const { text, rows, columns } = csvToJson(t);
+  assert.equal(rows, 1); assert.equal(columns, 10);
+  assert.equal(text, '[\n  {"id": 1, "name": "Ann", "big": 9001111111140993123, "f": 1.10, "ok": true, "none": null, "zip": "007", "quoted": "42", "nested": {"a":[1,2]}, "empty": ""}\n]\n');
+  assert.equal(parse(text).ok, true);
+});
+
+test('csvToJson: short rows, extra fields, empty headers, no rows', () => {
+  assert.equal(csvToJson('a,,c\n1\n1,2,3,4\n').text, '[\n  {"a": 1},\n  {"a": 1, "column 2": 2, "c": 3, "column 4": 4}\n]\n');
+  assert.equal(csvToJson('a,b\n').text, '[]\n');
+  assert.equal(csvToJson('').text, '[]\n');
+  assert.equal(csvToJson('k\n"[1,"\n').text, '[\n  {"k": "[1,"}\n]\n'); // (not JSON: text)
+});
+
+test('delimiters: sniffed from the first row, or the file name', () => {
+  assert.equal(sniffDelimiter('a;b;c\n1;2;3'), ';');
+  assert.equal(sniffDelimiter('a\tb,c\td'), '\t');
+  assert.equal(sniffDelimiter('"x;y;z",b'), ',');
+  assert.equal(sniffDelimiter('one'), ',');
+  assert.equal(csvToJson('a;b\n1,5;x').text, '[\n  {"a": "1,5", "b": "x"}\n]\n');
+  assert.equal(csvDelimiterOfName('t.TSV'), '\t');
+  assert.equal(csvDelimiterOfName('https://x/y.csv?z=1'), true);
+  assert.equal(csvDelimiterOfName('t.json'), null);
+});
+
+test('looksLikeCsv: a pasted table, not JSON, YAML or prose', () => {
+  assert.equal(looksLikeCsv('name\tage\nbob\t3\n'), true);
+  assert.equal(looksLikeCsv('a,b\n1,2\n3,4'), true);
+  assert.equal(looksLikeCsv('[1,2]\n'), false);
+  assert.equal(looksLikeCsv('{"a":1,\n"b":2}'), false);
+  assert.equal(looksLikeCsv('a,b\n1,2,3'), false);
+  assert.equal(looksLikeCsv('a: 1\nb: 2'), false);
+  assert.equal(looksLikeCsv('just one line, with a comma'), false);
+  assert.equal(looksLikeCsv('a,"b\n'), false);
+});
+
+test('our CSV export reads back as the same rows', () => {
+  const doc = '[{"id": 1, "name": "a, \\"q\\"", "tags": ["x", {"y": 2}], "ok": false, "big": 12345678901234567890},'
+    + ' {"id": 2, "name": "line\\nbreak", "tags": [], "ok": true, "big": -1.5e3}]';
+  const back = csvToJson(toCSV(parse(doc).root)).text;
+  assert.deepEqual(JSON.parse(back), JSON.parse(doc));
+  assert.match(back, /12345678901234567890/);
+});

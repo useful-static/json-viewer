@@ -11,6 +11,9 @@ JSON, transform with JSONPath or jq, diff two documents, and keep a local shelf
 of saved documents. YAML comes in as JSON (a `.yaml`/`.yml` file or URL, or a
 pasted text that reads as YAML) and goes out with Export YAML, numbers exact
 both ways (`js/yaml.js`, in the worker).
+A CSV/TSV table comes in too, unadvertised (a `.csv`/`.tsv` file or URL, or a
+pasted table): an array of one object per row, keyed by the header, numbers as
+written and a quoted cell always text (`js/csv-import.js`).
 
 The document is parsed in the browser and never uploaded. No account, no ads,
 no tracking. The app works offline (installable PWA).

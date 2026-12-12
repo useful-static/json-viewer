@@ -1,0 +1,141 @@
+// json.place CSV/TSV import: a table read as JSON -- an array with one object
+// per row, keyed by the header row. Not advertised: a .csv/.tsv file (opened,
+// dropped or fetched) or a pasted table that reads as one is converted, and the
+// JSON text is the document from then on.
+//
+// A cell keeps what it says. Unquoted: a JSON number stays a number exactly as
+// written (a big integer or 1.10 is not rounded), true/false/null are those
+// literals, anything else is a string. Quoted: always a string -- quoting marks
+// text ("007" stays "007"). Either way, a cell holding a JSON object or array
+// (what csv.js writes for a nested value) is that value again, as written.
+// Fields follow RFC 4180 (quotes doubled inside quotes; CRLF, LF or CR rows);
+// blank rows are skipped; a short row has only the keys it has; a field past
+// the header, or under an empty header, is keyed "column N". Pure.
+
+const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+
+// a file name's table kind: TAB for .tsv/.tab, true (sniff it: a .csv is
+// often ;-separated) for .csv, null for neither
+export const csvDelimiterOfName = (name) => {
+  const n = String(name || '').replace(/[?#].*$/, '');
+  return /\.(tsv|tab)$/i.test(n) ? '\t' : /\.csv$/i.test(n) ? true : null;
+};
+
+// the delimiter of a table: the one of , ; TAB seen most in its first row
+// (outside quotes), comma when none is
+export function sniffDelimiter(text) {
+  const n = { ',': 0, ';': 0, '\t': 0 };
+  let q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') q = !q;
+    else if (!q && (ch === '\n' || ch === '\r')) break;
+    else if (!q && ch in n) n[ch]++;
+  }
+  return n['\t'] > n[','] && n['\t'] >= n[';'] ? '\t' : n[';'] > n[','] ? ';' : ',';
+}
+
+// the rows of a table: arrays of { v, q } (q: the field was quoted). Throws
+// for a quoted field never closed, naming its line.
+export function readRows(text, delim, limit = Infinity) {
+  const rows = [];
+  eachRow(text, delim, (row) => rows.push(row) < limit);
+  return rows;
+}
+// each row to onRow as it is read (a whole table's fields held at once were
+// most of a big import's time, in GC); onRow returning false stops the read
+function eachRow(text, delim, onRow) {
+  const D = delim.charCodeAt(0);
+  let row = [], i = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  const n = text.length;
+  let fieldStart = true;
+  while (i <= n) {
+    if (i === n) {
+      if (fieldStart && row.length) row.push({ v: '', q: false }); // (a trailing delimiter)
+      if (row.length) onRow(row);
+      break;
+    }
+    const ch = text.charCodeAt(i);
+    if (ch === 34 && fieldStart) {
+      // a quoted field: to its closing quote ("" is a quote inside it)
+      let v = '', j = i + 1;
+      for (;;) {
+        const k = text.indexOf('"', j);
+        if (k < 0) throw new Error(`CSV: the quoted field opened on line ${lineOf(text, i)} is never closed`);
+        v += text.slice(j, k);
+        if (text.charCodeAt(k + 1) === 34) { v += '"'; j = k + 2; continue; }
+        i = k + 1; break;
+      }
+      // (anything between the closing quote and the delimiter is kept)
+      let e = i;
+      while (e < n) { const c = text.charCodeAt(e); if (c === D || c === 10 || c === 13) break; e++; }
+      row.push({ v: v + text.slice(i, e), q: true });
+      i = e; fieldStart = false;
+      continue;
+    }
+    if (ch === D) {
+      if (fieldStart) row.push({ v: '', q: false });
+      i++; fieldStart = true;
+      continue;
+    }
+    if (ch === 10 || ch === 13) {
+      if (fieldStart && row.length) row.push({ v: '', q: false }); // (a trailing delimiter: one more empty field)
+      if (row.length && !onRow(row)) return;
+      row = []; fieldStart = true;
+      i += ch === 13 && text.charCodeAt(i + 1) === 10 ? 2 : 1;
+      continue;
+    }
+    let e = i;
+    while (e < n) { const c = text.charCodeAt(e); if (c === D || c === 10 || c === 13) break; e++; }
+    row.push({ v: text.slice(i, e), q: false });
+    i = e; fieldStart = false;
+  }
+}
+function lineOf(text, at) {
+  let line = 1;
+  for (let i = text.indexOf('\n'); i >= 0 && i < at; i = text.indexOf('\n', i + 1)) line++;
+  return line;
+}
+
+// one cell as JSON text
+function cellJSON({ v, q }) {
+  if (!q) {
+    if (NUMBER.test(v)) return v;
+    if (v === 'true' || v === 'false' || v === 'null') return v;
+  }
+  const c = v.charCodeAt(0);
+  if (c === 123 || c === 91) { // { or [
+    try { JSON.parse(v); return v.trim(); } catch { /* text */ }
+  }
+  return JSON.stringify(v);
+}
+
+// table text -> { text: JSON text, rows, columns }
+export function csvToJson(text, delim = sniffDelimiter(text)) {
+  let keys = null, rows = 0;
+  const out = [];
+  eachRow(text, delim, (row) => {
+    if (!keys) { keys = row.map((f, i) => JSON.stringify(f.v === '' ? `column ${i + 1}` : f.v)); return true; }
+    let line = rows++ ? '},\n  {' : '[\n  {';
+    for (let i = 0; i < row.length; i++) {
+      line += (i ? ', ' : '') + (keys[i] ?? JSON.stringify(`column ${i + 1}`)) + ': ' + cellJSON(row[i]);
+    }
+    out.push(line);
+    return true;
+  });
+  if (!rows) return { text: '[]\n', rows: 0, columns: keys ? keys.length : 0 };
+  out.push('}\n]\n');
+  return { text: out.join(''), rows, columns: keys.length };
+}
+
+// Does a pasted text read as a table rather than JSON or YAML? Not when it
+// starts like JSON; otherwise its first 20 rows must all have the same number
+// of fields, at least 2, with at least 2 rows.
+export function looksLikeCsv(text) {
+  const s = text.replace(/^﻿/, '').trimStart();
+  if (!s || '{["'.includes(s[0])) return false;
+  const delim = sniffDelimiter(s);
+  let rows;
+  try { rows = readRows(s, delim, 20); } catch { return false; }
+  return rows.length >= 2 && rows[0].length >= 2 && rows.every((r) => r.length === rows[0].length);
+}

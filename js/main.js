@@ -16,6 +16,7 @@ import { shelfSave, shelfList, shelfLoad, shelfDelete } from './shelf.js';
 import { createFold } from './fold.js';
 import { createMenus } from './menus.js';
 import { looksLikeYaml, isYamlName } from './yaml.js';
+import { looksLikeCsv, csvDelimiterOfName } from './csv-import.js';
 import { busyAfter } from './busy.js';
 
 const $ = (id) => document.getElementById(id);
@@ -243,8 +244,8 @@ function applyParsed(res, text, opts = {}) {
   if (!opts.fromEdit && !state.editMode && state.len <= EDIT_DEFAULT_MAX && editByDefault()) toggleEdit();
 }
 
-// opts.yaml: the text is YAML, which the worker converts to JSON (its text
-// comes back, and is the document from then on)
+// opts.yaml / opts.csv: the text is YAML or a table, which the worker
+// converts to JSON (its text comes back, and is the document from then on)
 // a worker request the user waits on: the loader (busy.js) if it runs long
 async function work(label, cmd, data) {
   const done = busyAfter($('status'), label, 150, $('loadbar'));
@@ -255,19 +256,24 @@ async function loadText(text, opts = {}) {
   let res;
   performance.mark('jp:load-asked');
   const done = busyAfter($('status'), `reading ${fmtBytes(text.length)}…`, 150, $('loadbar'));
-  try { res = await ask('parse', { text, yaml: !!opts.yaml }); } catch (err) { done(); tell(err.message); return; }
+  try { res = await ask('parse', { text, yaml: !!opts.yaml, csv: opts.csv || false }); } catch (err) { done(); tell(err.message); return; }
   done();
   performance.mark('jp:load-parsed');
   // for the tests: which parser ran in the worker (wasm | js), and its ms
   Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps) });
-  applyParsed(res, res.fromYaml ? res.text : text, opts);
-  if (res.fromYaml) toldYaml(res.fromYaml);
+  applyParsed(res, res.from ? res.text : text, opts);
+  if (res.from) toldFrom(res.from);
   performance.mark('jp:load-applied');
 }
-// pasted text: YAML when it reads as YAML and not as JSON (yaml.js looksLikeYaml)
-const loadPasted = (text) => loadText(text, { yaml: looksLikeYaml(text) });
-function toldYaml({ documents }) {
-  tell(documents > 1 ? `converted from YAML: ${documents} documents, as one array` : 'converted from YAML');
+// pasted text: YAML when it reads as YAML and not as JSON (yaml.js
+// looksLikeYaml), else a table when it reads as one (csv-import looksLikeCsv)
+const loadPasted = (text) => {
+  const yaml = looksLikeYaml(text);
+  return loadText(text, { yaml, csv: !yaml && looksLikeCsv(text) });
+};
+function toldFrom(f) {
+  if (f.kind === 'CSV') tell(`converted from CSV: ${f.rows.toLocaleString()} row${f.rows === 1 ? '' : 's'}, ${f.columns} column${f.columns === 1 ? '' : 's'}`);
+  else tell(f.documents > 1 ? `converted from YAML: ${f.documents} documents, as one array` : 'converted from YAML');
 }
 
 function renderLint() {
@@ -299,14 +305,15 @@ async function loadBytes(src, opts, failed) {
   // for the tests: which parser ran in the worker (wasm | js), and its ms
   Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps), readMs: res.readMs });
   applyParsed(res, res.text, opts);
-  if (res.fromYaml) toldYaml(res.fromYaml);
+  if (res.from) toldFrom(res.from);
   performance.mark('jp:load-applied');
 }
 function openFile(file) {
   if (!file) return;
   if (file.size > MAX_TEXT) { tell(tooLarge(file.size)); return; }
   const yaml = isYamlName(file.name) || /yaml/i.test(file.type);
-  loadBytes({ file, yaml }, { name: file.name }, (err) => (/^YAML/.test(err.message) ? err.message : 'could not read the file'));
+  const csv = !yaml && (csvDelimiterOfName(file.name) || /^text\/(csv|tab-separated-values)$/i.test(file.type));
+  loadBytes({ file, yaml, csv }, { name: file.name }, (err) => (/^(YAML|CSV)/.test(err.message) ? err.message : 'could not read the file'));
 }
 function loadUrl(url) {
   if (!url) return;
@@ -314,8 +321,9 @@ function loadUrl(url) {
   // (absolute: the worker resolves a relative URL against its own script)
   let abs;
   try { abs = new URL(url, location.href).href; } catch { tell(`could not fetch ${url}: not a URL`); return; }
-  return loadBytes({ url: abs, yaml: isYamlName(new URL(abs).pathname) }, { name: url },
-    (err) => (/^YAML/.test(err.message) ? err.message : `could not fetch ${url}: ${err.message}. If the host sends no CORS header, download the file and drop it here instead.`));
+  const path = new URL(abs).pathname, yaml = isYamlName(path);
+  return loadBytes({ url: abs, yaml, csv: !yaml && csvDelimiterOfName(path) }, { name: url },
+    (err) => (/^(YAML|CSV)/.test(err.message) ? err.message : `could not fetch ${url}: ${err.message}. If the host sends no CORS header, download the file and drop it here instead.`));
 }
 async function boot() {
   await initCode();
