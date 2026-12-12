@@ -69,6 +69,25 @@ test('YAML in: what JSON cannot hold is listed at its line, and the rest convert
   assert.throws(() => yamlDocument(Y, bomb, 100000), /too large/);
 });
 
+test('YAML in, the library path: aliases resolved as the library does, in one visit; 1.1 merge keys', () => {
+  const lib = (t) => yamlDocument(Y, t, Infinity, { fast: false });
+  // (the last anchor of the name before the alias, a key's too)
+  assert.deepEqual(JSON.parse(lib('a: &x 1\nb: *x\nc: &x 2\nd: *x\n? &k k\n: 3\ne: *k\n').text), { a: 1, b: 1, c: 2, d: 2, k: 3, e: 'k' });
+  assert.deepEqual(JSON.parse(lib('? &x a\n: *x\n---\nb: *x\n').text), [{ a: 'a' }, { b: null }]);
+  // (an alias in every job: one visit, not one per alias -- per alias, 0.125 MB of such jobs took 22 s)
+  const jobs = ['.d: &d\n  image: x\n'];
+  for (let i = 0; i < 3000; i++) jobs.push(`j${i}:\n  <<: *d\n  v: &v${i} ${i}\n  w: *v${i}\n`);
+  const t0 = performance.now(), big = lib(jobs.join(''));
+  assert.ok(performance.now() - t0 < 5000 && !big.errors.length && JSON.parse(big.text).j2999.w === 2999);
+  // (under 1.1 a merge key is "<<", as in 1.2; a bad merge in a key does not throw)
+  assert.deepEqual(JSON.parse(lib('%YAML 1.1\n---\na: &x {p: 1}\nb:\n  <<: *x\n').text), { a: { p: 1 }, b: { '<<': { p: 1 } } });
+  for (const t of ['%YAML 1.1\n---\n? <<: 1\n: v\n', '%YAML 1.1\n---\n? {<<: 1}\n: v\n']) {
+    const r = lib(t);
+    assert.match(r.errors[0].message, /a map or list as a key/);
+    assert.equal(Object.values(JSON.parse(r.text))[0], 'v');
+  }
+});
+
 test('JSON out as YAML: reads back as the same JSON, numbers as written', () => {
   const docs = [
     ...fixtures().map(([, text]) => text), ...scalars, generatedDoc(),

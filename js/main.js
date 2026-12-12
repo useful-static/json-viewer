@@ -4,7 +4,7 @@
 // and lint in sync. Nothing is uploaded; inputs are capped.
 import { parsePath, formatPath, jsonPath } from './path.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP } from './share.js';
-import { MAX_TEXT, SHARE_HARD_CAP, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, tooLarge } from './limits.js';
+import { MAX_TEXT, SHARE_HARD_CAP, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_EDIT_MS, tooLarge } from './limits.js';
 import { createTree } from './tree-view.js';
 import { createCode } from './code-view.js';
 import { createTable } from './table-view.js';
@@ -279,8 +279,10 @@ function applyParsed(res, text, opts = {}) {
   if (!opts.fromEdit) { if (opts.path) tree.select(parsePath(opts.path)); else tree.select([]); }
   if (state.graphView) refreshGraph();
   // (a YAML document whose edits cannot convert where they land: converting
-  // the whole of it per edit, the editor only for a small one)
-  const editMax = state.kind === 'yaml' && !res.yamlEditsInPlace ? YAML_EDIT_DEFAULT_MAX : EDIT_DEFAULT_MAX;
+  // the whole of it per edit, the editor only for a small one, or one that
+  // converted quickly enough on opening)
+  const wholeMs = res.yamlMs ? res.yamlMs.convert + res.yamlMs.tree : Infinity;
+  const editMax = state.kind === 'yaml' && !res.yamlEditsInPlace && !(wholeMs <= YAML_EDIT_MS) ? YAML_EDIT_DEFAULT_MAX : EDIT_DEFAULT_MAX;
   if (!opts.fromEdit && !state.editMode && state.len <= editMax && editByDefault()) toggleEdit();
 }
 

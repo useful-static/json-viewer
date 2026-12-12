@@ -9,6 +9,12 @@ export const EDIT_DEFAULT_MAX = 10 * 1048576; // a document up to this opens in 
 // error, several documents, a flow root: yaml.js yamlEdit) -- each converts
 // the whole YAML again, which the yaml library does at ~1 MB/s (5 MB: 5.1 s)
 export const YAML_EDIT_DEFAULT_MAX = 1048576;
+// ... or larger, up to EDIT_DEFAULT_MAX, when converting it all (and its tree)
+// took no longer than this on opening: what that 1 MiB costs on the library
+// path (1 MB with a parse error: 1424 ms; each edit 1.5-1.6 s), where
+// js/yaml-fast.js converts it (4.5 MB of "---" documents: 550 ms, each edit
+// 0.8-0.9 s)
+export const YAML_EDIT_MS = 1400;
 
 export function tooLarge(bytes) {
   return `document is too large (${(bytes / 1048576).toFixed(1)} MB); the limit is ${MAX_TEXT / 1048576} MB`;

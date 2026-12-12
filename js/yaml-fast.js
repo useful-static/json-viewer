@@ -6,7 +6,7 @@
 // a closing "...", anchors and aliases, a value on the line below its key, a
 // flow collection as the root -- read here directly in one pass, writing the
 // JSON as it reads (in ~10-18% of the yaml library's time); null for anything
-// else (a tag, a 1.1 merge key, an anchored key, a block scalar's indentation
+// else (a tag, an anchored key, a block scalar's indentation
 // digit, a multi-line quoted scalar, another directive, tab, duplicate key, a number
 // the schema reads in a way not handled here, anything the library
 // would warn about or reject), and the library converts it. Its answer must
@@ -37,7 +37,6 @@ let T = '', N = 0, NLS = 0, NEXT = -1, DOC = -1;
 
 // a plain scalar's JSON (value) or its key text (key)
 function plain(s, key) {
-  if (key && s === '<<' && V11) bail(); // (a merge key: 1.1's; in 1.2 a key)
   if (V11) return plain11(s, key);
   // (a letter other than these starts neither a number, a null nor a bool)
   const c = s.charCodeAt(0);

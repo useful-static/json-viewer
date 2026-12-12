@@ -97,11 +97,36 @@ export function yamlDocument(Y, text, maxLen = Infinity, { pad: rootPad = 0, min
     if (typeof v === 'boolean') return String(v);
     return JSON.stringify(String(v));
   };
+  // An alias's node: the last one before it (in the library's visit order)
+  // with its anchor -- the library's own rule, but every alias of a
+  // document in one visit (its alias.resolve(doc) visits the document per
+  // alias: quadratic, minutes on a CI file with an alias in every job)
+  const targets = new Map();
+  const resolve = (doc, a) => {
+    let t = targets.get(doc);
+    if (!t) {
+      const last = new Map();
+      t = new Map();
+      Y.visit(doc, { Node: (_, n) => { if (Y.isAlias(n)) t.set(n, last.get(n.source)); if (n.anchor) last.set(n.anchor, n); } });
+      targets.set(doc, t);
+    }
+    return t.get(a);
+  };
   const keyText = (doc, k) => {
-    if (Y.isAlias(k)) k = k.resolve(doc);
+    if (Y.isAlias(k)) k = resolve(doc, k);
     if (k == null) return 'null';
-    if (!Y.isScalar(k)) { report('a map or list as a key has no JSON form (its text is the key here)', k.range ? k.range[0] : 0); return String(k); }
-    return k.value === null || k.value === undefined ? 'null' : String(k.value);
+    if (!Y.isScalar(k)) {
+      report('a map or list as a key has no JSON form (its text is the key here)', k.range ? k.range[0] : 0);
+      // (the library's own text for it, or -- when making that throws, as a
+      // bad merge in it does -- its text in the YAML)
+      try { return String(k); } catch {
+        const first = k.items && k.items[0] && k.items[0].key && k.items[0].key.range;
+        return k.range ? text.slice(Math.min(k.range[0], first ? first[0] : Infinity), k.range[1]).trim() : '';
+      }
+    }
+    const v = k.value;
+    // (a 1.1 merge key "<<" is a symbol: "<<", as in 1.2)
+    return v === null || v === undefined ? 'null' : typeof v === 'symbol' ? (v.description ?? '') : String(v);
   };
   // where a block collection's entry starts: its "-" or "?" indicator, else
   // its key (the syntax tree's tokens: a value may start lines below its "-")
@@ -118,7 +143,7 @@ export function yamlDocument(Y, text, maxLen = Infinity, { pad: rootPad = 0, min
   const emit = (doc, node, pad, active, s, e, k, fixed) => {
     if (!fixed && node && (node.anchor || Y.isAlias(node))) anchors.push(node.range ? node.range[0] : s);
     if (Y.isAlias(node)) {
-      const target = node.resolve(doc);
+      const target = resolve(doc, node);
       if (!target || active.has(target)) {
         report(target ? 'a recursive alias has no JSON form (null here)' : `an alias to no anchor (null here)`, node.range[0]);
         at(s, e, k); put('null'); return null;
