@@ -198,9 +198,11 @@ function selectNode(parts, desc) {
   if (!$('insightpanel').hidden) updateInsight(parts);
 }
 
-// The table views the nearest enclosing array of the selection (or the root).
-// An index part means its container (the path BEFORE the index) is the array.
-function nearestArray(parts) {
+// The table views the selection when it is an array, else its nearest enclosing
+// array (or the root). An index part means its container (the path BEFORE the
+// index) is the array.
+function nearestArray(parts, desc = state.selectedDesc) {
+  if (desc && desc.type === 'array') return parts;
   for (let i = parts.length; i >= 1; i--) {
     if (parts[i - 1].index !== undefined) return parts.slice(0, i - 1);
   }

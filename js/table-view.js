@@ -23,7 +23,12 @@ export function createTable(container, opts = {}) {
   const layer = document.createElement('div');
   layer.className = 'table-layer';
   body.append(spacer, layer);
-  container.append(head, body);
+  // shown instead of an empty grid when the target is no array
+  const note = document.createElement('p');
+  note.className = 'table-note';
+  note.hidden = true;
+  note.textContent = 'Not an array. Select an array (in the tree or the code) to see it as a table.';
+  container.append(head, note, body); // (above the body, which takes the pane's height)
   body.addEventListener('scroll', () => requestAnimationFrame(render));
 
   function rebuildHead() {
@@ -46,6 +51,7 @@ export function createTable(container, opts = {}) {
       inflight.delete(key);
       if (gen !== generation) return;
       columns = res.columns; total = res.total;
+      note.hidden = columns.length > 0;
       res.rows.forEach((row, i) => cache.set(from + i, row));
       rebuildHead();
       spacer.style.height = total * ROW_H + 'px';
@@ -86,11 +92,11 @@ export function createTable(container, opts = {}) {
 
   return {
     setTarget(p) {
-      generation++; parts = p; cache.clear(); columns = []; total = 0;
+      generation++; parts = p; cache.clear(); columns = []; total = 0; note.hidden = true;
       head.replaceChildren(); layer.replaceChildren(); spacer.style.height = '0px';
       body.scrollTop = 0;
       fetchWindow(0);
     },
-    clear() { generation++; parts = []; cache.clear(); columns = []; total = 0; head.replaceChildren(); layer.replaceChildren(); spacer.style.height = '0px'; },
+    clear() { generation++; parts = []; cache.clear(); columns = []; total = 0; note.hidden = true; head.replaceChildren(); layer.replaceChildren(); spacer.style.height = '0px'; },
   };
 }
