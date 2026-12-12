@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>json.place — private JSON viewer</title>
-<meta name="description" content="A private, fast JSON viewer. Paste or drop JSON, read it as code or a tree, search, format and share a link that never uploads your document. Everything runs in your browser.">
+<meta name="description" content="A private, fast JSON viewer. Paste or drop JSON or YAML, read it as code or a tree, search, format, convert to YAML or CSV, and share a link that never uploads your document. Everything runs in your browser.">
 <link rel="canonical" href="https://json.place/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Useful Static">
@@ -103,7 +103,7 @@
   <section id="empty" class="empty">
     <h1>Read JSON. Privately.</h1>
     <p class="tagline">Paste, drop or open a JSON document (or YAML, converted to JSON). It is parsed in your browser and never uploaded. Share a link that carries the document in the URL fragment — no server ever sees it.</p>
-    <textarea id="paste" placeholder="Paste JSON here, then press View (or Ctrl/Cmd+Enter)…" spellcheck="false"></textarea>
+    <textarea id="paste" placeholder="Paste JSON or YAML here, then press View (or Ctrl/Cmd+Enter)…" spellcheck="false"></textarea>
     <div class="emptyrow">
       <button id="pastego" class="primary">View</button>
       <button id="emptyopen">Open file…</button>
@@ -118,6 +118,7 @@
       <h2>Questions</h2>
       <p><strong>How do I view a JSON file without uploading it?</strong> Drop the file here, or paste it. The browser parses it. The document is never uploaded.</p>
       <p><strong>How do I open JSON from a URL?</strong> Use <code>https://json.place/?url=</code> and the address of the file. That host must send CORS headers. Add <code>&amp;path=a.b[0].c</code> to open one node.</p>
+      <p><strong>Can I open YAML?</strong> Yes. Drop or paste YAML and it becomes JSON; File → Export YAML writes it back out. Numbers stay exact both ways. <a href="/help/yaml">More</a></p>
       <p><strong>How do I share JSON without storing it on a server?</strong> Share copies a link whose fragment carries the document. Browsers do not send the fragment to the server.</p>
       <p><a href="/help/">How-to guides</a> · <a href="/llms.txt">llms.txt</a></p>
     </section>

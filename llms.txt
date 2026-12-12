@@ -46,6 +46,7 @@ A document opened from the device, from a URL, or from a share fragment is read 
 - [How do I view a JSON file without uploading it?](https://json.place/help/view-json)
 - [How do I open a JSON file from a URL?](https://json.place/help/open-url)
 - [How do I share JSON without a server storing it?](https://json.place/help/share)
+- [How do I convert YAML to JSON, or JSON to YAML?](https://json.place/help/yaml)
 
 ## Questions
 
