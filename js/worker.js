@@ -16,7 +16,7 @@ import { jsonPath } from './jsonpath.js';
 import { diff, diffPreview } from './diff.js';
 import { MAX_TEXT, tooLarge } from './limits.js';
 import { parseCompact, parseLoose, editCompact, lineCol, BAIL, INVALID } from './json-compact.js';
-import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, searchC, csvC } from './compact-query.js';
+import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, searchC, csvC, jsonToYamlC } from './compact-query.js';
 import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
@@ -246,7 +246,7 @@ self.onmessage = async (e) => {
     } else if (cmd === 'census') {
       self.postMessage({ id, census: relatedValues(R(), e.data.parts) });
     } else if (cmd === 'yaml') {
-      self.postMessage({ id, text: jsonToYaml(R()) });
+      self.postMessage({ id, text: compact ? (flat(), jsonToYamlC(compact)) : jsonToYaml(R()) });
     } else if (cmd === 'csv') {
       self.postMessage({ id, text: compact ? (flat(), csvC(compact, resolveC(compact, e.data.parts))) : toCSV(resolve(e.data.parts, { all: true })) });
     } else if (cmd === 'table') {

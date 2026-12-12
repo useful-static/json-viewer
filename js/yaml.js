@@ -119,7 +119,7 @@ export function yamlToJson(Y, text, maxLen = Infinity) {
 // word, a path, a dotted name), else JSON's double-quoted form, which YAML
 // reads the same (its escapes are YAML's too)
 const RESERVED = /^(true|false|null|yes|no|on|off|y|n|~)$/i;
-function yamlString(s) {
+export function yamlString(s) {
   return /^[A-Za-z_/][A-Za-z0-9_ ./@-]*$/.test(s) && !/ $/.test(s) && !RESERVED.test(s) ? s : JSON.stringify(s);
 }
 

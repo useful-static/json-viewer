@@ -5,10 +5,11 @@
 // features (search, schema, CSV, diff...). A view lives for one request: the
 // worker makes a fresh one each time, so browsing never rebuilds the object
 // tree the compact form replaced.
-import { OBJ, ARR, STR, NUM, TRUE, FALSE, ERR, lineCol } from './json-compact.js';
+import { OBJ, ARR, STR, NUM, TRUE, FALSE, NUL, ERR, lineCol } from './json-compact.js';
 import { formatPath } from './path.js';
 import { fuzzyScore } from './fuzzy.js';
 import { csvCell, COLUMN_SAMPLE } from './csv.js';
+import { yamlString } from './yaml.js';
 import { pickHint, HINT_SCAN } from './hint.js';
 
 const NAMES = [null, 'object', 'array', 'string', 'number', 'boolean', 'boolean', 'null', 'error'];
@@ -173,6 +174,52 @@ function plainLiteral(text, s, e) {
     if (code === 92 || code < 32 || (code >= 0xd800 && code <= 0xdfff)) return false;
   }
   return true;
+}
+
+// YAML of the whole tree (yaml.js jsonToYaml's answer, from the typed
+// arrays); a key's YAML form is computed once per distinct key
+export function jsonToYamlC(c) {
+  const out = [];
+  const keyYaml = new Map();
+  const leaf = (id) => {
+    switch (c.type[id]) {
+      case STR: return yamlString(valueOf(c, id));
+      case NUM: return rawOf(c, id);
+      case TRUE: return 'true';
+      case FALSE: return 'false';
+      case NUL: return 'null';
+      case OBJ: return '{}';
+      case ARR: return '[]';
+      default: throw new Error('the document has errors: fix them before exporting');
+    }
+  };
+  const open = (id) => (c.type[id] === OBJ || c.type[id] === ARR) && c.count[id] > 0;
+  const keyOfMember = (k) => {
+    const key = (c.keyStart[k] < 0 && !(c.keys && c.keys.has(k))) ? '' : (keyOf(c, k) ?? '');
+    let y = keyYaml.get(key);
+    if (y === undefined) { y = yamlString(key); keyYaml.set(key, y); }
+    return y;
+  };
+  const block = (id, pad, first) => {
+    let lead = first;
+    const line = (s) => { out.push(lead + s); lead = pad; };
+    if (c.type[id] === OBJ) {
+      for (let k = c.first[id]; k >= 0; k = c.next[k]) {
+        const y = keyOfMember(k);
+        if (open(k)) { line(y + ':\n'); block(k, pad + '  ', pad + '  '); }
+        else line(`${y}: ${leaf(k)}\n`);
+      }
+    } else {
+      for (let k = c.first[id]; k >= 0; k = c.next[k]) {
+        if (open(k)) block(k, pad + '  ', lead + '- ');
+        else line(`- ${leaf(k)}\n`);
+        lead = pad;
+      }
+    }
+  };
+  if (open(0)) block(0, '', '');
+  else out.push(leaf(0) + '\n');
+  return out.join('');
 }
 
 // child ids of a container as an array, for random access; the last few are
