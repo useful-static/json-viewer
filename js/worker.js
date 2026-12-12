@@ -13,7 +13,7 @@ import { relatedValues } from './census.js';
 import { toCSV } from './csv.js';
 import { detectKind } from './preview.js';
 import { jsonPath } from './jsonpath.js';
-import { diff } from './diff.js';
+import { diff, diffPreview } from './diff.js';
 import { MAX_TEXT, tooLarge } from './limits.js';
 import { parseCompact, parseLoose, editCompact, lineCol, BAIL, INVALID } from './json-compact.js';
 import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC } from './compact-query.js';
@@ -262,7 +262,12 @@ self.onmessage = async (e) => {
       self.postMessage({ id, matches: matches.slice(0, 1000), total: matches.length });
     } else if (cmd === 'diff') {
       const other = parse(e.data.otherText);
-      self.postMessage({ id, changes: diff(toPlain(R()), toPlain(other.root)), otherOk: other.ok });
+      // each change's values as previews (a removed subtree is not posted whole)
+      const changes = diff(toPlain(R()), toPlain(other.root)).map((c) => ({
+        kind: c.kind, path: c.path, parts: c.parts,
+        ...('old' in c ? { old: diffPreview(c.old) } : {}), ...('new' in c ? { new: diffPreview(c.new) } : {}),
+      }));
+      self.postMessage({ id, changes, otherOk: other.ok });
     } else if (cmd === 'graph') {
       self.postMessage({ id, ...graphModel(R(), e.data.parts, e.data.maxNodes ?? 200) });
     } else {

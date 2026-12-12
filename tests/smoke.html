@@ -364,6 +364,16 @@ if (adoc) {
   for (let i = 0; i < 30; i++) { await new Promise((res) => setTimeout(res, 100)); if (/array|object/.test(adoc.getElementById('schematext').value)) { schemaOk = true; break; } }
   ok(schemaOk, 'app schema inferred');
   adoc.getElementById('schemaclose').click();
+  // diff rows say the value (a container by its size) and go to their node
+  adoc.getElementById('diff').click();
+  adoc.getElementById('difftext').value = '[]';
+  adoc.getElementById('diffgo').click();
+  let dRow = null;
+  for (let i = 0; i < 30 && !dRow; i++) { await new Promise((res) => setTimeout(res, 100)); dRow = [...adoc.querySelectorAll('#diffresults li.diff-removed')][1]; }
+  if (dRow) { dRow.click(); await new Promise((res) => setTimeout(res, 300)); }
+  const dSel = adoc.getElementById('selpath').textContent;
+  ok(dRow && /^− \$\[1\]: \{\d+\}$/.test(dRow.textContent) && dSel === '$[1]', `app diff row shows its value and goes to it [${dRow && dRow.textContent}; selected ${dSel}]`);
+  adoc.getElementById('diffclose').click();
   // M3 UI: graph view + JSONPath transform
   adoc.getElementById('graph').click();
   let graphOk = false;

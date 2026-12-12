@@ -1,41 +1,53 @@
 // json.place structural diff: compare two plain JS values and list the changes
 // (added / removed / changed) with their paths. Objects diff by key, arrays by
 // index. Bounded by a change cap so a large diff stays responsive. Pure.
+// A change: { kind, path (path.js jsonPath), parts, old?, new? }.
+import { jsonPath } from './path.js';
 
 const CAP = 5000;
+const PREVIEW = 60;
 
 export function diff(a, b, cap = CAP) {
   const out = [];
-  walk(a, b, '$', out, cap);
+  walk(a, b, [], out, cap);
   return out;
 }
 
-function walk(a, b, path, out, cap) {
+// a value as one short line: a container by its size, a scalar as JSON (capped)
+export function diffPreview(v) {
+  const k = kind(v);
+  if (k === 'array') return `[${v.length}]`;
+  if (k === 'object') return `{${Object.keys(v).length}}`;
+  const s = k === 'bigint' ? String(v) : JSON.stringify(v);
+  return s.length > PREVIEW ? s.slice(0, PREVIEW - 1) + '…' : s;
+}
+
+function walk(a, b, parts, out, cap) {
   if (out.length >= cap) return;
   if (deepEqual(a, b)) return;
   const ta = kind(a), tb = kind(b);
   if (ta === 'object' && tb === 'object') {
     const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
     for (const k of keys) {
-      const p = path + '.' + k;
-      if (!(k in a)) push(out, { path: p, kind: 'added', new: b[k] }, cap);
-      else if (!(k in b)) push(out, { path: p, kind: 'removed', old: a[k] }, cap);
+      const p = [...parts, { key: k }];
+      if (!Object.hasOwn(a, k)) push(out, { parts: p, kind: 'added', new: b[k] }, cap);
+      else if (!Object.hasOwn(b, k)) push(out, { parts: p, kind: 'removed', old: a[k] }, cap);
       else walk(a[k], b[k], p, out, cap);
     }
   } else if (ta === 'array' && tb === 'array') {
     const n = Math.max(a.length, b.length);
     for (let i = 0; i < n; i++) {
-      const p = path + '[' + i + ']';
-      if (i >= a.length) push(out, { path: p, kind: 'added', new: b[i] }, cap);
-      else if (i >= b.length) push(out, { path: p, kind: 'removed', old: a[i] }, cap);
+      const p = [...parts, { index: i }];
+      if (i >= a.length) push(out, { parts: p, kind: 'added', new: b[i] }, cap);
+      else if (i >= b.length) push(out, { parts: p, kind: 'removed', old: a[i] }, cap);
       else walk(a[i], b[i], p, out, cap);
     }
   } else {
-    push(out, { path, kind: 'changed', old: a, new: b }, cap);
+    push(out, { parts, kind: 'changed', old: a, new: b }, cap);
   }
 }
 
-function push(out, change, cap) { if (out.length < cap) out.push(change); }
+function push(out, change, cap) { if (out.length < cap) { change.path = jsonPath(change.parts); out.push(change); } }
 
 function kind(v) {
   if (v === null) return 'null';

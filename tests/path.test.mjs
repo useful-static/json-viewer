@@ -31,3 +31,11 @@ test('pathOf builds the address of a node', () => {
   const target = r.root.children[0].node.children[0].children[0].node;
   assert.equal(formatPath(pathOf(r.root, target)), 'a[0].b');
 });
+
+test('jsonPath: what people see -- no "." before an index or a quoted key', async () => {
+  const { jsonPath } = await import('../js/path.js');
+  assert.equal(jsonPath([]), '$');
+  assert.equal(jsonPath([{ key: 'a' }, { index: 0 }]), '$.a[0]');
+  assert.equal(jsonPath([{ index: 1 }]), '$[1]');
+  assert.equal(jsonPath([{ key: 'x y' }]), '$["x y"]');
+});

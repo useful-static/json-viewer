@@ -52,6 +52,12 @@ export function formatPath(parts) {
   return out;
 }
 
+// the path as shown to people, JSONPath-style: '$', '$.a.b', '$[1]', '$["x y"]'
+export function jsonPath(parts) {
+  const f = formatPath(parts);
+  return '$' + (f === '' || f[0] === '[' ? f : '.' + f);
+}
+
 // resolvePath returns the node at the path, or null.
 export function resolvePath(root, parts) {
   let node = root;

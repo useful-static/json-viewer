@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { jsonPath } from '../js/jsonpath.js';
-import { diff } from '../js/diff.js';
+import { diff, diffPreview } from '../js/diff.js';
 import { collectValues } from '../js/tree-query.js';
 
 const doc = { a: { b: 7 }, items: [{ name: 'x', status: 'ok' }, { name: 'y', status: 'warn' }, { name: 'z', status: 'ok' }], n: [10, 20, 30, 40] };
@@ -62,6 +62,27 @@ test('diff nested and type change', () => {
   assert.equal(d[0].kind, 'changed');
   const t = diff({ a: 1 }, { a: '1' });
   assert.equal(t[0].kind, 'changed');
+});
+
+test('diff paths quote odd keys and carry parts', () => {
+  const d = diff({ 'a.b': 1, 'my key': [1] }, { 'a.b': 2, 'my key': [1, 2] });
+  assert.deepEqual(d.map((x) => x.path), ['$["a.b"]', '$["my key"][1]']);
+  assert.deepEqual(d[1].parts, [{ key: 'my key' }, { index: 1 }]);
+  assert.equal(diff(1, 2)[0].path, '$');
+});
+
+test('diff: a key named like an Object.prototype member is no special case', () => {
+  const d = diff({}, { constructor: 1, toString: 'x' });
+  assert.deepEqual(d.map((x) => `${x.kind} ${x.path}`), ['added $.constructor', 'added $.toString']);
+  assert.deepEqual(diff({ constructor: 1 }, {}).map((x) => x.kind), ['removed']);
+});
+
+test('diffPreview: containers by size, scalars as JSON, capped', () => {
+  assert.equal(diffPreview({ a: 1, b: 2 }), '{2}');
+  assert.equal(diffPreview([1, 2, 3]), '[3]');
+  assert.equal(diffPreview('x'), '"x"');
+  assert.equal(diffPreview(null), 'null');
+  assert.equal(diffPreview('y'.repeat(100)), '"' + 'y'.repeat(58) + '…');
 });
 
 test('diff respects the cap', () => {

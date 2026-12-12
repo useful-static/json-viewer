@@ -2,7 +2,7 @@
 // the text, small descriptors and the row model. Loads a document (paste, drop,
 // file, URL, share fragment), drives the worker, and keeps code, tree, search
 // and lint in sync. Nothing is uploaded; inputs are capped.
-import { parsePath, formatPath } from './path.js';
+import { parsePath, formatPath, jsonPath } from './path.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP } from './share.js';
 import { MAX_TEXT, SHARE_HARD_CAP, EDIT_DEFAULT_MAX, tooLarge } from './limits.js';
 import { createTree } from './tree-view.js';
@@ -196,7 +196,7 @@ function selectNode(parts, desc) {
   // load, which the next keystroke replaced), and no highlight in the view
   if (desc && parts.length) { code.selectRange(desc.start, desc.end); code.scrollToOffset(desc.start); }
   else if (desc) { if (code.clearSelection) code.clearSelection(); else code.selectRange(desc.start, desc.start); }
-  const sp = '$' + (state.selectedPath ? '.' + state.selectedPath : '');
+  const sp = jsonPath(parts);
   $('selpath').textContent = sp;
   $('selpath').title = sp;
   if (state.tableView) table.setTarget(nearestArray(parts));
@@ -403,9 +403,8 @@ async function runSearch(q) {
   const res = await ask('search', { query: q });
   box.replaceChildren(...res.matches.slice(0, 200).map((m) => {
     const li = document.createElement('li');
-    const path = formatPath(m.parts);
     li.innerHTML = `<span class="sr-path"></span> <span class="sr-kind"></span> <span class="sr-prev"></span>`;
-    li.querySelector('.sr-path').textContent = '$' + (path ? '.' + path : '');
+    li.querySelector('.sr-path').textContent = jsonPath(m.parts);
     li.querySelector('.sr-kind').textContent = m.kind;
     li.querySelector('.sr-prev').textContent = m.preview;
     li.addEventListener('click', () => tree.select(m.parts));
@@ -548,7 +547,12 @@ async function runDiff() {
   for (const c of r.changes.slice(0, 300)) {
     const li = document.createElement('li');
     li.className = 'diff-' + c.kind;
-    li.textContent = `${c.kind === 'added' ? '+' : c.kind === 'removed' ? '−' : '~'} ${c.path}` + (c.kind === 'changed' ? `: ${JSON.stringify(c.old)} → ${JSON.stringify(c.new)}` : '');
+    const value = c.kind === 'changed' ? `${c.old} → ${c.new}` : c.kind === 'added' ? c.new : c.old;
+    li.textContent = `${c.kind === 'added' ? '+' : c.kind === 'removed' ? '−' : '~'} ${c.path}: ${value}`;
+    // to the node (an added one is not in this document: to its parent)
+    const at = c.kind === 'added' ? c.parts.slice(0, -1) : c.parts;
+    li.title = c.kind === 'added' ? 'Show where it would be added' : 'Show in the document';
+    li.addEventListener('click', () => tree.select(at));
     box.append(li);
   }
 }
