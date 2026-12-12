@@ -63,6 +63,9 @@ const val = await askW(15, 'validate', { schemaText: JSON.stringify({ type: 'arr
 ok(val.valid === true, 'worker validate valid');
 const val2 = await askW(16, 'validate', { schemaText: JSON.stringify({ type: 'object' }) });
 ok(val2.valid === false, 'worker validate invalid');
+const val3 = await askW(161, 'validate', { schemaText: JSON.stringify({ type: 'array', items: { properties: { n: { type: 'string' } } } }) });
+ok(val3.total === 3 && val3.errors.length === 3 && JSON.stringify(val3.errors[1].parts) === '[{"index":1},{"key":"n"}]' && !('instancePath' in val3.errors[0]),
+  `worker validate errors: counted, each with its node's parts [total ${val3.total}, ${JSON.stringify(val3.errors[1])}]`);
 // M3 worker commands
 const jp = await askW(17, 'jsonpath', { expr: '$[*].s' });
 ok(jp.matches && jp.matches.length === 3, 'worker jsonpath');
@@ -591,6 +594,22 @@ if (adoc) {
     for (let i = 0; i < 60 && !/beta/.test(again); i++) { await new Promise((res) => setTimeout(res, 100)); again = out.textContent; }
     ok(lag < 150 && label === 'Stop' && /jq: stopped/.test(stopped) && after === 'jq' && !/running jq/.test(st) && /beta/.test(again),
       `app jq runs off the page and stops [timer lag ${Math.round(lag)} ms, button ${label} -> ${after}, ${JSON.stringify(stopped.slice(0, 30))}, status ${JSON.stringify(st.slice(0, 30))}, next ${JSON.stringify(again.slice(0, 20))}]`);
+  }
+  {
+    // validation errors: counted, shown as paths, and a click selects the node
+    adoc.getElementById('schema').click();
+    adoc.getElementById('validatetext').value = JSON.stringify({ type: 'array', items: { properties: { name: { type: 'number' } } } });
+    adoc.getElementById('validatebtn').click();
+    const vbox = adoc.getElementById('validateerrors');
+    let rows = [];
+    for (let i = 0; i < 40 && rows.length < 2; i++) { await new Promise((res) => setTimeout(res, 100)); rows = [...vbox.querySelectorAll('li')]; }
+    const head = rows[0]?.textContent || '', first = rows[1]?.textContent || '';
+    rows[2]?.click();
+    await new Promise((res) => setTimeout(res, 300));
+    const sel = adoc.getElementById('selpath').textContent;
+    ok(/^\d+ errors?$/.test(head) && /^\$\[0\]\.name must be number$/.test(first) && sel === '$[1].name',
+      `app validation errors are counted, read as paths and select their node [${JSON.stringify(head)}, ${JSON.stringify(first)}, selected ${sel}]`);
+    adoc.getElementById('schemaclose').click();
   }
   adoc.getElementById('transformclose').click();
   // the bar's menus: a click opens the panel under its button, Esc closes it

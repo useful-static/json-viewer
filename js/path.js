@@ -99,3 +99,19 @@ export function pathOf(root, target) {
     return false;
   }
 }
+
+// a JSON Pointer (RFC 6901, as Ajv's instancePath gives it) -> parts, read
+// against the plain value it points into: a segment is an index where the
+// value there is an array, a key otherwise ("/0" in an object is key "0")
+export function pointerParts(value, pointer) {
+  const parts = [];
+  if (!pointer) return parts;
+  let cur = value;
+  for (const raw of pointer.split('/').slice(1)) {
+    const seg = raw.replace(/~1/g, '/').replace(/~0/g, '~');
+    if (Array.isArray(cur)) { parts.push({ index: Number(seg) }); cur = cur[Number(seg)]; }
+    else { parts.push({ key: seg }); cur = cur != null && typeof cur === 'object' && Object.hasOwn(cur, seg) ? cur[seg] : undefined; }
+  }
+  return parts;
+}
+

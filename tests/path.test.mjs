@@ -39,3 +39,14 @@ test('jsonPath: what people see -- no "." before an index or a quoted key', asyn
   assert.equal(jsonPath([{ index: 1 }]), '$[1]');
   assert.equal(jsonPath([{ key: 'x y' }]), '$["x y"]');
 });
+
+test('pointerParts: a JSON Pointer read against its value', async () => {
+  const { pointerParts } = await import('../js/path.js');
+  const doc = { a: [{ 'x/y': 1, '~t': 2 }], 0: { 1: true } };
+  assert.deepEqual(pointerParts(doc, ''), []);
+  assert.deepEqual(pointerParts(doc, '/a/0/x~1y'), [{ key: 'a' }, { index: 0 }, { key: 'x/y' }]);
+  assert.deepEqual(pointerParts(doc, '/a/0/~0t'), [{ key: 'a' }, { index: 0 }, { key: '~t' }]);
+  assert.deepEqual(pointerParts(doc, '/0/1'), [{ key: '0' }, { key: '1' }]);
+  assert.deepEqual(pointerParts([[5]], '/0/0'), [{ index: 0 }, { index: 0 }]);
+});
+

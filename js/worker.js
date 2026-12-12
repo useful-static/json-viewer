@@ -7,7 +7,7 @@ import { searchTree } from './fuzzy.js';
 import { format, formatParsed } from './format.js';
 import { encodeShare, decodeShare } from './share.js';
 import { descOf, childrenWindow, locate, atOffset, toPlain, tableWindow, graphModel } from './tree-query.js';
-import { resolvePath } from './path.js';
+import { resolvePath, pointerParts } from './path.js';
 import { inferSchema, inferDocumentSchema } from './schema.js';
 import { relatedValues } from './census.js';
 import { toCSV } from './csv.js';
@@ -118,12 +118,18 @@ function primitiveValue(node) {
   }
 }
 
+const SHOWN_ERRORS = 200;
 async function validate(schemaText) {
   const Ajv = (await import('../vendor/ajv2020.mjs')).default;
   const ajv = new Ajv({ allErrors: true, strict: false });
   const validateFn = ajv.compile(JSON.parse(schemaText));
-  const valid = validateFn(plainDoc());
-  return { valid, errors: validateFn.errors || [] };
+  const doc = plainDoc();
+  const valid = validateFn(doc);
+  // the first SHOWN_ERRORS, each with its node's parts; the rest only counted
+  // (a schema every row of a big array fails has hundreds of thousands)
+  const all = validateFn.errors || [];
+  const errors = all.slice(0, SHOWN_ERRORS).map((e) => ({ message: e.message, parts: pointerParts(doc, e.instancePath) }));
+  return { valid, errors, total: all.length };
 }
 
 self.onmessage = async (e) => {

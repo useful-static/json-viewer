@@ -536,7 +536,14 @@ async function doValidate() {
   try { r = await work('validating…', 'validate', { schemaText }); }
   catch (err) { const li = document.createElement('li'); li.className = 'lint-error'; li.textContent = err.message; box.append(li); return; }
   if (r.valid) { box.append(fineLi('✓ valid against the schema')); return; }
-  for (const e of r.errors.slice(0, 200)) { const li = document.createElement('li'); li.className = 'lint-error'; li.textContent = `${e.instancePath || '/'} ${e.message}`; box.append(li); }
+  box.append(fineLi(`${r.total.toLocaleString()} error${r.total === 1 ? '' : 's'}${r.total > r.errors.length ? ` (the first ${r.errors.length} shown)` : ''}`));
+  for (const e of r.errors) {
+    const li = document.createElement('li'); li.className = 'lint-error';
+    li.textContent = `${jsonPath(e.parts)} ${e.message}`;
+    li.title = 'Show in the document';
+    li.addEventListener('click', () => tree.select(e.parts));
+    box.append(li);
+  }
 }
 async function doCSV() {
   if (!state.rootDesc) return;
