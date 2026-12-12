@@ -12,6 +12,8 @@
 // a JSON number, which is also a YAML 1.2 core-schema number spelled the same
 const JSON_NUM = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/;
 
+import { fastYaml } from './yaml-fast.js';
+
 let lib = null;
 // the YAML parser (vendor/yaml.mjs, staged by fetch-deps.sh), loaded on first use
 export async function loadYaml() {
@@ -42,7 +44,10 @@ export const isYamlName = (name) => /\.ya?ml$/i.test(String(name || '').replace(
 // opts.pad: the root's JSON indent (yamlEdit's pieces); opts.minSpan: the
 // least YAML a nested block map or list spans to keep its entries (segs)
 const DEFAULT_MIN_SPAN = 16384;
-export function yamlDocument(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan = DEFAULT_MIN_SPAN } = {}) {
+// opts.fast: false, the library's conversion even where js/yaml-fast.js
+// reads the text itself (the tests compare the two)
+export function yamlDocument(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan = DEFAULT_MIN_SPAN, fast = true } = {}) {
+  if (fast) { const f = fastYaml(text, maxLen, { pad: rootPad, minSpan }); if (f) return f; }
   const lc = new Y.LineCounter();
   // (keepSourceTokens: an entry's indicator, for yamlEdit's entry boundaries)
   const docs = [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: true, lineCounter: lc, keepSourceTokens: true })];

@@ -81,6 +81,7 @@ Headless Chromium, `./tests/perf-probe.sh` (`EDIT=1` adds the editing arm),
 - `js/preview.js`, `js/schema.js`, `js/census.js`, `js/csv.js` — insight: value previews, schema inference, related-values census, CSV export.
 - `js/busy.js` — the status bar's "opening big.json · 48.2 MB…" line, shown only for a load that takes over 150 ms.
 - `js/hint.js` — object hints: a collapsed object's tree row names it ("name: item 123"), one rule for both trees' descriptors.
+- `js/yaml-fast.js` — the common YAML (one document of block maps and lists, one-line scalars and flows, comments) converted directly, the yaml library's answer exactly in ~10-18% of its time (5 MB: 0.47-0.79 s against 4.1-4.9 s); anything else is the library's (`tests/yaml-fast.test.mjs` compares the two on generated and mutated documents).
 - `js/yaml.js` — a YAML document: its JSON text and each value's YAML range (yamlDocument), an edit converted where it landed (yamlEdit: only the block-collection entries it touches), a large document converted in pieces side by side (yamlSplit / yamlJoin, the pieces in `js/yaml-piece-worker.js` helpers, which the page starts: `js/yaml-helpers.js`), Format (formatYaml) and JSON-to-YAML export (jsonToYaml), via vendor/yaml.mjs.
 - `js/jsonpath.js`, `js/diff.js`, `js/shelf.js` — workbench: JSONPath query, structural diff, IndexedDB local shelf.
 - `js/main.js` — app orchestration.

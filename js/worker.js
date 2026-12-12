@@ -133,8 +133,9 @@ let ylast = null;
 // the text around the split and one piece, helper workers (one fewer than the
 // cores, at most 4: js/yaml-piece-worker.js) the others, and yamlJoin puts
 // them together -- exactly the whole conversion's answer, or null and the
-// whole text is converted here. The yaml library converts ~1 MB/s; 4 pieces
-// side by side take ~30% of one conversion's time.
+// whole text is converted here. Each piece converts on yaml-fast.js where it
+// can (5 MB in pieces: ~0.25-0.3 s, against ~0.5 s whole), else the yaml
+// library (~1 MB/s; 4 pieces side by side take ~30% of one conversion's time).
 // The helpers are the page's (js/yaml-helpers.js: started there, their
 // modules load through the page's idle event loop, not this busy one); this
 // worker gets a message port to each ('helpers'), and hears of one that
