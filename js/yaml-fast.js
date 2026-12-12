@@ -1,9 +1,11 @@
 // json.place YAML fast path: yamlDocument's answer (js/yaml.js) for the
-// common YAML -- one document of block maps and lists, plain and quoted
-// one-line scalars, one-line flow lists and maps, comments -- read here
-// directly in one pass, writing the JSON as it reads (in ~10-18% of the yaml
-// library's time); null for anything else (an anchor, alias, tag, block
-// scalar, multi-line scalar, document marker, tab, duplicate key, a number
+// common YAML -- block maps and lists, plain and quoted one-line scalars,
+// literal and folded block scalars ("|", ">", "-" or "+"), one-line flow lists
+// and maps, comments, one document or several between "---" lines -- read
+// here directly in one pass, writing the JSON as it reads (in ~10-18% of the
+// yaml library's time); null for anything else (an anchor, alias, tag, a block
+// scalar's indentation digit, multi-line plain or quoted scalar, "...",
+// directive, tab, duplicate key, a number
 // the core schema reads in a way not handled here, anything the library
 // would warn about or reject), and the library converts it. Its answer must
 // be the library path's exactly (tests/yaml-fast.test.mjs: generated and
@@ -18,14 +20,18 @@ const CORE_NUM = /^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+|[-+]?(?:\.[0-9]+|[0-9]
 const NULLS = new Set(['~', 'null', 'Null', 'NULL']);
 const TRUES = new Set(['true', 'True', 'TRUE']), FALSES = new Set(['false', 'False', 'FALSE']);
 // (a text this path does not read at all)
-const NOT_HERE = /[\t\r\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\ufeff]|^(?:---|\.\.\.)(?=[ \n]|$)|^%|<</m;
+const NOT_HERE = /[\t\r\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\ufeff]|^\.\.\.(?=[ \n]|$)|^%|<</m;
+
+// (a document marker)
+const MARK = /^---(?=[ \n]|$)/gm;
 
 const BAIL = { bail: true };
 const bail = () => { throw BAIL; };
 
 // the text being read; NLS: the line start of nextContent's answer; NEXT:
-// the next content after a node (-1: the end)
-let T = '', N = 0, NLS = 0, NEXT = -1;
+// the next content after a node (-1: the end); DOC: a "---" ending the
+// document there (-1: none)
+let T = '', N = 0, NLS = 0, NEXT = -1, DOC = -1;
 
 // a plain scalar's JSON (value) or its key text (key)
 function plain(s, key) {
@@ -44,13 +50,16 @@ function plain(s, key) {
 
 const sep = (p) => p >= N || T.charCodeAt(p) === 32 || T.charCodeAt(p) === 10;
 const eol = (p) => { const nl = T.indexOf('\n', p); return nl < 0 ? N : nl; };
-// the next content line's first character from p (a line start), or -1
+const isMarker = (p) => T.charCodeAt(p) === 45 && T.charCodeAt(p + 1) === 45 && T.charCodeAt(p + 2) === 45 && sep(p + 3);
+// the next content line's first character from p (a line start), or -1 (the
+// end, or a document marker: DOC)
 function nextContent(p) {
   while (p < N) {
     let x = p;
     while (x < N && T.charCodeAt(x) === 32) x++;
     if (x >= N) return -1;
     const c = T.charCodeAt(x);
+    if (x === p && c === 45 && isMarker(x)) { DOC = x; return -1; }
     if (c === 10) { p = x + 1; continue; }
     if (c === 35) { p = eol(x) + 1; continue; }
     NLS = p;
@@ -258,10 +267,80 @@ function flowValue(p, padN, k) {
   return q;
 }
 
+// a block scalar ("|" or ">", a chomping "-" or "+", no indentation digit)
+// at p, its content deeper than col, written; NEXT after it
+function blockScalar(p, col, k) {
+  const folded = T.charCodeAt(p) === 62;
+  let q = p + 1, chomp = 0; // (-1 strip, 0 clip, 1 keep)
+  if (T.charCodeAt(q) === 45) { chomp = -1; q++; } else if (T.charCodeAt(q) === 43) { chomp = 1; q++; }
+  if (!sep(q)) bail();
+  const he = restOfLine(q);
+  if (he >= N) bail();
+  // its lines: empty ones ('' -- spaces only, no more than its indent) and
+  // content ones, from the first line under the header to the last content
+  // line; then how many empty lines follow, and where the next line starts
+  const lines = [];
+  let ind = -1, pos = he + 1, last = 0, lastEnd = -1, leadMax = 0, nl = true;
+  while (pos < N) {
+    let x = pos;
+    while (x < N && T.charCodeAt(x) === 32) x++;
+    const le = eol(x);
+    if (x >= N || T.charCodeAt(x) === 10) {
+      // (spaces ending the text: not a line -- where "|+" ends then, the library's)
+      if (le >= N) { if (chomp === 1 || x - pos > ind) bail(); break; }
+      if (ind < 0) { if (x - pos > leadMax) leadMax = x - pos; } else if (x - pos > ind) bail();
+      lines.push('');
+      pos = le + 1;
+      continue;
+    }
+    if (ind < 0) {
+      if (x - pos <= col) break;
+      ind = x - pos;
+      if (leadMax > ind) bail();
+    } else if (x - pos < ind) break;
+    lines.push(T.slice(pos + ind, le));
+    last = lines.length;
+    lastEnd = le < N ? le + 1 : N;
+    nl = le < N;
+    pos = le + 1;
+  }
+  if (ind < 0) bail(); // (an empty one)
+  const trailing = lines.length - last, after = Math.min(pos, N);
+  lines.length = last;
+  if (chomp === 1 && (!nl || (after < N && T.charCodeAt(nextContentFrom(after)) === 35))) bail();
+  let v;
+  if (!folded) v = lines.join('\n');
+  else {
+    // (a line break between two lines at the indent folds to a space, or is
+    // dropped before empty lines; around a more-indented line, kept)
+    let i = 0;
+    while (lines[i] === '') i++;
+    v = '\n'.repeat(i) + lines[i];
+    let prevMore = lines[i].charCodeAt(0) === 32;
+    for (i++; i < lines.length; ) {
+      let e = 0;
+      while (lines[i] === '') { e++; i++; }
+      const more = lines[i].charCodeAt(0) === 32;
+      v += (prevMore || more ? '\n'.repeat(e + 1) : e ? '\n'.repeat(e) : ' ') + lines[i];
+      prevMore = more;
+      i++;
+    }
+  }
+  if (chomp === 0) v += '\n';
+  else if (chomp === 1) v += '\n'.repeat(trailing + 1);
+  at(p, chomp === 1 ? after : lastEnd, k);
+  put(JSON.stringify(v));
+  NEXT = nextContent(after);
+  if (NEXT >= 0 && NEXT - NLS > col) bail();
+}
+// (the first non-space at or after line start p)
+const nextContentFrom = (p) => { while (T.charCodeAt(p) === 32) p++; return p; };
+
 // a one-line scalar or flow collection at p (block context), written, the
 // line then ending; NEXT after it, which may not be deeper than col
 function inlineScalar(p, col, padN, k) {
   const c = T[p];
+  if (c === '|' || c === '>') { blockScalar(p, col, k); return; }
   let end;
   if (c === '[' || c === '{' || c === '"' || c === "'") end = flowValue(p, padN, k);
   else {
@@ -386,15 +465,45 @@ export function fastYaml(text, maxLength = Infinity, { pad: rootPad = 0, minSpan
   cap = 1024; S = new Int32Array(cap); E = new Int32Array(cap); K = new Int32Array(cap);
   ecap = 256; EL = new Int32Array(ecap); EJ = new Int32Array(ecap); EJE = new Int32Array(ecap); ES = new Int32Array(ecap);
   try {
-    const x = nextContent(0);
-    if (x < 0) return null;
-    ROOT_IDX = 0;
-    const segs = collection(x, NLS, x - NLS, rootPad, -1);
-    if (NEXT >= 0) return null;
+    // (documents: one, its "---" or none; or several, one array)
+    DOC = -1;
+    let x = nextContent(0), docs = 0;
+    const lead = x < 0 ? DOC : -1; // (a "---" before any content)
+    if (x < 0 && lead < 0) return null;
+    MARK.lastIndex = lead < 0 ? 0 : lead + 3;
+    const several = MARK.test(T);
+    let segs = null;
+    if (several) { ROOT_IDX = -1; minSpan = Infinity; at(0, N, -1); put('[\n'); } else ROOT_IDX = 0;
+    for (;;) {
+      if (x < 0) {
+        // (a "---": the rest of its line, then the document's content)
+        const m = DOC;
+        DOC = -1;
+        const le = restOfLine(m + 3);
+        x = nextContent(le + 1);
+        if (x < 0) {
+          // (an empty document: null, at the end of its "---" alone on its line)
+          if (!several || le !== m + 3) bail();
+          if (docs++) put(',\n');
+          put('  ');
+          at(m + 3, m + 3, -1); put('null');
+          if (DOC < 0) break;
+          continue;
+        }
+      }
+      if (docs++) put(',\n');
+      if (several) put('  ');
+      DOC = -1;
+      segs = collection(x, NLS, x - NLS, several ? 2 : rootPad, -1);
+      if (NEXT >= 0) return null;
+      if (DOC < 0) break;
+      x = -1;
+    }
+    if (several) put('\n]');
     put('\n');
     return {
-      text: out.join(''), src: { start: S.slice(0, nv), end: E.slice(0, nv), key: K.slice(0, nv) }, errors: [], documents: 1,
-      segs: segs ? { root: segs, anchors: new Int32Array(0), minSpan } : null,
+      text: out.join(''), src: { start: S.slice(0, nv), end: E.slice(0, nv), key: K.slice(0, nv) }, errors: [], documents: docs,
+      segs: segs && !several ? { root: segs, anchors: new Int32Array(0), minSpan } : null,
     };
   } catch (err) {
     if (err === BAIL) return null;
