@@ -104,8 +104,9 @@ ok(rowKeys().startsWith('root,id,a'), `tree root selected, its first child row s
   const kdoc = parse(JSON.stringify({ a: { b: 1, c: 2 }, d: Array.from({ length: 300 }, (_, i) => i) }));
   const kdiv = document.createElement('div'); kdiv.style.cssText = 'height:200px;overflow:auto;position:relative'; document.body.append(kdiv);
   const seen = [];
+  let kDelay = 20; // ms a window takes to arrive
   const kt = createTree(kdiv, {
-    query: { children: (parts, from, count) => new Promise((res) => setTimeout(() => res(childrenWindow(kdoc.root, parts, from, count)), 20)), locate: (parts) => Promise.resolve(locate(kdoc.root, parts)) },
+    query: { children: (parts, from, count) => new Promise((res) => setTimeout(() => res(childrenWindow(kdoc.root, parts, from, count)), kDelay)), locate: (parts) => Promise.resolve(locate(kdoc.root, parts)) },
     onSelect: (parts) => seen.push(parts.map((p) => p.key ?? p.index).join('/') || 'root'),
   });
   kt.setRoot(descOf(kdoc.root));
@@ -114,6 +115,38 @@ ok(rowKeys().startsWith('root,id,a'), `tree root selected, its first child row s
   for (const k of ['End', 'ArrowLeft', 'ArrowLeft', 'Home', 'ArrowRight', 'ArrowRight', 'ArrowLeft']) await press(k);
   const rows = kdiv.querySelectorAll('.tree-row').length;
   ok(seen.join(' ') === 'd/299 d root a a/b a' && rows === 5, `tree keys walk the tree [${seen.join(' ')}; ${rows} rows]`);
+  // End onto an unfetched row, then (before it arrives) open "a" again with its
+  // arrow: the rows renumber, and the late window must not select the row
+  // number End had (now d/297)
+  kt.setRoot(descOf(kdoc.root)); // fresh: "a" and "d" open, d's last window not fetched
+  await new Promise((res) => setTimeout(res, 100));
+  {
+    // a long root array keeps the tree tall, so only setRoot can bring it back to the top
+    const big = parse(JSON.stringify(Array.from({ length: 500 }, (_, i) => i)));
+    kt.setRoot(descOf(big.root)); await new Promise((res) => setTimeout(res, 60));
+    kdiv.scrollTop = 5000; await new Promise((res) => setTimeout(res, 60));
+    const before = kdiv.scrollTop;
+    kt.setRoot(descOf(big.root)); await new Promise((res) => setTimeout(res, 60));
+    ok(before > 0 && kdiv.scrollTop === 0, `tree a new root starts at the top [scrolled ${before}, then ${kdiv.scrollTop}]`);
+  }
+  kt.setRoot(descOf(kdoc.root));
+  await new Promise((res) => setTimeout(res, 100));
+  const toggleA = () => {
+    const row = [...kdiv.querySelectorAll('.tree-row')].find((r) => r.querySelector('.tree-key')?.textContent === 'a');
+    if (row) row.querySelector('.tree-toggle').click();
+    else ok(false, `tree row "a" is rendered [${[...kdiv.querySelectorAll('.tree-row')].map((r) => r.textContent).join(' | ')}]`);
+  };
+  toggleA(); // close "a"
+  await new Promise((res) => setTimeout(res, 60));
+  seen.length = 0;
+  kDelay = 300;
+  kdiv.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+  kdiv.scrollTop = 0; // back up while End's window is in flight...
+  await new Promise((res) => setTimeout(res, 60));
+  toggleA(); // ...and open "a" again
+  await new Promise((res) => setTimeout(res, 500));
+  kDelay = 20;
+  ok(!seen.includes('d/297'), `tree a toggle drops a keyboard row still loading [${seen.join(' ') || 'none'}]`);
   kdiv.remove();
 }
 // the table: an object says it is no array (no empty grid); an array has its rows, and no note
@@ -125,6 +158,17 @@ ok(noteShown() && tdiv.querySelectorAll('.table-th').length === 0, 'table of an 
 tbl.setTarget([{ key: 'a' }]); await new Promise((res) => setTimeout(res, 60));
 ok(!noteShown() && tdiv.querySelectorAll('.table-row').length === 2, 'table of an array shows rows, no note');
 tdiv.remove();
+{
+  const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = '../css/style.css';
+  await new Promise((res) => { link.onload = res; link.onerror = res; document.head.append(link); });
+  const long = parse(JSON.stringify(Array.from({ length: 300 }, (_, i) => ({ id: i, name: 'n' + i, a: i, b: i, c: i, d: i, e: i, f: i, g: i, h: i, k: i, m: i }))));
+  const ldiv = document.createElement('div'); ldiv.className = 'table'; ldiv.style.cssText = 'height:200px;width:400px'; document.body.append(ldiv);
+  const lt = createTable(ldiv, { query: { table: (parts, from, count) => Promise.resolve(tableWindow(long.root, parts, from, count)) } });
+  lt.setTarget([]); await new Promise((res) => setTimeout(res, 120));
+  const lb = ldiv.querySelector('.table-body'), lh = ldiv.querySelector('.table-head'), bar = lb.offsetWidth - lb.clientWidth;
+  ok(bar > 0 && lh.style.paddingRight === bar + 'px', `table header padded by the body's scrollbar [bar ${bar}, padding ${lh.style.paddingRight}]`);
+  ldiv.remove(); link.remove();
+}
 const code = createCode(document.getElementById('code'), {});
 code.setSource('{"id":9001111111140993,\n"a":[1,2]}', []);
 ok(document.querySelectorAll('#code .code-row').length > 0, 'code renders rows');
@@ -403,6 +447,11 @@ if (adoc) {
     await new Promise((res) => setTimeout(res, 300));
     const got = adoc.getElementById('selpath').textContent;
     ok(srows.length >= 2 && active === srows[1] && announced && got === want, `app search keys pick a result [${srows.length} rows, active ${active === srows[1]}, announced ${announced}, selected ${got}, wanted ${want}]`);
+    // Enter within the debounce: the box's new text, not the list still showing
+    si.value = 'gamma'; si.dispatchEvent(new Event('input', { bubbles: true })); kd(si, 'Enter');
+    await new Promise((res) => setTimeout(res, 400));
+    const got2 = adoc.getElementById('selpath').textContent;
+    ok(got2 === '$[2].name', `app search Enter right after typing picks from the new text [selected ${got2}]`);
     adoc.getElementById('searchclose').click();
     adoc.getElementById('transform').click();
     const jq = adoc.getElementById('jqinput');
@@ -411,6 +460,14 @@ if (adoc) {
     for (let i = 0; i < 40 && !tr; i++) { await new Promise((res) => setTimeout(res, 100)); tr = adoc.getElementById('transformresults').textContent; }
     ok(/1/.test(tr), `app Enter in the jq box runs it [${tr.slice(0, 60)}]`);
     adoc.getElementById('transformclose').click();
+  }
+  {
+    adoc.getElementById('diff').click();
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    esc.preventDefault(); // (as the editor does when its keymap takes Escape)
+    adoc.body.dispatchEvent(esc);
+    ok(adoc.getElementById('diffpanel').hidden, 'app Escape closes a panel even after a control took the key');
+    adoc.getElementById('diffpanel').hidden = true;
   }
   // M3 UI: graph view + JSONPath transform
   adoc.getElementById('graph').click();

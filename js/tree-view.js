@@ -43,7 +43,8 @@ export function createTree(container, opts = {}) {
     if (!m) { m = new Map(); cache.set(path, m); if (cache.size > MAX_CACHED_CONTAINERS) cache.delete(cache.keys().next().value); }
     for (const it of items) m.set(it.index, it);
   }
-  function rebuild() { model = buildModel(rootDesc, expanded); spacer.style.height = model.totalRows * ROW_H + 'px'; render(); }
+  // (the rows renumber: a keyboard row still waiting for its window is dropped)
+  function rebuild() { pendingRow = null; model = buildModel(rootDesc, expanded); spacer.style.height = model.totalRows * ROW_H + 'px'; render(); }
 
   function fetchWindow(path, parts, from, count) {
     const key = path + '|' + from + '|' + count;
@@ -56,7 +57,7 @@ export function createTree(container, opts = {}) {
       cachePut(path, res.items);
       if (pendingRow !== null) selectRow(pendingRow);
       render();
-    }).catch(() => inflight.delete(key));
+    }).catch(() => { inflight.delete(key); pendingRow = null; });
   }
 
   function summary(desc) {
@@ -194,7 +195,7 @@ export function createTree(container, opts = {}) {
 
   return {
     setRoot(desc) {
-      generation++; rootDesc = desc; expanded = new Map(); cache.clear(); selectedPath = null; cursorRow = 0; pendingRow = null;
+      generation++; rootDesc = desc; expanded = new Map(); cache.clear(); selectedPath = null; cursorRow = 0; pendingRow = null; container.scrollTop = 0; // (a new document starts at its top)
       if (desc && (desc.type === 'object' || desc.type === 'array')) {
         expanded.set('', entryFor([], desc, 0, null));
         rebuild();

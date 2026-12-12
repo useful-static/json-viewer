@@ -397,10 +397,16 @@ function newDoc() {
 
 // -- search ----------------------------------------------------------------
 let searchTimer = null;
+// the latest search wins (an older reply arriving late is dropped); the list
+// records the query it shows, so Enter can tell a stale list from a current one
+let searchSeq = 0;
 async function runSearch(q) {
   const box = $('searchresults');
-  if (!q || !state.rootDesc) { box.replaceChildren(); return; }
+  const seq = ++searchSeq;
+  if (!q || !state.rootDesc) { box.replaceChildren(); box.dataset.q = q || ''; return; }
   const res = await ask('search', { query: q });
+  if (seq !== searchSeq) return;
+  box.dataset.q = q;
   box.replaceChildren(...res.matches.slice(0, 200).map((m) => {
     const li = document.createElement('li');
     li.innerHTML = `<span class="sr-path"></span> <span class="sr-kind"></span> <span class="sr-prev"></span>`;
@@ -453,7 +459,7 @@ function fineText(t) { const p = document.createElement('p'); p.className = 'fin
 // and announced: listbox / option / aria-activedescendant), Enter picks it --
 // or the first row when none is active yet. A new result set starts unpicked.
 let listSeq = 0;
-function listKeys(input, list) {
+function listKeys(input, list, { stale = () => false, refresh = null } = {}) {
   list.setAttribute('role', 'listbox');
   input.setAttribute('aria-controls', list.id);
   input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list'); input.setAttribute('aria-expanded', 'false');
@@ -464,9 +470,11 @@ function listKeys(input, list) {
     else input.removeAttribute('aria-activedescendant');
   };
   new MutationObserver(() => { const all = rows(); for (const r of all) r.setAttribute('role', 'option'); input.setAttribute('aria-expanded', String(all.length > 0)); mark(null); }).observe(list, { childList: true });
-  input.addEventListener('keydown', (e) => {
+  input.addEventListener('keydown', async (e) => {
+    if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) return;
+    if (e.key === 'Enter' && refresh && stale()) { e.preventDefault(); await refresh(); const first = rows()[0]; if (first) first.click(); return; }
     const all = rows();
-    if (!all.length || !['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) return;
+    if (!all.length) return;
     e.preventDefault();
     const at = all.findIndex((r) => r.classList.contains('active'));
     if (e.key === 'Enter') { (all[at] || all[0]).click(); return; }
@@ -672,7 +680,11 @@ $('helpclose').addEventListener('click', () => { $('helpbox').hidden = true; });
 $('searchtoggle').addEventListener('click', () => { const p = $('search'); p.hidden = !p.hidden; if (!p.hidden) $('searchinput').focus(); syncPressed(); });
 $('searchclose').addEventListener('click', () => { $('search').hidden = true; });
 $('searchinput').addEventListener('input', (e) => { clearTimeout(searchTimer); searchTimer = setTimeout(() => runSearch(e.target.value.trim()), 120); });
-listKeys($('searchinput'), $('searchresults'));
+listKeys($('searchinput'), $('searchresults'), {
+  // Enter before the debounced search ran: search the box's text now, then pick
+  stale: () => $('searchinput').value.trim() !== ($('searchresults').dataset.q ?? ''),
+  refresh: () => { clearTimeout(searchTimer); return runSearch($('searchinput').value.trim()); },
+});
 // Enter runs a transform's input, as its button does
 $('jpathinput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('jpathgo').click(); } });
 $('jqinput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('jqgo').click(); } });
@@ -693,9 +705,10 @@ window.addEventListener('paste', (e) => {
   if (text && text.trim()) { e.preventDefault(); loadPasted(text); }
 });
 window.addEventListener('keydown', (e) => {
-  // a key the editor (or any control) already took is its own: Ctrl+F in the
-  // editor is the editor's find, not this page's search
-  if (e.defaultPrevented) return;
+  // a shortcut the editor (or any control) already took is its own: Ctrl+F in
+  // the editor is the editor's find, not this page's search. (Escape below
+  // still closes the page's panels whoever saw it first.)
+  if (e.defaultPrevented && e.key !== 'Escape') return;
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === 'o') { e.preventDefault(); $('file').click(); }
   else if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); $('search').hidden = false; $('searchinput').focus(); }

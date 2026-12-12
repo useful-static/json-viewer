@@ -79,8 +79,8 @@ export function createTable(container, opts = {}) {
       columns = res.columns; total = res.total;
       note.hidden = columns.length > 0;
       res.rows.forEach((row, i) => cache.set(from + i, row));
+      spacer.style.height = total * ROW_H + 'px'; // (first: the header's padding reads the body's scrollbar)
       if (fresh) rebuildHead();
-      spacer.style.height = total * ROW_H + 'px';
       render();
     }).catch(() => inflight.delete(key));
   }
