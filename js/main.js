@@ -18,6 +18,7 @@ import { createMenus } from './menus.js';
 import { looksLikeYaml, isYamlName } from './yaml.js';
 import { looksLikeCsv, csvDelimiterOfName } from './csv-import.js';
 import { busyAfter } from './busy.js';
+import { urlFailText } from './url-fail.js';
 
 const $ = (id) => document.getElementById(id);
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
@@ -232,6 +233,7 @@ function applyParsed(res, text, opts = {}) {
   state.text = text; state.len = text != null ? text.length : opts.len; state.rootDesc = res.root; state.errors = res.errors; state.stats = res.stats;
   if (!opts.fromEdit) state.selectedPath = null;
   $('empty').hidden = true; $('viewer').hidden = false;
+  $('urlwarn').hidden = true;
   if (!opts.fromEdit) { if (code.isEditor) code.setText(text, { undoable: !!opts.undoable }); else code.setSource(text, res.errors); }
   if (code.setDiagnostics) code.setDiagnostics(res.errors);
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
@@ -299,7 +301,12 @@ async function loadBytes(src, opts, failed) {
   performance.mark('jp:load-asked');
   const what = src.file ? `opening ${src.file.name} · ${fmtBytes(src.file.size)}…` : `fetching ${opts.name}…`;
   const done = busyAfter($('status'), what, 150, $('loadbar'));
-  try { res = await ask('load', src); } catch (err) { done(); tell(failed(err)); return; }
+  try { res = await ask('load', src); } catch (err) {
+    done();
+    const text = await Promise.resolve(failed(err));
+    if (text) tell(text);
+    return;
+  }
   done();
   performance.mark('jp:load-parsed');
   // for the tests: which parser ran in the worker (wasm | js), and its ms
@@ -322,8 +329,14 @@ function loadUrl(url) {
   let abs;
   try { abs = new URL(url, location.href).href; } catch { tell(`could not fetch ${url}: not a URL`); return; }
   const path = new URL(abs).pathname, yaml = isYamlName(path);
-  return loadBytes({ url: abs, yaml, csv: !yaml && csvDelimiterOfName(path) }, { name: url },
-    (err) => (/^(YAML|CSV)/.test(err.message) ? err.message : `could not fetch ${url}: ${err.message}. If the host sends no CORS header, download the file and drop it here instead.`));
+  return loadBytes({ url: abs, yaml, csv: !yaml && csvDelimiterOfName(path) }, { name: url }, async (err) => {
+    if (/^(YAML|CSV)/.test(err.message)) return err.message;
+    // A blocked read stays on the empty card. The status line hides after 4 s.
+    $('empty').hidden = false;
+    $('urlwarn').hidden = false;
+    $('urlwarn').textContent = await urlFailText(abs, err);
+    return '';
+  });
 }
 async function boot() {
   await initCode();

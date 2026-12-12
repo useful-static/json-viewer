@@ -4,7 +4,7 @@
 // not. A visitor's documents are never cached here: only the app.
 const APP = [
   './', 'index.html', 'theme.css', 'theme.js', 'switcher.css', 'switcher.js', 'css/style.css', 'favicon.svg', 'manifest.webmanifest',
-  'js/main.js', 'js/json-parse.js', 'js/format.js', 'js/path.js', 'js/fuzzy.js',
+  'js/main.js', 'js/url-fail.js', 'js/json-parse.js', 'js/format.js', 'js/path.js', 'js/fuzzy.js',
   'js/share.js', 'js/worker.js', 'js/tree-view.js', 'js/code-view.js', 'js/fold.js', 'js/menus.js',
   'js/json-compact.js', 'js/compact-query.js', 'js/jq-worker.js', 'js/csv-import.js',
 ];

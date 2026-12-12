@@ -1,0 +1,33 @@
+// Why a URL fetch failed, in the page's words. A readable HTTP status means
+// the host sent CORS, so that failure is not described as a missing header.
+export async function urlFailText(url, err, env = globalThis) {
+  const msg = String(err && err.message || err);
+  const net = msg === 'Failed to fetch' || /NetworkError|Load failed/i.test(msg);
+  if (!net) return `could not fetch ${url}: ${msg}`;
+  const loc = env.location;
+  let host = null;
+  try {
+    const u = new URL(url, loc.href);
+    if (u.origin !== loc.origin) host = u.host;
+  } catch {
+    return `could not fetch ${url}: not a URL`;
+  }
+  if (env.navigator && env.navigator.onLine === false) {
+    return `could not fetch ${url}: this device is offline. Open a file from this device, or try again when online.`;
+  }
+  if (!host) return `could not fetch ${url}: this site did not answer. Check the connection, then try again.`;
+  const drop = 'Download the file and drop it here.';
+  if (env.crossOriginIsolated) {
+    return `Warning: this page could not read the file from ${host}. The file is not there, the site does not let other web pages load it `
+      + `(no CORS: ${host} must send Access-Control-Allow-Origin), or it did not answer. The browser does not say which. ${drop}`;
+  }
+  let answered = false;
+  try {
+    const timeout = typeof env.AbortSignal?.timeout === 'function' ? { signal: env.AbortSignal.timeout(8000) } : {};
+    await env.fetch(url, { method: 'HEAD', mode: 'no-cors', cache: 'no-store', ...timeout });
+    answered = true;
+  } catch { /* the host did not answer */ }
+  return answered
+    ? `Warning: ${host} answered but would not let this page read the file (no CORS: it must send Access-Control-Allow-Origin). The file may also not be there. ${drop}`
+    : `could not fetch ${url}: ${host} did not answer (it may be down, or the address is wrong).`;
+}

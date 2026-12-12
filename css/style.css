@@ -80,6 +80,9 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; position: relative
 .loadbar:not([hidden]) ~ section { opacity: .55; transition: opacity .2s; }
 .empty { margin: auto; max-width: 640px; padding: 24px; text-align: center; }
 .empty h1 { font-size: 28px; margin: 0 0 8px; }
+.urlwarn { text-align: left; color: var(--err); border: 1px solid currentColor; border-radius: 8px;
+  padding: 10px 12px; margin: 0 auto 12px; max-width: 640px; overflow-wrap: anywhere;
+  background: color-mix(in srgb, currentColor 12%, transparent); }
 .tagline { color: var(--muted); margin: 0 0 16px; }
 #paste { width: 100%; height: 160px; font-family: ui-monospace, Menlo, Consolas, monospace; resize: vertical; }
 .emptyrow { display: flex; gap: 8px; justify-content: center; margin: 12px 0; flex-wrap: wrap; }
