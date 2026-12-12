@@ -125,7 +125,7 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; }
 .search input { margin: 10px 12px; }
 .results { list-style: none; margin: 0; padding: 0 12px 12px; overflow: auto; }
 .results li { padding: 5px 6px; border-radius: 6px; cursor: pointer; font-size: 12px; }
-.results li:hover { background: var(--sel); }
+.results li:hover, .results li.active { background: var(--sel); }
 .sr-path { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--accent); }
 .sr-kind { color: var(--muted); } .sr-prev { color: var(--fg); }
 .sr-none { color: var(--muted); cursor: default; }

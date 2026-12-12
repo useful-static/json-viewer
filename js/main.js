@@ -449,6 +449,31 @@ async function updateInsight(parts) {
   body.append(ss);
 }
 function fineText(t) { const p = document.createElement('p'); p.className = 'fine'; p.textContent = t; return p; }
+// a results list driven from its input: Up/Down move the active row (shown
+// and announced: listbox / option / aria-activedescendant), Enter picks it --
+// or the first row when none is active yet. A new result set starts unpicked.
+let listSeq = 0;
+function listKeys(input, list) {
+  list.setAttribute('role', 'listbox');
+  input.setAttribute('aria-controls', list.id);
+  input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list'); input.setAttribute('aria-expanded', 'false');
+  const rows = () => [...list.children].filter((li) => !li.classList.contains('sr-none'));
+  const mark = (li) => {
+    for (const r of rows()) { r.classList.toggle('active', r === li); r.setAttribute('aria-selected', String(r === li)); }
+    if (li) { if (!li.id) li.id = 'opt-' + (++listSeq); input.setAttribute('aria-activedescendant', li.id); li.scrollIntoView({ block: 'nearest' }); }
+    else input.removeAttribute('aria-activedescendant');
+  };
+  new MutationObserver(() => { const all = rows(); for (const r of all) r.setAttribute('role', 'option'); input.setAttribute('aria-expanded', String(all.length > 0)); mark(null); }).observe(list, { childList: true });
+  input.addEventListener('keydown', (e) => {
+    const all = rows();
+    if (!all.length || !['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) return;
+    e.preventDefault();
+    const at = all.findIndex((r) => r.classList.contains('active'));
+    if (e.key === 'Enter') { (all[at] || all[0]).click(); return; }
+    const next = at < 0 ? (e.key === 'ArrowDown' ? 0 : all.length - 1) : Math.min(all.length - 1, Math.max(0, at + (e.key === 'ArrowDown' ? 1 : -1)));
+    mark(all[next]);
+  });
+}
 function fineLi(t) { const li = document.createElement('li'); li.className = 'sr-none'; li.textContent = t; return li; }
 function renderPreview(p, value) {
   const wrap = document.createElement('div'); wrap.className = 'preview';
@@ -647,6 +672,10 @@ $('helpclose').addEventListener('click', () => { $('helpbox').hidden = true; });
 $('searchtoggle').addEventListener('click', () => { const p = $('search'); p.hidden = !p.hidden; if (!p.hidden) $('searchinput').focus(); syncPressed(); });
 $('searchclose').addEventListener('click', () => { $('search').hidden = true; });
 $('searchinput').addEventListener('input', (e) => { clearTimeout(searchTimer); searchTimer = setTimeout(() => runSearch(e.target.value.trim()), 120); });
+listKeys($('searchinput'), $('searchresults'));
+// Enter runs a transform's input, as its button does
+$('jpathinput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('jpathgo').click(); } });
+$('jqinput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('jqgo').click(); } });
 $('linttoggle').addEventListener('click', () => { $('lintlist').hidden = !$('lintlist').hidden; });
 $('emptyopen').addEventListener('click', () => $('file').click());
 $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sample.json' }));
@@ -664,8 +693,10 @@ window.addEventListener('paste', (e) => {
   if (text && text.trim()) { e.preventDefault(); loadPasted(text); }
 });
 window.addEventListener('keydown', (e) => {
+  // a key the editor (or any control) already took is its own: Ctrl+F in the
+  // editor is the editor's find, not this page's search
+  if (e.defaultPrevented) return;
   const mod = e.ctrlKey || e.metaKey;
-  const tag = document.activeElement && document.activeElement.tagName;
   if (mod && e.key.toLowerCase() === 'o') { e.preventDefault(); $('file').click(); }
   else if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); $('search').hidden = false; $('searchinput').focus(); }
   else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); doDownload(); }

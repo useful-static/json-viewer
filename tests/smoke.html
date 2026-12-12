@@ -235,6 +235,19 @@ if (adoc) {
   adoc.getElementById('undo').click();
   await new Promise((res) => setTimeout(res, 100));
   ok(editOk && loaded.length > 0 && cmText() === loaded, 'app Undo right after Edit keeps the loaded document');
+  // Ctrl+F in the editor is the editor's own find, not the page's search panel
+  {
+    const cc = adoc.querySelector('#code .cm-content');
+    cc.focus();
+    cc.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', keyCode: 70, ctrlKey: true, bubbles: true, cancelable: true }));
+    await new Promise((res) => setTimeout(res, 150));
+    const cmFind = !!adoc.querySelector('#code .cm-search'), pageSearch = !adoc.getElementById('search').hidden;
+    ok(cmFind && !pageSearch, `app Ctrl+F in the editor opens the editor's find [editor find ${cmFind}, page search ${pageSearch}]`);
+    const fi = adoc.querySelector('#code .cm-search input');
+    if (fi) fi.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true }));
+    adoc.getElementById('search').hidden = true;
+    await new Promise((res) => setTimeout(res, 100));
+  }
   // ...but Minify while editing is one step Undo takes back
   adoc.getElementById('minify').click();
   let minified = false;
@@ -374,6 +387,31 @@ if (adoc) {
   const dSel = adoc.getElementById('selpath').textContent;
   ok(dRow && /^− \$\[1\]: \{\d+\}$/.test(dRow.textContent) && dSel === '$[1]', `app diff row shows its value and goes to it [${dRow && dRow.textContent}; selected ${dSel}]`);
   adoc.getElementById('diffclose').click();
+  // the search box drives its results: Down, Down, Enter picks the second;
+  // Enter in a transform box runs it
+  {
+    adoc.getElementById('searchtoggle').click();
+    const si = adoc.getElementById('searchinput');
+    si.value = 'example'; si.dispatchEvent(new Event('input', { bubbles: true }));
+    let srows = [];
+    for (let i = 0; i < 30 && srows.length < 2; i++) { await new Promise((res) => setTimeout(res, 100)); srows = [...adoc.querySelectorAll('#searchresults li:not(.sr-none)')]; }
+    const kd = (el, key) => el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    kd(si, 'ArrowDown'); kd(si, 'ArrowDown');
+    const active = adoc.querySelector('#searchresults li.active'), want = srows[1] && srows[1].querySelector('.sr-path').textContent;
+    const announced = active && si.getAttribute('aria-activedescendant') === active.id;
+    kd(si, 'Enter');
+    await new Promise((res) => setTimeout(res, 300));
+    const got = adoc.getElementById('selpath').textContent;
+    ok(srows.length >= 2 && active === srows[1] && announced && got === want, `app search keys pick a result [${srows.length} rows, active ${active === srows[1]}, announced ${announced}, selected ${got}, wanted ${want}]`);
+    adoc.getElementById('searchclose').click();
+    adoc.getElementById('transform').click();
+    const jq = adoc.getElementById('jqinput');
+    jq.value = '.[0].id'; kd(jq, 'Enter');
+    let tr = '';
+    for (let i = 0; i < 40 && !tr; i++) { await new Promise((res) => setTimeout(res, 100)); tr = adoc.getElementById('transformresults').textContent; }
+    ok(/1/.test(tr), `app Enter in the jq box runs it [${tr.slice(0, 60)}]`);
+    adoc.getElementById('transformclose').click();
+  }
   // M3 UI: graph view + JSONPath transform
   adoc.getElementById('graph').click();
   let graphOk = false;
