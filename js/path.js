@@ -8,18 +8,21 @@ const BARE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 export function parsePath(str) {
   const parts = [];
   let i = 0;
-  const s = String(str ?? '').trim().replace(/^\$\.?/, '');
+  // (the root's "$" -- "$", "$.a", "$[0]" -- not a key's: "$schema")
+  const s = String(str ?? '').trim().replace(/^\$(?:\.|(?=\[)|$)/, '');
   while (i < s.length) {
     if (s[i] === '.') { i++; continue; }
     if (s[i] === '[') {
       i++;
       if (s[i] === '"' || s[i] === "'") {
-        const q = s[i++];
+        const q = s[i], at = i++;
         let key = '';
         while (i < s.length && s[i] !== q) {
           if (s[i] === '\\' && i + 1 < s.length) { key += s[i + 1]; i += 2; }
           else key += s[i++];
         }
+        // (a "..." key is a JSON string, as formatPath writes it: its escapes)
+        if (q === '"') { try { key = JSON.parse(s.slice(at, i + 1)); } catch { /* as read */ } }
         i++; // closing quote
         if (s[i] === ']') i++;
         parts.push({ key });
@@ -46,7 +49,7 @@ export function formatPath(parts) {
   let out = '';
   for (const p of parts) {
     if (p.index !== undefined) out += `[${p.index}]`;
-    else if (BARE.test(p.key)) out += (out ? '.' : '') + p.key;
+    else if (BARE.test(p.key) && p.key !== '$') out += (out ? '.' : '') + p.key; // ("$" bare reads as the root)
     else out += `[${JSON.stringify(p.key)}]`;
   }
   return out;

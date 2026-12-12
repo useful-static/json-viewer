@@ -50,3 +50,11 @@ test('pointerParts: a JSON Pointer read against its value', async () => {
   assert.deepEqual(pointerParts([[5]], '/0/0'), [{ index: 0 }, { index: 0 }]);
 });
 
+test('formatPath -> parsePath round-trips any key: "$" keys, escapes', () => {
+  for (const key of ['$schema', '$', 'a\nb', 'tab\there', 'q"uote', 'é\u0001', 'back\\slash', '0', 'x y']) {
+    assert.deepEqual(parsePath(formatPath([{ key }, { key: 'x' }])), [{ key }, { key: 'x' }], JSON.stringify(key));
+  }
+  assert.deepEqual(parsePath('$.a'), [{ key: 'a' }]);
+  assert.deepEqual(parsePath('$["a.b"]'), [{ key: 'a.b' }]);
+  assert.deepEqual(parsePath('$'), []);
+});

@@ -89,6 +89,7 @@ async function flushEdits() {
 }
 async function flushOnce() {
   if (!code || !code.isEditor) return;
+  if (loading) { dropEdits(); return; }
   const delta = code.takeChanges();
   if (!delta) return;
   performance.mark('jp:reparse-start');
@@ -108,6 +109,32 @@ async function flushOnce() {
   if (res.editMs) { const d = document.documentElement.dataset; d.editMs = (d.editMs ? d.editMs + ';' : '') + JSON.stringify(res.editMs); } // (the perf probe)
   applyParsed(res, null, { fromEdit: true, keepTree: true, len: delta.len });
   performance.mark('jp:reparse-applied');
+}
+// A new document is going to the worker: the edits not yet sent are to the
+// one it replaces -- sent after its parse they would land on the new text
+// (its length the old one's: applied to it, silently). So while it loads,
+// edits are dropped, those the editor registers late too (CodeMirror reads
+// typing on its next DOM flush); a load that fails leaves the old text in
+// the editor, which then goes over whole.
+let loading = 0, droppedEdits = false;
+function dropEdits() {
+  clearTimeout(editTimer);
+  if (code && code.isEditor && code.takeChanges()) droppedEdits = true;
+}
+async function asLoad(fn) {
+  dropEdits(); loading++;
+  let ok = false;
+  try { ok = await fn(); } finally {
+    if (--loading === 0) {
+      if (!ok) dropEdits();
+      if (droppedEdits && !ok && code && code.isEditor && !code.isFilling()) {
+        const t = code.getText();
+        reparse(t).then((r) => applyParsed(r, null, { fromEdit: true, keepTree: true, len: t.length }), (err) => tell(err.message));
+      }
+      droppedEdits = false;
+    }
+  }
+  return ok;
 }
 // The document as a string: the editor's when editing, else the loaded text.
 function currentText() { return code && code.isEditor && !code.isFilling() ? code.getText() : state.text; }
@@ -295,6 +322,9 @@ async function work(label, cmd, data) {
 // worker converts to JSON (its text comes back, and is the document from then on)
 async function loadText(text, opts = {}) {
   if (text.length > MAX_TEXT) { tell(tooLarge(text.length)); return; }
+  return asLoad(() => loadText1(text, opts));
+}
+async function loadText1(text, opts) {
   let res;
   performance.mark('jp:load-asked');
   const done = busyAfter($('status'), `reading ${fmtBytes(text.length)}…`, 150, $('loadbar'));
@@ -306,6 +336,7 @@ async function loadText(text, opts = {}) {
   applyParsed(res, res.from ? res.text : text, opts);
   if (res.from) toldFrom(res.from);
   performance.mark('jp:load-applied');
+  return true;
 }
 // pasted text: YAML when it reads as YAML and not as JSON (yaml.js
 // looksLikeYaml), else a table when it reads as one (csv-import looksLikeCsv)
@@ -336,7 +367,8 @@ function renderLint() {
 // -- input routes ----------------------------------------------------------
 // A file or a URL is read by the worker, as bytes (worker.js 'load'): the
 // parser takes them as they are, and the decoded text comes back with the tree.
-async function loadBytes(src, opts, failed) {
+function loadBytes(src, opts, failed) { return asLoad(() => loadBytes1(src, opts, failed)); }
+async function loadBytes1(src, opts, failed) {
   let res;
   performance.mark('jp:load-asked');
   const what = src.file ? `opening ${src.file.name} · ${fmtBytes(src.file.size)}…` : `fetching ${opts.name}…`;
@@ -354,6 +386,7 @@ async function loadBytes(src, opts, failed) {
   applyParsed(res, res.text, opts);
   if (res.from) toldFrom(res.from);
   performance.mark('jp:load-applied');
+  return true;
 }
 function openFile(file) {
   if (!file) return;
@@ -645,7 +678,7 @@ async function runJsonPath() {
   for (const m of r.matches.slice(0, 200)) {
     const li = document.createElement('li');
     li.textContent = m.path + ' = ' + JSON.stringify(m.value);
-    li.addEventListener('click', () => tree.select(parsePath(m.path.replace(/^\$\.?/, ''))));
+    li.addEventListener('click', () => tree.select(parsePath(m.path)));
     box.append(li);
   }
 }

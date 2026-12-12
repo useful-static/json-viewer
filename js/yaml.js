@@ -271,9 +271,13 @@ const countLines = (t, a0, a1) => { let c = 0; for (let x = t.indexOf('\n', a0);
 // The kept collection and its entries [i, j] that [from, to) of a text
 // falls in, going down from the root to the smallest one whose one entry
 // holds it (an edit ending AT an entry's start touches it too: a deleted line
-// break joins it to the line before); regionEnd: where its last entry's text
+// break joins it to the line before; and one starting AT an entry's start
+// touches the entry before: lines typed there may be that one's -- its block
+// scalar's, its plain scalar's); regionEnd: where its last entry's text
 // ends. null: before the root's first entry.
-function locate(G, textLen, from, to) {
+// (exact: no widening -- yamlLocate's placeholder starts an entry line,
+// which ends any scalar above it)
+function locate(G, textLen, from, to, exact = false) {
   if (!G || from < G.root.ls[0]) return null;
   const hiOff = Math.max(from, to);
   const find = (g, off) => { let lo = 0, hi = g.ls.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (g.ls[m] <= off) lo = m; else hi = m - 1; } return lo; };
@@ -281,8 +285,9 @@ function locate(G, textLen, from, to) {
   const chain = [];
   for (;;) {
     i = find(C, from); j = find(C, hiOff);
+    if (!exact && i > 0 && from === C.ls[i]) i--;
     const D = i === j ? C.kids[i] : null;
-    if (!D || from < D.ls[0]) break;
+    if (!D || from < D.ls[0] || (!exact && from === D.ls[0])) break;
     chain.push([C, i]);
     if (i + 1 < C.ls.length) regionEnd = C.ls[i + 1];
     C = D;
@@ -316,6 +321,10 @@ function convertPiece(Y, text, base, end, C, minSpan, maxLen, errorsOk = false, 
   const piece = text.slice(base, end);
   // (a document marker or directive in it splits or changes the whole text)
   if (/^(?:---|\.\.\.)(?:[ \t\r\n]|$)|^%/m.test(piece)) return null;
+  // (ending in a line of spaces, text after it: where a block scalar before
+  // it ends -- its range -- is read from the line after, which the probe is
+  // not)
+  if (end < text.length && /(?:^|\n)[ \t]+\n$/.test(piece)) return null;
   const probe = probeFor(C, end, text.length);
   const opts = { pad: C.pad, minSpan, keepSegs: true, adopt: false, fast };
   const sub = yamlDocument(Y, piece + probe, maxLen, opts);
@@ -329,7 +338,7 @@ function convertPiece(Y, text, base, end, C, minSpan, maxLen, errorsOk = false, 
 // (convertPiece, as an edit's) give its JSON and problems there; else null
 function adoptErrors(Y, text, json, errors, G, p0, p1, maxLen) {
   const C = G.root, n = C.ls.length;
-  if (p0 < C.ls[0]) return null;
+  if (p0 < C.ls[0] || directed(text, G)) return null;
   const find = (off) => { let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (C.ls[m] <= off) lo = m; else hi = m - 1; } return lo; };
   const i = find(p0), j = find(p1 - 1), base = C.ls[i], end = j + 1 < n ? C.ls[j + 1] : text.length;
   if (end < text.length && text.charCodeAt(end - 1) !== 10) return null;
@@ -520,7 +529,7 @@ function splice(prev, prevText, text, loc, run, maxLen) {
 // -- or none of it, and no parse error of their own: that recovery was
 // checked with any entry around it.)
 export function yamlEdit(Y, prev, prevText, text, from, to, maxLen = Infinity) {
-  const G = prev.segs, loc = !G || G.parseEnd ? null : locate(G, prevText.length, from, to);
+  const G = prev.segs, loc = !G || G.parseEnd || directed(prevText, G) ? null : locate(G, prevText.length, from, to);
   if (!loc) return null;
   const y = editAt(Y, prev, prevText, text, loc, maxLen);
   if (y !== 'up') return y;
@@ -532,6 +541,9 @@ export function yamlEdit(Y, prev, prevText, text, from, to, maxLen = Infinity) {
   if ((oldEnd - R.ls[m]) * 4 > prevText.length) return null;
   return editAt(Y, prev, prevText, text, { C: R, chain: [], i: m, j: m, regionEnd: prevText.length, oldEnd }, maxLen) || null;
 }
+// (a directive before the root's entries -- %YAML 1.1 changes what a scalar
+// is: a piece converted alone would not have it)
+const directed = (text, G) => /^%/m.test(text.slice(0, G.root.ls[0]));
 // loc's entries converted and spliced -> the answer, null, or 'up': nested,
 // and the root entry holding it may convert where this did not
 function editAt(Y, prev, prevText, text, loc, maxLen) {
@@ -621,7 +633,7 @@ export function yamlSplit(text, parts, { minPiece = 65536 } = {}) {
 // the options -- for yamlDocument (a helper worker, or the caller)
 export function yamlLocate(outerConv, split) {
   if (!outerConv.segs || outerConv.segs.errorSpan) return null; // (a parse error)
-  const loc = locate(outerConv.segs, split.outer.length, split.r0, split.r0);
+  const loc = locate(outerConv.segs, split.outer.length, split.r0, split.r0, true);
   if (!loc || loc.i !== loc.j || loc.C.ls[loc.i] !== split.r0 || loc.oldEnd !== split.r0 + split.ph.length) return null;
   if (loc.C.col !== split.col || loc.C.kind !== split.kind) return null;
   return loc;

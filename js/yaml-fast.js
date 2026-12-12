@@ -183,6 +183,8 @@ function keyAt(p) {
     let q;
     try { q = quoted(p); } catch { return false; }
     if (T.charCodeAt(q) !== 58 || !sep(q + 1)) return false;
+    // (the library's limit: an implicit key's ":" at most 1024 chars from its start)
+    if (q - p > 1000) bail();
     KE = q; KT = QV; KC = q;
     return true;
   }

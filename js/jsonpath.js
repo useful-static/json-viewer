@@ -10,6 +10,12 @@ export function jsonPath(value, expr) {
   return out;
 }
 
+// (a .key's characters: any but the syntax's and white space -- "$.名前")
+const KEY_CHAR = /[^.[\]\s()?*@'",=<>!&|]/u;
+// (a matched key in a result path, as path.js formatPath writes one)
+const BARE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+const step = (path, k) => path + (BARE.test(k) && k !== '$' ? '.' + k : `[${JSON.stringify(k)}]`);
+const own = (v, k) => Object.hasOwn(v, k);
 function tokenize(expr) {
   const s = String(expr || '').trim().replace(/^\$/, '');
   const tokens = [];
@@ -19,13 +25,13 @@ function tokenize(expr) {
       if (s[i + 1] === '.') { // recursive descent
         i += 2;
         let key = '';
-        while (i < s.length && /[\w$-]/.test(s[i])) key += s[i++];
+        while (i < s.length && KEY_CHAR.test(s[i])) key += s[i++];
         tokens.push({ t: 'recurse', key });
       } else {
         i++;
         if (s[i] === '*') { i++; tokens.push({ t: 'wildcard' }); continue; }
         let key = '';
-        while (i < s.length && /[\w$-]/.test(s[i])) key += s[i++];
+        while (i < s.length && KEY_CHAR.test(s[i])) key += s[i++];
         if (key) tokens.push({ t: 'child', key });
       }
     } else if (s[i] === '[') {
@@ -69,8 +75,8 @@ function walk(value, tokens, ti, path, out) {
   if (ti >= tokens.length) { out.push({ path, value }); return; }
   const tok = tokens[ti];
   if (tok.t === 'child') {
-    if (value && typeof value === 'object' && !Array.isArray(value) && tok.key in value) {
-      walk(value[tok.key], tokens, ti + 1, path + '.' + tok.key, out);
+    if (value && typeof value === 'object' && !Array.isArray(value) && own(value, tok.key)) {
+      walk(value[tok.key], tokens, ti + 1, step(path, tok.key), out);
     }
   } else if (tok.t === 'index') {
     if (Array.isArray(value)) {
@@ -79,7 +85,7 @@ function walk(value, tokens, ti, path, out) {
     }
   } else if (tok.t === 'wildcard') {
     if (Array.isArray(value)) value.forEach((v, i) => walk(v, tokens, ti + 1, path + '[' + i + ']', out));
-    else if (value && typeof value === 'object') for (const k of Object.keys(value)) walk(value[k], tokens, ti + 1, path + '.' + k, out);
+    else if (value && typeof value === 'object') for (const k of Object.keys(value)) walk(value[k], tokens, ti + 1, step(path, k), out);
   } else if (tok.t === 'slice') {
     if (Array.isArray(value)) {
       const len = value.length;
@@ -94,15 +100,15 @@ function walk(value, tokens, ti, path, out) {
     recurse(value, tok.key, tokens, ti, path, out);
   } else if (tok.t === 'filter') {
     if (Array.isArray(value)) value.forEach((v, i) => { if (filterMatch(v, tok.expr)) walk(v, tokens, ti + 1, path + '[' + i + ']', out); });
-    else if (value && typeof value === 'object') for (const k of Object.keys(value)) { if (filterMatch(value[k], tok.expr)) walk(value[k], tokens, ti + 1, path + '.' + k, out); }
+    else if (value && typeof value === 'object') for (const k of Object.keys(value)) { if (filterMatch(value[k], tok.expr)) walk(value[k], tokens, ti + 1, step(path, k), out); }
   }
 }
 
 function recurse(value, key, tokens, ti, path, out) {
   if (value && typeof value === 'object') {
-    if (!Array.isArray(value) && key in value) walk(value[key], tokens, ti + 1, path + '.' + key, out);
+    if (!Array.isArray(value) && own(value, key)) walk(value[key], tokens, ti + 1, step(path, key), out);
     if (Array.isArray(value)) value.forEach((v, i) => recurse(v, key, tokens, ti, path + '[' + i + ']', out));
-    else for (const k of Object.keys(value)) recurse(value[k], key, tokens, ti, path + '.' + k, out);
+    else for (const k of Object.keys(value)) recurse(value[k], key, tokens, ti, step(path, k), out);
   }
 }
 
@@ -112,7 +118,7 @@ function filterMatch(item, expr) {
   if (!m) return false;
   const [, field, op, rhsRaw] = m;
   if (!item || typeof item !== 'object') return false;
-  const lhs = item[field];
+  const lhs = Object.hasOwn(item, field) ? item[field] : undefined;
   if (!op) return !!lhs;
   let rhs = rhsRaw.trim();
   if ((rhs.startsWith("'") && rhs.endsWith("'")) || (rhs.startsWith('"') && rhs.endsWith('"'))) rhs = rhs.slice(1, -1);

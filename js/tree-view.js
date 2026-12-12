@@ -38,10 +38,13 @@ export function createTree(container, opts = {}) {
   });
   const containerType = (path) => path === '' ? (rootDesc && rootDesc.type) : (expanded.get(path) || {}).type;
   const cacheGet = (path, i) => { const m = cache.get(path); return m ? m.get(i) : undefined; };
+  // (-> how many rows it added)
   function cachePut(path, items) {
     let m = cache.get(path);
     if (!m) { m = new Map(); cache.set(path, m); if (cache.size > MAX_CACHED_CONTAINERS) cache.delete(cache.keys().next().value); }
-    for (const it of items) m.set(it.index, it);
+    let added = 0;
+    for (const it of items) { if (!m.has(it.index)) added++; m.set(it.index, it); }
+    return added;
   }
   // (the rows renumber: a keyboard row still waiting for its window is dropped)
   function rebuild() { pendingRow = null; model = buildModel(rootDesc, expanded); spacer.style.height = model.totalRows * ROW_H + 'px'; render(); }
@@ -54,7 +57,9 @@ export function createTree(container, opts = {}) {
     query.children(parts, from, count).then((res) => {
       inflight.delete(key);
       if (gen !== generation) return;
-      cachePut(path, res.items);
+      // (a window that adds no row -- past a container's end -- renders
+      // nothing new: rendering again would ask for it again, forever)
+      if (!cachePut(path, res.items)) { pendingRow = null; return; }
       if (pendingRow !== null) selectRow(pendingRow);
       render();
     }).catch(() => { inflight.delete(key); pendingRow = null; });
@@ -214,11 +219,23 @@ export function createTree(container, opts = {}) {
         }
       } else rebuild();
     },
+    // (the same document edited: every open container read again -- its size,
+    // type and place may have changed; one gone or no longer a container
+    // closes)
     updateRoot(desc) {
-      generation++; rootDesc = desc; cache.clear();
+      const gen = ++generation; rootDesc = desc; cache.clear();
       const rootEntry = expanded.get('');
       if (rootEntry && desc) { rootEntry.desc = desc; rootEntry.size = desc.size ?? 0; rootEntry.type = desc.type; }
-      rebuild();
+      const open = [...expanded].filter(([p]) => p !== '');
+      if (!open.length) { rebuild(); return Promise.resolve(); }
+      return Promise.all(open.map(([p, e]) => query.locate(e.parts).then((loc) => [p, e, loc], () => [p, e, null]))).then((rs) => {
+        if (gen !== generation) return;
+        for (const [p, e, loc] of rs) {
+          if (!loc || !isOpenable(loc.desc)) { expanded.delete(p); continue; }
+          Object.assign(e, { desc: loc.desc, size: loc.desc.size ?? 0, type: loc.desc.type, index: loc.index });
+        }
+        rebuild();
+      });
     },
     async select(parts) {
       const loc = await query.locate(parts);

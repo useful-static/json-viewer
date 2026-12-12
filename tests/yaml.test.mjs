@@ -189,7 +189,8 @@ export function yamlEditFuzz(Y, { seed: seed0 = 7, rounds = 16, steps = 60, minS
   };
   const doc = () => (rnd(3) ? '' : '# head\n') + block(0, 3, 1);
   // mostly typing (letters, digits, a new entry, a deletion), sometimes a break
-  const typing = ['x', 'y', '1', '0', ' ', '', '', 'zz', '\n', 'q9: 9\n', '- 4\n', '\n  sub: 1', '  - 5\n', '    w: 2\n'];
+  // (and lines typed at a line start: a block or plain scalar's above may take them)
+  const typing = ['x', 'y', '1', '0', ' ', '', '', 'zz', '\n', 'q9: 9\n', '- 4\n', '\n  sub: 1', '  - 5\n', '    w: 2\n', '  # c\n', '   \n', '\n\n', '    more\n', '# c\n'];
   const breaking = ['.inf', ': ', '#', '[', ']', '"', "'", '&a ', '*a', 'k1_0: dup\n', '---\n', '...\n', '%YAML 1.2\n', '  ', '\t', '? ', '- ', '\n- ', '\nk1_1:', '|', '>-', '|2', '{', '}', ',', '!!str ', '!x ', '<<: ', '\r\n', 'a: &b 1\n', 'c: *b\n'];
   const dumpSegs = (g) => g && { kind: g.kind, col: g.col, pad: g.pad, idx: g.idx, tEnd: g.tEnd, ls: [...g.ls], js: [...g.js], je: [...g.je], sa: [...g.sa], keys: g.keys, kids: g.kids.map(dumpSegs) };
   // (keepSegs: a parse error's segs too, which an edit converted where it
@@ -216,7 +217,9 @@ export function yamlEditFuzz(Y, { seed: seed0 = 7, rounds = 16, steps = 60, minS
   for (let round = 0; round < rounds; round++) {
     let text = doc(), prev = conv(text);
     for (let step = 0; step < steps; step++) {
-      const from = rnd(text.length + 1), to = Math.min(text.length, from + (rnd(3) ? 0 : rnd(12)));
+      let from = rnd(text.length + 1);
+      if (rnd(4) === 0) { const nl = text.lastIndexOf('\n', from - 1); from = nl + 1; }
+      const to = Math.min(text.length, from + (rnd(3) ? 0 : rnd(12)));
       const next = text.slice(0, from) + (rnd(5) ? pick(typing) : pick(breaking)) + text.slice(to);
       const full = conv(next);
       const where = `seed ${seed0} round ${round} step ${step} [${from}, ${to}) of ${JSON.stringify(text)} -> ${JSON.stringify(next)}`;
@@ -279,6 +282,28 @@ test('yamlEdit: anchors and aliases -- an edit at one converts the whole text', 
       if (r) assert.equal(r.text, yamlDocument(Y, next).text);
     }
   }
+});
+
+test('yamlEdit: as a whole conversion under a %YAML 1.1 directive, and for lines typed under a block scalar', () => {
+  const same = (a, b, from, to) => {
+    const r = yamlEdit(Y, yamlDocument(Y, a), a, b, from, to), full = yamlDocument(Y, b);
+    const got = r || full;
+    assert.equal(got.text, full.text, JSON.stringify(b));
+    for (const f of ['start', 'end', 'key']) assert.deepEqual([...got.src[f]], [...full.src[f]], `${JSON.stringify(b)}: ${f}`);
+  };
+  // (the directive changes what "on", "010" are: a piece alone would not have it)
+  const d = '%YAML 1.1\n---\na: yes\nb: x\n';
+  for (const v of ['on', '010', '1:20']) same(d, d.replace('x', v), d.indexOf('x'), d.indexOf('x') + 1);
+  // (at the next entry's line: the block scalar above takes the lines typed there)
+  for (const head of ['a: |+\n  t\n', 'a: |\n  t\n', '- |+\n  t\n', 'top:\n  a: >+\n    t\n'])
+    for (const ins of ['\n', '  # c\n', '   \n', '    more\n']) {
+      const a = head + (head.startsWith('-') ? '- 1\n' : head.startsWith('top') ? '  b: 1\nz: 2\n' : 'b: 1\n'), at = head.length;
+      same(a, a.slice(0, at) + ins + a.slice(at), at, at);
+    }
+  // (a quoted key past the library's 1024 chars: its parse error, on the fast path too)
+  const long = `"${'k'.repeat(1100)}": 1\n`;
+  assert.deepEqual(yamlDocument(Y, long).errors.map((e) => e.message), yamlDocument(Y, long, Infinity, { fast: false }).errors.map((e) => e.message));
+  assert.ok(yamlDocument(Y, long).errors.length);
 });
 
 test('yamlEdit: a quote the yaml library leaves open without a parse error converts the whole text', () => {

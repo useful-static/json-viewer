@@ -328,7 +328,7 @@ const handle = async (e) => {
       const r = parseResult(t);
       self.postMessage({ id, ...r, editMs: ms() });
     } else if (cmd === 'parseShare') {
-      const t = await decodeShare(e.data.payload);
+      const t = await decodeShare(e.data.payload, MAX_TEXT);
       if (t.length > MAX_TEXT) { self.postMessage({ id, error: tooLarge(t.length) }); return; }
       self.postMessage({ id, text: t, ...(e.data.kind === 'yaml' ? await yamlResult(t) : parseResult(t)) });
     } else if (cmd === 'children') {

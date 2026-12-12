@@ -113,3 +113,13 @@ test('a "__proto__" member is data: toPlain and plainC keep it, JSONPath finds i
     assert.deepEqual(jsonPath(plain, '$.__proto__.x').map((m) => m.value), [1]);
   }
 });
+
+test('jsonPath: result paths quote keys as paths do; own keys only; any key after a dot', async () => {
+  const { parsePath } = await import('../js/path.js');
+  const doc = { 'a.b': 1, '0': 'zero', 'x y': 3, 名前: 'taro', $schema: 's' };
+  for (const m of jsonPath(doc, '$.*')) assert.deepEqual(parsePath(m.path), [{ key: Object.keys(doc).find((k) => doc[k] === m.value) }], m.path);
+  assert.deepEqual(jsonPath(doc, '$.名前').map((m) => m.value), ['taro']);
+  assert.deepEqual(jsonPath({ a: 1 }, '$.constructor'), []);
+  assert.deepEqual(jsonPath([{ a: 1 }, {}], '$[?(@.constructor)]'), []);
+  assert.deepEqual(jsonPath({ b: { toString: 2 } }, '$..toString').map((m) => m.value), [2]);
+});

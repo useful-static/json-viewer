@@ -39,3 +39,9 @@ test('readShareFragment and shareUrl', () => {
 test('decode rejects a bad marker', async () => {
   await assert.rejects(() => decodeShare('xAAA'));
 });
+
+test('decode refuses a link inflating past its limit, as it inflates', async () => {
+  const p = await encodeShare('[' + ' '.repeat(4 * 1048576) + ']');
+  await assert.rejects(() => decodeShare(p, 1048576), /too large/);
+  assert.equal((await decodeShare(p)).length, 4 * 1048576 + 2);
+});

@@ -43,14 +43,21 @@ async function pipe(bytes, stream) {
   return out;
 }
 
-async function unpipe(bytes, stream) {
+// (maxBytes: a link inflating past it is refused as it inflates -- a small
+// link can hold a huge document)
+async function unpipe(bytes, stream, maxBytes = Infinity) {
   const ds = new DecompressionStream(stream);
   const writer = ds.writable.getWriter();
-  writer.write(bytes); writer.close();
+  writer.write(bytes).catch(() => {}); writer.close().catch(() => {});
   const chunks = [];
   const reader = ds.readable.getReader();
-  for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); }
-  let len = 0; for (const c of chunks) len += c.length;
+  let len = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value); len += value.length;
+    if (len > maxBytes) { reader.cancel().catch(() => {}); throw new Error('the shared document is too large'); }
+  }
   const out = new Uint8Array(len); let o = 0;
   for (const c of chunks) { out.set(c, o); o += c.length; }
   return out;
@@ -67,14 +74,16 @@ export async function encodeShare(text) {
   return 'r' + bytesToB64url(bytes);
 }
 
-export async function decodeShare(payload) {
+// (maxBytes: the inflated UTF-8's limit -- the text's limit in chars, as UTF-8
+// is never shorter: a link past it is refused as it inflates)
+export async function decodeShare(payload, maxBytes = Infinity) {
   if (!payload) throw new Error('empty share payload');
   const marker = payload[0];
   const bytes = b64urlToBytes(payload.slice(1));
   let out;
   if (marker === 'z') {
     if (typeof DecompressionStream !== 'function') throw new Error('this browser cannot decompress the share link');
-    out = await unpipe(bytes, 'deflate-raw');
+    out = await unpipe(bytes, 'deflate-raw', maxBytes);
   } else if (marker === 'r') {
     out = bytes;
   } else {
