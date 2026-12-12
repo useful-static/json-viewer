@@ -46,7 +46,7 @@ export const isYamlName = (name) => /\.ya?ml$/i.test(String(name || '').replace(
 const DEFAULT_MIN_SPAN = 16384;
 // opts.fast: false, the library's conversion even where js/yaml-fast.js
 // reads the text itself (the tests compare the two)
-export function yamlDocument(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan = DEFAULT_MIN_SPAN, fast = true, keepSegs = false } = {}) {
+export function yamlDocument(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan = DEFAULT_MIN_SPAN, fast = true, keepSegs = false, adopt = true } = {}) {
   if (fast) { const f = fastYaml(text, maxLen, { pad: rootPad, minSpan }); if (f) return f; }
   // (keepSourceTokens: an entry's indicator, for yamlEdit's entry boundaries)
   const docs = [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: true, keepSourceTokens: true })];
@@ -72,10 +72,10 @@ export function yamlDocument(Y, text, maxLen = Infinity, { pad: rootPad = 0, min
   // it, so a whole conversion with one keeps no segs -- or, keepSegs, keeps
   // them with parseEnd, where its last parse error is, which yamlEdit does not
   // take; a piece's are taken when they are all inside it: checkPiece)
-  let parseErrors = 0, parseEnd = 0;
+  let parseErrors = 0, parseStart = Infinity, parseEnd = 0;
   for (const d of docs) {
     parseErrors += d.errors.length;
-    for (const e of d.errors) { report(said(e.message), e.pos[0]); parseEnd = Math.max(parseEnd, e.pos[0] + 1); }
+    for (const e of d.errors) { report(said(e.message), e.pos[0]); parseStart = Math.min(parseStart, e.pos[0]); parseEnd = Math.max(parseEnd, e.pos[0] + 1); }
     for (const w of d.warnings) report(said(w.message), w.pos[0], 'warning');
   }
   const out = [];
@@ -243,8 +243,16 @@ export function yamlDocument(Y, text, maxLen = Infinity, { pad: rootPad = 0, min
   put('\n');
   errors.sort((a, b) => a.offset - b.offset);
   // (kept with warnings and values JSON cannot hold -- each one at one node)
-  const segs = rootSegs && (!parseErrors || keepSegs) ? { root: rootSegs, anchors: Int32Array.from(new Set(anchors)).sort(), minSpan, ...(parseErrors ? { parseEnd } : {}) } : null;
-  return { text: out.join(''), src: { start: Int32Array.from(S), end: Int32Array.from(E), key: Int32Array.from(K) }, errors, documents: docs.length, segs };
+  let segs = rootSegs && (!parseErrors || keepSegs || adopt) ? { root: rootSegs, anchors: Int32Array.from(new Set(anchors)).sort(), minSpan } : null;
+  const json = out.join('');
+  // (a parse error: segs kept, its span marked, when the root entries holding
+  // it convert alone as they do here -- adoptErrors -- else only for keepSegs,
+  // marked parseEnd)
+  if (segs && parseErrors) {
+    const span = adopt && docs.length === 1 ? adoptErrors(Y, text, json, errors, segs, parseStart, parseEnd, maxLen) : null;
+    if (span) segs.errorSpan = span; else if (keepSegs) segs.parseEnd = parseEnd; else segs = null;
+  }
+  return { text: json, src: { start: Int32Array.from(S), end: Int32Array.from(E), key: Int32Array.from(K) }, errors, documents: docs.length, segs };
 }
 
 // (yamlEdit's probe entry's key)
@@ -297,7 +305,7 @@ const probeFor = (C, end, textLen) => (end < textLen ? ' '.repeat(C.col) + (C.ki
 // text follows.)
 function checkPiece(sub, C, pieceLen, probe) {
   const SG = sub.segs, sg = SG && SG.root;
-  if (!sg || SG.parseEnd > pieceLen || SG.anchors.length || sub.documents !== 1 || sg.kind !== C.kind || sg.col !== C.col) return -1;
+  if (!sg || SG.parseEnd > pieceLen || SG.errorSpan || SG.anchors.length || sub.documents !== 1 || sg.kind !== C.kind || sg.col !== C.col) return -1;
   const k = sg.ls.length - (probe ? 1 : 0);
   if (k < 1 || (probe && (sg.ls[k] !== pieceLen || (sg.keys && sg.keys[k] !== PROBE)))) return -1;
   return k;
@@ -307,11 +315,29 @@ function convertPiece(Y, text, base, end, C, minSpan, maxLen, errorsOk = false) 
   // (a document marker or directive in it splits or changes the whole text)
   if (/^(?:---|\.\.\.)(?:[ \t\r\n]|$)|^%/m.test(piece)) return null;
   const probe = probeFor(C, end, text.length);
-  const opts = { pad: C.pad, minSpan, keepSegs: true };
+  const opts = { pad: C.pad, minSpan, keepSegs: true, adopt: false };
   const sub = yamlDocument(Y, piece + probe, maxLen, opts);
   const k = checkPiece(sub, C, piece.length, probe);
   if (k < 0) return null;
   return !sub.segs.parseEnd || (errorsOk && recoversAlone(Y, sub, k, piece, probe, C, maxLen, opts)) ? { sub, k, base, end } : null;
+}
+// A whole conversion's parse errors (offsets [p0, p1)), in the root entries
+// holding them all -> their span, when those entries converted alone
+// (convertPiece, as an edit's) give its JSON and problems there; else null
+function adoptErrors(Y, text, json, errors, G, p0, p1, maxLen) {
+  const C = G.root, n = C.ls.length;
+  if (p0 < C.ls[0]) return null;
+  const find = (off) => { let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (C.ls[m] <= off) lo = m; else hi = m - 1; } return lo; };
+  const i = find(p0), j = find(p1 - 1), base = C.ls[i], end = j + 1 < n ? C.ls[j + 1] : text.length;
+  if (end < text.length && text.charCodeAt(end - 1) !== 10) return null;
+  const an = firstAtLeast(G.anchors, base);
+  if (an < G.anchors.length && G.anchors[an] < end) return null;
+  const p = convertPiece(Y, text, base, end, C, G.minSpan, maxLen, true);
+  if (!p || p.k !== j - i + 1) return null;
+  const sg = p.sub.segs.root;
+  if (p.sub.text.slice(sg.js[0], sg.je[p.k - 1]) !== json.slice(C.js[i], C.je[j])) return null;
+  const said = (es, d, lim) => JSON.stringify(es.filter((e) => e.offset - d >= 0 && e.offset - d < lim).map((e) => [e.offset - d, e.col, e.message, e.severity]));
+  return said(errors, base, end - base) === said(p.sub.errors, 0, end - base) ? [base, end] : null;
 }
 // A parse error in a piece: the library's recovery from one reads the text
 // around it, so the piece holds no line left of C's column, nor one at it but
@@ -487,20 +513,24 @@ function splice(prev, prevText, text, loc, run, maxLen) {
 // when they are the root's: the library's recovery reaches the collections
 // around them. segs.errorSpan: where those entries are; while it is there, an
 // edit converts where it landed only when its entries hold it all -- the
-// recovery read them all, its error may be in another of them than its cause.)
+// recovery read them all, its error may be in another of them than its cause
+// -- or none of it, and no parse error of their own: that recovery was
+// checked with any entry around it.)
 export function yamlEdit(Y, prev, prevText, text, from, to, maxLen = Infinity) {
   const G = prev.segs, loc = !G || G.parseEnd ? null : locate(G, prevText.length, from, to);
   if (!loc) return null;
-  const sp = G.errorSpan;
-  if (sp && (loc.C.ls[loc.i] > sp[0] || loc.oldEnd < sp[1])) return null;
+  const sp = G.errorSpan, b0 = loc.C.ls[loc.i];
+  const covers = !sp || (b0 <= sp[0] && loc.oldEnd >= sp[1]), clear = sp && (loc.oldEnd <= sp[0] || b0 >= sp[1]);
+  if (!covers && !clear) return null;
   const delta = text.length - prevText.length, base = loc.C.ls[loc.i], end = loc.oldEnd + delta;
   // (the converted piece must end at a line start: the next entry's line whole)
   if (end < text.length && text.charCodeAt(end - 1) !== 10) return null;
   const an = firstAtLeast(G.anchors, base);
   if (an < G.anchors.length && G.anchors[an] < loc.oldEnd) return null;
-  const piece = convertPiece(Y, text, base, end, loc.C, G.minSpan, maxLen, loc.chain.length === 0);
+  const piece = convertPiece(Y, text, base, end, loc.C, G.minSpan, maxLen, covers && loc.chain.length === 0);
   const y = piece && splice(prev, prevText, text, loc, joinPieces(text, [piece]), maxLen);
-  if (y) { if (piece.sub.segs.parseEnd) G.errorSpan = [base, end]; else delete G.errorSpan; }
+  if (y && covers) { if (piece.sub.segs.parseEnd) G.errorSpan = [base, end]; else delete G.errorSpan; }
+  else if (y && loc.oldEnd <= sp[0]) G.errorSpan = [sp[0] + delta, sp[1] + delta];
   return y;
 }
 
@@ -571,7 +601,7 @@ export function yamlSplit(text, parts, { minPiece = 65536 } = {}) {
 // what to convert for piece q -- its text with a probe when text follows, and
 // the options -- for yamlDocument (a helper worker, or the caller)
 export function yamlLocate(outerConv, split) {
-  if (!outerConv.segs) return null; // (a parse error)
+  if (!outerConv.segs || outerConv.segs.errorSpan) return null; // (a parse error)
   const loc = locate(outerConv.segs, split.outer.length, split.r0, split.r0);
   if (!loc || loc.i !== loc.j || loc.C.ls[loc.i] !== split.r0 || loc.oldEnd !== split.r0 + split.ph.length) return null;
   if (loc.C.col !== split.col || loc.C.kind !== split.kind) return null;

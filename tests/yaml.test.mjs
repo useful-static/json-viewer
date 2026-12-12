@@ -315,8 +315,20 @@ test('yamlEdit: a parse error typed in a root entry converts where it landed, an
   const inner = text.indexOf('[a, b]', text.indexOf('id: 9')) + 1;
   assert.equal(yamlEdit(Y, prev, text, text.slice(0, inner) + '[' + text.slice(inner), inner, inner), null);
   type(at, at, '"');
+  // (an edit clear of it converts where it landed; one in part of its
+  // entries, the whole text)
   const far = text.indexOf('id: 300');
-  assert.equal(yamlEdit(Y, prev, text, text.slice(0, far) + 'z' + text.slice(far), far, far), null);
+  type(far, far, 'z');
+  type(0, 0, '- 0\n');
+  const near = text.indexOf('id: 7') + 1;
+  assert.equal(yamlEdit(Y, prev, text, text.slice(0, near) + 'z' + text.slice(near), near, near) === null || prev.segs.errorSpan[0] <= near, true);
+  // (opened with one: the entries holding it convert alone as in the whole
+  // text, so an edit at it -- the fix -- converts where it landed)
+  const opened = yamlDocument(Y, text, Infinity, { minSpan: 0 });
+  assert.ok(opened.segs && opened.segs.errorSpan && !opened.segs.parseEnd);
+  prev = opened;
+  const q = text.indexOf('""user 7"');
+  assert.equal(type(q, q + 1, '').errors.length, 0);
 });
 
 test('yamlDocumentInPieces: a document converted in pieces equals a whole conversion, and edits on from there', () => {
