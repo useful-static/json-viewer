@@ -205,7 +205,11 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; }
 
 /* M3: transform panel */
 .transformrow { display: flex; gap: 6px; margin: 8px 12px; }
-.transformrow input { flex: 1; min-width: 0; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+.panelhead + .transformrow { margin-top: 12px; }
+/* (margin 0: the row has the panel's margin; .search input's own would
+   indent the input and stretch the button beside it to the taller row) */
+.transformrow input { flex: 1; min-width: 0; margin: 0; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+.transformrow button { min-width: 64px; }
 #transformresults { max-height: 40vh; overflow: auto; }
 #transformresults pre { margin: 6px 12px; }
 

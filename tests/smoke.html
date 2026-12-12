@@ -276,6 +276,12 @@ if (adoc) {
   adoc.getElementById('graph').click();
   adoc.getElementById('transform').click();
   ok(adoc.activeElement && adoc.activeElement.id === 'jpathinput', 'app a menu item leaves focus in the panel it opened');
+  // each transform button stands level with its input (none stretched by an input's stray margin)
+  const level = [['jpathinput', 'jpathgo'], ['jqinput', 'jqgo']].map(([i, b]) => {
+    const ri = adoc.getElementById(i).getBoundingClientRect(), rb = adoc.getElementById(b).getBoundingClientRect();
+    return [Math.round(ri.top), Math.round(ri.height), Math.round(rb.top), Math.round(rb.height)];
+  });
+  ok(level.every(([it, ih, bt, bh]) => Math.abs(it - bt) <= 1 && Math.abs(ih - bh) <= 2), `app transform buttons level with their inputs [${JSON.stringify(level)}]`);
   adoc.getElementById('jpathinput').value = '$[*].name';
   adoc.getElementById('jpathgo').click();
   let jpOk = false;
