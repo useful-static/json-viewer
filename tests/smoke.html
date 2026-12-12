@@ -572,6 +572,26 @@ if (adoc) {
   let jqOk = false;
   for (let i = 0; i < 60; i++) { await new Promise((res) => setTimeout(res, 100)); if (/alpha/.test(adoc.getElementById('transformresults').textContent)) { jqOk = true; break; } }
   ok(jqOk, 'app jq filter');
+  {
+    // a long jq run: off the page thread (timers keep firing), the button
+    // reads Stop, Stop ends it, and the next run works (a fresh worker)
+    const go = adoc.getElementById('jqgo'), out = adoc.getElementById('transformresults');
+    adoc.getElementById('jqinput').value = 'last(range(1e10))';
+    go.click();
+    await new Promise((res) => setTimeout(res, 600));
+    let lag = 0;
+    for (let i = 0; i < 5; i++) { const t = performance.now(); await new Promise((res) => setTimeout(res, 20)); lag = Math.max(lag, performance.now() - t - 20); }
+    const label = go.textContent;
+    go.click();
+    await new Promise((res) => setTimeout(res, 50));
+    const stopped = out.textContent, after = go.textContent, st = adoc.getElementById('status').textContent;
+    adoc.getElementById('jqinput').value = '.[1].name';
+    go.click();
+    let again = '';
+    for (let i = 0; i < 60 && !/beta/.test(again); i++) { await new Promise((res) => setTimeout(res, 100)); again = out.textContent; }
+    ok(lag < 150 && label === 'Stop' && /jq: stopped/.test(stopped) && after === 'jq' && !/running jq/.test(st) && /beta/.test(again),
+      `app jq runs off the page and stops [timer lag ${Math.round(lag)} ms, button ${label} -> ${after}, ${JSON.stringify(stopped.slice(0, 30))}, status ${JSON.stringify(st.slice(0, 30))}, next ${JSON.stringify(again.slice(0, 20))}]`);
+  }
   adoc.getElementById('transformclose').click();
   // the bar's menus: a click opens the panel under its button, Esc closes it
   const fileBtn = adoc.getElementById('filebtn'), filePanel = adoc.getElementById('filepanel');

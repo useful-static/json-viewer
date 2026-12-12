@@ -572,29 +572,46 @@ async function runJsonPath() {
     box.append(li);
   }
 }
-let jqMod = null;
+// jq runs in its own worker (js/jq-worker.js): seconds on a large document
+// without freezing the page; while it runs the jq button reads Stop, and
+// stopping ends the worker (a new one starts with the next run). jqStop ends
+// the current run AND undoes its busy state at once, so a run replacing it
+// starts clean; the ended run then writes nothing.
+let jqWorker = null, jqSeq = 0, jqStop = null;
 async function runJq() {
+  if (jqStop) jqStop(); // (a new run replaces one still going)
   const box = $('transformresults'); box.replaceChildren();
   const filter = $('jqinput').value.trim();
   if (!filter || !state.rootDesc) return;
+  if (!jqWorker) jqWorker = new Worker(new URL('./jq-worker.js', import.meta.url), { type: 'module' });
+  const w = jqWorker, id = ++jqSeq, btn = $('jqgo');
   const done = busyAfter($('status'), 'running jq…', 150, $('loadbar'));
-  try {
-    let out;
-    try {
-      if (!jqMod) jqMod = (await import('../vendor/jq.mjs')).default;
-      out = await jqMod.raw(currentText(), filter);
-    } finally { done(); }
-    const text = typeof out === 'string' ? out : JSON.stringify(out, null, 2);
-    const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = text; box.append(pre);
-    const apply = document.createElement('button'); apply.textContent = 'Replace document with result';
-    apply.addEventListener('click', () => {
-      const vals = collectValues(text);
-      if (!vals.length) { tell('no JSON result to apply'); return; }
-      const doc = JSON.stringify(vals.length === 1 ? vals[0] : vals, null, 2);
-      loadText(doc, { name: 'jq result' });
-    });
-    box.append(apply);
-  } catch (err) { box.append(fineLi('jq: ' + (err.message || err))); }
+  btn.textContent = 'Stop';
+  let settle;
+  const result = new Promise((res) => { settle = res; });
+  const finish = (r) => {
+    if (jqStop !== stop) return; // (already ended)
+    jqStop = null; btn.textContent = 'jq'; done(); settle(r);
+  };
+  const end = () => { w.terminate(); if (jqWorker === w) jqWorker = null; };
+  const stop = () => { end(); finish({ stopped: true }); };
+  jqStop = stop;
+  w.onmessage = (e) => { if (e.data.id === id) finish(e.data); };
+  w.onerror = (e) => { e.preventDefault(); end(); finish({ error: e.message || 'jq did not load' }); };
+  w.postMessage({ id, text: currentText(), filter });
+  const r = await result;
+  if (r.stopped) { if (!jqStop) box.append(fineLi('jq: stopped')); return; }
+  if (r.error != null) { box.append(fineLi('jq: ' + r.error)); return; }
+  const text = r.out;
+  const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = text; box.append(pre);
+  const apply = document.createElement('button'); apply.textContent = 'Replace document with result';
+  apply.addEventListener('click', () => {
+    const vals = collectValues(text);
+    if (!vals.length) { tell('no JSON result to apply'); return; }
+    const doc = JSON.stringify(vals.length === 1 ? vals[0] : vals, null, 2);
+    loadText(doc, { name: 'jq result' });
+  });
+  box.append(apply);
 }
 function toggleDiff() { const p = $('diffpanel'); p.hidden = !p.hidden; if (!p.hidden) focusPanel('diffpanel'); syncPressed(); }
 // the second document: what the box holds -- or, kept out of it, a picked
@@ -703,7 +720,7 @@ $('repair').addEventListener('click', doRepair);
 $('transform').addEventListener('click', toggleTransform);
 $('transformclose').addEventListener('click', () => { $('transformpanel').hidden = true; });
 $('jpathgo').addEventListener('click', runJsonPath);
-$('jqgo').addEventListener('click', runJq);
+$('jqgo').addEventListener('click', () => { if (jqStop) { jqStop(); return; } runJq(); });
 $('diff').addEventListener('click', toggleDiff);
 $('diffclose').addEventListener('click', () => { $('diffpanel').hidden = true; });
 $('diffgo').addEventListener('click', runDiff);
@@ -738,7 +755,7 @@ listKeys($('searchinput'), $('searchresults'), {
 });
 // Enter runs a transform's input, as its button does
 $('jpathinput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('jpathgo').click(); } });
-$('jqinput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('jqgo').click(); } });
+$('jqinput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runJq(); } });
 $('linttoggle').addEventListener('click', () => { $('lintlist').hidden = !$('lintlist').hidden; });
 $('emptyopen').addEventListener('click', () => $('file').click());
 $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sample.json' }));
