@@ -48,7 +48,7 @@
     trigger.className = "siteswitch-trigger";
     trigger.setAttribute("aria-haspopup", "true");
     trigger.setAttribute("aria-expanded", "false");
-    trigger.setAttribute("aria-label", "Switch site (current: " + current + ")");
+    trigger.setAttribute("aria-label", current + ", switch site");
     trigger.innerHTML = markSvg(current, "siteswitch-mark") +
       '<span class="sitename title">' + current + "</span>" +
       '<svg class="siteswitch-caret" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
