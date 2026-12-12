@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../js/json-parse.js';
 import { parseCompact, parseLoose, lineCol, BAIL } from '../js/json-compact.js';
-import { view, plainOf, descC, childrenWindowC, locateC, atOffsetC, tableWindowC, formatC, formatCompact, searchC } from '../js/compact-query.js';
+import { view, plainOf, descC, childrenWindowC, locateC, atOffsetC, tableWindowC, formatC, formatCompact, searchC, csvC, resolveC } from '../js/compact-query.js';
 import { toPlain, graphModel } from '../js/tree-query.js';
 import { resolvePath } from '../js/path.js';
 import { searchTree } from '../js/fuzzy.js';
@@ -48,6 +48,7 @@ function check(src, label, { loose = false } = {}) {
     assert.deepEqual(inferSchema(v), inferSchema(node), `${at}: schema`);
     assert.deepEqual(relatedValues(view(c, 0), parts), relatedValues(p.root, parts), `${at}: census`);
     assert.equal(toCSV(v), toCSV(node), `${at}: csv`);
+    assert.equal(csvC(c, resolveC(c, parts)), toCSV(node), `${at}: csvC`);
   });
   assert.deepEqual({ nodes: c.nodes, bytes: src.length, depth: c.depth }, p.stats, `${label}: stats`);
   if (loose) { assert.deepEqual(c.errors, p.errors, `${label}: errors`); assert.equal(c.ok, p.ok, `${label}: ok`); }

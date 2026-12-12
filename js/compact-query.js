@@ -8,6 +8,7 @@
 import { OBJ, ARR, STR, NUM, TRUE, FALSE, ERR, lineCol } from './json-compact.js';
 import { formatPath } from './path.js';
 import { fuzzyScore } from './fuzzy.js';
+import { csvCell, COLUMN_SAMPLE } from './csv.js';
 import { pickHint, HINT_SCAN } from './hint.js';
 
 const NAMES = [null, 'object', 'array', 'string', 'number', 'boolean', 'boolean', 'null', 'error'];
@@ -90,6 +91,88 @@ export function searchC(c, query, opts = {}) {
   walk(0);
   matches.sort((a, b) => b.score - a.score);
   return matches.slice(0, cap);
+}
+
+// CSV of the node at id (csv.js toCSV's answer, from the typed arrays): columns
+// over the first COLUMN_SAMPLE items; each item's members read once, a key
+// to its column through a Map (a repeated key: its first member, as toCSV's
+// find has it)
+export function csvC(c, id) {
+  if (id < 0) return '';
+  const items = c.type[id] === ARR ? childIds(c, id) : [id];
+  const cols = [], col = new Map();
+  let objectItems = 0;
+  for (let i = 0; i < items.length && i < COLUMN_SAMPLE; i++) {
+    if (c.type[items[i]] !== OBJ) continue;
+    objectItems++;
+    for (let k = c.first[items[i]]; k >= 0; k = c.next[k]) { const key = keyOf(c, k) ?? ''; if (!col.has(key)) { col.set(key, cols.length); cols.push(key); } }
+  }
+  const columns = objectItems ? cols : ['value'];
+  const out = [columns.map(csvCell).join(',')];
+  const cell = new Array(columns.length);
+  const text = c.text;
+  // items of one shape: member p's key is usually the previous item's member
+  // p's -- the same key text there gives its column without decoding the key
+  const layoutRaw = [], layoutCol = [];
+  const columnOf = (k, p) => {
+    const ks = c.keyStart[k];
+    const recovered = c.keys && c.keys.has(k);
+    if (!recovered && ks >= 0 && layoutRaw[p] !== undefined && text.startsWith(layoutRaw[p], ks)) return layoutCol[p];
+    const j = col.get(keyOf(c, k) ?? '');
+    if (!recovered && ks >= 0) { layoutRaw[p] = text.slice(ks, strEnd(text, ks)); layoutCol[p] = j; }
+    return j;
+  };
+  const got = new Uint8Array(columns.length);
+  for (const el of items) {
+    cell.fill('');
+    if (c.type[el] === OBJ) {
+      got.fill(0);
+      let p = 0;
+      for (let k = c.first[el]; k >= 0; k = c.next[k], p++) {
+        const j = objectItems ? columnOf(k, p) : undefined;
+        if (j === undefined || got[j]) continue;
+        got[j] = 1;
+        const t = c.type[k];
+        cell[j] = t === NUM ? rawOf(c, k) : t === TRUE ? 'true' : t === FALSE ? 'false' : csvCell(csvValueC(c, k)); // (a number or boolean never needs quoting)
+      }
+    } else {
+      // an item that is no object fills a "value" column (toCSV: its primitive, '' for a container)
+      const j = objectItems ? col.get('value') : 0;
+      if (j !== undefined) { const t = c.type[el]; cell[j] = csvCell(t === OBJ || t === ARR ? '' : csvValueC(c, el)); }
+    }
+    out.push(cell.join(','));
+  }
+  return out.join('\n') + '\n';
+}
+function csvValueC(c, id) {
+  switch (c.type[id]) {
+    case OBJ: case ARR: return nestedJSONC(c, id);
+    case STR: return valueOf(c, id);
+    case NUM: return rawOf(c, id);
+    case TRUE: return 'true';
+    case FALSE: return 'false';
+    default: return '';
+  }
+}
+function nestedJSONC(c, id) {
+  switch (c.type[id]) {
+    case OBJ: { const m = []; for (let k = c.first[id]; k >= 0; k = c.next[k]) m.push(JSON.stringify(keyOf(c, k) ?? '') + ':' + nestedJSONC(c, k)); return '{' + m.join(',') + '}'; }
+    case ARR: { const m = []; for (let k = c.first[id]; k >= 0; k = c.next[k]) m.push(nestedJSONC(c, k)); return '[' + m.join(',') + ']'; }
+    case STR: return plainLiteral(c.text, c.start[id], c.end[id]) && !(c.vals && c.vals.has(id)) ? rawOf(c, id) : JSON.stringify(valueOf(c, id));
+    case NUM: return rawOf(c, id);
+    case TRUE: return 'true';
+    case FALSE: return 'false';
+    default: return 'null';
+  }
+}
+// a string literal JSON.stringify would write back as it is: no escape, no
+// lone surrogate (stringify escapes those), no control char
+function plainLiteral(text, s, e) {
+  for (let i = s + 1; i < e - 1; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 92 || code < 32 || (code >= 0xd800 && code <= 0xdfff)) return false;
+  }
+  return true;
 }
 
 // child ids of a container as an array, for random access; the last few are

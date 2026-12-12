@@ -109,6 +109,9 @@ test('toCSV handles primitives, missing keys and nested values', () => {
   assert.equal(lines[0], 'a,b');
   assert.equal(lines[1], '1,');
   assert.equal(lines[2], '2,"{""n"":5}"');
+  // a nested cell is its JSON as written: numbers verbatim, a repeated key kept
+  const exact = toCSV(parse('[{"a":{"big":9001111111140993123,"f":1.10,"k":1,"k":2}}]').root).trim().split('\n');
+  assert.equal(exact[1], '"{""big"":9001111111140993123,""f"":1.10,""k"":1,""k"":2}"');
   const prim = toCSV(parse('[1,2,3]').root);
   assert.equal(prim.trim().split('\n')[0], 'value');
 });

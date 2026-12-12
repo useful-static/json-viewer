@@ -1,8 +1,10 @@
 // json.place CSV export: flatten an array of objects (or a single object) to
 // CSV. Columns are the union of keys (discovered over a sample so a huge array
 // stays bounded); every item is a row. Nested values are JSON-encoded into the
-// cell. Pure; operates on the parsed tree.
-const COLUMN_SAMPLE = 1000;
+// cell as compact JSON AS WRITTEN: numbers verbatim (a big integer or 1.10
+// stays exact), every member kept. Pure; operates on the parsed tree.
+// (compact-query csvC writes the same CSV from the compact tree.)
+export const COLUMN_SAMPLE = 1000;
 
 export function toCSV(node, opts = {}) {
   if (!node) return '';
@@ -40,7 +42,7 @@ function cellValue(item, col) {
   const c = item.children.find((c) => (c.key ?? '') === col);
   if (!c) return '';
   const n = c.node;
-  if (n.type === 'object' || n.type === 'array') return JSON.stringify(nodeToPlain(n));
+  if (n.type === 'object' || n.type === 'array') return nestedJSON(n);
   return primitive(n);
 }
 
@@ -54,18 +56,22 @@ function primitive(n) {
   }
 }
 
-function nodeToPlain(n) {
+function nestedJSON(n) {
   switch (n.type) {
-    case 'object': { const o = {}; for (const c of n.children) o[c.key ?? ''] = nodeToPlain(c.node); return o; }
-    case 'array': return n.children.map(nodeToPlain);
-    case 'string': return n.value;
-    case 'number': return Number(n.raw);
-    case 'boolean': return n.value;
-    default: return null;
+    case 'object': return '{' + n.children.map((c) => JSON.stringify(c.key ?? '') + ':' + nestedJSON(c.node)).join(',') + '}';
+    case 'array': return '[' + n.children.map(nestedJSON).join(',') + ']';
+    case 'string': return JSON.stringify(n.value);
+    case 'number': return n.raw;
+    case 'boolean': return String(n.value);
+    default: return 'null';
   }
 }
 
 export function csvCell(v) {
   const s = String(v ?? '');
-  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s.charCodeAt(i);
+    if (ch === 34 || ch === 44 || ch === 10 || ch === 13) return '"' + s.replace(/"/g, '""') + '"';
+  }
+  return s;
 }
