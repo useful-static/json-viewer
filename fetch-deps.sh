@@ -26,7 +26,7 @@ fetch_sha() { # url sha dest
 
 # 1. CodeMirror 6 via esbuild (pinned packages + esbuild).
 npm install --no-save --no-audit --no-fund --silent \
-  codemirror@6.0.2 @codemirror/lang-json@6.0.2 @codemirror/lint@6.9.8 \
+  codemirror@6.0.2 @codemirror/lang-json@6.0.2 @codemirror/lang-yaml@6.1.3 @codemirror/lint@6.9.8 \
   @codemirror/state@6.7.6 @codemirror/view@6.44.3 @codemirror/commands@6.11.2 \
   @codemirror/language@6.13.1 @codemirror/search@6.7.3 @codemirror/autocomplete@6.20.4 \
   esbuild@0.28.2

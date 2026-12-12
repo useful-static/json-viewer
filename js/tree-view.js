@@ -64,7 +64,8 @@ export function createTree(container, opts = {}) {
     if (!desc) return '…';
     if (desc.type === 'object') return `{${desc.size}}`;
     if (desc.type === 'array') return `[${desc.size}]`;
-    return desc.preview;
+    // (a row is one line: a string's line breaks show as ⏎)
+    return desc.type === 'string' ? String(desc.preview).replace(/\r\n|[\n\r]/g, '⏎') : desc.preview;
   }
 
   function render() {

@@ -4,7 +4,7 @@
 // and lint in sync. Nothing is uploaded; inputs are capped.
 import { parsePath, formatPath, jsonPath } from './path.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP } from './share.js';
-import { MAX_TEXT, SHARE_HARD_CAP, EDIT_DEFAULT_MAX, tooLarge } from './limits.js';
+import { MAX_TEXT, SHARE_HARD_CAP, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, tooLarge } from './limits.js';
 import { createTree } from './tree-view.js';
 import { createCode } from './code-view.js';
 import { createTable } from './table-view.js';
@@ -44,7 +44,9 @@ function ask(cmd, data = {}) {
   });
 }
 
-const state = { text: '', rootDesc: null, errors: [], stats: null, selectedPath: null, selectedParts: [], tableView: false, graphView: false, editMode: false };
+// kind: the document's language, 'json' | 'yaml' (the worker says which; a
+// YAML document is shown, edited, saved and shared as YAML)
+const state = { kind: 'json', text: '', rootDesc: null, errors: [], stats: null, selectedPath: null, selectedParts: [], tableView: false, graphView: false, editMode: false };
 const query = {
   children: (parts, from, count) => ask('children', { parts, from, count }),
   locate: (parts) => ask('locate', { parts }).then((r) => r.loc),
@@ -65,6 +67,8 @@ const graph = createGraph($('graphpane'), { onSelect: (path) => tree.select(pars
 // two cost ~0.5 s of frozen page). While editing, state.text is null and
 // currentText() reads the editor; the whole text goes over only if the
 // worker's copy is stale.
+// the same document parsed again from a text of it (its kind kept)
+const reparse = (text, kind = state.kind) => ask('parse', { text, yaml: kind === 'yaml' });
 let editTimer = null;
 function scheduleEdit() {
   clearTimeout(editTimer);
@@ -84,7 +88,7 @@ async function flushEdits() {
     res = await ask('edit', delta);
     if (res.stale) {
       if (!code.isEditor || code.isFilling()) return; // a new text is going in; it brings its own parse
-      count('reparseFull'); res = await ask('parse', { text: code.getText() });
+      count('reparseFull'); res = await reparse(code.getText());
     }
     else { count('reparseDelta'); if (res.spliced) count('reparseSpliced'); } // spliced: only the container around the edit re-parsed
   } catch (err) { tell(err.message); return; }
@@ -96,7 +100,7 @@ async function flushEdits() {
 // The document as a string: the editor's when editing, else the loaded text.
 function currentText() { return code && code.isEditor && !code.isFilling() ? code.getText() : state.text; }
 function makeReadOnly() {
-  return createCode($('code'), { onOffset: async (off) => { const r = await ask('atOffset', { offset: off }); if (r.hit) tree.select(r.hit.parts); } });
+  return createCode($('code'), { language: state.kind, onOffset: async (off) => { const r = await ask('atOffset', { offset: off }); if (r.hit) tree.select(r.hit.parts); } });
 }
 async function initCode() {
   $('code').replaceChildren();
@@ -116,7 +120,7 @@ async function toggleEdit() {
     entering = true;
     $('code').replaceChildren();
     let ed;
-    try { ed = await createEditor($('code'), { onChange: scheduleEdit }); } finally { entering = false; }
+    try { ed = await createEditor($('code'), { language: state.kind, onChange: scheduleEdit }); } finally { entering = false; }
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); tell('editing needs the vendored CodeMirror — run fetch-deps.sh'); return; }
     performance.mark('jp:edit-created');
     code = ed; state.editMode = true;
@@ -124,7 +128,7 @@ async function toggleEdit() {
     if (hadCR) {
       // the editor holds \n line breaks only; the worker must hold the same text
       const lf = toLF(state.text);
-      try { applyParsed(await ask('parse', { text: lf }), lf, { fromEdit: true, keepTree: true }); }
+      try { applyParsed(await reparse(lf), lf, { fromEdit: true, keepTree: true }); }
       catch (err) { tell(err.message); }
     }
     const filled = code.setText(state.text);
@@ -146,7 +150,7 @@ async function toggleEdit() {
     if (!code.isFilling()) state.text = code.getText(); // mid-fill, state.text is the incoming text
     if (unsent) {
       const text = state.text;
-      ask('parse', { text }).then((res) => { if (state.text === text) applyParsed(res, text, { fromEdit: true, keepTree: true }); }, (err) => tell(err.message));
+      reparse(text).then((res) => { if (state.text === text) applyParsed(res, text, { fromEdit: true, keepTree: true }); }, (err) => tell(err.message));
     }
     if (code.destroy) code.destroy();
     $('code').replaceChildren();
@@ -217,6 +221,24 @@ function nearestArray(parts, desc = state.selectedDesc) {
   return [];
 }
 
+// a document's kind shows in what acts on it: Export offers the other
+// language (YAML's is JSON), Minify and Repair are JSON's, and the code panes
+// read it (highlighting, the editor's language)
+function setKind(kind) {
+  if (kind === state.kind && document.documentElement.dataset.kind === kind) return;
+  state.kind = kind;
+  document.documentElement.dataset.kind = kind;
+  const yaml = kind === 'yaml';
+  $('yamlout').querySelector('.lbl').textContent = yaml ? 'Export JSON' : 'Export YAML';
+  $('yamlout').title = yaml ? 'Download the document as JSON' : 'Download the document as YAML';
+  for (const id of ['minify', 'repair']) {
+    const b = $(id);
+    if (b.dataset.title == null) b.dataset.title = b.title;
+    b.disabled = yaml; b.title = yaml ? 'For JSON documents (export this one as JSON first)' : b.dataset.title;
+  }
+  if (code && code.setLanguage) code.setLanguage(kind);
+}
+
 // CodeMirror turns \r\n and a lone \r into one \n line break, so a text with
 // \r has different offsets in the editor than in the worker: every selection
 // lands off by a char per line and edits cannot be patched. While editing, a
@@ -226,10 +248,11 @@ const toLF = (t) => t.replace(/\r\n?/g, '\n');
 function applyParsed(res, text, opts = {}) {
   if (!opts.fromEdit && code.isEditor && text.includes('\r')) {
     const lf = toLF(text);
-    ask('parse', { text: lf }).then((r) => applyParsed(r, lf, opts), (err) => tell(err.message));
+    reparse(lf, res.kind).then((r) => applyParsed(r, lf, opts), (err) => tell(err.message));
     return;
   }
   // text is null for an edit re-parse (the editor holds it; opts.len its length)
+  setKind(res.kind || 'json');
   state.text = text; state.len = text != null ? text.length : opts.len; state.rootDesc = res.root; state.errors = res.errors; state.stats = res.stats;
   if (!opts.fromEdit) state.selectedPath = null;
   $('empty').hidden = true; $('viewer').hidden = false;
@@ -238,21 +261,21 @@ function applyParsed(res, text, opts = {}) {
   if (code.setDiagnostics) code.setDiagnostics(res.errors);
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
   renderLint();
-  $('status').textContent = `${fmtBytes(res.stats.bytes)} · ${res.stats.nodes.toLocaleString()} nodes · depth ${res.stats.depth}` +
+  $('status').textContent = (state.kind === 'yaml' ? 'YAML · ' : '') + `${fmtBytes(res.stats.bytes)} · ${res.stats.nodes.toLocaleString()} nodes · depth ${res.stats.depth}` +
     (res.errors.length ? ` · ${res.errors.length} problem${res.errors.length > 1 ? 's' : ''}` : ' · valid');
   document.title = 'json.place' + (opts.name ? ` — ${opts.name}` : '');
   if (!opts.fromEdit) { if (opts.path) tree.select(parsePath(opts.path)); else tree.select([]); }
   if (state.graphView) refreshGraph();
-  if (!opts.fromEdit && !state.editMode && state.len <= EDIT_DEFAULT_MAX && editByDefault()) toggleEdit();
+  if (!opts.fromEdit && !state.editMode && state.len <= (state.kind === 'yaml' ? YAML_EDIT_DEFAULT_MAX : EDIT_DEFAULT_MAX) && editByDefault()) toggleEdit();
 }
 
-// opts.yaml / opts.csv: the text is YAML or a table, which the worker
-// converts to JSON (its text comes back, and is the document from then on)
 // a worker request the user waits on: the loader (busy.js) if it runs long
 async function work(label, cmd, data) {
   const done = busyAfter($('status'), label, 150, $('loadbar'));
   try { return await ask(cmd, data); } finally { done(); }
 }
+// opts.yaml: the text is YAML (held as YAML); opts.csv: a table, which the
+// worker converts to JSON (its text comes back, and is the document from then on)
 async function loadText(text, opts = {}) {
   if (text.length > MAX_TEXT) { tell(tooLarge(text.length)); return; }
   let res;
@@ -273,9 +296,9 @@ const loadPasted = (text) => {
   const yaml = looksLikeYaml(text);
   return loadText(text, { yaml, csv: !yaml && looksLikeCsv(text) });
 };
+// (a table converted to JSON says so)
 function toldFrom(f) {
-  if (f.kind === 'CSV') tell(`converted from CSV: ${f.rows.toLocaleString()} row${f.rows === 1 ? '' : 's'}, ${f.columns} column${f.columns === 1 ? '' : 's'}`);
-  else tell(f.documents > 1 ? `converted from YAML: ${f.documents} documents, as one array` : 'converted from YAML');
+  tell(`converted from CSV: ${f.rows.toLocaleString()} row${f.rows === 1 ? '' : 's'}, ${f.columns} column${f.columns === 1 ? '' : 's'}`);
 }
 
 function renderLint() {
@@ -344,7 +367,7 @@ async function boot() {
   const params = new URLSearchParams(location.search);
   if (frag) {
     try {
-      const res = await work('opening the shared document…', 'parseShare', { payload: frag });
+      const res = await work('opening the shared document…', 'parseShare', frag);
       applyParsed(res, res.text, { path: params.get('path') });
     } catch (err) { tell('bad share link: ' + err.message); }
     return;
@@ -406,23 +429,30 @@ function saveAs(text, type, name) {
   a.href = URL.createObjectURL(blob); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-function doDownload() { saveAs(currentText(), 'application/json', 'document.json'); }
-// the document as YAML (worker: yaml.js jsonToYaml; numbers as written)
+function doDownload() { if (state.kind === 'yaml') saveAs(currentText(), 'application/yaml', 'document.yaml'); else saveAs(currentText(), 'application/json', 'document.json'); }
+// the document in the other language: a JSON one as YAML (worker: yaml.js
+// jsonToYaml; numbers as written), a YAML one as the JSON it converts to
 async function doExportYaml() {
   await flushEdits(); // export the text as typed
   if (!state.rootDesc) return;
   if (state.errors.some((e) => e.severity === 'error')) { tell('fix the syntax errors before exporting'); return; }
   let res;
+  if (state.kind === 'yaml') {
+    try { res = await work('writing JSON…', 'json'); } catch (err) { tell(err.message); return; }
+    saveAs(res.text, 'application/json', 'document.json');
+    document.documentElement.dataset.jsonOut = res.text; // for the tests
+    return;
+  }
   try { res = await work('writing YAML…', 'yaml'); } catch (err) { tell(err.message); return; }
   saveAs(res.text, 'application/yaml', 'document.yaml');
   document.documentElement.dataset.yamlOut = res.text; // for the tests
 }
 async function doShare() {
   await flushEdits(); // the worker encodes its copy: give it the last keystrokes
-  let payload;
-  try { payload = (await work('making the link…', 'share')).payload; } catch (err) { tell(err.message); return; }
+  let payload, kind;
+  try { ({ payload, kind } = await work('making the link…', 'share')); } catch (err) { tell(err.message); return; }
   if (payload.length > SHARE_HARD_CAP) { tell('too large to share as a link — download the file and share that instead'); return; }
-  const url = shareUrl(location.href.split('#')[0], payload);
+  const url = shareUrl(location.href.split('#')[0], payload, kind);
   try { await navigator.clipboard.writeText(url); } catch { /* show it anyway */ }
   $('shareurl').value = url; $('share').hidden = false;
   $('sharewarn').hidden = payload.length <= SHARE_SOFT_CAP;
@@ -430,6 +460,7 @@ async function doShare() {
 function newDoc() {
   if (state.editMode) { if (code.destroy) code.destroy(); $('code').replaceChildren(); code = makeReadOnly(); state.editMode = false; $('edit').setAttribute('aria-pressed', 'false'); setEditLabel(); }
   syncEditButtons();
+  setKind('json');
   state.text = ''; state.len = 0; state.rootDesc = null; state.errors = []; state.selectedPath = null; state.selectedParts = []; state.selectedDesc = null; state.tableView = false; state.graphView = false;
   code.clear(); tree.clear(); table.clear(); graph.clear();
   $('tablepane').hidden = true; $('graphpane').hidden = true; $('tree').hidden = false;
@@ -627,7 +658,10 @@ async function runJq() {
   jqStop = stop;
   w.onmessage = (e) => { if (e.data.id === id) finish(e.data); };
   w.onerror = (e) => { e.preventDefault(); end(); finish({ error: e.message || 'jq did not load' }); };
-  w.postMessage({ id, text: currentText(), filter });
+  // (jq reads JSON: a YAML document's is the worker's)
+  // (after the last keystrokes reach it)
+  const docText = state.kind === 'yaml' ? flushEdits().then(() => ask('json')).then((r) => r.text) : Promise.resolve(currentText());
+  docText.then((t) => { if (jqStop === stop) w.postMessage({ id, text: t, filter }); }, (err) => finish({ error: err.message }));
   const r = await result;
   if (r.stopped) { if (!jqStop) box.append(fineLi('jq: stopped')); return; }
   if (r.error != null) { box.append(fineLi('jq: ' + r.error)); return; }
@@ -696,7 +730,7 @@ async function refreshShelf() {
   for (const it of items) {
     const li = document.createElement('li');
     const load = document.createElement('button'); load.textContent = it.name; load.title = new Date(it.savedAt).toLocaleString();
-    load.addEventListener('click', async () => { const rec = await shelfLoad(it.id); if (rec) { loadText(rec.text, { name: rec.name }); $('shelfpanel').hidden = true; } });
+    load.addEventListener('click', async () => { const rec = await shelfLoad(it.id); if (rec) { loadText(rec.text, { name: rec.name, yaml: rec.kind === 'yaml' }); $('shelfpanel').hidden = true; } });
     const del = document.createElement('button'); del.textContent = '×'; del.className = 'x';
     del.addEventListener('click', async () => { await shelfDelete(it.id); refreshShelf(); });
     li.append(load, del); box.append(li);
@@ -714,7 +748,7 @@ function doSaveShelf() {
 async function doShelfSave() {
   if (!state.len) return;
   const name = $('shelfname').value.trim() || 'document';
-  try { await shelfSave(name, currentText()); tell('saved to shelf'); refreshShelf(); } catch (err) { tell('shelf: ' + err.message); }
+  try { await shelfSave(name, currentText(), state.kind); tell('saved to shelf'); refreshShelf(); } catch (err) { tell('shelf: ' + err.message); }
 }
 
 // -- theme / help / tell ---------------------------------------------------

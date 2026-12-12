@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>json.place — private JSON viewer</title>
-<meta name="description" content="A private, fast JSON viewer. Paste or drop JSON or YAML, read it as code or a tree, search, format, convert to YAML or CSV, and share a link that never uploads your document. Everything runs in your browser.">
+<meta name="description" content="A private, fast JSON and YAML viewer. Paste or drop JSON or YAML, read it as code or a tree, edit, search, format, convert between JSON and YAML, and share a link that never uploads your document. Everything runs in your browser.">
 <link rel="canonical" href="https://json.place/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Useful Static">
@@ -19,7 +19,7 @@
 "description":"A private JSON viewer. Paste or drop a document and read it as code, a tree, a table or a graph. The document is parsed in the browser and never uploaded.",
 "applicationCategory":"DeveloperApplication","operatingSystem":"Any (web browser)","isAccessibleForFree":true,
 "offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},
-"featureList":["Paste, drop or open a JSON file","Import YAML as JSON, export JSON as YAML","Code, tree, table and graph views","Fuzzy search, format and minify","Lossless numbers, including big integers","Share a link that carries the document in the URL fragment","Open a document from a URL when that host sends CORS headers","No account, no ads, no tracking, works offline"],
+"featureList":["Paste, drop or open a JSON file","View, edit and share YAML as YAML; convert between YAML and JSON","Code, tree, table and graph views","Fuzzy search, format and minify","Lossless numbers, including big integers","Share a link that carries the document in the URL fragment","Open a document from a URL when that host sends CORS headers","No account, no ads, no tracking, works offline"],
 "sameAs":["https://github.com/useful-static/json-viewer"],
 "publisher":{"@type":"Organization","name":"Useful Static","url":"https://known.name/"}}
 </script>
@@ -103,7 +103,7 @@
   <section id="empty" class="empty">
     <h1>Read JSON. Privately.</h1>
     <p id="urlwarn" class="urlwarn" hidden></p>
-    <p class="tagline">Paste, drop or open a JSON document (or YAML, converted to JSON). It is parsed in your browser and never uploaded. Share a link that carries the document in the URL fragment — no server ever sees it.</p>
+    <p class="tagline">Paste, drop or open a JSON or YAML document. It is parsed in your browser and never uploaded. Share a link that carries the document in the URL fragment — no server ever sees it.</p>
     <textarea id="paste" placeholder="Paste JSON or YAML here, then press View (or Ctrl/Cmd+Enter)…" spellcheck="false"></textarea>
     <div class="emptyrow">
       <button id="pastego" class="primary">View</button>
@@ -119,7 +119,7 @@
       <h2>Questions</h2>
       <p><strong>How do I view a JSON file without uploading it?</strong> Drop the file here, or paste it. The browser parses it. The document is never uploaded.</p>
       <p><strong>How do I open JSON from a URL?</strong> Use <code>https://json.place/?src=</code> and the address of the file. That host must send CORS headers. Add <code>&amp;path=a.b[0].c</code> to open one node.</p>
-      <p><strong>Can I open YAML?</strong> Yes. Drop or paste YAML and it becomes JSON; File → Export YAML writes it back out. Numbers stay exact both ways. <a href="/help/yaml">More</a></p>
+      <p><strong>Can I open YAML?</strong> Yes. YAML opens as YAML: edit, format, search and query it, and share it. File → Export JSON converts it; numbers stay exact. <a href="/help/yaml">More</a></p>
       <p><strong>How do I share JSON without storing it on a server?</strong> Share copies a link whose fragment carries the document. Browsers do not send the fragment to the server.</p>
       <p><a href="/help/">How-to guides</a> · <a href="/llms.txt">llms.txt</a></p>
     </section>

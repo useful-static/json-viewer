@@ -27,7 +27,9 @@ test('share compresses a repetitive document', async () => {
 });
 
 test('readShareFragment and shareUrl', () => {
-  assert.equal(readShareFragment('#data=abc'), 'abc');
+  assert.deepEqual(readShareFragment('#data=abc'), { payload: 'abc', kind: 'json' });
+  assert.deepEqual(readShareFragment('#yaml=abc'), { payload: 'abc', kind: 'yaml' });
+  assert.match(shareUrl('https://json.place/', 'zAB', 'yaml'), /#yaml=zAB$/);
   assert.equal(readShareFragment('#other=x'), null);
   assert.equal(readShareFragment(''), null);
   const u = shareUrl('https://json.place/?url=x', 'rAAA');

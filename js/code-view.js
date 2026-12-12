@@ -32,6 +32,61 @@ export function highlightLine(line) {
   return out;
 }
 
+// A YAML line, highlighted on its own (a block scalar's or a multi-line
+// quoted string's later lines read as plain text): keys, quoted and plain
+// scalars (a number, true/false/null/~ by their YAML 1.2 core spellings),
+// comments, anchors/aliases/tags and indicators. Flow collections ({ } [ ])
+// split plain scalars at commas.
+// a plain YAML scalar's token class (the editor's YAML highlighting uses it too)
+export const yamlScalarClass = (word) => (YNUM.test(word) ? 'tk-num' : YLIT.test(word) ? 'tk-lit' : 'tk-str');
+const YNUM = /^(?:[-+]?(?:0|[1-9][\d_]*)(?:\.[\d_]*)?(?:[eE][-+]?\d+)?|[-+]?\.\d+(?:[eE][-+]?\d+)?|0x[\da-fA-F_]+|0o[0-7_]+|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
+const YLIT = /^(?:true|True|TRUE|false|False|FALSE|null|Null|NULL|~)$/;
+export function highlightYamlLine(line) {
+  if (line.length > 20000) return highlightYamlLine(line.slice(0, 20000)) + esc(line.slice(20000));
+  const span = (cls, s) => `<span class="${cls}">${esc(s)}</span>`;
+  const n = line.length;
+  const sep = (k) => k >= n || line[k] === ' ' || line[k] === '\t';
+  let out = '', i = 0, flow = 0;
+  // a scalar followed by ": " (or ":" at the end, or in a flow ":," etc.) is a key
+  const keyAfter = (k) => { let j = k; while (j < n && line[j] === ' ') j++; return line[j] === ':' && (sep(j + 1) || (flow && ',]}'.includes(line[j + 1]))); };
+  if (/^(---|\.\.\.)(\s|$)/.test(line)) { out += span('tk-punc', line.slice(0, 3)); i = 3; }
+  while (i < n) {
+    const ch = line[i];
+    if (ch === ' ' || ch === '\t') { let j = i; while (j < n && (line[j] === ' ' || line[j] === '\t')) j++; out += line.slice(i, j); i = j; continue; }
+    if (ch === '#' && (i === 0 || line[i - 1] === ' ' || line[i - 1] === '\t')) { out += span('tk-com', line.slice(i)); break; }
+    if (ch === '"' || ch === "'") {
+      let j = i + 1;
+      while (j < n) {
+        if (ch === '"' && line[j] === '\\') { j += 2; continue; }
+        if (line[j] === ch) { if (ch === "'" && line[j + 1] === "'") { j += 2; continue; } j++; break; }
+        j++;
+      }
+      out += span(keyAfter(j) ? 'tk-key' : 'tk-str', line.slice(i, j)); i = j; continue;
+    }
+    if ('{['.includes(ch)) { flow++; out += span('tk-punc', ch); i++; continue; }
+    if ('}]'.includes(ch)) { flow = Math.max(0, flow - 1); out += span('tk-punc', ch); i++; continue; }
+    if (ch === ',' && flow) { out += span('tk-punc', ch); i++; continue; }
+    if ((ch === '-' || ch === '?' || ch === ':') && sep(i + 1)) { out += span('tk-punc', ch); i++; continue; }
+    if (ch === ':' && flow && ',]}'.includes(line[i + 1])) { out += span('tk-punc', ch); i++; continue; }
+    if ((ch === '|' || ch === '>') && /^[|>][-+0-9]*(\s|$)/.test(line.slice(i))) { const m = /^[|>][-+0-9]*/.exec(line.slice(i))[0]; out += span('tk-punc', m); i += m.length; continue; }
+    if (ch === '&' || ch === '*' || ch === '!') { let j = i + 1; while (j < n && !' \t,[]{}'.includes(line[j])) j++; out += span('tk-punc', line.slice(i, j)); i = j; continue; }
+    // a plain scalar: to ": ", " #", or (in a flow) , ] }
+    let j = i;
+    while (j < n) {
+      const c = line[j];
+      if (c === ':' && (sep(j + 1) || (flow && ',]}'.includes(line[j + 1])))) break;
+      if (c === '#' && (line[j - 1] === ' ' || line[j - 1] === '\t')) break;
+      if (flow && ',]}'.includes(c)) break;
+      j++;
+    }
+    let e = j; while (e > i && (line[e - 1] === ' ' || line[e - 1] === '\t')) e--;
+    const word = line.slice(i, e);
+    const cls = keyAfter(e) ? 'tk-key' : yamlScalarClass(word);
+    out += span(cls, word) + line.slice(e, j); i = j;
+  }
+  return out;
+}
+
 // where each '\n'-separated line starts (as text.split('\n') would cut it):
 // a count pass, then a fill pass, so the array is allocated once
 export function lineStartsOf(text) {
@@ -45,6 +100,7 @@ export function lineStartsOf(text) {
 
 export function createCode(container, opts = {}) {
   const onOffset = opts.onOffset || (() => {});
+  let highlight = opts.language === 'yaml' ? highlightYamlLine : highlightLine;
   // the text and where each line starts: a visible line is sliced out when it
   // is drawn (one string per line of a formatted 50 MB text held ~170 MB)
   let src = '';
@@ -60,7 +116,7 @@ export function createCode(container, opts = {}) {
   layer.className = 'code-layer';
   container.append(spacer, layer);
   container.setAttribute('role', 'list');
-  container.setAttribute('aria-label', 'JSON source, read-only');
+  container.setAttribute('aria-label', (opts.language === 'yaml' ? 'YAML' : 'JSON') + ' source, read-only');
   container.tabIndex = 0;
   container.addEventListener('scroll', () => requestAnimationFrame(render));
   let cursorLine = 0;
@@ -130,7 +186,7 @@ export function createCode(container, opts = {}) {
       if (errorLines.has(i)) { gut.title = errorLines.get(i).join('\n'); gut.classList.add('err'); }
       const code = document.createElement('span');
       code.className = 'code-text';
-      code.innerHTML = highlightLine(line.length > LINE_CAP ? line.slice(0, LINE_CAP) : line) || '&nbsp;';
+      code.innerHTML = highlight(line.length > LINE_CAP ? line.slice(0, LINE_CAP) : line) || '&nbsp;';
       el.append(gut, code);
       if (line.length > LINE_CAP) {
         const more = document.createElement('span');
@@ -157,6 +213,12 @@ export function createCode(container, opts = {}) {
 
   return {
     setSource,
+    // 'json' | 'yaml': how lines are highlighted
+    setLanguage(lang) {
+      highlight = lang === 'yaml' ? highlightYamlLine : highlightLine;
+      container.setAttribute('aria-label', (lang === 'yaml' ? 'YAML' : 'JSON') + ' source, read-only');
+      render();
+    },
     scrollToOffset(offset) {
       const li = lineOfOffset(offset);
       container.scrollTop = Math.max(0, li * ROW_H - container.clientHeight / 3);

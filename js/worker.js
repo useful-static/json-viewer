@@ -20,7 +20,7 @@ import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindow
 import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
-import { loadYaml, yamlToJson, jsonToYaml } from './yaml.js';
+import { loadYaml, yamlDocument, formatYaml, jsonToYaml } from './yaml.js';
 import { csvToJson } from './csv-import.js';
 
 // the WebAssembly parser (wasm/parse.wasm, built at deploy): a whole-text
@@ -60,7 +60,7 @@ const resolve = (parts, { all = false } = {}) => {
 function takeCompact(c) {
   compact = c; root = null; text = c.text;
   const errors = c.errors || c.dups.map(([ks, key]) => ({ message: `duplicate key "${key}"`, ...lineCol(c, ks), offset: ks, severity: 'warning' }));
-  return { ok: c.ok ?? true, errors, stats: { nodes: c.nodes, bytes: c.text.length, depth: c.depth }, root: descC(c, 0) };
+  return { kind: 'json', ok: c.ok ?? true, errors, stats: { nodes: c.nodes, bytes: c.text.length, depth: c.depth }, root: descC(c, 0) };
 }
 
 // a URL's bytes, at most MAX_TEXT of them: a known length is checked before
@@ -93,6 +93,7 @@ async function fetchBytes(url) {
 // so the compact attempt -- up to its syntax error -- is skipped;
 // { utf8 }: the text's own UTF-8 bytes (a load read them), for the parser
 function parseResult(t, { invalid = false, utf8 = null } = {}) {
+  ysrc = null; // (a JSON document)
   text = t = flatText(t);
   if (!invalid) {
     try {
@@ -106,7 +107,7 @@ function parseResult(t, { invalid = false, utf8 = null } = {}) {
   if (loose) return takeCompact(loose);
   const res = parse(t); // an empty document: no tree at all
   compact = null; root = res.root;
-  return { ok: res.ok, errors: res.errors, stats: res.stats, root: descOf(res.root) };
+  return { kind: 'json', ok: res.ok, errors: res.errors, stats: res.stats, root: descOf(res.root) };
 }
 
 function primitiveValue(node) {
@@ -119,13 +120,22 @@ function primitiveValue(node) {
   }
 }
 
+// A YAML document stays YAML: ysrc is its text -- what the page shows, edits,
+// saves and shares -- and the JSON it converts to (yaml.js yamlDocument) is
+// the compact tree every query reads, with each node's place in the YAML
+// (compact.src: the positions the page is told). Its errors are YAML's, at
+// YAML positions; the JSON is always valid. null: a JSON document.
+let ysrc = null;
+async function yamlResult(src) {
+  const y = yamlDocument(await loadYaml(), src, MAX_TEXT);
+  const res = parseResult(y.text);
+  compact.src = y.src; ysrc = src;
+  return { ...res, kind: 'yaml', ok: !y.errors.some((e) => e.severity === 'error'), errors: y.errors, stats: { ...res.stats, bytes: src.length }, root: descC(compact, 0), documents: y.documents };
+}
+
 // a load's text in another format -> { text: its JSON text, from: what it
-// was } (data.yaml: YAML; data.csv: a table, true or its delimiter), or null
+// was } (data.csv: a table, true or its delimiter), or null
 async function convertIn(data, t) {
-  if (data.yaml) {
-    const y = yamlToJson(await loadYaml(), t, MAX_TEXT);
-    return { text: y.text, from: { kind: 'YAML', documents: y.documents } };
-  }
   if (data.csv) {
     const c = csvToJson(t, typeof data.csv === 'string' ? data.csv : undefined);
     if (c.text.length > MAX_TEXT) throw new Error(`CSV: as JSON, ${tooLarge(c.text.length)}`);
@@ -156,8 +166,9 @@ self.onmessage = async (e) => {
   try {
     if (cmd === 'parse') {
       if (e.data.text.length > MAX_TEXT) { self.postMessage({ id, error: tooLarge(e.data.text.length) }); return; }
-      // YAML or CSV: converted to JSON text here, which is then the document
-      // (its text goes back with the tree)
+      if (e.data.yaml) { self.postMessage({ id, ...(await yamlResult(e.data.text)) }); return; }
+      // CSV: converted to JSON text here, which is then the document (its
+      // text goes back with the tree)
       const y = await convertIn(e.data, e.data.text);
       const runs = wasmParse.runs, t0 = performance.now();
       const res = parseResult(y ? y.text : e.data.text);
@@ -171,7 +182,8 @@ self.onmessage = async (e) => {
       const bytes = e.data.file ? new Uint8Array(await e.data.file.arrayBuffer()) : await fetchBytes(e.data.url);
       let { text: t, utf8 } = utf8Text(bytes);
       if (t.length > MAX_TEXT) { self.postMessage({ id, error: tooLarge(t.length) }); return; }
-      // a YAML or CSV file: its JSON text is the document (no bytes of it to hand the parser)
+      if (e.data.yaml) { self.postMessage({ id, text: t, ...(await yamlResult(t)), readMs: Math.round(performance.now() - t0) }); return; }
+      // a CSV file: its JSON text is the document (no bytes of it to hand the parser)
       const y = await convertIn(e.data, t);
       if (y) { t = y.text; utf8 = null; }
       const runs = wasmParse.runs, t1 = performance.now();
@@ -186,6 +198,16 @@ self.onmessage = async (e) => {
       const { base, len, changes } = e.data;
       const t0 = performance.now();
       if (len > MAX_TEXT) { self.postMessage({ id, error: tooLarge(len) }); return; }
+      if (ysrc !== null) {
+        // YAML: the changes to its text, then the whole of it converted again
+        if (ysrc.length !== base) { self.postMessage({ id, stale: true }); return; }
+        let y = ysrc;
+        for (let i = changes.length - 1; i >= 0; i--) { const [from, to, ins] = changes[i]; y = y.slice(0, from) + ins + y.slice(to); }
+        if (y.length !== len) { self.postMessage({ id, stale: true }); return; }
+        const t1 = performance.now(), r = await yamlResult(y);
+        self.postMessage({ id, ...r, editMs: { text: Math.round(t1 - t0), splice: 0, reply: Math.round(performance.now() - t1) } });
+        return;
+      }
       if (text.length !== base) { self.postMessage({ id, stale: true }); return; }
       // as pieces: no copy of the whole text (a parse reads a window of it)
       let t = typeof text === 'string' ? PieceText.of(text) : text;
@@ -209,7 +231,7 @@ self.onmessage = async (e) => {
     } else if (cmd === 'parseShare') {
       const t = await decodeShare(e.data.payload);
       if (t.length > MAX_TEXT) { self.postMessage({ id, error: tooLarge(t.length) }); return; }
-      self.postMessage({ id, text: t, ...parseResult(t) });
+      self.postMessage({ id, text: t, ...(e.data.kind === 'yaml' ? await yamlResult(t) : parseResult(t)) });
     } else if (cmd === 'children') {
       const { parts, from, count } = e.data;
       self.postMessage({ id, ...(compact ? childrenWindowC(compact, parts, from, count) : childrenWindow(root, parts, from, count)) });
@@ -222,6 +244,12 @@ self.onmessage = async (e) => {
       const cap = e.data.cap ?? 500;
       const matches = compact ? (flat(), searchC(compact, e.data.query, { cap })) : root ? searchTree(root, e.data.query, { cap }) : [];
       self.postMessage({ id, matches: matches.map((m) => ({ parts: m.path, kind: m.kind, score: m.score, preview: m.preview })) });
+    } else if (cmd === 'format' && ysrc !== null) {
+      // YAML: written again by the yaml library -- its comments kept -- and
+      // held as the new YAML text (Minify is JSON's)
+      if (e.data.minify) { self.postMessage({ id, error: 'Minify is for JSON: export the document as JSON to minify it' }); return; }
+      const out = formatYaml(await loadYaml(), ysrc, e.data.indent ?? 2);
+      self.postMessage({ id, text: out, ...(await yamlResult(out)) });
     } else if (cmd === 'format') {
       const opts = { minify: !!e.data.minify, indent: e.data.indent ?? 2 };
       // { diff: true } (the editor holds the text): only what changed goes
@@ -259,7 +287,7 @@ self.onmessage = async (e) => {
       root = fp.root; text = fp.text;
       reply(fp.text, { ok: fp.ok, errors: fp.errors, stats: fp.stats, root: descOf(fp.root) });
     } else if (cmd === 'share') {
-      self.postMessage({ id, payload: await encodeShare(flat()) });
+      self.postMessage({ id, payload: await encodeShare(ysrc ?? flat()), kind: ysrc !== null ? 'yaml' : 'json' });
     } else if (cmd === 'inspect') {
       const node = resolve(e.data.parts);
       const value = primitiveValue(node);
@@ -269,6 +297,9 @@ self.onmessage = async (e) => {
       self.postMessage({ id, schema: e.data.parts.length ? inferSchema(node) : inferDocumentSchema(R()) });
     } else if (cmd === 'census') {
       self.postMessage({ id, census: relatedValues(R(), e.data.parts) });
+    } else if (cmd === 'json') {
+      // the document as JSON text (a YAML document: what it converts to)
+      self.postMessage({ id, text: flat() });
     } else if (cmd === 'yaml') {
       self.postMessage({ id, text: compact ? (flat(), jsonToYamlC(compact)) : jsonToYaml(R()) });
     } else if (cmd === 'csv') {
@@ -279,6 +310,7 @@ self.onmessage = async (e) => {
     } else if (cmd === 'validate') {
       self.postMessage({ id, ...(await validate(e.data.schemaText)) });
     } else if (cmd === 'repair') {
+      if (ysrc !== null) { self.postMessage({ id, error: 'Repair is for JSON; YAML problems are listed in Problems' }); return; }
       const { jsonrepair } = await import('../vendor/jsonrepair.mjs');
       const out = jsonrepair(flat());
       self.postMessage({ id, text: out, ...parseResult(out) });

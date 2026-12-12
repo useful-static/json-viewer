@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>How do I convert YAML to JSON, or JSON to YAML? — json.place</title>
-<meta name="description" content="Open or paste YAML on json.place and it becomes JSON; File → Export YAML writes JSON back out as YAML. Numbers stay exact. Nothing is uploaded.">
+<title>How do I view and edit YAML, or convert it to JSON? — json.place</title>
+<meta name="description" content="Open, edit, format and share YAML on json.place as YAML, with a tree, table, search and queries. Export converts YAML to JSON and JSON to YAML, numbers exact. Nothing is uploaded.">
 <link rel="canonical" href="https://json.place/help/yaml">
 <style>body{font:1rem/1.6 system-ui,sans-serif;margin:0;color:var(--ink);background:var(--ground)}main{max-width:38rem;margin:2rem auto;padding:0 1rem}#tb>a{color:var(--ink);text-decoration:none;font-weight:600;white-space:nowrap}@media (pointer:coarse){#tb>a{padding:10px 0}}main a{color:var(--link)}h1{font-size:1.6rem;line-height:1.3}.lead{font-size:1.1rem}</style>
 <link rel="icon" href="/favicon.svg">
@@ -13,18 +13,19 @@
 <script src="/theme.js" data-key="jp.theme"></script>
 <script src="/switcher.js"></script>
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"How do I convert YAML to JSON, or JSON to YAML?","acceptedAnswer":{"@type":"Answer","text":"Open https://json.place/ and drop a .yaml or .yml file, open it from a URL, or paste YAML. It becomes JSON in the browser. To go the other way, open JSON and choose File, then Export YAML. Numbers, including big integers, stay exact both ways. Nothing is uploaded."}}]}
+{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"How do I view and edit YAML, or convert it to JSON?","acceptedAnswer":{"@type":"Answer","text":"Open https://json.place/ and drop a .yaml or .yml file, open it from a URL, or paste YAML. It opens as YAML: edit it, format it, read it as a tree or a table, search it and query it. Problems are listed by line. To convert, choose File, then Export JSON; a JSON document's File menu has Export YAML. Numbers, including big integers, stay exact. Nothing is uploaded."}}]}
 </script>
 </head>
 <body>
 <header class="us-bar"><div id="tb" class="us-tb"><span id="siteswitch" data-us-site="json.place" data-us-home="/"></span><span class="us-trail">Help ·</span><a href="/">Open the app</a></div>
 <div id="hdend" data-us-globals><a data-us="help" href="/help/">?</a></div></header>
 <main>
-<h1>How do I convert YAML to JSON, or JSON to YAML?</h1>
-<p class="lead"><strong>Drop a <code>.yaml</code> or <code>.yml</code> file on <a href="/">json.place</a>, or paste YAML.</strong> It becomes JSON in your browser. Nothing is uploaded.</p>
-<p>A URL ending in <code>.yaml</code> or <code>.yml</code> converts too. The JSON is then the document: read it as a tree or a table, search it, edit it, or share it.</p>
-<p><strong>JSON to YAML:</strong> open the JSON, then choose File → Export YAML. The YAML file downloads.</p>
-<p>Numbers stay exact both ways, including big integers and <code>1.10</code>. A file with several YAML documents becomes one JSON array of them. Comments are not kept, because JSON has none. A value JSON cannot hold, such as <code>.inf</code>, is reported with its line.</p>
+<h1>How do I view and edit YAML, or convert it to JSON?</h1>
+<p class="lead"><strong>Drop a <code>.yaml</code> or <code>.yml</code> file on <a href="/">json.place</a>, or paste YAML.</strong> It opens as YAML, in your browser. Nothing is uploaded.</p>
+<p>Edit it with YAML highlighting, and Format writes it again with its comments kept. The tree, table, graph, search, JSONPath, jq, schema and diff all work on its values. Click a tree row to find its line, or click a line to find its value. Problems are listed by line, and the rest of the document still shows.</p>
+<p>Share links, the shelf and Download keep it as YAML. A URL ending in <code>.yaml</code> or <code>.yml</code> opens the same way.</p>
+<p><strong>Convert:</strong> File → Export JSON downloads a YAML document as JSON. For a JSON document, File → Export YAML downloads it as YAML.</p>
+<p>Numbers stay exact both ways, including big integers and <code>1.10</code>. Several YAML documents in one file are one array of values. An alias shows the value it points to. A value JSON cannot hold, such as <code>.inf</code>, is listed as a problem and reads as null.</p>
 </main>
 </body>
 </html>

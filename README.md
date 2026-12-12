@@ -8,9 +8,11 @@ survive a round trip. Insight tools: smart value previews (image, color, date,
 URL, JWT), an inferred JSON Schema with validation, a per-field related-values
 census, and CSV/JSON export. Workbench: edit with undo/redo, repair malformed
 JSON, transform with JSONPath or jq, diff two documents, and keep a local shelf
-of saved documents. YAML comes in as JSON (a `.yaml`/`.yml` file or URL, or a
-pasted text that reads as YAML) and goes out with Export YAML, numbers exact
-both ways (`js/yaml.js`, in the worker).
+of saved documents. YAML is a document of its own (a `.yaml`/`.yml` file or
+URL, a pasted text that reads as YAML, a `#yaml=` link): shown, edited,
+formatted, saved and shared as YAML, while its values -- converted to JSON in
+the worker, each keeping its place in the YAML -- feed the tree and every
+query. Export converts between the two, numbers exact both ways (`js/yaml.js`).
 A CSV/TSV table comes in too, unadvertised (a `.csv`/`.tsv` file or URL, or a
 pasted table): an array of one object per row, keyed by the header, numbers as
 written and a quoted cell always text (`js/csv-import.js`).
@@ -30,7 +32,7 @@ no tracking. The app works offline (installable PWA).
 Vanilla ES modules, no framework. A few features lazy-load vendored
 dependencies (MIT, and yaml's ISC; pinned by sha256, gitignored): CodeMirror 6
 (editing), jsonrepair (repair), jq-web + WASM (jq transforms), Ajv (schema
-validation), yaml (YAML import).
+validation), yaml (YAML parsing and formatting).
 Run `./fetch-deps.sh` to stage them; the viewer runs without them, each
 feature degrading gracefully. `./build-wasm.sh` compiles the WebAssembly
 parser (`wasm/parse.c`, clang + wasm-ld) into the gitignored
@@ -79,7 +81,7 @@ Headless Chromium, `./tests/perf-probe.sh` (`EDIT=1` adds the editing arm),
 - `js/preview.js`, `js/schema.js`, `js/census.js`, `js/csv.js` — insight: value previews, schema inference, related-values census, CSV export.
 - `js/busy.js` — the status bar's "opening big.json · 48.2 MB…" line, shown only for a load that takes over 150 ms.
 - `js/hint.js` — object hints: a collapsed object's tree row names it ("name: item 123"), one rule for both trees' descriptors.
-- `js/yaml.js` — YAML import (to JSON text, via vendor/yaml.mjs) and export (from the JSON tree); YAML is a format at the edges, the document is always JSON.
+- `js/yaml.js` — a YAML document: its JSON text and each value's YAML range (yamlDocument), Format (formatYaml) and JSON-to-YAML export (jsonToYaml), via vendor/yaml.mjs.
 - `js/jsonpath.js`, `js/diff.js`, `js/shelf.js` — workbench: JSONPath query, structural diff, IndexedDB local shelf.
 - `js/main.js` — app orchestration.
 - `deps/cm-entry.mjs` — CodeMirror bundle entry; `fetch-deps.sh` esbuild-bundles it and stages jsonrepair/jq-web/Ajv/yaml.

@@ -87,13 +87,15 @@ export async function decodeShare(payload) {
 // truncate it (the page warns and offers a file instead).
 export const SHARE_SOFT_CAP = 32 * 1024;
 
-export function shareUrl(base, payload) {
+// a YAML document's link is #yaml= (it opens as YAML); JSON's #data=
+export function shareUrl(base, payload, kind = 'json') {
   const u = new URL(base);
-  u.hash = 'data=' + payload;
+  u.hash = (kind === 'yaml' ? 'yaml=' : 'data=') + payload;
   return u.toString();
 }
 
+// -> { payload, kind } or null
 export function readShareFragment(hash) {
-  const m = /^#?data=(.+)$/.exec(hash || '');
-  return m ? m[1] : null;
+  const m = /^#?(data|yaml)=(.+)$/.exec(hash || '');
+  return m ? { payload: m[2], kind: m[1] === 'yaml' ? 'yaml' : 'json' } : null;
 }

@@ -19,10 +19,11 @@ function tx(db, mode, fn) {
   });
 }
 
-export async function shelfSave(name, text) {
+// kind: 'yaml' | 'json' (a record saved before kinds is JSON)
+export async function shelfSave(name, text, kind = 'json') {
   const db = await open();
   const id = (name || 'document') + '-' + Date.now();
-  await tx(db, 'readwrite', (s) => s.put({ id, name: name || 'document', text, savedAt: Date.now() }));
+  await tx(db, 'readwrite', (s) => s.put({ id, name: name || 'document', text, kind, savedAt: Date.now() }));
   db.close();
   return id;
 }

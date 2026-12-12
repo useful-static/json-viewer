@@ -1,3 +1,4 @@
+import { yamlScalarClass } from './code-view.js';
 // json.place editor (M3): a CodeMirror 6 editor for the code pane, lazy-loaded
 // from vendor/codemirror.mjs. Returns null if the bundle is not staged, so the
 // app falls back to the read-only code view. basicSetup carries undo/redo
@@ -8,7 +9,7 @@ export async function createEditor(container, opts = {}) {
   performance.mark('jp:edit-import');
   try { CM = await import('../vendor/codemirror.mjs'); } catch { return null; }
   performance.mark('jp:edit-imported');
-  const { EditorView, EditorState, Text, basicSetup, json, lintGutter, setDiagnostics, undo, redo, HighlightStyle, syntaxHighlighting, tags: t } = CM;
+  const { EditorView, EditorState, Text, basicSetup, json, yaml, Compartment, ViewPlugin, Decoration, syntaxTree, lintGutter, setDiagnostics, undo, redo, HighlightStyle, syntaxHighlighting, tags: t } = CM;
   let suppress = false;
   // A large text goes in WITHOUT freezing the page: its line split (most of
   // the cost: one string per line) runs in ~8 ms slices, yielding between,
@@ -24,9 +25,35 @@ export async function createEditor(container, opts = {}) {
   // caller ships these to the worker, which holds that text too, so a pause in
   // typing never builds or copies the whole document on the main thread.
   let pending = null;
-  const extensions = [
+  // the language (JSON or YAML) in a compartment: a document of the other
+  // kind reconfigures it, and a new state (setText) starts in the current one
+  let language = opts.language === 'yaml' ? 'yaml' : 'json';
+  const lang = new Compartment();
+  // YAML's grammar tags every plain scalar alike (content): a number, a
+  // true/false/null/~ and text are told apart here, as the read-only view does
+  const yamlScalars = ViewPlugin.fromClass(class {
+    constructor(view) { this.decorations = this.build(view); }
+    update(u) { if (u.docChanged || u.viewportChanged || syntaxTree(u.startState) !== syntaxTree(u.state)) this.decorations = this.build(u.view); }
+    build(view) {
+      const marks = [];
+      for (const { from, to } of view.visibleRanges) {
+        syntaxTree(view.state).iterate({ from, to, enter: (n) => {
+          // (a block scalar's lines are text; a key is the grammar's own)
+          if (n.name === 'BlockLiteralContent') { if (n.to > n.from) marks.push(Decoration.mark({ class: 'tk-str' }).range(n.from, n.to)); return; }
+          if (n.name !== 'Literal' || (n.node.parent && n.node.parent.name === 'Key')) return;
+          marks.push(Decoration.mark({ class: yamlScalarClass(view.state.doc.sliceString(n.from, n.to)) }).range(n.from, n.to));
+        } });
+      }
+      return Decoration.set(marks, true);
+    }
+  }, { decorations: (v) => v.decorations });
+  const langExt = () => (language === 'yaml' ? [yaml(), yamlScalars] : json());
+  const label = () => EditorView.contentAttributes.of({ 'aria-label': (language === 'yaml' ? 'YAML' : 'JSON') + ' source editor', spellcheck: 'false' });
+  const labelC = new Compartment();
+  const extensions = () => [
     basicSetup,
-    json(),
+    lang.of(langExt()),
+    labelC.of(label()),
     lintGutter(),
     EditorView.updateListener.of((u) => {
       if (!u.docChanged || suppress) return;
@@ -42,6 +69,9 @@ export async function createEditor(container, opts = {}) {
       { tag: t.number, color: 'var(--tk-num)' },
       { tag: [t.bool, t.null], color: 'var(--tk-lit)' },
       { tag: [t.punctuation, t.separator, t.brace, t.squareBracket], color: 'var(--tk-punc)' },
+      // (YAML's comments, anchors, aliases and tags)
+      { tag: [t.comment, t.lineComment], color: 'var(--tk-punc)', fontStyle: 'italic' },
+      { tag: [t.labelName, t.meta, t.typeName], color: 'var(--tk-punc)' },
     ])),
     EditorView.theme({
       '&': { fontSize: '13px', height: '100%', color: 'var(--fg)', backgroundColor: 'var(--bg)' },
@@ -56,9 +86,8 @@ export async function createEditor(container, opts = {}) {
       '.cm-tooltip': { backgroundColor: 'var(--pane)', color: 'var(--fg)', border: '1px solid var(--line)' },
       '.cm-foldPlaceholder': { backgroundColor: 'var(--fill)', color: 'var(--muted)', border: '1px solid var(--line)' },
     }),
-    EditorView.contentAttributes.of({ 'aria-label': 'JSON source editor', spellcheck: 'false' }),
   ];
-  const view = new EditorView({ parent: container, state: EditorState.create({ doc: '', extensions }) });
+  const view = new EditorView({ parent: container, state: EditorState.create({ doc: '', extensions: extensions() }) });
   const clamp = (n) => Math.max(0, Math.min(n, view.state.doc.length));
   const applyDiags = (errors) => {
     const diags = (errors || []).filter((e) => e.severity !== 'warning').map((e) => {
@@ -85,7 +114,7 @@ export async function createEditor(container, opts = {}) {
       let head = null;
       if (cut > 0) {
         head = Text.of(text.slice(0, cut).split('\n'));
-        view.setState(EditorState.create({ doc: head, extensions: [extensions, EditorState.readOnly.of(true), EditorView.editable.of(false)] }));
+        view.setState(EditorState.create({ doc: head, extensions: [extensions(), EditorState.readOnly.of(true), EditorView.editable.of(false)] }));
         performance.mark('jp:edit-first');
       }
       const doc = head ? await restOf(head, text, cut + 1, () => my === gen) : await toText(text, () => my === gen);
@@ -93,7 +122,7 @@ export async function createEditor(container, opts = {}) {
       performance.mark('jp:edit-fill-split');
       try {
         if (undoable) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc }, userEvent: 'format' });
-        else view.setState(EditorState.create({ doc, extensions }));
+        else view.setState(EditorState.create({ doc, extensions: extensions() }));
       } finally { suppress = false; filling = false; pending = null; }
       performance.mark('jp:edit-fill-view');
       if (wantDiags) { applyDiags(wantDiags); wantDiags = null; }
@@ -132,6 +161,13 @@ export async function createEditor(container, opts = {}) {
       const out = { base: pending.length, len: pending.newLength, changes };
       pending = null;
       return out;
+    },
+    // 'json' | 'yaml'
+    setLanguage(l) {
+      const next = l === 'yaml' ? 'yaml' : 'json';
+      if (next === language) return;
+      language = next;
+      view.dispatch({ effects: [lang.reconfigure(langExt()), labelC.reconfigure(label())] });
     },
     setDiagnostics(errors) { if (filling) wantDiags = errors || []; else applyDiags(errors); },
     selectRange(start, end) { if (filling) wantSel = [start, end]; else applySel([start, end]); },

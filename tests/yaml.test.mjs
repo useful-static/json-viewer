@@ -1,16 +1,17 @@
-// YAML import and export (js/yaml.js): YAML in becomes JSON text, the JSON
-// tree out becomes YAML, numbers exact both ways, and what JSON cannot hold is
-// an error naming its line.
+// YAML (js/yaml.js): a YAML text converts to JSON text with each value's
+// place in the YAML, the JSON tree out becomes YAML, numbers exact both ways,
+// and what JSON cannot hold is a listed error at its line.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadYaml, yamlToJson, jsonToYaml, looksLikeYaml, isYamlName } from '../js/yaml.js';
+import { loadYaml, yamlDocument, formatYaml, jsonToYaml, looksLikeYaml, isYamlName } from '../js/yaml.js';
 import { parse } from '../js/json-parse.js';
 import { parseCompact } from '../js/json-compact.js';
-import { view } from '../js/compact-query.js';
+import { view, atOffsetC, descC, locateC } from '../js/compact-query.js';
 import { fixtures, scalars, generatedDoc } from './sample-docs.mjs';
 
 const Y = await loadYaml();
-const toJson = (y) => yamlToJson(Y, y).text;
+const toJson = (y) => yamlDocument(Y, y).text;
+const errorsOf = (y) => yamlDocument(Y, y).errors.map((e) => `${e.line}: ${e.message}`);
 
 test('YAML in: maps, lists, scalars, anchors, as pretty JSON', () => {
   const y = [
@@ -41,25 +42,31 @@ test('YAML in: numbers exact -- as written when JSON spells them so, else no rou
   assert.match(j, /"plus": 5\n/);
 });
 
-test('YAML in: several documents are one array; none is an error', () => {
-  const r = yamlToJson(Y, '---\na: 1\n---\nb: 2\n');
+test('YAML in: several documents are one array; none is null', () => {
+  const r = yamlDocument(Y, '---\na: 1\n---\nb: 2\n');
   assert.equal(r.documents, 2);
   assert.deepEqual(JSON.parse(r.text), [{ a: 1 }, { b: 2 }]);
-  assert.throws(() => yamlToJson(Y, '# only a comment\n'), /YAML: no document/);
+  const none = yamlDocument(Y, '# only a comment\n');
+  assert.equal(none.text, 'null\n'); assert.deepEqual(none.errors, []);
 });
 
-test('YAML in: what JSON cannot hold is an error naming its line', () => {
-  assert.throws(() => toJson('a: 1\nb: .inf'), /\.inf has no JSON form \(line 2\)/);
-  assert.throws(() => toJson('a: .nan'), /no JSON form/);
-  assert.throws(() => toJson('a: &x [*x]'), /recursive alias/);
-  assert.throws(() => toJson('? [1]\n: 2'), /a map or list as a key/);
-  assert.throws(() => toJson('a: 1\na: 2'), /^Error: YAML: Map keys must be unique/);
-  assert.throws(() => toJson('a: [1,'), /^Error: YAML: /);
+test('YAML in: what JSON cannot hold is listed at its line, and the rest converts', () => {
+  assert.deepEqual(errorsOf('a: 1\nb: .inf'), ['2: .inf has no JSON form (null here)']);
+  assert.deepEqual(JSON.parse(toJson('a: 1\nb: .inf')), { a: 1, b: null });
+  assert.match(errorsOf('a: .nan')[0], /no JSON form/);
+  assert.match(errorsOf('a: &x [*x]')[0], /recursive alias/);
+  assert.match(errorsOf('a: *nope')[0], /alias to no anchor/);
+  assert.match(errorsOf('? [1]\n: 2')[0], /a map or list as a key/);
+  assert.match(errorsOf('a: 1\na: 2')[0], /^2: Map keys must be unique/);
+  // a syntax error: listed, and what came before it still converts
+  const broken = yamlDocument(Y, 'a: 1\nb: [1,\n');
+  assert.ok(broken.errors.length >= 1 && broken.errors.every((e) => e.severity === 'error' && e.line >= 2), JSON.stringify(broken.errors));
+  assert.equal(JSON.parse(broken.text).a, 1);
   // an alias bomb trips the output bound, not memory
   const bomb = ['a: &a [x, x, x, x, x, x, x, x, x, x]', 'b: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]',
     'c: &c [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]', 'd: &d [*c, *c, *c, *c, *c, *c, *c, *c, *c, *c]',
     'e: [*d, *d, *d, *d, *d, *d, *d, *d, *d, *d]'].join('\n');
-  assert.throws(() => yamlToJson(Y, bomb, 100000), /too large/);
+  assert.throws(() => yamlDocument(Y, bomb, 100000), /too large/);
 });
 
 test('JSON out as YAML: reads back as the same JSON, numbers as written', () => {
@@ -98,3 +105,39 @@ test('what reads as YAML, and YAML file names', () => {
   for (const s of ['a.yaml', 'B.YML', 'https://x/y/c.yml?raw=1']) assert.equal(isYamlName(s), true, s);
   for (const s of ['a.json', 'yaml', 'a.yaml.json', '']) assert.equal(isYamlName(s), false, s);
 });
+
+test('YAML positions: each value, its key and an alias, in the YAML text', () => {
+  const src = 'a: 1\nb:\n  - x\n  - &r {k: v}\nc: *r\nd:\n';
+  const d = yamlDocument(Y, src);
+  const c = parseCompact(d.text);
+  const at = (id) => src.slice(d.src.start[id], d.src.end[id]);
+  const key = (id) => (d.src.key[id] < 0 ? null : src.slice(d.src.key[id], d.src.key[id] + 1));
+  // compact ids are the values in written order (pre-order), as src's are
+  const got = []; for (let id = 0; id < d.src.start.length; id++) got.push([c.text.slice(c.start[id], c.end[id]).replace(/\s+/g, ''), at(id), key(id)]);
+  assert.deepEqual(got.slice(1), [
+    ['1', '1', 'a'], ['["x",{"k":"v"}]', '- x\n  - &r {k: v}\n', 'b'], ['"x"', 'x', null], ['{"k":"v"}', '{k: v}', null], ['"v"', 'v', 'k'],
+    ['{"k":"v"}', '*r', 'c'], ['"v"', '*r', 'c'], ['null', 'd', 'd'],
+  ]);
+});
+
+test('Format for YAML: written again, comments kept; refused with errors', () => {
+  assert.equal(formatYaml(Y, '# top\na:   1   # one\nb: [1,  2]\nc:\n    - x\n---\nz: 1\n'), '# top\na: 1 # one\nb: [1, 2]\nc:\n  - x\n---\nz: 1\n');
+  assert.throws(() => formatYaml(Y, 'a: [1,\n'), /fix the problems/);
+});
+
+test('YAML tree queries: the node at a YAML offset, positions in the YAML', () => {
+  const src = 'name: x\nlist:\n  - 1\n  - {k: v}\nref: &a [7]\nagain: *a\n';
+  const d = yamlDocument(Y, src);
+  const c = parseCompact(d.text); c.src = d.src;
+  const pathAt = (s) => JSON.stringify(atOffsetC(c, src.indexOf(s)).parts);
+  assert.equal(pathAt('name'), '[{"key":"name"}]');
+  assert.equal(pathAt('x\n'), '[{"key":"name"}]');
+  assert.equal(pathAt('1\n'), '[{"key":"list"},{"index":0}]');
+  assert.equal(pathAt('v}'), '[{"key":"list"},{"index":1},{"key":"k"}]');
+  // an alias is one place: the walk stops at it, not inside what it expands to
+  assert.equal(pathAt('*a'), '[{"key":"again"}]');
+  const loc = locateC(c, [{ key: 'list' }, { index: 1 }]);
+  assert.equal(src.slice(loc.desc.start, loc.desc.end), '{k: v}');
+  assert.equal(src.slice(descC(c, 0).start, descC(c, 0).end), src);
+});
+
