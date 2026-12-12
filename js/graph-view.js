@@ -2,6 +2,7 @@
 // the worker's bounded graph model. x is depth, y is a tidy leaf-order layout.
 // Clicking a node selects its path. The pane scrolls for a large graph.
 const X_GAP = 190, Y_GAP = 34, NODE_W = 150, NODE_H = 26, PAD = 24;
+const MAX_CHARS = 21; // 11px monospace: ~6.6px a char, in NODE_W less 8px each side
 
 export function createGraph(container, opts = {}) {
   const onSelect = opts.onSelect || (() => {});
@@ -57,9 +58,21 @@ export function createGraph(container, opts = {}) {
       rect.setAttribute('width', NODE_W); rect.setAttribute('height', NODE_H); rect.setAttribute('rx', 5);
       const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
       text.setAttribute('x', 8); text.setAttribute('y', 17);
+      // a container: its label and size; a scalar: its label, then its value
+      // in the value's colour -- MAX_CHARS fit the box, the rest is an ellipsis
       const label = n.label + (n.type === 'object' ? ` {${n.size}}` : n.type === 'array' ? ` [${n.size}]` : '');
-      text.textContent = label.length > 20 ? label.slice(0, 20) + '…' : label;
-      g.append(rect, text);
+      const cut = (s, max) => (s.length > max ? s.slice(0, Math.max(0, max - 1)) + '…' : s);
+      const head = cut(label, MAX_CHARS);
+      text.textContent = head;
+      if (n.preview !== undefined && head.length < MAX_CHARS - 2) {
+        const v = document.createElementNS('http://www.w3.org/2000/svg', 'tspan');
+        v.setAttribute('class', 'graph-val');
+        v.textContent = ' ' + cut(n.type === 'string' ? JSON.stringify(n.preview) : n.preview, MAX_CHARS - head.length - 1);
+        text.append(v);
+      }
+      const tip = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+      tip.textContent = n.preview !== undefined ? `${n.label}: ${n.preview}` : label;
+      g.append(rect, text, tip);
       g.addEventListener('click', () => onSelect(n.path));
       svg.append(g);
     }

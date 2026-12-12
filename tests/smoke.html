@@ -273,6 +273,9 @@ if (adoc) {
   let graphOk = false;
   for (let i = 0; i < 30; i++) { await new Promise((res) => setTimeout(res, 100)); if (adoc.querySelectorAll('#graphpane .graph-node').length > 0) { graphOk = true; break; } }
   ok(graphOk, 'app graph renders nodes');
+  // a scalar leaf shows its value after its key (array-sample: name "alpha", edited above to "alphaQ")
+  const gTexts = [...adoc.querySelectorAll('#graphpane .graph-node text')].map((t) => t.textContent);
+  ok(gTexts.some((s) => /^name "alpha/.test(s)) && adoc.querySelector('#graphpane .graph-node.t-string .graph-val'), `app graph leaves show their values [${gTexts.slice(0, 4).join(' | ')}]`);
   adoc.getElementById('graph').click();
   adoc.getElementById('transform').click();
   ok(adoc.activeElement && adoc.activeElement.id === 'jpathinput', 'app a menu item leaves focus in the panel it opened');

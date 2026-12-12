@@ -147,7 +147,8 @@ function cellText(n) {
 
 // graphModel: a bounded node-link tree for the graph view. DFS from the node at
 // parts, capped at maxNodes so a large document stays renderable. Each node
-// carries its path (for selection), label, type and depth.
+// carries its path (for selection), label, type and depth; a scalar its value's
+// preview (descOf's), which the node shows after its label.
 export function graphModel(root, parts, maxNodes = 200) {
   const start = resolvePath(root, parts);
   const nodes = [], links = [];
@@ -158,7 +159,9 @@ export function graphModel(root, parts, maxNodes = 200) {
     if (nodes.length >= maxNodes) { truncated = true; break; }
     const { node, parts: p, depth, parentId, label } = stack.pop();
     const myId = id++;
-    nodes.push({ id: myId, label, type: node.type, depth, path: formatPath(p), size: node.size ?? 0 });
+    const n = { id: myId, label, type: node.type, depth, path: formatPath(p), size: node.size ?? 0 };
+    if (node.type !== 'object' && node.type !== 'array') n.preview = descOf(node).preview;
+    nodes.push(n);
     if (parentId !== null) links.push({ source: parentId, target: myId });
     if (node.type === 'object') {
       for (let i = node.children.length - 1; i >= 0; i--) {

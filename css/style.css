@@ -199,6 +199,9 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; }
 .graph-node text { font: 11px ui-monospace, Menlo, Consolas, monospace; fill: var(--fg); }
 .graph-node { cursor: pointer; }
 .graph-node:hover rect { stroke: var(--accent); }
+.graph-node.t-string .graph-val { fill: var(--tk-str); }
+.graph-node.t-number .graph-val { fill: var(--tk-num); }
+.graph-node.t-boolean .graph-val, .graph-node.t-null .graph-val { fill: var(--tk-lit); }
 .graph-node.t-string rect { stroke: var(--tk-str); }
 .graph-node.t-number rect { stroke: var(--tk-num); }
 .graph-node.t-boolean rect, .graph-node.t-null rect { stroke: var(--tk-lit); }
