@@ -87,6 +87,17 @@ ok(document.querySelectorAll('#tree .tree-row').length > 0, 'tree renders rows')
 await tree.select([]);
 const rowKeys = () => [...document.querySelectorAll('#tree .tree-row .tree-key')].map((e) => e.textContent).join(',');
 ok(rowKeys().startsWith('root,id,a'), `tree root selected, its first child row still its own [${rowKeys()}]`);
+// a collapsed object's row says which one it is (hint.js): 50 items, past the 40 the tree opens
+{
+  const arr = parse(JSON.stringify(Array.from({ length: 50 }, (_, i) => ({ x: i, name: 'n' + i }))));
+  const hdiv = document.createElement('div'); hdiv.style.cssText = 'height:200px;overflow:auto;position:relative'; document.body.append(hdiv);
+  const ht = createTree(hdiv, { query: { children: (parts, from, count) => Promise.resolve(childrenWindow(arr.root, parts, from, count)), locate: (parts) => Promise.resolve(locate(arr.root, parts)) } });
+  ht.setRoot(descOf(arr.root));
+  await new Promise((res) => setTimeout(res, 80));
+  const hints = [...hdiv.querySelectorAll('.tree-row .tree-hint')].map((e) => e.textContent);
+  ok(hints[0] === 'name: n0' && hints[1] === 'name: n1', `tree a collapsed object shows its hint [${hints.slice(0, 3).join(' | ')}]`);
+  hdiv.remove();
+}
 // the table: an object says it is no array (no empty grid); an array has its rows, and no note
 const tdiv = document.createElement('div'); tdiv.style.cssText = 'height:200px;display:flex;flex-direction:column'; document.body.append(tdiv);
 const tbl = createTable(tdiv, { query: { table: (parts, from, count) => Promise.resolve(tableWindow(r.root, parts, from, count)) } });

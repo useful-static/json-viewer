@@ -101,6 +101,7 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; }
 .tree-toggle { flex: 0 0 12px; color: var(--muted); cursor: pointer; }
 .tree-toggle.leaf { visibility: hidden; }
 .tree-key { color: var(--tk-key); }
+.tree-hint { margin-left: 8px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 .tree-val { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 .tree-val.t-string { color: var(--tk-str); } .tree-val.t-number { color: var(--tk-num); }
 .tree-val.t-boolean, .tree-val.t-null { color: var(--tk-lit); } .tree-val.t-error { color: var(--err); }

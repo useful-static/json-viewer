@@ -104,6 +104,8 @@ export function createTree(container, opts = {}) {
       const key = document.createElement('span'); key.className = 'tree-key'; key.textContent = label;
       const val = document.createElement('span'); val.className = 'tree-val t-' + (desc ? desc.type : 'pending'); val.textContent = summary(desc);
       el.append(toggle, key, val);
+      // a collapsed object says which one it is (its name, id...: hint.js)
+      if (desc && desc.hint && !isOpen) { const h = document.createElement('span'); h.className = 'tree-hint'; h.textContent = desc.hint; el.append(h); }
       if (hasChildren) toggle.addEventListener('click', (ev) => { ev.stopPropagation(); toggleRow(parts, desc, childIndex, seg); });
       el.addEventListener('click', () => { if (parts && desc) { cursorRow = row; selectedPath = formatPath(parts); onSelect(parts, desc); render(); } });
       el.addEventListener('dblclick', () => { if (hasChildren) toggleRow(parts, desc, childIndex, seg); });

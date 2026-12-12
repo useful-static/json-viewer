@@ -7,6 +7,7 @@
 // tree the compact form replaced.
 import { OBJ, ARR, STR, NUM, TRUE, FALSE, ERR, lineCol } from './json-compact.js';
 import { formatPath } from './path.js';
+import { pickHint, HINT_SCAN } from './hint.js';
 
 const NAMES = [null, 'object', 'array', 'string', 'number', 'boolean', 'boolean', 'null', 'error'];
 const PREVIEW = 200;
@@ -101,8 +102,18 @@ export function descC(c, id) {
   if (id < 0) return null;
   const t = c.type[id];
   const d = { type: NAMES[t], start: c.start[id], end: c.end[id] };
-  if (t === OBJ || t === ARR) d.size = c.count[id];
-  else if (t === STR) { const v = valueOf(c, id); d.preview = v.length > PREVIEW ? v.slice(0, PREVIEW) + '…' : v; d.len = v.length; }
+  if (t === OBJ || t === ARR) {
+    d.size = c.count[id];
+    if (t === OBJ && d.size) {
+      const ms = [];
+      for (let k = c.first[id]; k >= 0 && ms.length < HINT_SCAN; k = c.next[k]) {
+        const kt = c.type[k];
+        ms.push({ key: keyOf(c, k) ?? '', type: NAMES[kt], preview: kt === OBJ || kt === ARR ? undefined : descC(c, k).preview });
+      }
+      const h = pickHint(ms);
+      if (h !== undefined) d.hint = h;
+    }
+  } else if (t === STR) { const v = valueOf(c, id); d.preview = v.length > PREVIEW ? v.slice(0, PREVIEW) + '…' : v; d.len = v.length; }
   else if (t === NUM) d.preview = rawOf(c, id);
   else d.preview = t === TRUE ? 'true' : t === FALSE ? 'false' : t === ERR ? 'invalid' : 'null';
   return d;

@@ -4,14 +4,23 @@
 // so nothing clones the whole tree. Pure functions over the parsed tree.
 import { resolvePath, formatPath } from './path.js';
 import { parse } from './json-parse.js';
+import { pickHint, HINT_SCAN } from './hint.js';
 
 const PREVIEW = 200;
 
 export function descOf(node) {
   if (!node) return null;
   const d = { type: node.type, start: node.start, end: node.end };
-  if (node.type === 'object' || node.type === 'array') d.size = node.size;
-  else if (node.type === 'string') {
+  if (node.type === 'object' || node.type === 'array') {
+    d.size = node.size;
+    if (node.type === 'object' && d.size) {
+      const h = pickHint(node.children.slice(0, HINT_SCAN).map((m) => {
+        const open = m.node.type === 'object' || m.node.type === 'array';
+        return { key: m.key ?? '', type: m.node.type, preview: open ? undefined : descOf(m.node).preview };
+      }));
+      if (h !== undefined) d.hint = h;
+    }
+  } else if (node.type === 'string') {
     d.preview = node.value.length > PREVIEW ? node.value.slice(0, PREVIEW) + '…' : node.value;
     d.len = node.value.length;
   } else if (node.type === 'number') d.preview = node.raw;
