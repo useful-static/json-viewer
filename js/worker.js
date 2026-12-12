@@ -20,6 +20,7 @@ import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindow
 import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
+import { loadYaml, yamlToJson, jsonToYaml } from './yaml.js';
 
 // the WebAssembly parser (wasm/parse.wasm, built at deploy): a whole-text
 // parse waits for it to compile (a few ms); without it the JS parser runs
@@ -131,22 +132,28 @@ self.onmessage = async (e) => {
   try {
     if (cmd === 'parse') {
       if (e.data.text.length > MAX_TEXT) { self.postMessage({ id, error: tooLarge(e.data.text.length) }); return; }
+      // YAML: converted to JSON text here, which is then the document (its
+      // text goes back with the tree)
+      const y = e.data.yaml ? yamlToJson(await loadYaml(), e.data.text, MAX_TEXT) : null;
       const runs = wasmParse.runs, t0 = performance.now();
-      const res = parseResult(e.data.text);
+      const res = parseResult(y ? y.text : e.data.text);
       const wasm = wasmParse.runs > runs;
-      self.postMessage({ id, ...res, parser: wasm ? 'wasm' : 'js', parseMs: Math.round(performance.now() - t0), parseSteps: wasm ? wasmParse.steps : null });
+      self.postMessage({ id, ...(y ? { text: y.text, fromYaml: { documents: y.documents } } : null), ...res, parser: wasm ? 'wasm' : 'js', parseMs: Math.round(performance.now() - t0), parseSteps: wasm ? wasmParse.steps : null });
     } else if (cmd === 'load') {
       // a dropped file or a URL, read here as bytes: the parser takes them as
       // they are (no decode on the page, no encode here), and the text, decoded
       // once, goes back with the tree
       const t0 = performance.now();
       const bytes = e.data.file ? new Uint8Array(await e.data.file.arrayBuffer()) : await fetchBytes(e.data.url);
-      const { text: t, utf8 } = utf8Text(bytes);
+      let { text: t, utf8 } = utf8Text(bytes);
       if (t.length > MAX_TEXT) { self.postMessage({ id, error: tooLarge(t.length) }); return; }
+      // a YAML file: its JSON text is the document (no bytes of it to hand the parser)
+      const y = e.data.yaml ? yamlToJson(await loadYaml(), t, MAX_TEXT) : null;
+      if (y) { t = y.text; utf8 = null; }
       const runs = wasmParse.runs, t1 = performance.now();
       const res = parseResult(t, { utf8 });
       const wasm = wasmParse.runs > runs;
-      self.postMessage({ id, text: t, ...res, parser: wasm ? 'wasm' : 'js', readMs: Math.round(t1 - t0), parseMs: Math.round(performance.now() - t1), parseSteps: wasm ? wasmParse.steps : null });
+      self.postMessage({ id, text: t, ...(y ? { fromYaml: { documents: y.documents } } : null), ...res, parser: wasm ? 'wasm' : 'js', readMs: Math.round(t1 - t0), parseMs: Math.round(performance.now() - t1), parseSteps: wasm ? wasmParse.steps : null });
     } else if (cmd === 'edit') {
       // the editor's changes against the text held here: applied back to front
       // (positions are in the base text), then parsed. A base or result length
@@ -237,6 +244,8 @@ self.onmessage = async (e) => {
       self.postMessage({ id, schema: e.data.parts.length ? inferSchema(node) : inferDocumentSchema(R()) });
     } else if (cmd === 'census') {
       self.postMessage({ id, census: relatedValues(R(), e.data.parts) });
+    } else if (cmd === 'yaml') {
+      self.postMessage({ id, text: jsonToYaml(R()) });
     } else if (cmd === 'csv') {
       self.postMessage({ id, text: toCSV(resolve(e.data.parts, { all: true })) });
     } else if (cmd === 'table') {

@@ -15,6 +15,7 @@ import { previewLabel } from './preview.js';
 import { shelfSave, shelfList, shelfLoad, shelfDelete } from './shelf.js';
 import { createFold } from './fold.js';
 import { createMenus } from './menus.js';
+import { looksLikeYaml, isYamlName } from './yaml.js';
 
 const $ = (id) => document.getElementById(id);
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
@@ -237,16 +238,24 @@ function applyParsed(res, text, opts = {}) {
   if (!opts.fromEdit && !state.editMode && state.len <= EDIT_DEFAULT_MAX && editByDefault()) toggleEdit();
 }
 
+// opts.yaml: the text is YAML, which the worker converts to JSON (its text
+// comes back, and is the document from then on)
 async function loadText(text, opts = {}) {
   if (text.length > MAX_TEXT) { tell(tooLarge(text.length)); return; }
   let res;
   performance.mark('jp:load-asked');
-  try { res = await ask('parse', { text }); } catch (err) { tell(err.message); return; }
+  try { res = await ask('parse', { text, yaml: !!opts.yaml }); } catch (err) { tell(err.message); return; }
   performance.mark('jp:load-parsed');
   // for the tests: which parser ran in the worker (wasm | js), and its ms
   Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps) });
-  applyParsed(res, text, opts);
+  applyParsed(res, res.fromYaml ? res.text : text, opts);
+  if (res.fromYaml) toldYaml(res.fromYaml);
   performance.mark('jp:load-applied');
+}
+// pasted text: YAML when it reads as YAML and not as JSON (yaml.js looksLikeYaml)
+const loadPasted = (text) => loadText(text, { yaml: looksLikeYaml(text) });
+function toldYaml({ documents }) {
+  tell(documents > 1 ? `converted from YAML: ${documents} documents, as one array` : 'converted from YAML');
 }
 
 function renderLint() {
@@ -275,12 +284,14 @@ async function loadBytes(src, opts, failed) {
   // for the tests: which parser ran in the worker (wasm | js), and its ms
   Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps), readMs: res.readMs });
   applyParsed(res, res.text, opts);
+  if (res.fromYaml) toldYaml(res.fromYaml);
   performance.mark('jp:load-applied');
 }
 function openFile(file) {
   if (!file) return;
   if (file.size > MAX_TEXT) { tell(tooLarge(file.size)); return; }
-  loadBytes({ file }, { name: file.name }, () => 'could not read the file');
+  const yaml = isYamlName(file.name) || /yaml/i.test(file.type);
+  loadBytes({ file, yaml }, { name: file.name }, (err) => (/^YAML/.test(err.message) ? err.message : 'could not read the file'));
 }
 function loadUrl(url) {
   if (!url) return;
@@ -288,8 +299,8 @@ function loadUrl(url) {
   // (absolute: the worker resolves a relative URL against its own script)
   let abs;
   try { abs = new URL(url, location.href).href; } catch { tell(`could not fetch ${url}: not a URL`); return; }
-  return loadBytes({ url: abs }, { name: url },
-    (err) => `could not fetch ${url}: ${err.message}. If the host sends no CORS header, download the file and drop it here instead.`);
+  return loadBytes({ url: abs, yaml: isYamlName(new URL(abs).pathname) }, { name: url },
+    (err) => (/^YAML/.test(err.message) ? err.message : `could not fetch ${url}: ${err.message}. If the host sends no CORS header, download the file and drop it here instead.`));
 }
 async function boot() {
   await initCode();
@@ -340,11 +351,22 @@ async function doCopy() {
   try { await navigator.clipboard.writeText(currentText()); tell('copied'); }
   catch { tell('clipboard blocked — select the text and copy manually'); }
 }
-function doDownload() {
-  const blob = new Blob([currentText()], { type: 'application/json' });
+function saveAs(text, type, name) {
+  const blob = new Blob([text], { type });
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = 'document.json'; a.click();
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function doDownload() { saveAs(currentText(), 'application/json', 'document.json'); }
+// the document as YAML (worker: yaml.js jsonToYaml; numbers as written)
+async function doExportYaml() {
+  await flushEdits(); // export the text as typed
+  if (!state.rootDesc) return;
+  if (state.errors.some((e) => e.severity === 'error')) { tell('fix the syntax errors before exporting'); return; }
+  let res;
+  try { res = await ask('yaml'); } catch (err) { tell(err.message); return; }
+  saveAs(res.text, 'application/yaml', 'document.yaml');
+  document.documentElement.dataset.yamlOut = res.text; // for the tests
 }
 async function doShare() {
   await flushEdits(); // the worker encodes its copy: give it the last keystrokes
@@ -587,6 +609,7 @@ $('download').addEventListener('click', doDownload);
 $('sharebtn').addEventListener('click', doShare);
 $('shareclose').addEventListener('click', () => { $('share').hidden = true; });
 $('csv').addEventListener('click', doCSV);
+$('yamlout').addEventListener('click', doExportYaml);
 $('table').addEventListener('click', toggleTable);
 $('insight').addEventListener('click', toggleInsight);
 $('insightclose').addEventListener('click', () => { $('insightpanel').hidden = true; });
@@ -620,8 +643,8 @@ $('linttoggle').addEventListener('click', () => { $('lintlist').hidden = !$('lin
 $('emptyopen').addEventListener('click', () => $('file').click());
 $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sample.json' }));
 $('emptyurlgo').addEventListener('click', () => loadUrl($('emptyurl').value.trim()));
-$('paste').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); loadText($('paste').value); } });
-$('pastego').addEventListener('click', () => loadText($('paste').value));
+$('paste').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); loadPasted($('paste').value); } });
+$('pastego').addEventListener('click', () => loadPasted($('paste').value));
 
 window.addEventListener('dragover', (e) => { e.preventDefault(); $('drop').hidden = false; });
 window.addEventListener('dragleave', (e) => { if (e.relatedTarget === null) $('drop').hidden = true; });
@@ -630,7 +653,7 @@ window.addEventListener('paste', (e) => {
   const tag = document.activeElement && document.activeElement.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA') return;
   const text = e.clipboardData.getData('text');
-  if (text && text.trim()) { e.preventDefault(); loadText(text); }
+  if (text && text.trim()) { e.preventDefault(); loadPasted(text); }
 });
 window.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;

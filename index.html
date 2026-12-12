@@ -19,7 +19,7 @@
 "description":"A private JSON viewer. Paste or drop a document and read it as code, a tree, a table or a graph. The document is parsed in the browser and never uploaded.",
 "applicationCategory":"DeveloperApplication","operatingSystem":"Any (web browser)","isAccessibleForFree":true,
 "offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},
-"featureList":["Paste, drop or open a JSON file","Code, tree, table and graph views","Fuzzy search, format and minify","Lossless numbers, including big integers","Share a link that carries the document in the URL fragment","Open a document from a URL when that host sends CORS headers","No account, no ads, no tracking, works offline"],
+"featureList":["Paste, drop or open a JSON file","Import YAML as JSON, export JSON as YAML","Code, tree, table and graph views","Fuzzy search, format and minify","Lossless numbers, including big integers","Share a link that carries the document in the URL fragment","Open a document from a URL when that host sends CORS headers","No account, no ads, no tracking, works offline"],
 "sameAs":["https://github.com/useful-static/json-viewer"],
 "publisher":{"@type":"Organization","name":"Useful Static","url":"https://known.name/"}}
 </script>
@@ -53,6 +53,7 @@
         <button id="copy" title="Copy text (Ctrl/Cmd+Shift+C)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h4"/></svg><span class="lbl">Copy</span></button>
         <button id="sharebtn" title="Copy a share link (the document stays in the URL fragment)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg><span class="lbl">Share link</span></button>
         <button id="csv" title="Export the selected array (or root) as CSV"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8 13h8M8 17h8"/></svg><span class="lbl">Export CSV</span></button>
+        <button id="yamlout" title="Download the document as YAML"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8 12l2 3v3M12 12l-2 3"/></svg><span class="lbl">Export YAML</span></button>
         <span class="sep"></span>
         <button id="saveshelf" title="Save this document to the local shelf"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg><span class="lbl">Save to shelf</span></button>
         <button id="shelf" title="Local shelf (saved documents, on-device)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9M10 13h4"/></svg><span class="lbl">Shelf</span></button>
@@ -100,7 +101,7 @@
 <main>
   <section id="empty" class="empty">
     <h1>Read JSON. Privately.</h1>
-    <p class="tagline">Paste, drop or open a JSON document. It is parsed in your browser and never uploaded. Share a link that carries the document in the URL fragment — no server ever sees it.</p>
+    <p class="tagline">Paste, drop or open a JSON document (or YAML, converted to JSON). It is parsed in your browser and never uploaded. Share a link that carries the document in the URL fragment — no server ever sees it.</p>
     <textarea id="paste" placeholder="Paste JSON here, then press View (or Ctrl/Cmd+Enter)…" spellcheck="false"></textarea>
     <div class="emptyrow">
       <button id="pastego" class="primary">View</button>
@@ -216,7 +217,7 @@
 
 <div id="drop" class="drop" hidden>Drop to open</div>
 <div id="tell" class="tell" hidden></div>
-<input id="file" type="file" accept=".json,application/json,text/plain" hidden>
+<input id="file" type="file" accept=".json,.yaml,.yml,application/json,application/yaml,text/yaml,text/plain" hidden>
 
 <script type="module" src="js/main.js"></script>
 </body>

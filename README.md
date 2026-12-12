@@ -8,7 +8,9 @@ survive a round trip. Insight tools: smart value previews (image, color, date,
 URL, JWT), an inferred JSON Schema with validation, a per-field related-values
 census, and CSV/JSON export. Workbench: edit with undo/redo, repair malformed
 JSON, transform with JSONPath or jq, diff two documents, and keep a local shelf
-of saved documents.
+of saved documents. YAML comes in as JSON (a `.yaml`/`.yml` file or URL, or a
+pasted text that reads as YAML) and goes out with Export YAML, numbers exact
+both ways (`js/yaml.js`, in the worker).
 
 The document is parsed in the browser and never uploaded. No account, no ads,
 no tracking. The app works offline (installable PWA).
@@ -23,15 +25,16 @@ no tracking. The app works offline (installable PWA).
 ## Develop
 
 Vanilla ES modules, no framework. A few features lazy-load vendored
-dependencies (all MIT, pinned by sha256, gitignored): CodeMirror 6 (editing),
-jsonrepair (repair), jq-web + WASM (jq transforms), Ajv (schema validation).
+dependencies (MIT, and yaml's ISC; pinned by sha256, gitignored): CodeMirror 6
+(editing), jsonrepair (repair), jq-web + WASM (jq transforms), Ajv (schema
+validation), yaml (YAML import).
 Run `./fetch-deps.sh` to stage them; the viewer runs without them, each
 feature degrading gracefully. `./build-wasm.sh` compiles the WebAssembly
 parser (`wasm/parse.c`, clang + wasm-ld) into the gitignored
 `wasm/parse.wasm`; without it the worker parses in JS. The deploy runs both.
 
 ```sh
-./fetch-deps.sh     # stage vendor/ (CodeMirror, jsonrepair, jq-web, Ajv)
+./fetch-deps.sh     # stage vendor/ (CodeMirror, jsonrepair, jq-web, Ajv, yaml)
 ./build-wasm.sh     # wasm/parse.wasm (the tests need it)
 npm test            # Node unit tests (parser, format, path, fuzzy, share, insight, workbench)
 ./tests/browser-smoke.sh   # headless Chromium boot + parse + insight + workbench smoke
@@ -71,9 +74,10 @@ Headless Chromium, `./tests/perf-probe.sh` (`EDIT=1` adds the editing arm),
 - `js/tree-view.js`, `js/code-view.js`, `js/table-view.js`, `js/graph-view.js` — virtualized renderers (code view is the read-only fallback).
 - `js/editor.js` — CodeMirror 6 editor (lazy-loaded) with undo/redo; falls back to the code view.
 - `js/preview.js`, `js/schema.js`, `js/census.js`, `js/csv.js` — insight: value previews, schema inference, related-values census, CSV export.
+- `js/yaml.js` — YAML import (to JSON text, via vendor/yaml.mjs) and export (from the JSON tree); YAML is a format at the edges, the document is always JSON.
 - `js/jsonpath.js`, `js/diff.js`, `js/shelf.js` — workbench: JSONPath query, structural diff, IndexedDB local shelf.
 - `js/main.js` — app orchestration.
-- `deps/cm-entry.mjs` — CodeMirror bundle entry; `fetch-deps.sh` esbuild-bundles it and stages jsonrepair/jq-web/Ajv.
+- `deps/cm-entry.mjs` — CodeMirror bundle entry; `fetch-deps.sh` esbuild-bundles it and stages jsonrepair/jq-web/Ajv/yaml.
 - `sw.js`, `manifest.webmanifest` — offline install.
 
 ## License

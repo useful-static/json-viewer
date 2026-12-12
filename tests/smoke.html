@@ -371,6 +371,25 @@ if (adoc) {
   // deploy builds -- a missing or broken module falls back to JS silently)
   ok(ds2.parser === 'wasm', `app a large document is parsed by the WebAssembly parser [parser ${ds2.parser}]`);
   adoc.getElementById('edit').click();
+  // YAML: a dropped .yaml file and a pasted YAML text come in as JSON (big
+  // integers as written); Export YAML writes the document back out as YAML
+  const codeText = () => adoc.getElementById('code').textContent;
+  const dt3 = new W.DataTransfer();
+  dt3.items.add(new W.File(['# conf\nname: yamlfile\nbig: 9001111111140993123\nlist:\n  - 1.10\n  - {k: v}\n'], 'conf.yaml', { type: '' }));
+  W.dispatchEvent(new W.DragEvent('drop', { dataTransfer: dt3, bubbles: true, cancelable: true }));
+  const dropped = await waitFor(() => /"name": "yamlfile"/.test(codeText()));
+  ok(dropped && /"big": 9001111111140993123/.test(codeText()) && /1\.10/.test(codeText()) && /converted from YAML/.test(adoc.getElementById('tell').textContent),
+    `app a dropped .yaml file opens as JSON [${JSON.stringify(codeText().slice(0, 80))}, tell ${JSON.stringify(adoc.getElementById('tell').textContent)}]`);
+  delete adoc.documentElement.dataset.yamlOut;
+  adoc.getElementById('yamlout').click();
+  await waitFor(() => adoc.documentElement.dataset.yamlOut);
+  const yOut = adoc.documentElement.dataset.yamlOut || '';
+  ok(/^name: yamlfile\nbig: 9001111111140993123\nlist:\n  - 1.10\n  - k: v\n$/.test(yOut), `app Export YAML writes the document as YAML [${JSON.stringify(yOut)}]`);
+  adoc.activeElement && adoc.activeElement.blur();
+  const cd = new W.DataTransfer();
+  cd.setData('text/plain', 'pasted: yes\nn: 2\n');
+  W.dispatchEvent(new W.ClipboardEvent('paste', { clipboardData: cd, bubbles: true, cancelable: true }));
+  ok(await waitFor(() => /"pasted": "yes"/.test(codeText())), `app pasted YAML opens as JSON [${JSON.stringify(codeText().slice(0, 60))}]`);
 }
 localStorage.removeItem('jp.mode');
 

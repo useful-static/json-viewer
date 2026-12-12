@@ -6,6 +6,7 @@
 #   jq.mjs + jq.wasm - jq-web (MIT), jq transforms; the wasm is fetched at runtime
 #                     via locateFile -> vendor/jq.wasm.
 #   ajv2020.mjs     - Ajv (MIT), M2 schema validation (kept from M2).
+#   yaml.mjs        - yaml (ISC), YAML import (js/yaml.js).
 # Downloads are pinned by sha256; a mismatch stages nothing. The viewer runs
 # without these: each feature lazy-imports its dependency.
 set -euo pipefail
@@ -46,5 +47,9 @@ fetch_sha "https://esm.sh/jq-web@0.5.1/jq.wasm.wasm" \
 # 4. Ajv (M2 schema validation).
 fetch_sha "https://esm.sh/ajv@8.17.1/es2022/dist/2020.bundle.mjs" \
   "f54fad67645edac9398d4f809d18ca4da0e2074c240a9594e56a0ceb740b2e0b" "ajv2020.mjs"
+
+# 5. yaml (ISC): YAML import (js/yaml.js); self-contained ESM.
+fetch_sha "https://esm.sh/yaml@2.9.1/es2022/yaml.bundle.mjs" \
+  "6bc87d41028a00bb6e7d0a59a1c37f4d8b694ff9018768cd707b453841e46977" "yaml.mjs"
 
 echo "fetch-deps: all M3 dependencies staged"

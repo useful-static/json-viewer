@@ -36,6 +36,7 @@ A document opened from the device, from a URL, or from a share fragment is read 
 - Transform: a JSONPath query or a jq filter.
 - Diff against a second document.
 - Repair malformed JSON. Pretty-print and minify.
+- YAML: open or paste YAML and it is converted to JSON; export the document as YAML. Numbers, including big integers, are kept exactly.
 - Edit, with undo and redo. Search. A problems list that shows every syntax error at once.
 - A shelf of documents saved in this browser only.
 - Numbers stay lossless, including big integers. The app works offline after it has loaded.
