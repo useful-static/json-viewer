@@ -47,7 +47,8 @@ const DEFAULT_MIN_SPAN = 16384;
 // opts.fast: false, the library's conversion even where js/yaml-fast.js
 // reads the text itself (the tests compare the two)
 export function yamlDocument(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan = DEFAULT_MIN_SPAN, fast = true, keepSegs = false, adopt = true } = {}) {
-  if (fast) { const f = fastYaml(text, maxLen, { pad: rootPad, minSpan }); if (f) return f; }
+  // (fast 'only': null where yaml-fast.js declines -- refinePiece cuts finer)
+  if (fast) { const f = fastYaml(text, maxLen, { pad: rootPad, minSpan }); if (f || fast === 'only') return f; }
   // (keepSourceTokens: an entry's indicator, for yamlEdit's entry boundaries)
   const docs = [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: true, keepSourceTokens: true })];
   // (a problem's line and column: counted in the text -- the library's
@@ -310,14 +311,14 @@ function checkPiece(sub, C, pieceLen, probe) {
   if (k < 1 || (probe && (sg.ls[k] !== pieceLen || (sg.keys && sg.keys[k] !== PROBE)))) return -1;
   return k;
 }
-function convertPiece(Y, text, base, end, C, minSpan, maxLen, errorsOk = false) {
+function convertPiece(Y, text, base, end, C, minSpan, maxLen, errorsOk = false, fast = true) {
   const piece = text.slice(base, end);
   // (a document marker or directive in it splits or changes the whole text)
   if (/^(?:---|\.\.\.)(?:[ \t\r\n]|$)|^%/m.test(piece)) return null;
   const probe = probeFor(C, end, text.length);
-  const opts = { pad: C.pad, minSpan, keepSegs: true, adopt: false };
+  const opts = { pad: C.pad, minSpan, keepSegs: true, adopt: false, fast };
   const sub = yamlDocument(Y, piece + probe, maxLen, opts);
-  const k = checkPiece(sub, C, piece.length, probe);
+  const k = sub ? checkPiece(sub, C, piece.length, probe) : -1;
   if (k < 0) return null;
   return !sub.segs.parseEnd || (errorsOk && recoversAlone(Y, sub, k, piece, probe, C, maxLen, opts)) ? { sub, k, base, end } : null;
 }
@@ -609,22 +610,64 @@ export function yamlLocate(outerConv, split) {
 }
 export function pieceJob(text, split, loc, q) {
   const base = split.cuts[q], end = split.cuts[q + 1];
-  return { text: text.slice(base, end) + probeFor(loc.C, end, text.length), opts: { pad: loc.C.pad } };
+  return { text: text.slice(base, end) + probeFor(loc.C, end, text.length), opts: { pad: loc.C.pad, adopt: false } };
 }
-export function yamlJoin(text, outerConv, split, loc, subs, maxLen = Infinity) {
+// [base, end) of the root's entries C, which did not convert as one piece:
+// cut at its entry lines into REFINE_PARTS, each converted on yaml-fast.js
+// alone, one it declines cut again -- down to one entry, which converts as an
+// edit's, a parse error and all (convertPiece): the parse error's span one
+// entry, the library's work one entry's. Its pieces go onto pieces, those
+// with a parse error onto bad as [base, end); false: a piece that does not
+// convert even so.
+const REFINE_PARTS = 8;
+function refinePiece(Y, text, C, base, end, maxLen, pieces, bad) {
+  const cuts = [base];
+  {
+    const step = (end - base) / REFINE_PARTS;
+    for (let x = text.indexOf('\n', base) + 1; x > 0 && x < end; x = text.indexOf('\n', x) + 1) {
+      if (x - cuts[cuts.length - 1] < step) continue;
+      let y = x;
+      while (y < end && text.charCodeAt(y) === 32) y++;
+      if (y - x !== C.col) continue;
+      ENTRY_LINE.lastIndex = y;
+      const m = ENTRY_LINE.exec(text);
+      if (m && !!m[1] === (C.kind === 'seq')) cuts.push(x);
+    }
+  }
+  cuts.push(end);
+  if (cuts.length === 2) {
+    const p = convertPiece(Y, text, base, end, C, DEFAULT_MIN_SPAN, maxLen, true);
+    if (!p) return false;
+    pieces.push(p);
+    if (p.sub.segs.parseEnd) bad.push([base, end]);
+    return true;
+  }
+  for (let q = 0; q + 1 < cuts.length; q++) {
+    const p = convertPiece(Y, text, cuts[q], cuts[q + 1], C, DEFAULT_MIN_SPAN, maxLen, false, 'only');
+    if (p) pieces.push(p);
+    else if (!refinePiece(Y, text, C, cuts[q], cuts[q + 1], maxLen, pieces, bad)) return false;
+  }
+  return true;
+}
+export function yamlJoin(Y, text, outerConv, split, loc, subs, maxLen = Infinity) {
   const G = outerConv.segs;
   const an = firstAtLeast(G.anchors, split.r0);
   if (an < G.anchors.length && G.anchors[an] < split.r0 + split.ph.length) return null;
-  const pieces = [];
+  const pieces = [], bad = [];
   for (let q = 0; q < subs.length; q++) {
     const base = split.cuts[q], end = split.cuts[q + 1];
     if (/^(?:---|\.\.\.)(?:[ \t\r\n]|$)|^%/m.test(text.slice(base, end))) return null;
     const k = checkPiece(subs[q], loc.C, end - base, probeFor(loc.C, end, text.length));
-    if (k < 0) return null;
-    pieces.push({ sub: subs[q], k, base, end });
+    if (k >= 0) { pieces.push({ sub: subs[q], k, base, end }); continue; }
+    // (a piece of the root's entries that is not: cut finer, a parse error
+    // left in a small one -- refinePiece)
+    const parseError = !subs[q].segs && subs[q].errors.some((e) => e.severity === 'error');
+    if (!parseError || loc.chain.length || !refinePiece(Y, text, loc.C, base, end, maxLen, pieces, bad)) return null;
   }
   const y = splice(outerConv, split.outer, text, loc, joinPieces(text, pieces), maxLen);
   if (!y) return null;
+  // (one span for the parse errors: the pieces holding them, and all between)
+  if (bad.length) G.errorSpan = [bad[0][0], bad[bad.length - 1][1]];
   G.minSpan = DEFAULT_MIN_SPAN; // (the outer text's 0: later edits keep only large collections)
   delete y.jsonEdit;
   return y;
@@ -638,7 +681,7 @@ export function yamlDocumentInPieces(Y, text, parts, opts = {}) {
   if (!loc) return null;
   const subs = [];
   for (let q = 0; q + 1 < split.cuts.length; q++) { const job = pieceJob(text, split, loc, q); subs.push(yamlDocument(Y, job.text, Infinity, job.opts)); }
-  return yamlJoin(text, outerConv, split, loc, subs);
+  return yamlJoin(Y, text, outerConv, split, loc, subs);
 }
 
 // Format for a YAML document: the yaml library writes each document again

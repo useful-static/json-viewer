@@ -336,6 +336,18 @@ test('yamlDocumentInPieces: a document converted in pieces equals a whole conver
   assert.ok(r.joined >= 50 && r.incremental >= 100, `joined ${r.joined}, incremental ${r.incremental}`);
 });
 
+test('yamlDocumentInPieces: a piece with a parse error is cut down to the entry holding it', () => {
+  const rows = [];
+  for (let i = 0; i < 4000; i++) rows.push(`- id: ${i}\n  name: "user ${i}"\n`);
+  const t = rows.join('').replace('"user 2500"', '""user 2500"');
+  const y = yamlDocumentInPieces(Y, t, 4, { minPiece: 1 }), full = yamlDocument(Y, t, Infinity, { keepSegs: true });
+  assert.ok(y && y.segs.errorSpan, 'joined, the error kept');
+  assert.equal(y.text, full.text);
+  assert.deepEqual(y.errors, full.errors);
+  const [s0, s1] = y.segs.errorSpan;
+  assert.equal(t.slice(s0, s1), rows[2500].replace('"user 2500"', '""user 2500"'));
+});
+
 test('yamlDocumentInPieces: what a piece alone cannot see', () => {
   const rows = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join('');
   const cases = {

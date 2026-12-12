@@ -189,7 +189,7 @@ async function yamlInPieces(Y, src) {
   try { subs = [sub0, ...(await Promise.all(asks))]; }
   catch { helpers = []; return null; } // (no helpers from here on)
   const td = performance.now();
-  const y = yamlJoin(src, outerConv, split, loc, subs, MAX_TEXT);
+  const y = yamlJoin(Y, src, outerConv, split, loc, subs, MAX_TEXT);
   if (y) { y.pieces = n; y.ms = { helpers: subs.slice(1).map((c) => c.ms).join('/'), split: Math.round(ta - t0), outer: Math.round(tb - ta), piece0: Math.round(tc - tb), helpersAfter: Math.round(td - tc), join: Math.round(performance.now() - td) }; }
   return y;
 }
