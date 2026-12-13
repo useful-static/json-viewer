@@ -55,6 +55,37 @@ export function yamlDocument(Y, text, maxLen, opts) {
     throw err;
   }
 }
+const EXACT_DUPS_MAX = 65536;
+// How deep the library would nest, at most: per line its block depth (a
+// stack of indents) and the "- " / "? " indicators that open its line, and
+// the open flow brackets. The library composes recursively and, deep enough,
+// V8 aborts the whole process inside it (a RegExp compile out of stack at
+// 999 "- " levels): past YAML_NEST it is refused before.
+const YAML_NEST = 800;
+function nestBound(text) {
+  let max = 0, flow = 0;
+  const stack = [];
+  for (let i = 0, n = text.length; i < n;) {
+    let j = text.indexOf('\n', i); if (j < 0) j = n;
+    let p = i;
+    while (p < j && text.charCodeAt(p) === 32) p++;
+    const c = text.charCodeAt(p);
+    if (p < j && c !== 35 && c !== 13) { // (not blank, not a comment)
+      const ind = p - i;
+      while (stack.length && ind < stack[stack.length - 1]) stack.pop();
+      if (!stack.length || ind > stack[stack.length - 1]) stack.push(ind);
+      let d = 0;
+      for (;;) {
+        const x = text.charCodeAt(p);
+        if ((x === 45 || x === 63) && (text.charCodeAt(p + 1) === 32 || p + 1 === j)) { d++; p += 2; while (p < j && text.charCodeAt(p) === 32) p++; } else break;
+      }
+      for (let q = p; q < j; q++) { const x = text.charCodeAt(q); if (x === 91 || x === 123) { flow++; if (stack.length + d + flow > max) max = stack.length + d + flow; } else if ((x === 93 || x === 125) && flow) flow--; }
+      if (stack.length + d + flow > max) max = stack.length + d + flow;
+    }
+    i = j + 1;
+  }
+  return max;
+}
 function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan = DEFAULT_MIN_SPAN, fast = true, keepSegs = false, adopt = true } = {}) {
   // (fast 'only': null where yaml-fast.js declines -- refinePiece cuts finer)
   if (fast) { const f = fastYaml(text, maxLen, { pad: rootPad, minSpan }); if (f || fast === 'only') return f; }
@@ -62,12 +93,16 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
   // (uniqueKeys: false -- the library checks each key against every one
   // before it, quadratic: duplicateKeys finds them in one pass, where the
   // library would)
+  if (nestBound(text) > YAML_NEST) throw new Error('YAML: nested too deeply to convert');
   let docs = [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: false, keepSourceTokens: true })];
   let dups = docs.map((d) => duplicateKeys(Y, d));
-  if (dups.includes(null)) {
+  // (the library's own check, where it orders them among other errors -- a
+  // pass per key, quadratic: a small text only; a larger keeps the offsets
+  // found in one pass, its problems in another order)
+  if (dups.includes(null) && text.length <= EXACT_DUPS_MAX) {
     docs = [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: true, keepSourceTokens: true })];
     dups = docs.map(() => []);
-  }
+  } else if (dups.includes(null)) dups = docs.map((d) => duplicateKeys(Y, d, true));
   // (a problem's line and column: counted in the text -- the library's
   // LineCounter, counting the line breaks its lexer passes, misses one in
   // some recoveries from a parse error)
@@ -101,7 +136,7 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
   let len = 0;
   const put = (s) => {
     len += s.length;
-    if (len > maxLen) throw new Error('YAML: the JSON it makes is too large (aliases expanding?)');
+    if (len > maxLen) throw new Error(`YAML: as JSON, the document is too large -- past the ${maxLen >= 1048576 ? Math.round(maxLen / 1048576) + ' MB' : maxLen.toLocaleString('en') + ' char'} limit${/(^|\n)[^#\n]*\*[A-Za-z0-9_-]/.test(text) ? ' (an alias expanding?)' : ''}`);
     out.push(s);
   };
   const S = [], E = [], K = [];
@@ -118,8 +153,12 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
   const scalar = (node) => {
     const v = node.value;
     if (typeof v === 'string') return JSON.stringify(v);
-    if (typeof v === 'bigint') return String(v);
+    // (written as JSON writes a number: as written -- -0, and 1e400 past a
+    // double, which JSON holds as its text; .inf has no JSON form)
+    const asJson = typeof node.source === 'string' && JSON_NUM.test(node.source);
+    if (typeof v === 'bigint') return asJson ? node.source : String(v);
     if (typeof v === 'number') {
+      if (!Number.isFinite(v) && asJson) return node.source;
       if (!Number.isFinite(v)) { report(`${node.source ?? v} has no JSON form (null here)`, node.range[0]); return 'null'; }
       return typeof node.source === 'string' && JSON_NUM.test(node.source) ? node.source : JSON.stringify(v);
     }
@@ -170,6 +209,37 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     // (a 1.1 merge key "<<" is a symbol: "<<", as in 1.2)
     return v === null || v === undefined ? 'null' : typeof v === 'symbol' ? (v.description ?? '') : typeof v === 'object' ? objectText(k, v) : String(v);
   };
+  // A map's entries with its 1.1 merges done, as the library's toJS does
+  // them: "<<: *a" or "<<: [*a, *b]" brings each source map's entries (its
+  // own merges done) the map has no key for -- an explicit key wins wherever
+  // it is, kept at the place of the entry it overrides; among sources the
+  // first. A brought entry: { key, value, via: the "<<"'s value }.
+  const isMerge = (it) => Y.isScalar(it.key) && typeof it.key.value === 'symbol';
+  const mergedItems = (doc, items, active, fixed) => {
+    const out = [], at = new Map();
+    const add = (pair, via) => {
+      const kt = keyText(doc, pair.key);
+      const j = at.get(kt);
+      if (j !== undefined && (via || out[j].via)) { if (!via) out[j] = pair; return; } // (explicit over merged, in its place; merged: the first)
+      if (j === undefined) at.set(kt, out.length);
+      out.push(via ? { key: pair.key, value: pair.value, via } : pair); // (explicit twice: both, a duplicate key)
+    };
+    const seen = new Set(active);
+    const sources = (v) => {
+      if (Y.isAlias(v)) { if (!fixed) anchors.push(v.range ? v.range[0] : 0); v = resolve(doc, v); }
+      if (Y.isMap(v)) return [v];
+      if (Y.isSeq(v)) return v.items.flatMap((x) => (Y.isAlias(x) || Y.isMap(x) ? sources(x) : []));
+      return [];
+    };
+    const expand = (m, via) => {
+      if (seen.has(m)) return; // (a map merged into itself)
+      seen.add(m);
+      for (const p of m.items) { if (isMerge(p)) for (const src of sources(p.value)) expand(src, via); else add(p, via); }
+      seen.delete(m);
+    };
+    for (const it of items) { if (isMerge(it)) for (const src of sources(it.value)) expand(src, it.value); else add(it, null); }
+    return out;
+  };
   // where a block collection's entry starts: its "-" or "?" indicator, else
   // its key (the syntax tree's tokens: a value may start lines below its "-")
   const entryAt = (cst, i) => {
@@ -207,8 +277,11 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
       put('null');
       return null;
     }
-    const items = Y.isPair(node) ? [node] : node.items; // (a pair in a flow list: a one-key map)
-    const block = !fixed && !node.flow && (isMap || isSeq) && items.length > 0;
+    let items = Y.isPair(node) ? [node] : node.items; // (a pair in a flow list: a one-key map)
+    // (a 1.1 merge "<<: *base": the entries it brings, where it is)
+    const merging = isMap && items.some(isMerge);
+    if (merging) items = mergedItems(doc, items, active, fixed);
+    const block = !fixed && !merging && !node.flow && (isMap || isSeq) && items.length > 0;
     if (!items.length) { put(isSeq ? '[]' : '{}'); return null; }
     // (the entries kept: while every one qualifies)
     let keep = block && !node.anchor;
@@ -218,6 +291,9 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     // wherever it is converted: past the next entry's line start, an unclosed
     // flow or quote recovered, the entries are not separate)
     let col = -1, first = -1, lastVal = -1, prevEnd = -1;
+    // (two keys YAML tells apart -- 1 and "1", ~ and "null" -- one name in
+    // JSON: a problem, as a repeated key is; the same key twice is that one)
+    const names = isMap && !fixed ? new Map() : null;
     put(isSeq ? '[\n' : '{\n');
     items.forEach((it, i) => {
       const j0 = len, s0 = S.length;
@@ -228,13 +304,24 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
         kid = emit(doc, it, inner, active, vs, ve, -1, fixed);
       } else {
         kt = keyText(doc, it.key);
+        if (names && !it.via) {
+          const was = names.get(kt), kv = Y.isScalar(it.key) ? it.key.value : it.key;
+          if (was === undefined) names.set(kt, kv);
+          else if (was !== kv && !(Y.isScalar(it.key) && was === it.key.value)) report(`key ${JSON.stringify(kt)} twice in JSON: an earlier key reads as the same name`, it.key && it.key.range ? it.key.range[0] : s, 'warning');
+        }
         if (!fixed && it.key && (it.key.anchor || Y.isAlias(it.key))) anchors.push(it.key.range ? it.key.range[0] : s);
         put(inner + JSON.stringify(kt) + ': ');
-        const kr = it.key && it.key.range;
-        let [vs, ve] = where(it.value);
-        // (no value -- `key:` -- is null, at its key)
-        if (!fixed && kr && (!it.value || vs === ve)) [vs, ve] = [kr[0], kr[1]];
-        kid = emit(doc, it.value, inner, active, vs, ve, fixed ? k : kr ? kr[0] : vs, fixed);
+        if (it.via) {
+          // (merged: at the "<<"'s value, as an alias's values are at the alias)
+          const [vs, ve] = fixed || !it.via.range ? [s, e] : [it.via.range[0], it.via.range[1]];
+          kid = emit(doc, it.value, inner, active, vs, ve, fixed ? k : vs, true);
+        } else {
+          const kr = it.key && it.key.range;
+          let [vs, ve] = where(it.value);
+          // (no value -- `key:` -- is null, at its key)
+          if (!fixed && kr && (!it.value || vs === ve)) [vs, ve] = [kr[0], kr[1]];
+          kid = emit(doc, it.value, inner, active, vs, ve, fixed ? k : kr ? kr[0] : vs, fixed);
+        }
       }
       lastVal = s0;
       if (block) {
@@ -777,7 +864,7 @@ export function yamlDocumentInPieces(Y, text, parts, opts = {}) {
 // where only the library's check gives its answer: a repeated empty key in a
 // flow map, or repeated keys in a document with other errors (it puts them
 // in compose order among those).
-function duplicateKeys(Y, d) {
+function duplicateKeys(Y, d, loose = false) {
   const out = [];
   let exact = true;
   Y.visit(d, { Map: (_, m) => {
@@ -797,23 +884,42 @@ function duplicateKeys(Y, d) {
       if (o < 0) exact = false; else out.push(o);
     });
   } });
-  return out.length && (!exact || d.errors.length) ? null : out;
+  return !loose && out.length && (!exact || d.errors.length) ? null : out;
 }
 
 // Format for a YAML document: the yaml library writes each document again
 // (indent, spacing; comments, anchors, quoting style and block scalars kept),
 // joined as they were (its "---" and "..." markers are kept). Refuses a text
 // with errors, as Format refuses JSON with errors.
+// A number is written as it was (the library writes its value again:
+// 0.1000000000000000055511151231257827 as 0.1, 0x1F as 0x1f). A document's
+// directives (%YAML 1.1) come again before each document after the first,
+// and a directive is only after a document's end: "..." before it.
+class RawNumber { constructor(s) { this.s = s; } }
+const RAW_NUMBER = { identify: (v) => v instanceof RawNumber, default: true, tag: 'tag:json.place,2026:raw-number', stringify: ({ value }) => value.s };
 export function formatYaml(Y, text, indent = 2) {
-  const docs = [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: false, keepSourceTokens: true })];
+  const docs = [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: false, keepSourceTokens: true, customTags: [RAW_NUMBER] })];
   if (docs.some((d) => d.errors.length || duplicateKeys(Y, d)?.length !== 0)) throw new Error('YAML: fix the problems before formatting');
-  return docs.map((d) => d.toString({ indent, lineWidth: 0, flowCollectionPadding: false })).join('');
+  for (const d of docs) {
+    Y.visit(d, { Scalar: (_, n) => {
+      // (a plain scalar's own text; one with a tag, the tag's to write)
+      if (!n.tag && (typeof n.value === 'number' || typeof n.value === 'bigint') && n.srcToken && n.srcToken.type === 'scalar') n.value = new RawNumber(n.srcToken.source);
+    } });
+  }
+  let out = '';
+  for (const d of docs) {
+    const s = d.toString({ indent, lineWidth: 0, flowCollectionPadding: false });
+    if (out && s.startsWith('%') && !/(^|\n)\.\.\.\n$/.test(out)) out += '...\n';
+    out += s;
+  }
+  return out;
 }
 
 // a string as a YAML scalar: plain when it cannot read as anything else (a
 // word, a path, a dotted name), else JSON's double-quoted form, which YAML
 // reads the same (its escapes are YAML's too)
 const RESERVED = /^(true|false|null|yes|no|on|off|y|n|~)$/i;
+export const LONG_KEY = 1000;
 export function yamlString(s) {
   return /^[A-Za-z_/][A-Za-z0-9_ ./@-]*$/.test(s) && !/ $/.test(s) && !RESERVED.test(s) ? s : JSON.stringify(s);
 }
@@ -842,7 +948,10 @@ export function jsonToYaml(root) {
     if (n.type === 'object') {
       for (const m of n.children) {
         const k = yamlString(m.key ?? '');
-        if (open(m.node)) { line(k + ':\n'); block(m.node, pad + '  ', pad + '  '); }
+        // (a key past LONG_KEY chars: "? key" and ": value" -- an implicit
+        // key's ":" must come within 1024 chars of it)
+        if (k.length > LONG_KEY) { line(`? ${k}\n`); if (open(m.node)) { line(':\n'); block(m.node, pad + '  ', pad + '  '); } else line(`: ${leaf(m.node)}\n`); }
+        else if (open(m.node)) { line(k + ':\n'); block(m.node, pad + '  ', pad + '  '); }
         else line(`${k}: ${leaf(m.node)}\n`);
       }
     } else {

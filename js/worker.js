@@ -94,11 +94,10 @@ const ERR_CAP = 1000;
 let ver = 0;
 function send(msg, transfer) {
   if (msg && msg.root !== undefined) msg.ver = ++ver;
-  if (msg && Array.isArray(msg.errors) && msg.errorsTotal === undefined) {
+  if (msg && Array.isArray(msg.errors)) {
     const es = msg.errors;
-    msg.errorsTotal = es.length;
-    msg.hasError = es.some((e) => e.severity === 'error');
-    if (es.length > ERR_CAP) msg.errors = firstProblems(es, ERR_CAP);
+    if (msg.errorsTotal === undefined) { msg.errorsTotal = es.length; msg.hasError = es.some((e) => e.severity === 'error'); }
+    if (es.length > ERR_CAP) msg.errors = firstProblems(es, ERR_CAP); // (also a list a parser cut: its total is set)
   }
   if (transfer) self.postMessage(msg, transfer); else self.postMessage(msg);
   settleIdle();
@@ -441,8 +440,11 @@ const handle = async (e) => {
       // engine makes, deep nesting's indents -- is refused, the document kept)
       const big = (n) => send({ id, error: n === Infinity ? `formatted, the document would be longer than a browser holds in one text; the limit is ${MAX_TEXT / 1048576} MB` : `formatted, ${tooLarge(n).replace(/^document is/, 'the document would be')}` });
       const tried = (f) => { try { return f(); } catch (err) { if (err instanceof RangeError || /string length|string longer|too long/i.test(err && err.message)) return null; throw err; } };
+      // (a recovered tree with an error in it: written out, the values the
+      // errors cut short are lost -- [1, 2,, 3] as [1,2,,] -- refused)
+      if (compact && compact.errors && !compact.ok) { send({ id, error: 'fix the syntax errors before formatting' }); return; }
       if (compact && compact.errors) {
-        // a recovered tree (the page refuses Format while errors stand): written
+        // a recovered tree of warnings only (its repeated keys): written
         // from its view, as format() writes parse()'s tree, and parsed back
         const out = tried(() => format(R(), opts));
         if (out === null || out.length > MAX_TEXT) { big(out ? out.length : Infinity); return; }

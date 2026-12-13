@@ -45,6 +45,7 @@ function plain(s, key) {
   if (NULLS.has(s)) return 'null';
   if (TRUES.has(s)) return 'true';
   if (FALSES.has(s)) return 'false';
+  if (s === '-0') return key ? '0' : s; // (a value as JSON writes it, as yaml.js does; a key, the integer's text)
   if (INT.test(s)) return String(BigInt(s));
   if (JSON_NUM.test(s)) { const v = Number(s); if (!Number.isFinite(v)) bail(); return key ? String(v) : s; }
   if (CORE_NUM.test(s)) {
@@ -74,7 +75,7 @@ function plain11(s, key) {
   }
   if (s === '~') return 'null';
   if (CANON_INT.test(s)) return s;
-  if (s === '-0') return '0'; // (an integer)
+  if (s === '-0') return key ? '0' : s; // (an integer, written as JSON writes it)
   if (JSON_NUM.test(s)) { const v = Number(s); if (!Number.isFinite(v)) bail(); return key ? String(v) : s; }
   if (NUM11.test(s)) bail();
   return key ? s : JSON.stringify(s);
@@ -209,7 +210,7 @@ function keyAt(p) {
 let out = [], len = 0, maxLen = Infinity, minSpan = 16384;
 const put = (s) => {
   len += s.length;
-  if (len > maxLen) throw new Error('YAML: the JSON it makes is too large (aliases expanding?)');
+  if (len > maxLen) throw new Error(`YAML: as JSON, the document is too large -- past the ${maxLen >= 1048576 ? Math.round(maxLen / 1048576) + ' MB' : maxLen.toLocaleString('en') + ' char'} limit${/(^|\n)[^#\n]*\*[A-Za-z0-9_-]/.test(T) ? ' (an alias expanding?)' : ''}`);
   out.push(s);
 };
 let cap = 0, S = null, E = null, K = null, nv = 0;
@@ -693,6 +694,7 @@ function fastYaml1(text, maxLength, { pad: rootPad = 0, minSpan: span = 16384 } 
   const dir = DIRECTIVE.exec(text), from = dir ? dir[0].length : 0;
   if (dir ? NOT_HERE.test(dir[1]) || NOT_HERE.test(text.slice(from)) : NOT_HERE.test(text)) return null;
   V11 = !!dir && dir[2] === '1';
+  if (V11 && text.includes('<<')) { V11 = false; return null; } // (1.1 merges "<<: *base": the library's conversion does that)
   T = text; N = text.length; NEXT = -1; maxLen = maxLength; minSpan = span;
   out = []; len = 0; nv = 0; ep = 0; dp = 0; ANCH = new Map(); OPEN = new Set(); ANCHORS = []; ANCH_OFF = false;
   cap = 1024; S = new Int32Array(cap); E = new Int32Array(cap); K = new Int32Array(cap);

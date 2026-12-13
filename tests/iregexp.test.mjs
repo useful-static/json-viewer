@@ -36,3 +36,12 @@ test('I-Regexp: linear time -- (a+)+ against a long non-match', () => {
   assert.equal(f('(a|aa)*b', 'a'.repeat(5000)), false);
   assert.ok(performance.now() - t0 < 2000, `${Math.round(performance.now() - t0)} ms`);
 });
+
+test('I-Regexp: past the engine limits -- TooLarge, quickly; under them, compiled', async () => {
+  const { TooLarge } = await import('../js/iregexp.js');
+  const t0 = performance.now();
+  for (const re of ['(){1000000000}x', '(){50000}(){50000}(){5}', 'a{0,60000}', '('.repeat(5000) + ')'.repeat(5000)]) assert.throws(() => compileIRegexp(re), TooLarge, re.slice(0, 30));
+  assert.ok(performance.now() - t0 < 1000);
+  assert.equal(compileIRegexp('a{99990}').test('a'.repeat(99990), true), true);
+  assert.ok(compileIRegexp('a{3}').size > 0);
+});

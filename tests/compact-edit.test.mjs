@@ -305,7 +305,18 @@ test('parseLoose and parse keep at most 100,000 problems, count the rest; an edi
   const p = parse(t);
   assert.equal(p.errors.length, 100000);
   assert.equal(p.errorsTotal, c.errors.length + c.errorsCut);
-  assert.equal(editCompact0(c, t.slice(0, 1) + '"x":1,' + t.slice(1), 1, 1), null); // (the merge needs every error)
+  assert.ok(editCompact0(c, t.slice(0, 1) + '"x":1,' + t.slice(1), 1, 1) === null); // (the merge needs every error)
   const small = parseLoose('{a,a}');
   assert.equal(small.errorsCut, undefined);
+});
+
+test('an edit merge past the error cap re-parses (null), as a fresh parse would cut', () => {
+  // (three problems per "a," in an object)
+  const t = '[{' + 'a,'.repeat(20000) + '}, {"k": 1}]';
+  const c = parseLoose(t);
+  assert.ok(c.errors.length < 100000 && !c.errorsCut);
+  const at = t.lastIndexOf('{"k"') + 1;
+  const t2 = t.slice(0, at) + 'a,'.repeat(15000) + t.slice(at);
+  const r = editCompact0(c, t2, at, at);
+  assert.ok(r === null, 'an edit tree with ' + (r && r.errors && r.errors.length) + ' errors'); // (not the tree: its printout is huge)
 });

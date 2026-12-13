@@ -4,21 +4,26 @@
 // matched by a Thompson NFA over code points, so time grows with the text
 // times the pattern and never explodes: (a+)+ against "aaaa...!" is linear.
 // compileIRegexp(src) -> a matcher, or null for a pattern that is not
-// I-Regexp; matcher.test(string, whole, tick): whole = match() (the whole
-// string), else search() (any substring); tick(n) is told the work done.
+// I-Regexp; one that is, but past MAX_STATES states or MAX_NEST groups
+// deep, throws (TooLarge: a limit of this engine, not a false match).
+// matcher.test(string, whole, tick): whole = match() (the whole string),
+// else search() (any substring); tick(n) is told the work done; matcher.size
+// is the states built (the work of compiling it).
 // Pure; Node-testable.
 
 const MAX_STATES = 100000;
+const MAX_NEST = 200;
+export class TooLarge extends Error {}
 
 export function compileIRegexp(src) {
   let ast;
   try {
-    const p = { cps: Array.from(src, (c) => c.codePointAt(0)), i: 0 };
+    const p = { cps: Array.from(src, (c) => c.codePointAt(0)), i: 0, depth: 0 };
     ast = alternation(p);
     if (p.i < p.cps.length) return null; // (an unmatched ")")
   } catch (e) { if (e === BAD) return null; throw e; }
-  const nfa = build(ast);
-  return nfa ? { test: (s, whole, tick) => run(nfa, s, whole, tick) } : null;
+  const { start, size } = build(ast);
+  return { test: (s, whole, tick) => run(start, s, whole, tick), size };
 }
 
 // -- the grammar (RFC 9485 section 3) ---------------------------------------
@@ -67,8 +72,10 @@ function atomOf(p) {
   if (c === undefined) bad();
   if (c === ch('(')) {
     p.i++;
+    if (++p.depth > MAX_NEST) throw new TooLarge(`the pattern nests groups more than ${MAX_NEST} deep`);
     const inner = alternation(p);
     if (p.cps[p.i++] !== ch(')')) bad();
+    p.depth--;
     return inner;
   }
   if (c === ch('.')) { p.i++; return { t: 'set', test: (x) => x !== 10 && x !== 13 }; }
@@ -136,8 +143,9 @@ function classChar(p) {
 // -- the automaton -----------------------------------------------------------
 // a state: { test: cp -> bool, next } or { eps: [states] } or { accept: true }
 function build(ast) {
-  let count = 0;
-  const state = (s) => { if (++count > MAX_STATES) throw BAD; return s; };
+  let count = 0, copies = 0;
+  const tooLarge = () => { throw new TooLarge(`the pattern needs more than ${MAX_STATES.toLocaleString('en')} states`); };
+  const state = (s) => { if (++count > MAX_STATES) tooLarge(); return s; };
   const make = (n, next) => {
     switch (n.t) {
       case 'char': return state({ test: (x) => x === n.c, next });
@@ -145,16 +153,20 @@ function build(ast) {
       case 'alt': return state({ eps: n.list.map((b) => make(b, next)) });
       case 'seq': { let s = next; for (let i = n.seq.length - 1; i >= 0; i--) s = make(n.seq[i], s); return s; }
       case 'rep': {
+        // (each copy counted, even of an atom with no state: (){1000000000})
+        if (n.min > MAX_STATES || (n.max !== Infinity && n.max > MAX_STATES)) tooLarge();
+        const copy = () => { if (++copies > MAX_STATES) tooLarge(); };
         let s = next;
         if (n.max === Infinity) { const loop = state({ eps: [] }); loop.eps.push(make(n.atom, loop), next); s = loop; }
-        else for (let k = 0; k < n.max - n.min; k++) s = state({ eps: [make(n.atom, s), next] });
-        for (let k = 0; k < n.min; k++) s = make(n.atom, s);
+        else for (let k = 0; k < n.max - n.min; k++) { copy(); s = state({ eps: [make(n.atom, s), next] }); }
+        for (let k = 0; k < n.min; k++) { copy(); s = make(n.atom, s); }
         return s;
       }
     }
     return next;
   };
-  try { return make(ast, state({ accept: true })); } catch (e) { if (e === BAD) return null; throw e; }
+  const start = make(ast, state({ accept: true }));
+  return { start, size: count + copies };
 }
 function run(start, s, whole, tick) {
   let gen = 0;

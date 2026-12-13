@@ -129,10 +129,12 @@ function decimal(raw) {
   const m = NUM_PARTS.exec(raw);
   if (!m) return null;
   const frac = m[3] || '';
-  let digits = (m[2] + frac).replace(/^0+/, ''), e = Number(m[4] || 0) - frac.length;
+  // (the exponent a Number while exact, else a BigInt: 1e9007199254740993)
+  const big = m[4] && m[4].replace(/^[+-]?0*/, '').length > 15;
+  let digits = (m[2] + frac).replace(/^0+/, ''), e = big ? BigInt(m[4]) - BigInt(frac.length) : Number(m[4] || 0) - frac.length;
   if (!digits) return { neg: '', digits: '0', e: 0 };
   const z = digits.length - digits.replace(/0+$/, '').length;
-  return { neg: m[1], digits: digits.slice(0, digits.length - z), e: e + z };
+  return { neg: m[1], digits: digits.slice(0, digits.length - z), e: big ? e + BigInt(z) : e + z };
 }
 export function numberOf(raw, exact) {
   const n = Number(raw);
@@ -149,7 +151,7 @@ export function numberOf(raw, exact) {
   if (!d) return n;
   const back = normal ? decimal(s.replace('e+', 'e')) : null;
   if (back && back.digits === d.digits && back.e === d.e) return n; // (the Number's shortest decimal is the value)
-  if (d.e >= 0 && d.digits.length + d.e <= 1000) return BigInt(d.digits) * 10n ** BigInt(d.e) * (d.neg ? -1n : 1n);
+  if (typeof d.e === 'number' && d.e >= 0 && d.digits.length + d.e <= 1000) return BigInt(d.digits) * 10n ** BigInt(d.e) * (d.neg ? -1n : 1n);
   return new Decimal(d);
 }
 // a number no Number or BigInt holds: sign, significant digits, exponent
@@ -157,7 +159,7 @@ export class Decimal {
   constructor({ neg, digits, e }) { this.neg = digits !== '0' && !!neg; this.digits = digits; this.e = digits === '0' ? 0 : e; }
   // (as JSON: d.ddd e N, the value exactly)
   toString() {
-    const { digits: d, e } = this, x = e + d.length - 1;
+    const { digits: d, e } = this, x = typeof e === 'bigint' ? e + BigInt(d.length - 1) : e + d.length - 1;
     return (this.neg ? '-' : '') + d[0] + (d.length > 1 ? '.' + d.slice(1) : '') + (x ? 'e' + x : '');
   }
   toJSON() { return this.toString(); }
@@ -180,7 +182,7 @@ export function numCompare(a, b) {
   if (sx !== sy) return sx < sy ? -1 : 1;
   if (sx === 0) return 0;
   // (magnitudes: the place of the first digit, then the digits)
-  const mx = x.e + x.digits.length, my = y.e + y.digits.length;
+  const mx = BigInt(x.e) + BigInt(x.digits.length), my = BigInt(y.e) + BigInt(y.digits.length);
   let c = mx !== my ? (mx < my ? -1 : 1) : 0;
   if (!c) { const n = Math.max(x.digits.length, y.digits.length); const dx = x.digits.padEnd(n, '0'), dy = y.digits.padEnd(n, '0'); c = dx < dy ? -1 : dx > dy ? 1 : 0; }
   return sx * c;

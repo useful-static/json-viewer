@@ -9,7 +9,7 @@ import { OBJ, ARR, STR, NUM, TRUE, FALSE, NUL, ERR, lineCol, settle, startC, end
 import { partsKey, placeIn } from './path.js';
 import { fuzzyScorer, topMatches } from './fuzzy.js';
 import { csvCell, csvString, csvHeader, COLUMN_SAMPLE } from './csv.js';
-import { yamlString } from './yaml.js';
+import { yamlString, LONG_KEY } from './yaml.js';
 import { setMember, numberOf } from './tree-query.js';
 import { pickHint, HINT_SCAN } from './hint.js';
 import { cutText } from './limits.js';
@@ -233,7 +233,9 @@ export function jsonToYamlC(c) {
     if (c.type[id] === OBJ) {
       for (let k = c.first[id]; k >= 0; k = c.next[k]) {
         const y = keyOfMember(k);
-        if (open(k)) { line(y + ':\n'); block(k, pad + '  ', pad + '  '); }
+        // (yaml.js jsonToYaml: a long key explicit, "? key" then ": value")
+        if (y.length > LONG_KEY) { line(`? ${y}\n`); if (open(k)) { line(':\n'); block(k, pad + '  ', pad + '  '); } else line(`: ${leaf(k)}\n`); }
+        else if (open(k)) { line(y + ':\n'); block(k, pad + '  ', pad + '  '); }
         else line(`${y}: ${leaf(k)}\n`);
       }
     } else {

@@ -82,8 +82,8 @@ test('YAML in, the library path: aliases resolved as the library does, in one vi
   for (let i = 0; i < 3000; i++) jobs.push(`j${i}:\n  <<: *d\n  v: &v${i} ${i}\n  w: *v${i}\n`);
   const t0 = performance.now(), big = lib(jobs.join(''));
   assert.ok(performance.now() - t0 < 5000 && !big.errors.length && JSON.parse(big.text).j2999.w === 2999);
-  // (under 1.1 a merge key is "<<", as in 1.2; a bad merge in a key does not throw)
-  assert.deepEqual(JSON.parse(lib('%YAML 1.1\n---\na: &x {p: 1}\nb:\n  <<: *x\n').text), { a: { p: 1 }, b: { '<<': { p: 1 } } });
+  // (under 1.1 a merge key merges, as the library's toJS; a bad merge in a key does not throw)
+  assert.deepEqual(JSON.parse(lib('%YAML 1.1\n---\na: &x {p: 1}\nb:\n  <<: *x\n').text), { a: { p: 1 }, b: { p: 1 } });
   for (const t of ['%YAML 1.1\n---\n? <<: 1\n: v\n', '%YAML 1.1\n---\n? {<<: 1}\n: v\n']) {
     const r = lib(t);
     assert.match(r.errors[0].message, /a map or list as a key/);
@@ -438,4 +438,41 @@ test('yamlDocument: \\r\\n line ends on the fast path, as the library reads them
     for (const k of ['start', 'end', 'key']) assert.deepEqual([...a.src[k]], [...b.src[k]], k);
   }
   assert.equal(yamlDocument(Y, 'a: 1\rb: 2\n').text, yamlDocument(Y, 'a: 1\rb: 2\n', Infinity, { fast: false }).text); // (a lone \r: the library's)
+});
+
+test('YAML Format keeps numbers as written, and a directive after "..."', () => {
+  for (const t of ['a: 0.1000000000000000055511151231257827\n', 'b: 0x1F\n', 'c: [1E5, +5, 12345678901234567890123]\n', 'f: &x 1.50\ng: *x\n']) assert.equal(formatYaml(Y, t), t);
+  const t = '%YAML 1.1\n---\na: yes\n---\nb: yes\n';
+  const f = formatYaml(Y, t);
+  assert.equal(f, '%YAML 1.1\n---\na: yes\n...\n%YAML 1.1\n---\nb: yes\n');
+  assert.equal(yamlDocument(Y, f).text, yamlDocument(Y, t).text);
+  assert.equal(yamlDocument(Y, f).errors.length, 0);
+});
+
+test('YAML: keys that are one name in JSON are a problem; 1.1 merges as the library does', () => {
+  for (const t of ['1: a\n"1": b\n', '~: a\n"null": b\n', 'true: a\n"true": b\n']) assert.match(yamlDocument(Y, t).errors.map((e) => e.message).join(), /twice in JSON/, t);
+  for (const t of [
+    '%YAML 1.1\n---\nbase: &b {x: 1, k: 1}\nj:\n  <<: *b\n  z: 2\n',
+    '%YAML 1.1\n---\na: &a {x: 1, k: 1}\nb: &b {k: 2, w: 2}\nj:\n  k: 0\n  <<: [*a, *b]\n  x: 9\n',
+    '%YAML 1.1\n---\nb: &b {x: 1}\nj: &j\n  <<: *b\nk:\n  <<: *j\n  q: 1\n',
+    'j:\n  <<: {p: 1}\n',
+  ]) {
+    for (const fast of [true, false]) assert.deepEqual(JSON.parse(yamlDocument(Y, t, Infinity, { fast }).text), Y.parse(t), t);
+  }
+});
+
+test('YAML numbers: -0 and 1e400 as JSON writes them, both paths; JSON -> YAML -> JSON keeps them and long keys', () => {
+  for (const t of ['k: -0\n', 'k: 1e400\n', 'k: -1e400\n']) for (const fast of [true, false]) assert.equal(yamlDocument(Y, t, Infinity, { fast }).text.replace(/\s+/g, ''), `{"k":${t.slice(3, -1)}}`);
+  const K = 'x'.repeat(1100);
+  for (const j of ['{"k": -0}', '{"k": 1e400}', JSON.stringify({ [K]: 1 }), JSON.stringify({ [K]: { a: [1, { [K]: 'v' }] } })]) {
+    const back = yamlDocument(Y, jsonToYaml(parse(j).root));
+    assert.equal(back.errors.length, 0);
+    assert.equal(back.text.replace(/\s+/g, ''), j.replace(/\s+/g, ''));
+  }
+});
+
+test('YAML nested past 800 deep is refused before the library (which can abort the process)', () => {
+  assert.throws(() => yamlDocument(Y, '- '.repeat(999) + '!!str x\n'), /nested too deeply/);
+  const ok = yamlDocument(Y, '- '.repeat(700) + '!!str x\n');
+  assert.equal(ok.errors.length, 0);
 });

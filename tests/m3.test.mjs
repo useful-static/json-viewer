@@ -307,3 +307,18 @@ test('exact numbers past a double: Decimal, compared by value in diff and JSONPa
   assert.deepEqual(jsonPath(d, '$[?@ < 0.1]').map((m) => m.path), ['$[3]']);
   assert.deepEqual(jsonPath(d, '$[0].*'), []);
 });
+
+test('JSONPath: a pattern past the I-Regexp limits is an error; compiling counts toward the step limit', () => {
+  assert.throws(() => jsonPath(['a'], "$[?match(@, '(){1000000000}x')]"), /JSONPath: the pattern needs more than/);
+  const rows = Array.from({ length: 300 }, (_, i) => ({ s: 'a', r: `a{${99000 + i}}` }));
+  assert.throws(() => jsonPath(rows, '$[?match(@.s, @.r)]'), /too much work/);
+});
+
+test('exact numbers: an exponent past 2^53 is exact', async () => {
+  const { numberOf, numCompare } = await import('../js/tree-query.js');
+  const n = (r) => numberOf(r, true);
+  assert.equal(numCompare(n('1e9007199254740993'), n('1e9007199254740992')), 1);
+  assert.equal(numCompare(n('10e9007199254740992'), n('1e9007199254740993')), 0);
+  assert.equal(String(n('1e10000000000000000000000000')), '1e10000000000000000000000000');
+  assert.equal(numCompare(n('-1e-9007199254740993'), n('0')), -1);
+});

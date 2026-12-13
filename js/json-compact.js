@@ -471,6 +471,9 @@ export function editCompact(c, text, from, to) {
     vals = moved(c.vals, false); keys = moved(c.keys, true);
     // (a whole container's root key is C's, kept above)
     if (subLoose) { for (const [id, v] of sub.vals) vals.set(id + A, v); for (const [id, v] of sub.keys) if (run || id > 0) keys.set(id + A, v); }
+    // (past the cap a fresh parse keeps the first LOOSE_ERR_CAP and counts the
+    // rest: it is that, not a list growing with every edit -- c is untouched yet)
+    if (errs.length > LOOSE_ERR_CAP) return null;
   }
   // The same node count (typing inside a string or a number, mostly) keeps
   // every id: the arrays are updated IN PLACE -- c is consumed -- instead of

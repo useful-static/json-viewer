@@ -368,7 +368,7 @@ async function loadText(text, opts = {}) {
 // kept, would open that one again on a reload or when copied.
 function pageUrl(src) {
   const want = location.pathname + (src ? '?src=' + encodeURIComponent(src) : '');
-  shownEntry = ++entrySeq;
+  shownEntry = nextEntry();
   history.replaceState({ jp: shownEntry }, '', want);
 }
 // Back / Forward: each history entry is the document it showed -- a share
@@ -377,6 +377,10 @@ function pageUrl(src) {
 // An entry with neither shows what its address names, or the empty page.
 const entryDocs = new Map();
 let shownEntry = 0, entrySeq = 0;
+// (an id is this page load's: entries from before a reload keep theirs,
+// which must name nothing kept now)
+const ENTRY_RUN = Math.random().toString(36).slice(2, 10);
+const nextEntry = () => `${ENTRY_RUN}:${++entrySeq}`;
 const ENTRY_KEEP = 8, ENTRY_MAX = 8 * 1048576;
 function keepShown() {
   if (!shownEntry || !state.rootDesc) return;
@@ -484,7 +488,14 @@ function openShare(frag, path) {
     } catch (err) { tell('bad share link: ' + err.message); return false; }
   });
 }
-addEventListener('hashchange', async () => {
+// (popstate: a load since may have replaced an entry's address with
+// another's -- the same address both, no hash change between them; and
+// hashchange for a fragment navigation a browser fires no popstate for --
+// one of them per navigation, popstate first where both come)
+let navSeen = null; // (the address popstate handled: its hashchange, if one comes, is the same navigation)
+addEventListener('popstate', () => { navSeen = location.href; onNav(); });
+addEventListener('hashchange', () => { const seen = navSeen === location.href; navSeen = null; if (!seen) onNav(); });
+async function onNav() {
   keepShown();
   const id = history.state && history.state.jp;
   const kept = id ? entryDocs.get(id) : null;
@@ -494,15 +505,15 @@ addEventListener('hashchange', async () => {
     // (as it was left; the address stays the entry's own)
     if (await asLoad(() => loadText1(kept.text, { yaml: kept.kind === 'yaml' }))) shownEntry = id;
   } else if (frag) {
-    if (await openShare(frag, params.get('path'))) { shownEntry = ++entrySeq; history.replaceState({ jp: shownEntry }, ''); }
+    if (await openShare(frag, params.get('path'))) { shownEntry = nextEntry(); history.replaceState({ jp: shownEntry }, ''); }
   } else if (params.get('src') || params.get('url')) loadUrl(params.get('src') || params.get('url'));
   else if (state.rootDesc) { newDoc(); shownEntry = 0; }
-});
+}
 async function boot() {
   await initCode();
   const frag = readShareFragment(location.hash);
   const params = new URLSearchParams(location.search);
-  if (frag) { if (await openShare(frag, params.get('path'))) { shownEntry = ++entrySeq; history.replaceState({ jp: shownEntry }, ''); } return; }
+  if (frag) { if (await openShare(frag, params.get('path'))) { shownEntry = nextEntry(); history.replaceState({ jp: shownEntry }, ''); } return; }
   // src is the name, as on cad.place. url still opens a link already shared.
   const url = params.get('src') || params.get('url');
   if (url) { loadUrl(url); return; }
@@ -519,6 +530,9 @@ async function doFormat(minify) {
 }
 async function formatOnce(minify) {
   await sendEdits(); // format the text as typed, and judge its errors, not the last pause's
+  // (a load under way: hasError is still the old document's, and the worker
+  // would format the new one -- a text with syntax errors, its values lost)
+  if (loading) { tell('wait for the document to load'); return; }
   if (!state.rootDesc) return;
   if (state.hasError) { tell('fix the syntax errors before formatting'); return; }
   // (its parts, not its path: which of a repeated key is selected)

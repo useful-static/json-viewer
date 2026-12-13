@@ -20,7 +20,7 @@
 
 import { numberOf, Decimal, numCompare } from './tree-query.js';
 import { jsonPath as showPath } from './path.js';
-import { compileIRegexp } from './iregexp.js';
+import { compileIRegexp, TooLarge } from './iregexp.js';
 
 const LIMIT = 20e6;
 const NOTHING = Symbol('nothing');
@@ -379,16 +379,20 @@ function compare(a, op, b, ctx) {
 // the functions (RFC 9535 2.4); match and search by I-Regexp (iregexp.js:
 // linear time -- a JS RegExp backtracks, and (a+)+ hung the worker)
 const regexps = new Map();
-function iRegexp(src) {
+// (a compile is work too: its states, and its source read, counted)
+function iRegexp(src, ctx) {
   if (regexps.has(src)) return regexps.get(src);
-  const re = compileIRegexp(src); // (null: not I-Regexp -- no match)
+  tick(ctx, src.length);
+  let re;
+  try { re = compileIRegexp(src); } catch (e) { if (e instanceof TooLarge) throw new Error(`JSONPath: ${e.message}: ${previewJSON(src, 60)}`); throw e; }
+  if (re) tick(ctx, re.size); // (null: not I-Regexp -- no match)
   if (regexps.size > 100) regexps.clear();
   regexps.set(src, re);
   return re;
 }
 const regexTest = (s, r, whole, ctx) => {
   if (typeof s !== 'string' || typeof r !== 'string') return false;
-  const re = iRegexp(r);
+  const re = iRegexp(r, ctx);
   return !!re && re.test(s, whole, (n) => tick(ctx, n));
 };
 const IMPL = {
