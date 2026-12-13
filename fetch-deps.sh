@@ -3,11 +3,13 @@
 #   codemirror.mjs  - CodeMirror 6, esbuild-bundled from pinned @codemirror/* so
 #                     the editor shares one @codemirror/state (editing/undo).
 #   jsonrepair.mjs  - jsonrepair (MIT), self-contained ESM bundle.
-#   jq.mjs + jq.wasm - jq-web (MIT), jq transforms; the wasm is fetched at runtime
-#                     via locateFile -> vendor/jq.wasm.
+#   jq.mjs + jq.wasm - jq-web (ISC; jq 1.7, MIT), jq transforms: esbuild-bundled
+#                     from the pinned npm package (deps/jq-entry.mjs); the wasm,
+#                     beside it, is fetched when jq first runs.
 #   ajv2020.mjs     - Ajv (MIT), M2 schema validation (kept from M2).
 #   yaml.mjs        - yaml (ISC), YAML import (js/yaml.js).
-# Downloads are pinned by sha256; a mismatch stages nothing. The viewer runs
+# Downloads are pinned by sha256 (npm packages by version and npm's integrity
+# check, the jq wasm by sha256 too); a mismatch stages nothing. The viewer runs
 # without these: each feature lazy-imports its dependency.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,7 +31,7 @@ npm install --no-save --no-audit --no-fund --silent \
   codemirror@6.0.2 @codemirror/lang-json@6.0.2 @codemirror/lang-yaml@6.1.3 @codemirror/lint@6.9.8 \
   @codemirror/state@6.7.6 @codemirror/view@6.44.3 @codemirror/commands@6.11.2 \
   @codemirror/language@6.13.1 @codemirror/search@6.7.3 @codemirror/autocomplete@6.20.4 \
-  esbuild@0.28.2
+  jq-web@0.6.2 esbuild@0.28.2
 ./node_modules/.bin/esbuild deps/cm-entry.mjs --bundle --format=esm --target=es2022 \
   --outfile="$DEST/codemirror.mjs" --log-level=warning
 echo "staged vendor/codemirror.mjs (CodeMirror 6, esbuild)"
@@ -38,11 +40,18 @@ echo "staged vendor/codemirror.mjs (CodeMirror 6, esbuild)"
 fetch_sha "https://esm.sh/jsonrepair@3.8.0/es2022/jsonrepair.bundle.mjs" \
   "42d35e0864e78da61214f92225d1a5f0a226281ec97a9144c494f1c02fc85e62" "jsonrepair.mjs"
 
-# 3. jq-web JS + WASM.
-fetch_sha "https://esm.sh/jq-web@0.5.1/es2022/jq-web.bundle.mjs" \
-  "77859b04a8eb2a45a27e06ad7c4666bd5ad30d2a9f2e4dc0e1b16228c00e851d" "jq.mjs"
-fetch_sha "https://esm.sh/jq-web@0.5.1/jq.wasm.wasm" \
-  "6def1d6cface91c42944793b61c8bbe41fd66349366200f0112509689a5e65b5" "jq.asm.bundle.wasm"
+# 3. jq-web via esbuild. In a worker its wasm is looked for beside the worker
+# (js/); __filename, which it reads first, names this bundle instead. Node's
+# fs/path/crypto are on a branch a browser never takes.
+JQ_WASM_SHA=18d8a3955d212fedd5065e38051397e3041bffc55de09f83aea0ae9da8cb47db
+got="$(sha256sum node_modules/jq-web/jq.wasm | cut -d' ' -f1)"
+if [ "$got" != "$JQ_WASM_SHA" ]; then echo "fetch-deps: sha256 mismatch for jq.wasm ($got)" >&2; exit 1; fi
+./node_modules/.bin/esbuild deps/jq-entry.mjs --bundle --format=esm --target=es2022 --platform=browser \
+  --external:fs --external:path --external:crypto \
+  --banner:js="var __filename = new URL('jq.mjs', import.meta.url).href;" \
+  --outfile="$DEST/jq.mjs" --log-level=warning
+cp node_modules/jq-web/jq.wasm "$DEST/jq.wasm"
+echo "staged vendor/jq.mjs + vendor/jq.wasm (jq-web 0.6.2, esbuild)"
 
 # 4. Ajv (M2 schema validation).
 fetch_sha "https://esm.sh/ajv@8.17.1/es2022/dist/2020.bundle.mjs" \

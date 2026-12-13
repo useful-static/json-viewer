@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { jsonPath } from '../js/jsonpath.js';
 import { diff, diffPreview } from '../js/diff.js';
-import { collectValues } from '../js/tree-query.js';
+import { collectTexts, resultDocument } from '../js/tree-query.js';
+import { parse } from '../js/json-parse.js';
+import { jqMessage } from '../js/jq-worker.js';
 
 const doc = { a: { b: 7 }, items: [{ name: 'x', status: 'ok' }, { name: 'y', status: 'warn' }, { name: 'z', status: 'ok' }], n: [10, 20, 30, 40] };
 
@@ -91,14 +93,19 @@ test('diff respects the cap', () => {
   assert.ok(diff(a, b, 10).length <= 10);
 });
 
-test('collectValues parses single and multiple top-level values', () => {
-  assert.deepEqual(collectValues('{"a":1}'), [{ a: 1 }]);
-  assert.deepEqual(collectValues('1\n2\n3'), [1, 2, 3]);
-  assert.deepEqual(collectValues('"alpha"'), ['alpha']);
-  // jq-style pretty-printed multi-value output
-  assert.deepEqual(collectValues('{\n  "a": 1\n}\n{\n  "a": 2\n}'), [{ a: 1 }, { a: 2 }]);
-  assert.deepEqual(collectValues(''), []);
-  assert.deepEqual(collectValues('   '), []);
+test('collectTexts: the values of a jq result, each as written; resultDocument: one, or an array', () => {
+  assert.deepEqual(collectTexts('{"a":1}'), ['{"a":1}']);
+  assert.deepEqual(collectTexts('1\n2\n3'), ['1', '2', '3']);
+  assert.deepEqual(collectTexts('"alpha"'), ['"alpha"']);
+  assert.deepEqual(collectTexts('{\n  "a": 1\n}\n{\n  "a": 2\n}'), ['{\n  "a": 1\n}', '{\n  "a": 2\n}']);
+  assert.deepEqual(collectTexts(''), []);
+  assert.deepEqual(collectTexts('   '), []);
+  assert.deepEqual(collectTexts('12345678901234567890\n1.10'), ['12345678901234567890', '1.10']);
+  assert.equal(collectTexts(Array.from({ length: 100005 }, (_, i) => String(i)).join('\n')).length, 100005);
+  assert.equal(resultDocument(['{"a": 1.10}']), '{"a": 1.10}\n');
+  const many = resultDocument(['{\n  "a": 12345678901234567890\n}', '"x\\ny"']);
+  assert.equal(many, '[\n  {\n    "a": 12345678901234567890\n  },\n  "x\\ny"\n]\n');
+  assert.equal(parse(many).ok, true);
 });
 
 test('a "__proto__" member is data: toPlain and plainC keep it, JSONPath finds it', async () => {
@@ -198,4 +205,11 @@ test('search returns the best matches of the whole tree, not the first found', a
     assert.equal(m[0].preview, 'id'); assert.equal(m.length, 10);
   }
   assert.equal(fuzzyScore('ab', 'a_b'), fuzzyScore('ab', 'a_b'));
+});
+
+test('jqMessage: the stderr of jq as one line', () => {
+  assert.equal(jqMessage('Non-zero exit code: 3\njq: error: syntax error, unexpected end of file (Unix shell quoting issues?) at <top-level>, line 1:\n.[ \njq: 1 compile error'), 'syntax error, unexpected end of file at line 1 (.[)');
+  assert.equal(jqMessage('Non-zero exit code: 5\njq: parse error: Unfinished JSON term at EOF at line 1, column 5'), 'Unfinished JSON term at EOF at line 1, column 5');
+  assert.equal(jqMessage('Non-zero exit code: 5\njq: error (at <stdin>:0): Cannot index number with "a"'), 'Cannot index number with "a"');
+  assert.equal(jqMessage('jq did not load'), 'jq did not load');
 });

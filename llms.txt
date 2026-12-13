@@ -33,7 +33,7 @@ A document opened from the device, from a URL, or from a share fragment is read 
 - Graph of how the document is structured.
 - Insight: a value preview, related values, and the shape of the selected node.
 - An inferred JSON Schema, and validation against it.
-- Transform: a JSONPath query or a jq filter.
+- Transform: a JSONPath query or a jq filter (jq 1.7: a number it passes through stays exactly as written; arithmetic on one is in doubles).
 - Diff against a second document.
 - Repair malformed JSON. Pretty-print and minify.
 - YAML: open, edit, format and share YAML as YAML; its tree, table, search, JSONPath, jq, schema and diff work as for JSON. Export converts YAML to JSON and JSON to YAML. Numbers, including big integers, are kept exactly.

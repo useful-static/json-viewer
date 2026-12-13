@@ -226,19 +226,26 @@ export function graphModel(root, parts, maxNodes = 200) {
   return { nodes, links, truncated };
 }
 
-// collectValues: parse consecutive top-level JSON values from a text (e.g. jq's
-// raw output, which may emit several newline-separated values). Returns plain
-// values so a multi-value result can be wrapped into one array document.
-export function collectValues(text) {
+// collectTexts: the consecutive top-level JSON values of a text (jq's output:
+// one or several, newline-separated), each as its own text, exactly as written
+// (a big integer or 1.10 as jq passed it through). Stops at one that is not
+// JSON.
+export function collectTexts(text) {
   const values = [];
-  let rest = String(text ?? ''), guard = 0;
-  while (rest.trim() && guard++ < 100000) {
+  let rest = String(text ?? '');
+  while (rest.trim()) {
     const r = parse(rest);
-    if (!r.root || r.root.end === 0) break;
-    values.push(toPlain(r.root));
+    if (!r.root || r.root.end <= r.root.start) break;
+    values.push(rest.slice(r.root.start, r.root.end));
     rest = rest.slice(r.root.end);
   }
   return values;
+}
+// the document a jq result makes: its one value, or its values as an array
+// (each value's lines indented one level: a JSON string holds no raw newline)
+export function resultDocument(texts) {
+  if (texts.length === 1) return texts[0] + '\n';
+  return '[\n' + texts.map((t) => '  ' + t.replace(/\n/g, '\n  ')).join(',\n') + '\n]\n';
 }
 // A path read as a plain value reads it (JSONPath, diff: a repeated key's
 // last member wins) as the tree's parts: each key step without nth names that

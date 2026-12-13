@@ -2,15 +2,35 @@
 // thread. jq on a large document takes seconds -- 11 s on 60 MB -- and on the
 // page it froze everything, with no way to stop it; here the page stays live
 // and Stop ends the run by ending this worker.
+// jq 1.7 (vendor/jq.mjs: deps/jq-entry.mjs) keeps the numbers it passes
+// through as written.
 // in:  { id, text, filter }   out: { id, out } | { id, error }
 let jq = null;
-self.onmessage = async (e) => {
+if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { // (imported elsewhere, for the tests: jqMessage)
   const { id, text, filter } = e.data;
   try {
-    if (!jq) jq = (await import('../vendor/jq.mjs')).default;
+    if (!jq) jq = await (await import('../vendor/jq.mjs')).default;
     const out = await jq.raw(text, filter);
     self.postMessage({ id, out: typeof out === 'string' ? out : JSON.stringify(out, null, 2) });
   } catch (err) {
-    self.postMessage({ id, error: String((err && err.message) || err) });
+    self.postMessage({ id, error: jqMessage(String((err && err.message) || err)) });
   }
 };
+
+// jq's stderr as one line: "Non-zero exit code: 3\njq: error: syntax error,
+// unexpected end of file (Unix shell quoting issues?) at <top-level>, line 1:
+// \n.[\njq: 1 compile error" -> "syntax error, unexpected end of file at
+// line 1 (.[)" -- the page puts "jq: " before it
+export function jqMessage(s) {
+  const lines = s.split('\n').map((l) => l.trim()).filter((l) => l && !/^Non-zero exit code/.test(l));
+  const said = [];
+  let quoted = null;
+  for (const l of lines) {
+    if (/^jq: \d+ compile errors?$/.test(l)) continue;
+    const m = /^jq: (?:error(?: \(at [^)]*\))?: |parse error: )?(.*)$/.exec(l);
+    if (m && l.startsWith('jq:')) said.push(m[1].replace(' (Unix shell quoting issues?)', '').replace(/ at <top-level>, (line \d+):$/, ' at $1').replace(/ at <top-level>, (line \d+)$/, ' at $1'));
+    else if (quoted === null) quoted = l; // (the filter's line, quoted under an error)
+  }
+  if (!said.length) return lines.join(' ') || s;
+  return said.join('; ') + (quoted !== null ? ` (${quoted.length > 60 ? quoted.slice(0, 59) + '…' : quoted})` : '');
+}

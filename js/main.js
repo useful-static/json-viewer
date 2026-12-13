@@ -9,7 +9,7 @@ import { createTree } from './tree-view.js';
 import { createCode } from './code-view.js';
 import { createTable } from './table-view.js';
 import { createGraph } from './graph-view.js';
-import { collectValues } from './tree-query.js';
+import { collectTexts, resultDocument } from './tree-query.js';
 import { createEditor } from './editor.js';
 import { previewLabel } from './preview.js';
 import { shelfSave, shelfList, shelfLoad, shelfDelete } from './shelf.js';
@@ -74,16 +74,23 @@ const reparse = (text, kind = state.kind) => ask('parse', { text, yaml: kind ===
 let editTimer = null, formatHold = 0;
 function scheduleEdit() {
   clearTimeout(editTimer);
-  editTimer = setTimeout(flushEdits, 300);
+  editTimer = setTimeout(sendEdits, 300);
 }
 // One edit in flight at a time: changes made meanwhile collect in the editor
 // and go together when it lands (a YAML edit that converts the whole text
 // takes seconds on a large one; each queued alone would convert it again).
-// A caller awaiting this has every change so far applied.
-let flushing = null;
+// A caller awaiting this has every change so far applied -- after a Format
+// under way, as typing during one is held until it ends (an export, Share
+// or Repair then reads the text with that typing in it).
+let flushing = null, formatRun = null;
 async function flushEdits() {
+  while (formatRun) await formatRun;
+  return sendEdits();
+}
+// (Format's own: the edits so far, not waiting for itself)
+async function sendEdits() {
   clearTimeout(editTimer);
-  if (flushing) { await flushing; return flushEdits(); }
+  if (flushing) { await flushing; return sendEdits(); }
   flushing = flushOnce();
   try { await flushing; } finally { flushing = null; }
 }
@@ -456,12 +463,14 @@ async function boot() {
 
 // -- actions ---------------------------------------------------------------
 async function doFormat(minify) {
-  try { await formatOnce(minify); } finally {
+  const run = formatOnce(minify).catch((err) => tell(err.message)).finally(() => {
     if (code && code.isEditor && !code.isFilling() && code.hasChanges()) scheduleEdit(); // (typing held while it formatted)
-  }
+  });
+  formatRun = run;
+  try { await run; } finally { if (formatRun === run) formatRun = null; }
 }
 async function formatOnce(minify) {
-  await flushEdits(); // format the text as typed, and judge its errors, not the last pause's
+  await sendEdits(); // format the text as typed, and judge its errors, not the last pause's
   if (!state.rootDesc) return;
   if (state.hasError) { tell('fix the syntax errors before formatting'); return; }
   // (its parts, not its path: which of a repeated key is selected)
@@ -498,8 +507,8 @@ async function formatOnce(minify) {
   for (let tries = 0; res === null || typed(); tries++) {
     // (typing again each time: given up, the typing sent -- the worker then
     // holds the editor's text again)
-    if (tries === 3) { tell('the text changed while formatting; format again'); await flushEdits(); return; }
-    await flushEdits();
+    if (tries === 3) { tell('the text changed while formatting; format again'); await sendEdits(); return; }
+    await sendEdits();
     if (gen !== loadGen) return;
     if (state.hasError) { tell('fix the syntax errors before formatting'); return; }
     try { res = await format({ minify, indent: 2 }); } catch (err) { tell(err.message); return; }
@@ -758,9 +767,7 @@ async function runJq() {
   const end = () => { w.terminate(); if (jqWorker === w) jqWorker = null; };
   const stop = () => { end(); finish({ stopped: true }); };
   jqStop = stop;
-  // (after an error -- invalid JSON, a bad filter -- jq-web answers "" to every
-  // later run in that instance, and an import is the same instance: a new worker)
-  w.onmessage = (e) => { if (e.data.id === id) { if (e.data.error != null) end(); finish(e.data); } };
+  w.onmessage = (e) => { if (e.data.id === id) finish(e.data); };
   w.onerror = (e) => { e.preventDefault(); end(); finish({ error: e.message || 'jq did not load' }); };
   // (jq reads JSON: a YAML document's is the worker's)
   // (after the last keystrokes reach it)
@@ -773,10 +780,9 @@ async function runJq() {
   const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = text; box.append(pre);
   const apply = document.createElement('button'); apply.textContent = 'Replace document with result';
   apply.addEventListener('click', () => {
-    const vals = collectValues(text);
+    const vals = collectTexts(text);
     if (!vals.length) { tell('no JSON result to apply'); return; }
-    const doc = JSON.stringify(vals.length === 1 ? vals[0] : vals, null, 2);
-    loadText(doc, { name: 'jq result' });
+    loadText(resultDocument(vals), { name: 'jq result' }); // (numbers as jq wrote them)
   });
   box.append(apply);
 }
