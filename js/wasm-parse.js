@@ -62,6 +62,8 @@ export const wasmFormat = { runs: 0, steps: null };
 // tree -> its text's UTF-8 (a view of the parse's instance), for the trees the
 // module parsed; an edit makes a new tree object, which has none
 const utf8 = new WeakMap();
+// (V8's longest string, in UTF-16 units; a UTF-8 byte makes at most one)
+const STRING_MAX = 0x1fffffe8;
 export function formatFast(c, opts = {}) {
   settle(c); // (the module reads its offsets whole)
   const text = String(c.text);
@@ -98,7 +100,12 @@ function fmt(c, text, opts) {
   if (x.format(wrote.written, opts.minify ? 0 : (opts.indent ?? 2))) return null;
   t.push(performance.now());
   b = x.memory.buffer; // (it may have grown)
-  const out = new TextDecoder().decode(new Uint8Array(b, at(8), at(9)));
+  // (past the longest string the engine makes, Chrome's TextDecoder gives ""
+  // -- that empty text took the document's place: refused instead)
+  const bytes = at(9);
+  if (bytes > STRING_MAX) throw new RangeError(`formatted text of ${bytes} bytes: past the longest string`);
+  const out = new TextDecoder().decode(new Uint8Array(b, at(8), bytes));
+  if (bytes && !out.length) throw new RangeError(`formatted text of ${bytes} bytes did not decode`);
   t.push(performance.now());
   const start = new Uint32Array(b, at(2), len).slice(), end = new Uint32Array(b, at(3), len).slice();
   const keyStart = new Int32Array(b, at(7), len).slice(), lineStarts = new Uint32Array(b, at(10), at(11)).slice();

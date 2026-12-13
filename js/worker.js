@@ -115,6 +115,7 @@ function takeCompact(c) {
     return { kind: 'json', ok: c.ok ?? true, errors, errorsTotal: c.dups.length, hasError: false, stats: { nodes: c.nodes, bytes: c.text.length, depth: c.depth }, root: descC(c, 0) };
   }
   const errors = c.errors;
+  if (c.errorsCut) return { kind: 'json', ok: c.ok ?? true, errors, errorsTotal: errors.length + c.errorsCut, hasError: !c.ok || errors.some((e) => e.severity === 'error'), stats: { nodes: c.nodes, bytes: c.text.length, depth: c.depth }, root: descC(c, 0) };
   return { kind: 'json', ok: c.ok ?? true, errors, stats: { nodes: c.nodes, bytes: c.text.length, depth: c.depth }, root: descC(c, 0) };
 }
 
@@ -162,7 +163,7 @@ function parseResult(t, { invalid = false, utf8 = null } = {}) {
   if (loose) return takeCompact(loose);
   const res = parse(t); // an empty document: no tree at all
   compact = null; root = res.root;
-  return { kind: 'json', ok: res.ok, errors: res.errors, stats: res.stats, root: descOf(res.root) };
+  return { kind: 'json', ok: res.ok, errors: res.errors, ...(res.errorsTotal ? { errorsTotal: res.errorsTotal, hasError: !res.ok || res.errors.some((e) => e.severity === 'error') } : {}), stats: res.stats, root: descOf(res.root) };
 }
 
 function primitiveValue(node) {
@@ -436,17 +437,23 @@ const handle = async (e) => {
         }
         send({ id, text: out, ...res });
       };
+      // (formatted, a text past MAX_TEXT -- or past the longest string a JS
+      // engine makes, deep nesting's indents -- is refused, the document kept)
+      const big = (n) => send({ id, error: n === Infinity ? `formatted, the document would be longer than a browser holds in one text; the limit is ${MAX_TEXT / 1048576} MB` : `formatted, ${tooLarge(n).replace(/^document is/, 'the document would be')}` });
+      const tried = (f) => { try { return f(); } catch (err) { if (err instanceof RangeError || /string length|string longer|too long/i.test(err && err.message)) return null; throw err; } };
       if (compact && compact.errors) {
         // a recovered tree (the page refuses Format while errors stand): written
         // from its view, as format() writes parse()'s tree, and parsed back
-        const out = format(R(), opts);
+        const out = tried(() => format(R(), opts));
+        if (out === null || out.length > MAX_TEXT) { big(out ? out.length : Infinity); return; }
         reply(out, parseResult(out));
         return;
       }
       if (compact) {
         // written from the typed arrays, with the new tree built while writing
         const t0 = performance.now(), runs = wasmFormat.runs;
-        const fc = formatFast(compact, opts); // (the module, else formatCompact)
+        const fc = tried(() => formatFast(compact, opts)); // (the module, else formatCompact)
+        if (fc === null || fc.text.length > MAX_TEXT) { big(fc ? fc.text.length : Infinity); return; }
         // which formatter ran and its ms (the perf probe prints them)
         const formatter = wasmFormat.runs > runs ? 'wasm' : 'js', formatMs = Math.round(performance.now() - t0);
         reply(fc.text, { ...takeCompact(fc.compact), formatter, formatMs, formatSteps: formatter === 'wasm' ? wasmFormat.steps : null });
@@ -455,8 +462,13 @@ const handle = async (e) => {
       if (!root) { send({ id, error: 'no document' }); return; }
       // the formatted tree comes from the formatter itself (no re-parse of
       // its output); a tree it declines (an error node) is re-parsed instead
-      const fp = formatParsed(root, opts);
-      if (!fp) { const out = format(root, opts); reply(out, parseResult(out)); return; }
+      const fp = tried(() => formatParsed(root, opts) || false);
+      if (fp === null || (fp && fp.text.length > MAX_TEXT)) { big(fp ? fp.text.length : Infinity); return; }
+      if (!fp) {
+        const out = tried(() => format(root, opts));
+        if (out === null || out.length > MAX_TEXT) { big(out ? out.length : Infinity); return; }
+        reply(out, parseResult(out)); return;
+      }
       root = fp.root; text = fp.text;
       reply(fp.text, { ok: fp.ok, errors: fp.errors, stats: fp.stats, root: descOf(fp.root) });
     } else if (cmd === 'share') {

@@ -332,6 +332,7 @@ export function editCompact(c, text, from, to) {
   const { type, start, end, first, next, count, keyStart } = c;
   const loose = !!c.errors;
   if (loose && c.depth >= MAX_DEPTH) return null; // a value past the limit is not in its depth
+  if (loose && c.errorsCut) return null; // (its error list is cut: a re-parse counts them again)
   // in a recovered tree, a container the text ended inside has no closing bracket
   const open = loose ? new Set(c.errors.filter((e) => e.severity === 'error' && /^unterminated (object|array):/.test(e.message)).map((e) => e.offset)) : null;
   // descend to the deepest container whose brackets enclose [from, to)
@@ -583,6 +584,7 @@ export function editCompact(c, text, from, to) {
 // with its own bracket exactly at `to`. Its errors then carry no line/col
 // (the caller places them) and its line starts list the breaks inside it.
 export const ERR = 8;
+export const LOOSE_ERR_CAP = 100000;
 export function parseLoose(text, range = null) {
   const n = text.length;
   let cap = 1024 + ((range ? (range.run && range.run.stop >= 0 ? range.run.stop : range.to) - range.from : n) >> 3);
@@ -606,8 +608,19 @@ export function parseLoose(text, range = null) {
     type[len] = t; start[len] = s; end[len] = s; first[len] = -1; next[len] = -1; count[len] = 0; keyStart[len] = -1;
     return len++;
   };
-  const error = (message, at = pos) => { errors.push({ message, offset: at, severity: 'error' }); errMeta.push({ emit: pos, member: -1 }); };
-  const warn = (message, at = pos, member = -1) => { errors.push({ message, offset: at, severity: 'warning' }); errMeta.push({ emit: pos, member }); };
+  // (past LOOSE_ERR_CAP an error is counted, not kept: 16 MB of "a," made
+  // 24 M of them, a 7.5 GB heap; a tree with uncounted ones re-parses whole
+  // on an edit -- editCompact merges the list)
+  let cut = 0, cutError = false;
+  const error = (message, at = pos) => {
+    if (errors.length >= LOOSE_ERR_CAP) { cut++; cutError = true; return; }
+    errors.push({ message, offset: at, severity: 'error' }); errMeta.push({ emit: pos, member: -1 });
+  };
+  const warn = (message, at = pos, member = -1, key) => {
+    if (errors.length >= LOOSE_ERR_CAP) { cut++; return; }
+    errors.push({ message, offset: at, severity: 'warning' });
+    errMeta.push(key === undefined ? { emit: pos, member } : { emit: pos, member, key });
+  };
   const ws = () => { for (;;) { const c = text.charCodeAt(pos); if (c === 32 || c === 9 || c === 10 || c === 13) pos++; else return; } };
   const isDigit = (c) => c >= 48 && c <= 57;
   const digits = () => { while (isDigit(text.charCodeAt(pos))) pos++; };
@@ -776,7 +789,7 @@ export function parseLoose(text, range = null) {
         if (only === null && !seen) only = key;
         else {
           if (!seen) { seen = new Set(); seen.add(only); }
-          if (seen.has(key)) { warn(`duplicate key "${key}"`, ks, v); errMeta[errMeta.length - 1].key = key; } else seen.add(key);
+          if (seen.has(key)) warn(`duplicate key "${key}"`, ks, v, key); else seen.add(key);
         }
       }
       link(v);
@@ -853,6 +866,7 @@ export function parseLoose(text, range = null) {
       return null; // (pos >= n) unterminated
     }
     if (closed ? stop >= 0 || pos !== range.to : false) return null;
+    if (cut) return null; // (errors left out: the merge needs them all)
     for (let p = text.indexOf('\n', range.from); p >= 0 && p < pos; p = text.indexOf('\n', p + 1)) lines.push(p + 1);
     return {
       text, len,
@@ -866,7 +880,7 @@ export function parseLoose(text, range = null) {
     value(range.depth);
     // closed by its own bracket at `to` (the text ending inside it raises
     // "unterminated" with its start as the offset)
-    if (pos !== range.to || errors.some((e) => e.offset === range.from && /^unterminated (object|array):/.test(e.message))) return null;
+    if (cut || pos !== range.to || errors.some((e) => e.offset === range.from && /^unterminated (object|array):/.test(e.message))) return null;
     for (let p = text.indexOf('\n', range.from); p >= 0 && p < range.to; p = text.indexOf('\n', p + 1)) lines.push(p + 1);
     return {
       text, len,
@@ -889,7 +903,8 @@ export function parseLoose(text, range = null) {
     lineStarts: Uint32Array.from(lines), nodes, depth: maxDepth, dups: [], vals, keys, errMeta,
   };
   c.errors = errors.map((e) => ({ message: e.message, ...lineCol(c, e.offset), offset: e.offset, severity: e.severity }));
-  c.ok = !errors.some((e) => e.severity === 'error');
+  c.ok = !cutError && !errors.some((e) => e.severity === 'error');
+  if (cut) c.errorsCut = cut; // (errors raised past LOOSE_ERR_CAP, not kept)
   return c;
   }
 }

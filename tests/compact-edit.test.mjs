@@ -294,3 +294,18 @@ test('an edited tree holding its offset shift reads as a fresh parse does', asyn
   }
   assert.ok(held >= 3, `held ${held}`);
 });
+
+test('parseLoose and parse keep at most 100,000 problems, count the rest; an edit on a cut tree re-parses', async () => {
+  const { parse } = await import('../js/json-parse.js');
+  const t = '{' + 'a,'.repeat(100000) + '}';
+  const c = parseLoose(t);
+  assert.equal(c.errors.length, 100000);
+  assert.equal(c.errors.length + c.errorsCut, 300000 - 1); // (three per "a,": the reviewer's 1.5 a char)
+  assert.equal(c.ok, false);
+  const p = parse(t);
+  assert.equal(p.errors.length, 100000);
+  assert.equal(p.errorsTotal, c.errors.length + c.errorsCut);
+  assert.equal(editCompact0(c, t.slice(0, 1) + '"x":1,' + t.slice(1), 1, 1), null); // (the merge needs every error)
+  const small = parseLoose('{a,a}');
+  assert.equal(small.errorsCut, undefined);
+});

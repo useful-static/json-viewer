@@ -368,7 +368,22 @@ async function loadText(text, opts = {}) {
 // kept, would open that one again on a reload or when copied.
 function pageUrl(src) {
   const want = location.pathname + (src ? '?src=' + encodeURIComponent(src) : '');
-  if (location.pathname + location.search + location.hash !== want) history.replaceState(null, '', want);
+  shownEntry = ++entrySeq;
+  history.replaceState({ jp: shownEntry }, '', want);
+}
+// Back / Forward: each history entry is the document it showed -- a share
+// link's is in its address, a dropped or pasted one's only here (the last
+// ENTRY_KEEP, each at most ENTRY_MAX chars, as it was left: its edits too).
+// An entry with neither shows what its address names, or the empty page.
+const entryDocs = new Map();
+let shownEntry = 0, entrySeq = 0;
+const ENTRY_KEEP = 8, ENTRY_MAX = 8 * 1048576;
+function keepShown() {
+  if (!shownEntry || !state.rootDesc) return;
+  const text = String(currentText() ?? '');
+  entryDocs.delete(shownEntry);
+  if (text && text.length <= ENTRY_MAX) entryDocs.set(shownEntry, { text, kind: state.kind });
+  while (entryDocs.size > ENTRY_KEEP) entryDocs.delete(entryDocs.keys().next().value);
 }
 async function loadText1(text, opts) {
   let res;
@@ -469,15 +484,25 @@ function openShare(frag, path) {
     } catch (err) { tell('bad share link: ' + err.message); return false; }
   });
 }
-addEventListener('hashchange', () => {
+addEventListener('hashchange', async () => {
+  keepShown();
+  const id = history.state && history.state.jp;
+  const kept = id ? entryDocs.get(id) : null;
   const frag = readShareFragment(location.hash);
-  if (frag) openShare(frag, new URLSearchParams(location.search).get('path'));
+  const params = new URLSearchParams(location.search);
+  if (kept) {
+    // (as it was left; the address stays the entry's own)
+    if (await asLoad(() => loadText1(kept.text, { yaml: kept.kind === 'yaml' }))) shownEntry = id;
+  } else if (frag) {
+    if (await openShare(frag, params.get('path'))) { shownEntry = ++entrySeq; history.replaceState({ jp: shownEntry }, ''); }
+  } else if (params.get('src') || params.get('url')) loadUrl(params.get('src') || params.get('url'));
+  else if (state.rootDesc) { newDoc(); shownEntry = 0; }
 });
 async function boot() {
   await initCode();
   const frag = readShareFragment(location.hash);
   const params = new URLSearchParams(location.search);
-  if (frag) { await openShare(frag, params.get('path')); return; }
+  if (frag) { if (await openShare(frag, params.get('path'))) { shownEntry = ++entrySeq; history.replaceState({ jp: shownEntry }, ''); } return; }
   // src is the name, as on cad.place. url still opens a link already shared.
   const url = params.get('src') || params.get('url');
   if (url) { loadUrl(url); return; }
@@ -601,7 +626,7 @@ function newDoc() {
   $('viewer').hidden = true; $('empty').hidden = false; $('lint').hidden = true;
   $('paste').value = ''; $('status').textContent = ''; $('selpath').textContent = '$';
   document.title = 'json.place';
-  history.replaceState(null, '', location.pathname);
+  history.replaceState(null, '', location.pathname); shownEntry = 0;
 }
 
 // -- search ----------------------------------------------------------------

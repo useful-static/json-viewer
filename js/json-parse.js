@@ -8,13 +8,17 @@ export const MAX_DEPTH = 1000;
 const WS = new Set([' ', '\t', '\n', '\r']);
 const HEX = new Set('0123456789abcdefABCDEF');
 
+// (a text of nothing but errors makes ~1.5 per char: the first ERRORS_KEPT are
+// kept, the rest counted -- errorsTotal)
+export const ERRORS_KEPT = 100000;
 export function parse(text) {
   const p = new Parser(text);
   const root = p.parseDocument();
   return {
-    ok: root !== null && !p.errors.some((e) => e.severity === 'error'),
+    ok: root !== null && !p.cutError && !p.errors.some((e) => e.severity === 'error'),
     root,
     errors: p.errors,
+    ...(p.cut ? { errorsTotal: p.errors.length + p.cut } : {}),
     stats: { nodes: p.nodes, bytes: text.length, depth: p.maxDepth },
   };
 }
@@ -26,6 +30,7 @@ class Parser {
     this.line = 1;
     this.col = 1;
     this.errors = [];
+    this.cut = 0; this.cutError = false; // (problems past ERRORS_KEPT: counted, not kept)
     this.nodes = 0;
     this.maxDepth = 0;
   }
@@ -66,11 +71,13 @@ class Parser {
   here() { return { offset: this.pos, line: this.line, col: this.col }; }
 
   error(message, at) {
+    if (this.errors.length >= ERRORS_KEPT) { this.cut++; this.cutError = true; return; }
     const h = at || this.here();
     this.errors.push({ message, line: h.line, col: h.col, offset: h.offset, severity: 'error' });
   }
 
   warn(message, at) {
+    if (this.errors.length >= ERRORS_KEPT) { this.cut++; return; }
     const h = at || this.here();
     this.errors.push({ message, line: h.line, col: h.col, offset: h.offset, severity: 'warning' });
   }
