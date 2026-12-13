@@ -217,7 +217,40 @@ export function parseCompact(text, range = null) {
   try { return finish(); } finally { reach = pos; }
   function finish() {
   let top = null;
-  if (range && range.run) {
+  if (range && range.run && range.run.obj) {
+    // a run of object members, as the array's run below: from a member's key
+    // (or just past '{' when atOpen) to `stop`, the next unchanged member's
+    // key -- or, stop -1, through the '}' ending exactly at `to`. Its keys
+    // decoded (top.keys): the edit checks them against the object's others.
+    const { stop, atOpen } = range.run;
+    let tf = -1, last = -1, cnt = 0, closed = false;
+    const runKeys = [];
+    if (atOpen) { ws(); if (text.charCodeAt(pos) === 125) { pos++; closed = true; } }
+    while (!closed) {
+      ws();
+      if (stop >= 0) { if (pos === stop) break; if (pos > stop) throw SPAN; }
+      if (text.charCodeAt(pos) !== 34) throw BAIL;
+      const ks = pos;
+      const esc = string();
+      const ke = pos;
+      keys++;
+      ws();
+      if (text.charCodeAt(pos) !== 58) throw BAIL;
+      pos++;
+      const v = value(range.depth);
+      keyStart[v] = ks;
+      runKeys.push(esc ? JSON.parse(text.slice(ks, ke)) : text.slice(ks + 1, ke - 1));
+      if (last < 0) tf = v; else next[last] = v;
+      last = v; cnt++;
+      ws();
+      const ch = text.charCodeAt(pos);
+      if (ch === 44) { pos++; continue; }
+      if (ch === 125) { pos++; closed = true; break; }
+      throw BAIL;
+    }
+    if (closed ? stop >= 0 || pos !== n : false) throw SPAN;
+    top = { first: tf, last, count: cnt, end: pos, keys: runKeys };
+  } else if (range && range.run) {
     // a run of array elements (range.depth is theirs), read as the array's
     // loop reads them from `from` (an element start, or just past '[' when
     // atOpen) to `stop` (the next unchanged element's start, at the loop's
@@ -299,6 +332,21 @@ function moveBy(s, d) {
   if (s.errors) { for (const e of s.errors) e.offset += d; for (const m of s.errMeta) m.emit += d; }
   return s;
 }
+// a key's value, from its opening quote (escapes decoded)
+function keyAt(t, ks) {
+  let i = ks + 1, esc = false;
+  for (;;) { const ch = t.charCodeAt(i); if (ch === 92) { esc = true; i += 2; continue; } if (ch === 34 || i >= t.length) break; i++; }
+  const raw = t.slice(ks, i + 1);
+  return esc ? JSON.parse(raw) : raw.slice(1, -1);
+}
+// a member's key: a recovered tree's own for a key it recovered (null: none)
+const memberKey = (c, v) => (c.keys && c.keys.has(v) ? c.keys.get(v) : keyAt(c.text, c.keyStart[v]));
+// each key's count among object C's members (none for no key)
+function keyCounts(c, C) {
+  const m = new Map();
+  for (let v = c.first[C]; v >= 0; v = c.next[v]) { const k = memberKey(c, v); if (k !== null) m.set(k, (m.get(k) || 0) + 1); }
+  return m;
+}
 export function editCompact(c, text, from, to) {
   settle(c); // (a shift still held from the edit before: applied, the tree read as it is)
   const delta = text.length - c.text.length;
@@ -353,6 +401,7 @@ export function editCompact(c, text, from, to) {
   // What is re-parsed and replaced: the old ids [A, B), the values that
   // start in the old offsets [R0, R1), by sub (its ids moved up by A).
   let A, B, R0, R1, sub = null, subLoose = false, run = null;
+  let objKeys = null; // (an object run's key counts, carried to the new tree)
   // In an array, only the elements around the edit: each element is read the
   // same way wherever the loop is (at its top, past '[' or a ',', whitespace
   // skipped), so from the last element starting at or before the edit, a
@@ -400,6 +449,66 @@ export function editCompact(c, text, from, to) {
       else if (err !== SPAN) throw err;
     }
     if (s) { sub = s; subLoose = sl; A = atOpen ? C + 1 : p; B = j >= 0 ? j : tailOf(C); R0 = r0; R1 = r1; run = { prev, j, oldTop }; editStats.runs++; }
+  }
+  // In a valid object, the members around the edit, as an array's elements
+  // above -- read from the last member whose key starts at or before the edit
+  // to the key of the first after it -- when no key the run had or has is
+  // any other member's: then no repeated key (a warning, on the later one)
+  // changes outside it. (Else, and in a recovered tree, the whole object.)
+  // Each key's count in the object is kept with the tree (objKeys) while
+  // edits stay in it: the first edit there reads its keys, the next ones
+  // only the run's.
+  else if (type[C] === OBJ) {
+    // (recovered: as the array's -- the run's first member and the first
+    // after it each led to by a plain ","; a recovered key, its tree's)
+    const plainComma = (a, b) => {
+      let i = a, ch = c.text.charCodeAt(i);
+      while (ch === 32 || ch === 9 || ch === 10 || ch === 13) ch = c.text.charCodeAt(++i);
+      if (ch !== 44) return false;
+      ch = c.text.charCodeAt(++i);
+      while (ch === 32 || ch === 9 || ch === 10 || ch === 13) ch = c.text.charCodeAt(++i);
+      return i === b;
+    };
+    // (the walk keeps the last RING members; the one to start from is the
+    // latest a plain ',' led to, checked from the end back -- none among them
+    // in a recovered tree, and the object is read whole)
+    const RING = 64, ring = new Int32Array(RING + 1);
+    let seenN = 0, last = -1, v = first[C];
+    while (v >= 0 && keyStart[v] <= from) { ring[seenN++ % (RING + 1)] = v; last = v; v = next[v]; }
+    let prev = -1, p = -1, ok = true;
+    for (let i = seenN - 1; i >= Math.max(0, seenN - RING); i--) {
+      const x = ring[i % (RING + 1)], before = i > 0 ? ring[(i - 1) % (RING + 1)] : -1;
+      if (before < 0 || !loose || plainComma(end[before], keyStart[x])) { p = x; prev = before; break; }
+      if (i === Math.max(0, seenN - RING)) ok = false;
+    }
+    let j = v, pj = last;
+    while (j >= 0 && keyStart[j] < to) { pj = j; j = next[j]; }
+    while (j >= 0 && loose && pj >= 0 && !plainComma(end[pj], keyStart[j])) { pj = j; j = next[j]; }
+    const atOpen = p < 0;
+    let oldTop = 0;
+    const oldKeys = [];
+    if (ok) for (let x = atOpen ? first[C] : p; x >= 0 && x !== j; x = next[x]) { oldTop++; oldKeys.push(memberKey(c, x)); }
+    const r0 = atOpen ? start[C] + 1 : keyStart[p], r1 = j >= 0 ? keyStart[j] : oldEnd;
+    const rng = { from: r0, to: oldEnd + delta, depth: depthC + 1, run: { obj: true, stop: j >= 0 ? keyStart[j] + delta : -1, atOpen, afterComma: prev >= 0 } };
+    let s = null, sl = false;
+    if (ok) try { s = parseAt(parseCompact, rng); } catch (err) {
+      if (err === BAIL && loose) { s = parseAt(parseLoose, rng); sl = true; if (s && s.depth >= MAX_DEPTH) s = null; }
+      else if (err !== BAIL && err !== SPAN) throw err;
+    }
+    if (s) {
+      // (taken off the old tree: the counts change for the new one, and an old
+      // tree used again -- an undo -- counts its keys afresh)
+      const counts = c.objKeys && c.objKeys.id === C ? c.objKeys.counts : keyCounts(c, C);
+      c.objKeys = null;
+      const runKeys = s.top.keys.filter((k) => k !== null), was = new Set(oldKeys.filter((k) => k !== null)), now = new Set(runKeys);
+      const free = now.size === runKeys.length && [...was].every((k) => counts.get(k) === 1) && runKeys.every((k) => (counts.get(k) ?? 0) === (was.has(k) ? 1 : 0));
+      if (free) {
+        for (const k of was) counts.delete(k);
+        for (const k of now) counts.set(k, 1);
+        objKeys = { id: C, counts };
+        sub = s; subLoose = sl; A = atOpen ? C + 1 : p; B = j >= 0 ? j : tailOf(C); R0 = r0; R1 = r1; run = { prev, j, oldTop }; editStats.objRuns = (editStats.objRuns || 0) + 1;
+      }
+    }
   }
   // Else the whole container. A syntax error INSIDE it (before it closes)
   // is one the whole text has too: a full parse reaches the container in the
@@ -559,6 +668,7 @@ export function editCompact(c, text, from, to) {
   }
   const nodes = c.nodes - oldCounted + sub.nodes;
   const out = { text, len, type: T, start: S, end: E, first: F, next: N, count: K, keyStart: KS, lineStarts: L, nodes, depth, dups };
+  if (objKeys) Object.defineProperty(out, 'objKeys', { value: objKeys, writable: true }); // (not a field the tree compares by)
   if ((nodeShift && nodeShift.y0 < len) || lineShift) out.shift = { y0: nodeShift && nodeShift.y0 < len ? nodeShift.y0 : len, d: nodeShift ? nodeShift.d : 0, j0: lineShift ? lineShift.j0 : L.length, ld: lineShift ? lineShift.ld : 0 };
   if (errs) {
     if (errs.some(([e]) => e.severity === 'error')) {
@@ -846,6 +956,66 @@ export function parseLoose(text, range = null) {
   try { return finish(); } finally { reach = pos; }
   function finish() {
   const lines = [];
+  if (range && range.run && range.run.obj) {
+    // parseCompact's object run mode, with object()'s recovery: null unless
+    // the members end at `stop` at the loop's top, or (stop -1) at the
+    // object's own '}' ending exactly at `to`; null too for a key twice in
+    // the run (its warning: the edit takes the whole object then). top.keys:
+    // the run's keys (null: no key)
+    const { stop, atOpen, afterComma } = range.run;
+    let tf = -1, last = -1, cnt = 0, closed = false;
+    const runKeys = [], inRun = new Set();
+    if (atOpen) { ws(); if (text.charCodeAt(pos) === 125) { pos++; closed = true; } }
+    else if (afterComma) { ws(); if (text.charCodeAt(pos) === 125) { error('trailing comma in object'); pos++; closed = true; } }
+    while (!closed) {
+      ws();
+      if (stop >= 0) { if (pos === stop) break; if (pos > stop) return null; }
+      if (pos >= n) return null; // unterminated
+      if (text.charCodeAt(pos) === 125) { pos++; closed = true; break; }
+      const ks = pos;
+      let key = null, keyClean = true;
+      if (text.charCodeAt(pos) === 34) {
+        key = string(ks); keyClean = strClean; nodes++;
+      } else {
+        error('object key must be a double-quoted string');
+        let bare = '';
+        for (;;) { const ch = text.charCodeAt(pos); if (pos >= n || ch === 58 || ch === 44 || ch === 123 || ch === 125) break; bare += text[pos++]; }
+        key = bare.trim() || null;
+        keyClean = false;
+        if (key !== null) warn(`unquoted key "${key}"`, ks);
+      }
+      ws();
+      if (text.charCodeAt(pos) === 58) pos++;
+      else error('expected ":" after object key');
+      const v = value(range.depth);
+      keyStart[v] = ks;
+      if (!keyClean) keys.set(v, key);
+      if (key !== null) { if (inRun.has(key)) return null; inRun.add(key); }
+      runKeys.push(key);
+      if (last < 0) tf = v; else next[last] = v;
+      last = v; cnt++;
+      ws();
+      const ch = text.charCodeAt(pos);
+      if (ch === 44) { pos++; ws(); if (text.charCodeAt(pos) === 125) { error('trailing comma in object'); pos++; closed = true; break; } continue; }
+      if (ch === 125) { pos++; closed = true; break; }
+      if (pos >= n) return null;
+      error('expected "," or "}" after object value');
+      resync(125);
+      if (text.charCodeAt(pos) === 44) { pos++; continue; }
+      if (text.charCodeAt(pos) === 125) { pos++; closed = true; break; }
+      return null; // (pos >= n) unterminated
+    }
+    if (closed ? stop >= 0 || pos !== range.to : false) return null;
+    if (cut) return null; // (errors left out: the merge needs them all)
+    for (let p = text.indexOf('\n', range.from); p >= 0 && p < pos; p = text.indexOf('\n', p + 1)) lines.push(p + 1);
+    return {
+      text, len,
+      type: type.slice(0, len), start: start.slice(0, len), end: end.slice(0, len),
+      first: first.slice(0, len), next: next.slice(0, len), count: count.slice(0, len), keyStart: keyStart.slice(0, len),
+      lineStarts: Uint32Array.from(lines), nodes, depth: maxDepth, vals, keys, errMeta, errors,
+      top: { first: tf, last, count: cnt, end: pos, keys: runKeys },
+    };
+  }
   if (range && range.run) {
     // parseCompact's run mode, with array()'s recovery: null unless the
     // elements end at `stop` at the loop's top, or (stop -1) at the array's

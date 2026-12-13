@@ -75,3 +75,11 @@ test('decodeShare: a damaged link is refused, not read wrong; white space in it 
   for (const junk of ['%20', '&utm_source=chat', '!']) await assert.rejects(decodeShare(p + junk), /damaged/);
   assert.equal(await decodeShare(p.slice(0, 3) + '\n ' + p.slice(3)), '{"a":1}');
 });
+
+test('decodeShare: a link whose text is past the limit is refused as it inflates, by its chars', async () => {
+  const { deflateRawSync } = await import('node:zlib');
+  const link = (buf) => 'z' + bytesToB64url(new Uint8Array(deflateRawSync(buf)));
+  assert.equal((await decodeShare(link(Buffer.from('€'.repeat(1000))), 1000)).length, 1000);
+  for (const buf of [Buffer.alloc(1001, 0x61), Buffer.from('€'.repeat(1001)), Buffer.alloc(1001, 0x80)])
+    await assert.rejects(decodeShare(link(buf), 1000), /too large/);
+});

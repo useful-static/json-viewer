@@ -329,3 +329,32 @@ test('a recovered array: the element kept after an edited run is led to by a pla
     assert.deepEqual(got ? got.errors : want.errors, want.errors, t);
   }
 });
+
+test('an object: an edit reads only the members around it, unless a key it had or has is another member\'s', () => {
+  const big = '{' + Array.from({ length: 5000 }, (_, i) => `"k${i}": ${i}`).join(', ') + '}';
+  const same = (a, b) => { assert.equal(a.len, b.len); for (const f of ['type', 'start', 'end', 'first', 'next', 'count', 'keyStart']) assert.deepEqual(Array.from(a[f].subarray(0, a.len)), Array.from(b[f].subarray(0, b.len)), f); assert.deepEqual(a.dups || [], b.dups || []); };
+  const cases = [
+    [big.indexOf('2500') , 0, '7', true],             // a value typed into
+    [big.indexOf('"k10"'), 5, '"k11"', false],       // renamed onto a key the object has: a duplicate
+    [big.indexOf('"k10"'), 5, '"new"', true],        // renamed to a key it does not
+    [big.indexOf(', "k20"'), 0, ', "k3": 1', false],  // a member added with another's key
+  ];
+  for (const [from, len, ins, run] of cases) {
+    let c = parseCompact(big);
+    const next = big.slice(0, from) + ins + big.slice(from + len);
+    const n0 = editStats.objRuns || 0;
+    const got = editCompact0(c, next, from, from + len);
+    settle(got);
+    same(got, parseCompact(next));
+    assert.equal((editStats.objRuns || 0) - n0, run ? 1 : 0, ins);
+  }
+  // a recovered object (a stray character in it): the run, the errors a fresh parse lists
+  const broken = big.replace('"k4000": 4000', '"k4000": 4000 x');
+  const at = broken.indexOf('1000'), next = broken.slice(0, at) + '9' + broken.slice(at);
+  const n0 = editStats.objRuns || 0;
+  const got = editCompact0(parseLoose(broken), next, at, at), want = parseLoose(next);
+  settle(got);
+  same(got, want);
+  assert.deepEqual(got.errors.map((e) => [e.message, e.offset]), want.errors.map((e) => [e.message, e.offset]));
+  assert.equal((editStats.objRuns || 0) - n0, 1);
+});

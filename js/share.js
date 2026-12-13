@@ -57,19 +57,25 @@ async function pipe(bytes, stream, maxOut = Infinity) {
 }
 
 // (maxBytes: a link inflating past it is refused as it inflates -- a small
-// link can hold a huge document)
-async function unpipe(bytes, stream, maxBytes = Infinity) {
+// link can hold a huge document; maxChars: one whose text is surely longer,
+// counted as it inflates -- each byte that starts a UTF-8 / WTF-8 sequence is
+// at least one char, and so is each continuation byte past three in a row,
+// which no sequence has: a char of its own once decoded)
+async function unpipe(bytes, stream, maxBytes = Infinity, maxChars = Infinity) {
   const ds = new DecompressionStream(stream);
   const writer = ds.writable.getWriter();
   writer.write(bytes).catch(() => {}); writer.close().catch(() => {});
   const chunks = [];
   const reader = ds.readable.getReader();
-  let len = 0;
+  let len = 0, chars = 0, run = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     chunks.push(value); len += value.length;
-    if (len > maxBytes) { reader.cancel().catch(() => {}); throw new Error('the shared document is too large'); }
+    if (maxChars < Infinity) for (let i = 0; i < value.length; i++) {
+      if ((value[i] & 0xc0) !== 0x80) { chars++; run = 0; } else if (++run > 3) chars++;
+    }
+    if (len > maxBytes || chars > maxChars) { reader.cancel().catch(() => {}); throw new Error('the shared document is too large'); }
   }
   const out = new Uint8Array(len); let o = 0;
   for (const c of chunks) { out.set(c, o); o += c.length; }
@@ -126,8 +132,8 @@ export async function encodeShare(text, maxLen = Infinity) {
 }
 export const TOO_LARGE = 'too large to share as a link — download the file and share that instead';
 
-// (maxLen: the text's limit, in chars -- a link inflating past 3 bytes a char,
-// as long as UTF-8 / WTF-8 makes a text that long, is refused as it inflates,
+// (maxLen: the text's limit, in chars -- a link inflating to a text surely
+// longer is refused as it inflates, so past maxLen chars, not 3 bytes a char;
 // the rest once decoded)
 export async function decodeShare(payload, maxLen = Infinity) {
   const maxBytes = 3 * maxLen;
@@ -142,7 +148,7 @@ export async function decodeShare(payload, maxLen = Infinity) {
   let out;
   if (marker === 'z' || marker === 'Z') {
     if (typeof DecompressionStream !== 'function') throw new Error('this browser cannot decompress the share link');
-    out = await unpipe(bytes, 'deflate-raw', maxBytes);
+    out = await unpipe(bytes, 'deflate-raw', maxBytes, maxLen);
   } else if (marker === 'r' || marker === 'R') {
     out = bytes;
   } else {
