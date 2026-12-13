@@ -112,11 +112,36 @@ export function setMember(o, key, v) {
   if (key === '__proto__') Object.defineProperty(o, key, { value: v, enumerable: true, writable: true, configurable: true });
   else o[key] = v;
 }
-// A number's raw text as a value: exact, an integer past 2^53 is a BigInt
-// (for diff and JSONPath: 9007199254740993 is not 9007199254740992), else a
-// Number (Ajv validates Numbers)
+// A number's raw text as a value: exact, an integer that a Number does not
+// give back -- its shortest decimal is another value -- is a BigInt (for diff
+// and JSONPath: 9007199254740993 is not 9007199254740992), in whatever
+// spelling (9.007199254740993e15 too); every other is a Number, 1e23 and
+// 6.02e23 as written. The choice depends on the value only, so one value is
+// always one type (1e16 === 10000000000000000). Not exact: a Number (Ajv
+// validates Numbers).
+const NUM_PARTS = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
+// (sign, significant digits, exponent: the decimal value, trailing zeros out)
+function decimal(raw) {
+  const m = NUM_PARTS.exec(raw);
+  if (!m) return null;
+  const frac = m[3] || '';
+  let digits = (m[2] + frac).replace(/^0+/, ''), e = Number(m[4] || 0) - frac.length;
+  if (!digits) return { neg: '', digits: '0', e: 0 };
+  const z = digits.length - digits.replace(/0+$/, '').length;
+  return { neg: m[1], digits: digits.slice(0, digits.length - z), e: e + z };
+}
 export function numberOf(raw, exact) {
-  return exact && /^-?\d{16,}$/.test(raw) && !Number.isSafeInteger(Number(raw)) ? BigInt(raw) : Number(raw);
+  const n = Number(raw);
+  // (a Number not an integer: the value is not one; an integer under 2^53: it
+  // is exact -- only one past it can be a BigInt)
+  if (!exact || !Number.isInteger(n) || Math.abs(n) < 2 ** 53) return n;
+  const s = String(n); // (written as JS writes it -- 1.5e+300: the value is the Number's)
+  if (raw === s || (s.length > 2 && raw.length === s.length - 1 && raw === s.replace('e+', 'e'))) return n;
+  const d = decimal(raw);
+  if (!d || d.e < 0 || d.digits.length + d.e > 1000 || !Number.isFinite(n)) return n; // (not an integer; or past any Number)
+  const back = decimal(s.replace('e+', 'e'));
+  if (back && back.digits === d.digits && back.e === d.e) return n;
+  return BigInt(d.digits) * 10n ** BigInt(d.e) * (d.neg ? -1n : 1n);
 }
 export function toPlain(node, exact = false) {
   if (!node) return null;

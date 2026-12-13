@@ -14,3 +14,8 @@ test('a 1.1 timestamp is its text as written, and !!binary its base64', () => {
 test('collections nested past the library\'s stack: said, not a RangeError', () => {
   assert.throws(() => yamlDocument(Y, 'a: ' + '['.repeat(20000) + ']'.repeat(20000) + '\n'), /^Error: YAML: nested too deeply to convert$/);
 });
+
+test('a 1.1 timestamp as a key is its text as written too', () => {
+  const r = yamlDocument(Y, '%YAML 1.1\n---\n2001-12-14: day\n? !!binary aGVsbG8=\n: b\n');
+  assert.deepEqual(JSON.parse(r.text), { '2001-12-14': 'day', 'aGVsbG8=': 'b' });
+});

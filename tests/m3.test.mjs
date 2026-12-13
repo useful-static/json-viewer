@@ -132,3 +132,17 @@ test('diff and JSONPath keep integers past 2^53 exact', async () => {
   assert.equal(jsonPath([a, b], '$[?(@.id == 9007199254740993)]').length, 1);
   assert.equal(typeof plainC(parseCompact('[9007199254740993]'), 0)[0], 'number'); // (Ajv's: Numbers)
 });
+
+test('exact numbers: one value is one type, whatever its spelling', async () => {
+  const { numberOf } = await import('../js/tree-query.js');
+  const same = [['1e16', '10000000000000000'], ['1e23', '100000000000000000000000'], ['9007199254740993', '9.007199254740993e15'], ['9007199254740993', '9007199254740993.0'], ['-9007199254740993', '-90071992547409930e-1']];
+  for (const [a, b] of same) assert.ok(numberOf(a, true) === numberOf(b, true), `${a} === ${b}`);
+  assert.equal(typeof numberOf('9007199254740993', true), 'bigint');
+  assert.equal(numberOf('6.02e23', true), 6.02e23);
+  assert.equal(numberOf('1.5e300', true), 1.5e300);
+  assert.notEqual(numberOf('99999999999999999999999', true), numberOf('1e23', true));
+  assert.notEqual(numberOf('9007199254740993', true), numberOf('9007199254740992', true));
+  const doc = [{ n: numberOf('10000000000000000', true) }, { n: numberOf('1e16', true) }];
+  assert.deepEqual(jsonPath(doc, '$[?(@.n==1e16)]').map((m) => m.path), ['$[0]', '$[1]']);
+  assert.deepEqual(diff({ n: numberOf('1e16', true) }, { n: numberOf('10000000000000000', true) }), []);
+});

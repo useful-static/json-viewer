@@ -52,13 +52,16 @@ export function searchC(c, query, opts = {}) {
   const lq = query.toLowerCase(), q = Array.from({ length: lq.length }, (_, i) => lq.charCodeAt(i)); // (code units, as maybe reads)
   // [from, to) of the source might hold q as a subsequence (escapes: always
   // maybe); a char past ASCII is folded whole, as fuzzyScore's toLowerCase
-  // folds it ("İ" is two chars lower case; a pair is one char)
+  // folds it ("İ" is two chars lower case; a pair is one char). Σ folds by
+  // where it stands in the word (σ, or ς at its end: the one fold that looks
+  // at context): either one passes
   const maybe = (from, to) => {
     let qi = 0;
     for (let i = from; i < to && qi < q.length; i++) {
       const code = text.charCodeAt(i);
       if (code === 92) return true;
       if (code < 128) { if ((code >= 65 && code <= 90 ? code + 32 : code) === q[qi]) qi++; continue; }
+      if (code === 0x3a3) { if (q[qi] === 0x3c3 || q[qi] === 0x3c2) qi++; continue; }
       const pair = code >= 0xd800 && code < 0xdc00 && i + 1 < to && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00;
       const l = text.slice(i, pair ? i + 2 : i + 1).toLowerCase();
       if (pair) i++;
@@ -69,7 +72,7 @@ export function searchC(c, query, opts = {}) {
   const parts = [];
   const consider = (str, kind) => {
     const sc = fuzzyScore(query, str);
-    if (sc !== null) matches.push({ path: parts.map((x) => (x.pid !== undefined ? keyPartC(c, x.pid, x.pos) : x)), kind, score: sc, preview: str.length > 120 ? str.slice(0, 120) + '…' : str });
+    if (sc !== null) matches.push({ path: parts.map((x) => (x.pid !== undefined ? keyPartC(c, x.pid, x.pos, x.k) : x)), kind, score: sc, preview: str.length > 120 ? str.slice(0, 120) + '…' : str });
   };
   const walk = (id) => {
     if (matches.length > cap * 4) return;
@@ -83,7 +86,7 @@ export function searchC(c, query, opts = {}) {
         // (a key's text only when a match needs it; a member with no key at all, in a
         // recovered tree, is '' and never a match -- as searchTree has it)
         // (its part made for a match: which member of a repeated key -- keyPartC)
-        parts.push({ pid: id, pos });
+        parts.push({ pid: id, pos, k });
         if (key != null) consider(key, 'key');
         walk(k);
         parts.pop();
@@ -382,13 +385,15 @@ function memberIndex(c, id, key, nth = 0) {
   for (let i = 0, n = 0; i < ids.length; i++) if (memberKey(c, ids[i]) === key && n++ === nth) return i;
   return -1;
 }
-// the part naming an object's member at position i (path.js keyPart)
-function keyPartC(c, id, i) {
-  const ids = childIds(c, id), key = memberKey(c, ids[i]);
+// the part naming an object's member at position i (path.js keyPart); k, the
+// member's id when the caller has it (search: no id list of a big object made
+// per match -- childIds keeps only the last few)
+function keyPartC(c, id, i, k) {
+  const key = memberKey(c, k ?? childIds(c, id)[i]);
   let nth = 0;
   if (!hasDups(c)) return { key };
   if (c.count[id] > SMALL) { const a = keyPositions(c, id, true).get(key); if (typeof a !== 'number') nth = a.indexOf(i); }
-  else for (let j = 0; j < i; j++) if (memberKey(c, ids[j]) === key) nth++;
+  else { const ids = childIds(c, id); for (let j = 0; j < i; j++) if (memberKey(c, ids[j]) === key) nth++; }
   return nth > 0 ? { key, nth } : { key };
 }
 

@@ -169,3 +169,8 @@ test('search folds a char whole: "İst" finds "İstanbul"', () => {
   assert.equal(searchC(parseCompact(t), 'İst').length, 1);
   assert.equal(searchC(parseCompact(t), '𐐨').length, 1);
 });
+
+test('searchC: a capital sigma at a word\'s end folds to ς, as searchTree has it', () => {
+  const t = '{"w": "ΟΔΟΣ", "x": "ΣΑ"}', c = parseCompact(t), r = parse(t).root;
+  for (const q of ['οδος', 'οδοσ', 'ς', 'σα']) assert.deepEqual(searchC(c, q).map((m) => m.preview), searchTree(r, q).map((m) => m.preview), q);
+});

@@ -58,3 +58,14 @@ test('encodeShare refuses a text whose link would pass its limit, as it deflates
   const p = await encodeShare('{"a": 1}', 50000);
   assert.equal(await decodeShare(p), '{"a": 1}');
 });
+
+test('a share link keeps a U+FEFF: at the start, and after a lone surrogate', async () => {
+  for (const t of ['\ufeff{"a": 1}', '{"a": "\ud800\ufeffx"}', '"\udc00\ufeff"', '\ufeff\ud800']) assert.equal(await decodeShare(await encodeShare(t)), t);
+});
+
+test('a share link is limited by its text\'s length in chars, not its UTF-8 bytes', async () => {
+  const t = JSON.stringify('é'.repeat(300000)); // (600,002 UTF-8 bytes, 300,002 chars)
+  const p = await encodeShare(t);
+  assert.equal(await decodeShare(p, 300002), t);
+  await assert.rejects(() => decodeShare(p, 300001), /too large/);
+});

@@ -3,6 +3,8 @@
 // recursive descent ..key, slice [a:b:c], and filter [?(@.k op v)]. Returns the
 // matched values with their paths. Pure; Node-testable.
 
+import { numberOf } from './tree-query.js';
+
 export function jsonPath(value, expr) {
   const tokens = tokenize(expr);
   const out = [];
@@ -125,7 +127,7 @@ function filterMatch(item, expr) {
   else if (rhs === 'true') rhs = true;
   else if (rhs === 'false') rhs = false;
   else if (rhs === 'null') rhs = null;
-  else if (rhs !== '' && !isNaN(Number(rhs))) rhs = /^-?\d{16,}$/.test(rhs) && !Number.isSafeInteger(Number(rhs)) ? BigInt(rhs) : Number(rhs); // (as the values: tree-query numberOf)
+  else if (rhs !== '' && !isNaN(Number(rhs))) rhs = numberOf(rhs, true); // (as the values are: one value, one type)
   switch (op) {
     case '==': return lhs === rhs;
     case '!=': return lhs !== rhs;

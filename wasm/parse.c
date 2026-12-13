@@ -205,6 +205,10 @@ static u32 value(u32 depth) {
 // out[]: pointers to text, type, start, end, first, next, count, keyStart,
 // lines, dups, big; then len, keys, depth, nLines, nDups, nBig, cap
 static u32 out[18];
+// (the output's layout: 2, out[17] holds the node arrays' room -- a module
+// before it has 17 words, so js/wasm-parse.js reads out[17] only from 2 on,
+// a page's cached old parse.wasm with new JS included)
+__attribute__((export_name("layout"))) u32 layout(void) { return 2; }
 // room for `bytes` of UTF-8 text; returns out (out[0]: where to write it)
 __attribute__((export_name("setup"))) u32 *setup(u32 bytes) {
   heapTop = (u32)&__heap_base; fail = 0;

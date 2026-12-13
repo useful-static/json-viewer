@@ -50,7 +50,8 @@ const DEFAULT_MIN_SPAN = 16384;
 // recursively, and the stack runs out -- said so, not as a RangeError)
 export function yamlDocument(Y, text, maxLen, opts) {
   try { return yamlDocument0(Y, text, maxLen, opts); } catch (err) {
-    if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('YAML: nested too deeply to convert');
+    // (V8 and JavaScriptCore: a RangeError; Firefox: InternalError, too much recursion)
+    if ((err instanceof RangeError && /call stack/i.test(err.message)) || (err && err.name === 'InternalError' && /recursion/i.test(err.message))) throw new Error('YAML: nested too deeply to convert');
     throw err;
   }
 }
@@ -124,15 +125,19 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     }
     if (v === null || v === undefined) return 'null';
     if (typeof v === 'boolean') return String(v);
-    // (a 1.1 timestamp: as written -- its Date's string is the viewer's time
-    // zone's, a day off in some; !!binary: its bytes in base64, not a list)
-    if (v instanceof Date) return JSON.stringify(typeof node.source === 'string' ? node.source : Number.isNaN(+v) ? String(v) : v.toISOString());
+    return JSON.stringify(objectText(node, v));
+  };
+  // A scalar whose value is an object, as text -- a value's or a key's: a 1.1
+  // timestamp as written (its Date's string is the viewer's time zone's, a
+  // day off in some); !!binary its bytes in base64, not a list
+  const objectText = (node, v) => {
+    if (v instanceof Date) return typeof node.source === 'string' ? node.source : Number.isNaN(+v) ? String(v) : v.toISOString();
     if (v instanceof Uint8Array) {
       let s = '';
       for (let i = 0; i < v.length; i += 0x8000) s += String.fromCharCode(...v.subarray(i, i + 0x8000));
-      return JSON.stringify(btoa(s));
+      return btoa(s);
     }
-    return JSON.stringify(String(v));
+    return String(v);
   };
   // An alias's node: the last one before it (in the library's visit order)
   // with its anchor -- the library's own rule, but every alias of a
@@ -163,7 +168,7 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     }
     const v = k.value;
     // (a 1.1 merge key "<<" is a symbol: "<<", as in 1.2)
-    return v === null || v === undefined ? 'null' : typeof v === 'symbol' ? (v.description ?? '') : String(v);
+    return v === null || v === undefined ? 'null' : typeof v === 'symbol' ? (v.description ?? '') : typeof v === 'object' ? objectText(k, v) : String(v);
   };
   // where a block collection's entry starts: its "-" or "?" indicator, else
   // its key (the syntax tree's tokens: a value may start lines below its "-")

@@ -95,8 +95,11 @@ function wtf8(text) {
   for (const p of parts) { out.set(p, o); o += p.length; }
   return out;
 }
+// (ignoreBOM: a U+FEFF the text has is the text's, at its start or after a
+// lone surrogate -- a decoder otherwise drops one leading each decode)
+const utf8 = () => new TextDecoder('utf-8', { ignoreBOM: true });
 function unwtf8(bytes) {
-  const dec = new TextDecoder();
+  const dec = utf8();
   let s = '', at = 0;
   for (let i = 0; i + 2 < bytes.length; i++) {
     if (bytes[i] !== 0xed || bytes[i + 1] < 0xa0) continue;
@@ -115,7 +118,7 @@ export async function encodeShare(text, maxLen = Infinity) {
   if (typeof CompressionStream === 'function') {
     let z;
     try { z = await pipe(bytes, 'deflate-raw', maxBytes); } catch { z = undefined; /* fall through to raw */ }
-    if (z === null) throw new Error(TOO_LARGE);
+    // (z null: deflated, it is past the limit -- the raw bytes may still fit)
     if (z && z.length < bytes.length) return (lone ? 'Z' : 'z') + bytesToB64url(z);
   }
   if (bytes.length > maxBytes) throw new Error(TOO_LARGE);
@@ -123,9 +126,11 @@ export async function encodeShare(text, maxLen = Infinity) {
 }
 export const TOO_LARGE = 'too large to share as a link — download the file and share that instead';
 
-// (maxBytes: the inflated UTF-8's limit -- the text's limit in chars, as UTF-8
-// is never shorter: a link past it is refused as it inflates)
-export async function decodeShare(payload, maxBytes = Infinity) {
+// (maxLen: the text's limit, in chars -- a link inflating past 3 bytes a char,
+// as long as UTF-8 / WTF-8 makes a text that long, is refused as it inflates,
+// the rest once decoded)
+export async function decodeShare(payload, maxLen = Infinity) {
+  const maxBytes = 3 * maxLen;
   if (!payload) throw new Error('empty share payload');
   const marker = payload[0];
   const bytes = b64urlToBytes(payload.slice(1));
@@ -138,7 +143,9 @@ export async function decodeShare(payload, maxBytes = Infinity) {
   } else {
     throw new Error('unrecognized share payload marker');
   }
-  return marker === 'Z' || marker === 'R' ? unwtf8(out) : new TextDecoder().decode(out);
+  const text = marker === 'Z' || marker === 'R' ? unwtf8(out) : utf8().decode(out);
+  if (text.length > maxLen) throw new Error('the shared document is too large');
+  return text;
 }
 
 // The fragment a link carries, and the soft cap past which sharing apps may

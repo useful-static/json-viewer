@@ -145,11 +145,11 @@ function run(text, bytes) {
   // it after the parse (which would detach them). It holds the UTF-8 copy of
   // the text too, ~1 byte a char, for as long.
   const b = x.memory.buffer; // (after the parse: the memory may have grown)
-  const o = new Uint32Array(b, optr, 18);
+  const o = new Uint32Array(b, optr, x.layout ? 18 : 17);
   // (the node arrays as long as their room, cap: an edit adding nodes then
   // updates them in place, no copy of the whole tree -- json-compact.js
   // editCompact; every reader stops at len)
-  const len = o[11], nDups = o[15], nBig = o[16], cap = Math.max(len, o[17]);
+  const len = o[11], nDups = o[15], nBig = o[16], cap = x.layout && x.layout() >= 2 ? Math.max(len, o[17]) : len; // (an older module: no out[17] -- parse.c layout)
   const end = new Uint32Array(b, o[3], cap);
   const keyStart = new Int32Array(b, o[7], cap);
   const first = new Int32Array(b, o[4], cap), next = new Int32Array(b, o[5], cap);
