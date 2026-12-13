@@ -82,6 +82,10 @@
   min-height: 48px; box-sizing: border-box; margin: 0;
   background: var(--bar); border-bottom: 1px solid var(--line);
 }
+/* The bar is sticky, so an element scrolled to the top of the page (keyboard
+ * focus, a #fragment) would sit under it (WCAG 2.4.11): scrolling stops this
+ * far below the top instead -- the bar's height and a little air. */
+html { scroll-padding-top: 56px; }
 .us-bar > .us-tb { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 4px 10px; }
 /* A page's place after the switcher ("Help ·", "Check a model list"): dim, one
  * line. A phone drops it, keeping the switcher mark, the page's link and the
