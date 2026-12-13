@@ -7,7 +7,7 @@
 // tree the compact form replaced.
 import { OBJ, ARR, STR, NUM, TRUE, FALSE, NUL, ERR, lineCol, settle, startC, endC, keyStartC } from './json-compact.js';
 import { partsKey, placeIn } from './path.js';
-import { fuzzyScorer, topMatches } from './fuzzy.js';
+import { fuzzyScorer, topMatches, fold, isMark } from './fuzzy.js';
 import { csvCell, csvString, csvHeader } from './csv.js';
 import { yamlString, LONG_KEY } from './yaml.js';
 import { setMember, numberOf, graphWalk, descOf } from './tree-query.js';
@@ -50,7 +50,7 @@ export function searchC(c, query, opts = {}) {
   const cap = Math.max(1, opts.cap ?? 500);
   const top = topMatches(cap), score = fuzzyScorer(query); // (the cap best over the whole tree: fuzzy.js)
   const text = c.text;
-  const lq = query.toLowerCase().replace(/ς/g, 'σ'), q = Array.from({ length: lq.length }, (_, i) => lq.charCodeAt(i)); // (code units, as maybe reads; final sigma folded, as fuzzyScore folds it)
+  const lq = fold(query), q = Array.from({ length: lq.length }, (_, i) => lq.charCodeAt(i)); // (code units, as maybe reads; final sigma folded, as fuzzyScore folds it)
   // [from, to) of the source might hold q as a subsequence (escapes: always
   // maybe); a char past ASCII is folded whole, as fuzzyScore's toLowerCase
   // folds it ("İ" is two chars lower case; a pair is one char). Σ folds by
@@ -61,6 +61,7 @@ export function searchC(c, query, opts = {}) {
     for (let i = from; i < to && qi < q.length; i++) {
       const code = text.charCodeAt(i);
       if (code === 92) return true;
+      if (code === 0xdf || isMark(code)) return true; // (ß, an accent apart: folded with their neighbours -- the scorer says)
       if (code < 128) { if ((code >= 65 && code <= 90 ? code + 32 : code) === q[qi]) qi++; continue; }
       if (code === 0x3a3 || code === 0x3c2) { if (q[qi] === 0x3c3) qi++; continue; }
       const pair = code >= 0xd800 && code < 0xdc00 && i + 1 < to && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00;

@@ -283,7 +283,7 @@ function initA11y() {
       p.setAttribute('aria-modal', 'true');
       p.addEventListener('keydown', (e) => {
         if (e.key !== 'Tab') return;
-        const f = [...p.querySelectorAll('button, input, textarea, select, a[href], [tabindex]:not([tabindex="-1"])')].filter((el) => !el.disabled && el.offsetParent !== null);
+        const f = [...p.querySelectorAll('button, input, textarea, select, a[href], [tabindex]:not([tabindex="-1"])')].filter((el) => !el.disabled && el.getClientRects().length > 0);
         if (!f.length) return;
         const first = f[0], last = f[f.length - 1];
         if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
@@ -303,9 +303,15 @@ function initA11y() {
 // (who opened a panel: Escape gives the focus back to it, not to the page)
 const PANEL_BUTTON = { search: 'searchtoggle', share: 'sharebtn', helpbox: 'help', insightpanel: 'insight', schemapanel: 'schema', transformpanel: 'transform', diffpanel: 'diff', shelfpanel: 'shelf' };
 const opener = new Map();
+// (an item in a menu or in More goes with its closing panel: its button is the opener)
+function openerOf(el) {
+  const m = el.closest('.menu-panel, #morepanel');
+  if (!m) return el;
+  return m.id === 'morepanel' ? $('morebtn') : (m.parentElement.querySelector('.menu-btn') || el);
+}
 function focusPanel(id) {
   const p = $(id);
-  if (document.activeElement && document.activeElement !== document.body && !p.contains(document.activeElement)) opener.set(id, document.activeElement);
+  if (document.activeElement && document.activeElement !== document.body && !p.contains(document.activeElement)) opener.set(id, openerOf(document.activeElement));
   const f = p.querySelector('input:not([readonly]), textarea, button');
   if (f) f.focus();
 }
@@ -404,7 +410,7 @@ function applyParsed(res, text, opts = {}) {
   if (opts.name !== undefined) { state.name = opts.name; state.nameUrl = !!opts.nameUrl; } else if (!opts.keepTree && !opts.fromEdit) state.name = null;
   // (a URL's file name only: the whole ?src= string, its query and fragment
   // included, put a link's own words in the title)
-  document.title = 'json.place' + (state.name ? ` — ${docTitle()}` : '');
+  { const t = state.name ? docTitle() : ''; document.title = 'json.place' + (t ? ` — ${t}` : ''); } // (a name of controls alone: no dangling dash)
   if (!opts.fromEdit) {
     // (a ?path= that does not parse -- [-1] -- selects the root, said; it threw,
     // and the rest of the load was skipped)
@@ -727,11 +733,11 @@ function docName() {
 // file name was the page speaking); controls out, 60 characters at most
 function docTitle() {
   let n = docName().replace(/[\u0000-\u001f\u007f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
-  if (n.length > 60) n = n.slice(0, 59) + '…';
+  if (n.length > 60) n = n.slice(0, /[\ud800-\udbff]/.test(n[58]) ? 58 : 59) + '…'; // (not between a surrogate pair's halves)
   if (!state.nameUrl) return n;
   let host = '';
   try { host = new URL(state.name, location.href).host; } catch { /* (not one) */ }
-  return n && host ? `${n} (${host})` : n || host;
+  return n && host && n !== host ? `${n} (${host})` : n || host; // ("example.com": its name is its host, said once)
 }
 function docBase() {
   let n = docName();
@@ -745,8 +751,19 @@ async function doCopy() {
   try { await navigator.clipboard.writeText(currentText()); tell('copied'); }
   catch { tell('clipboard blocked — select the text and copy manually'); }
 }
+// (a lone surrogate -- "\ud800" kept by the tree, the share link -- has no
+// UTF-8: a Blob wrote U+FFFD for it, silently. In JSON, where one can only
+// be in a string, it is written as its escape; elsewhere it is said)
+const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+function wellFormed(text, type) {
+  if (typeof text.isWellFormed === 'function' ? text.isWellFormed() : !LONE.test(text)) return text;
+  if (type === 'application/json') return text.replace(LONE, (c) => '\\u' + c.charCodeAt(0).toString(16));
+  const n = (text.match(LONE) || []).length;
+  tell(`${n.toLocaleString()} unpaired surrogate${n === 1 ? '' : 's'} written as U+FFFD — this format has no escape for them`, 10000);
+  return text;
+}
 function saveAs(text, type, name) {
-  const blob = new Blob([text], { type });
+  const blob = new Blob([wellFormed(text, type)], { type });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -973,9 +990,7 @@ async function doCSV() {
   if (state.hasError) { tell('fix the syntax errors before exporting'); return; } // (a recovered tree: keys made up, members lost)
   let r;
   try { r = await work('writing CSV…', 'csv', { parts: nearestArray(state.selectedParts) }); } catch (err) { tell(err.message); return; }
-  const blob = new Blob([r.text], { type: 'text/csv' });
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = docBase() + '.csv'; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  saveAs(r.text, 'text/csv', docBase() + '.csv');
 }
 
 // -- M3 workbench: edit / repair / transform / diff / graph / shelf ---------
@@ -1156,13 +1171,13 @@ let tellTimer = null;
 // (ms 0: it stays until hideTell(msg) or another message)
 // (a message stays 4 s, one that says what went wrong or what to do 10 s;
 // a pointer over it or the focus in it holds it -- WCAG 2.2.1)
-let tellMs = 0;
-function tell(msg, ms = /^(could not|fix |bad |no |the |not |wait |repair failed|worker|paste |editing needs|that |too |clipboard)/i.test(msg) ? 10000 : 4000) {
+let tellMs = 0, tellHeld = false;
+function tell(msg, ms = /^(could not|fix |bad |no |the |not |wait |repair failed|worker|paste |editing needs|that |too |clipboard)|^\w+: |\b(refused|failed|too large|could not)\b/i.test(msg) ? 10000 : 4000) {
   const el = $('tell'); el.textContent = msg; el.hidden = false; clearTimeout(tellTimer); tellMs = ms;
-  if (ms) tellTimer = setTimeout(() => { el.hidden = true; }, ms);
+  if (ms && !tellHeld) tellTimer = setTimeout(() => { el.hidden = true; }, ms); // (one coming while the pointer is over it: held too)
 }
-$('tell').addEventListener('pointerenter', () => clearTimeout(tellTimer));
-$('tell').addEventListener('pointerleave', () => { if (tellMs && !$('tell').hidden) tellTimer = setTimeout(() => { $('tell').hidden = true; }, 2000); });
+$('tell').addEventListener('pointerenter', () => { tellHeld = true; clearTimeout(tellTimer); });
+$('tell').addEventListener('pointerleave', () => { tellHeld = false; if (tellMs && !$('tell').hidden) tellTimer = setTimeout(() => { $('tell').hidden = true; }, 2000); });
 function hideTell(msg) { const el = $('tell'); if (el.textContent === msg) el.hidden = true; }
 function fmtBytes(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
 
@@ -1275,9 +1290,9 @@ window.addEventListener('keydown', (e) => {
     // (a jq run stops with its panel: its Stop was in it)
     if (jqStop) jqStop();
     const inPanel = Object.keys(PANEL_BUTTON).find((id) => $(id).contains(document.activeElement));
-    const back = inPanel && (opener.get(inPanel) || $(PANEL_BUTTON[inPanel]));
+    const back = inPanel && (opener.get(inPanel) || openerOf($(PANEL_BUTTON[inPanel])));
     closePanels();
-    if (back && back.isConnected && back.offsetParent !== null) back.focus();
+    if (back && back.isConnected && back.getClientRects().length > 0) back.focus(); // (shown: offsetParent is null for a fixed one too)
     else if (inPanel) $('tree').focus();
   }
   // (? presses the ? button: the family's theme.js owns that key on every site)
@@ -1287,8 +1302,8 @@ function closePanel(id) {
   const p = $(id), inside = p.contains(document.activeElement);
   p.hidden = true; syncPressed();
   if (!inside) return;
-  const back = opener.get(id) || $(PANEL_BUTTON[id]);
-  if (back && back.isConnected && back.offsetParent !== null) back.focus(); else $('tree').focus();
+  const back = opener.get(id) || openerOf($(PANEL_BUTTON[id]));
+  if (back && back.isConnected && back.getClientRects().length > 0) back.focus(); else $('tree').focus();
 }
 function closePanels() { $('search').hidden = true; $('helpbox').hidden = true; $('share').hidden = true; $('insightpanel').hidden = true; $('schemapanel').hidden = true; $('transformpanel').hidden = true; $('diffpanel').hidden = true; $('shelfpanel').hidden = true; }
 

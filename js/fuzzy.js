@@ -11,14 +11,22 @@ export function fuzzyScore(query, text) {
 const SEP = /[\s._\-/]/;
 const isSep = (code, ch) => (code < 128 ? code === 32 || (code >= 9 && code <= 13) || code === 46 || code === 95 || code === 45 || code === 47 : SEP.test(ch));
 // fuzzyScore for one query, over many texts (a search: the query folded once)
+const MARK = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]/;
+// (lower case, and one letter as one form: final sigma as σ -- toLowerCase
+// makes a word-final Σ "ς", a query's lone Σ "σ"; é composed or as e + its
+// accent; ß as ss -- 'é' did not find "e\u0301", 'strasse' "Straße")
+export function fold(x) {
+  x = x.toLowerCase();
+  if (x.indexOf('ς') >= 0) x = x.replace(/ς/g, 'σ');
+  if (x.indexOf('ß') >= 0) x = x.replace(/ß/g, 'ss');
+  return MARK.test(x) ? x.normalize('NFC') : x;
+}
+export const isMark = (code) => (code >= 0x300 && code <= 0x36f) || (code >= 0x1ab0 && code <= 0x1aff) || (code >= 0x1dc0 && code <= 0x1dff) || (code >= 0x20d0 && code <= 0x20ff) || (code >= 0xfe20 && code <= 0xfe2f);
 export function fuzzyScorer(query) {
   if (!query) return () => 0;
-  // (final sigma folded: toLowerCase makes a word-final Σ "ς", a query's
-  // lone Σ "σ" -- 'Σ' did not find "ΑΣ")
-  const fold = (x) => (x.indexOf('ς') >= 0 ? x.replace(/ς/g, 'σ') : x);
-  const q = fold(query.toLowerCase()), m = q.length;
+  const q = fold(query), m = q.length;
   return (text) => {
-    const t = fold(text.toLowerCase());
+    const t = fold(text);
     let qi = 0, score = 0, run = 0, prev = -2, want = q.charCodeAt(0);
     for (let ti = 0; ti < t.length; ti++) {
       if (t.charCodeAt(ti) !== want) continue;

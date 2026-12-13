@@ -17,12 +17,18 @@ export function diff(a, b, cap = CAP) {
   return out;
 }
 
+function shortInt(v) {
+  const t = String(v), m = /^(-?\d*?)(0{6,})$/.exec(t);
+  return t.length > 21 && m && m[1] && m[1] !== '-' ? `${m[1].length > 2 ? m[1][0] + (m[1][0] === '-' ? m[1][1] + '.' + m[1].slice(2) : '.' + m[1].slice(1)) : m[1]}e${m[2].length + Math.max(0, m[1].replace('-', '').length - 1)}`.replace(/\.e/, 'e') : t;
+}
 // a value as one short line: a container by its size, a scalar as JSON (capped)
 export function diffPreview(v) {
   const k = kind(v);
   if (k === 'array') return `[${v.length}]`;
   if (k === 'object') return `{${Object.keys(v).length}}`;
-  const s = k === 'bigint' || k === 'decimal' ? String(v) : JSON.stringify(v);
+  // (an integer of many trailing zeros -- 1e400 read exactly -- in its short
+  // form, the same value: 401 digits filled the line)
+  const s = k === 'bigint' ? shortInt(v) : k === 'decimal' ? String(v) : JSON.stringify(v);
   return s.length > PREVIEW ? cutText(s, PREVIEW - 1) + '…' : s;
 }
 

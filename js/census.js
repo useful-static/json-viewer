@@ -4,6 +4,7 @@
 // Pure; operates on the parsed tree. (JSON Hero's "related values".)
 import { resolvePath, formatPath } from './path.js';
 import { cutText } from './limits.js';
+import { numberKey } from './tree-query.js';
 
 const DISTINCT_CAP = 50;
 const SHOWN = 120; // (a value's text, as a table cell's)
@@ -28,12 +29,13 @@ export function relatedValues(root, parts) {
     const node = fieldParts.length ? resolvePath(el, fieldParts) : el;
     if (!node) { missing++; continue; }
     if (node.type === 'null') nulls++;
-    const [m, key] = node.type === 'string' ? [strings, node.value] : [others, cellKey(node)];
+    // (a number by its value: -0 and 0, 1.0 and 1, 1E5 and 1e5 one value, shown as first written)
+    const [m, key] = node.type === 'string' ? [strings, node.value] : [others, node.type === 'number' ? 'n' + numberKey(node.raw) : cellKey(node)];
     const e = m.get(key);
-    if (e) e.count++; else m.set(key, { count: 1, first: order++ });
+    if (e) e.count++; else m.set(key, { count: 1, first: order++, text: node.type === 'string' ? null : cellKey(node) });
   }
   // (most first; a tie in the order the values first appear)
-  const all = [...[...strings].map(([v, e]) => ({ v, s: true, ...e })), ...[...others].map(([v, e]) => ({ v, s: false, ...e }))];
+  const all = [...[...strings].map(([v, e]) => ({ v, s: true, ...e })), ...[...others].map(([, e]) => ({ v: e.text, s: false, ...e }))];
   all.sort((a, b) => b.count - a.count || a.first - b.first);
   // (the first DISTINCT_CAP, each cut as a table cell is)
   const values = all.slice(0, DISTINCT_CAP).map(({ v, s, count }) => ({ value: s ? (v.length > SHOWN ? JSON.stringify(cutText(v, SHOWN)) + '…' : JSON.stringify(v)) : shown(v), count }));

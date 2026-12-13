@@ -82,7 +82,9 @@ function scalarCell(n) {
 const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/; // (csv-import's)
 // a column's name: "" quoted (unquoted, an empty name reads as "column N");
 // one with a BOM first quoted (a BOM at the text's start is dropped on import)
-export function csvHeader(k) { return k === '' ? '""' : k.charCodeAt(0) === 0xfeff ? '"' + k.replace(/"/g, '""') + '"' : csvCell(defused(k)); }
+// (a name that is a number -- "-5" -- is not guarded: a header is text, and a
+// spreadsheet reads -5 as a number, no formula; its ' came back in the name)
+export function csvHeader(k) { return k === '' ? '""' : k.charCodeAt(0) === 0xfeff ? '"' + k.replace(/"/g, '""') + '"' : csvCell(NUMBER.test(k) ? k : defused(k)); }
 // a string's cell: quoted when, unquoted, it would read back as another value
 export function csvString(s) {
   if (s === '' || s === 'true' || s === 'false' || s === 'null' || NUMBER.test(s)) return '"' + s + '"';

@@ -34,7 +34,7 @@ button.primary { background: var(--accent-strong); color: #fff; border-color: va
 button:disabled { opacity: .45; cursor: not-allowed; }
 button:disabled:hover { border-color: var(--line); }
 /* (a toggle that is on shows it, as Edit does) */
-button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+#tb .tools button[aria-pressed="true"], #morepanel button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); } /* (the app's own toggles; the family's globals keep their look) */
 input, textarea { font: inherit; color: var(--fg); background: var(--pane); border: 1px solid var(--edge); border-radius: 6px; padding: 6px 8px; }
 #code .cm-matchingBracket { background: transparent !important; outline: 1px solid var(--accent); } /* (its tint left the bracket 3.2-4.2:1) */
 ::placeholder { color: var(--muted); opacity: 1; } /* (the browser's grey was 3.7:1 in the dark theme) */

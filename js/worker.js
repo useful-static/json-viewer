@@ -541,11 +541,12 @@ const handle = async (e) => {
       // a line of each, and $ alone is the whole document)
       const matches = jsonPath(plainDoc(true), e.data.expr, { cap: 1000 });
       // (parts: the node each names, a repeated key's last -- the value shown;
-      // a JSON document's preview is its own text -- -0, 1.50 and 1e2000 as
-      // written -- a YAML one's, its value as JSON)
+      // the preview is the text -- -0, 1.50 and 1e2000 as written; a YAML
+      // document's, its JSON's, which holds them so: its value, as JSON, had
+      // 1e400 as 401 digits, -0 as 0, 1.0 as 1)
       const out = matches.map((m) => {
         const parts = lastOfDoc(m.parts);
-        return { path: m.path, parts, preview: (ysrc === null && writtenPreview(resolve(parts))) || previewJSON(m.value) };
+        return { path: m.path, parts, preview: writtenPreview(resolve(parts)) || previewJSON(m.value) };
       });
       send({ id, matches: out, total: matches.length, more: !!matches.more });
     } else if (cmd === 'diff') {

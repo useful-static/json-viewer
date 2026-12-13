@@ -12,7 +12,7 @@
 // a JSON number, which is also a YAML 1.2 core-schema number spelled the same
 const JSON_NUM = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/;
 
-import { fastYaml } from './yaml-fast.js';
+import { fastYaml, decimalJson } from './yaml-fast.js';
 
 let lib = null;
 // the YAML parser (vendor/yaml.mjs, staged by fetch-deps.sh), loaded on first use
@@ -159,8 +159,10 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     if (typeof v === 'bigint') return asJson ? node.source : String(v);
     if (typeof v === 'number') {
       if (!Number.isFinite(v) && asJson) return node.source;
+      if (!Number.isFinite(v) && typeof node.source === 'string' && decimalJson(node.source)) return decimalJson(node.source); // (+1e400 as 1e400)
       if (!Number.isFinite(v)) { report(`${node.source ?? v} has no JSON form (null here)`, node.range[0]); return 'null'; }
-      return typeof node.source === 'string' && JSON_NUM.test(node.source) ? node.source : JSON.stringify(v);
+      if (typeof node.source === 'string' && JSON_NUM.test(node.source)) return node.source;
+      return (typeof node.source === 'string' && decimalJson(node.source)) || JSON.stringify(v); // (+1.5, -.0, a long decimal: exact)
     }
     if (v === null || v === undefined) return 'null';
     if (typeof v === 'boolean') return String(v);
@@ -217,27 +219,36 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
   const isMerge = (it) => Y.isScalar(it.key) && typeof it.key.value === 'symbol';
   const mergedItems = (doc, items, active, fixed) => {
     const out = [], at = new Map();
-    const add = (pair, via) => {
+    const add = (pair, via, src) => {
       const kt = keyText(doc, pair.key);
       const j = at.get(kt);
       if (j !== undefined && (via || out[j].via)) { if (!via) out[j] = pair; return; } // (explicit over merged, in its place; merged: the first)
       if (j === undefined) at.set(kt, out.length);
-      out.push(via ? { key: pair.key, value: pair.value, via } : pair); // (explicit twice: both, a duplicate key)
+      out.push(via ? { key: pair.key, value: pair.value, via, src } : pair); // (explicit twice: both, a duplicate key)
     };
     const seen = new Set(active);
     const sources = (v) => {
-      if (Y.isAlias(v)) { if (!fixed) anchors.push(v.range ? v.range[0] : 0); v = resolve(doc, v); }
+      const pos = v && v.range ? v.range[0] : 0;
+      if (Y.isAlias(v)) {
+        if (!fixed) anchors.push(pos);
+        v = resolve(doc, v);
+        // (a map merging one it is inside, "&a k: {<<: *a}": brought again
+        // and again, it ran to the size limit -- as any recursive alias)
+        if (v && active.has(v)) { report('a recursive alias has no JSON form (merged as nothing here)', pos); return []; }
+      }
       if (Y.isMap(v)) return [v];
-      if (Y.isSeq(v)) return v.items.flatMap((x) => (Y.isAlias(x) || Y.isMap(x) ? sources(x) : []));
+      if (Y.isSeq(v)) return v.items.flatMap((x) => (Y.isAlias(x) || Y.isMap(x) ? sources(x) : (report('a merge source that is no map (ignored here)', x && x.range ? x.range[0] : pos), [])));
+      // ("<<: 5" -- the library refuses it; dropped silently, the document read otherwise)
+      if (v != null) report('a merge source that is no map (ignored here)', pos);
       return [];
     };
     const expand = (m, via) => {
       if (seen.has(m)) return; // (a map merged into itself)
       seen.add(m);
-      for (const p of m.items) { if (isMerge(p)) for (const src of sources(p.value)) expand(src, via); else add(p, via); }
+      for (const p of m.items) { if (isMerge(p)) for (const src of sources(p.value)) expand(src, via); else add(p, via, m); }
       seen.delete(m);
     };
-    for (const it of items) { if (isMerge(it)) for (const src of sources(it.value)) expand(src, it.value); else add(it, null); }
+    for (const it of items) { if (isMerge(it)) for (const src of sources(it.value)) expand(src, it.value); else add(it, null, null); }
     return out;
   };
   // where a block collection's entry starts: its "-" or "?" indicator, else
@@ -314,7 +325,10 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
         if (it.via) {
           // (merged: at the "<<"'s value, as an alias's values are at the alias)
           const [vs, ve] = fixed || !it.via.range ? [s, e] : [it.via.range[0], it.via.range[1]];
+          // (its source map is on the way, as an alias's target: one merged again under it is recursive)
+          const had = active.has(it.src); active.add(it.src);
           kid = emit(doc, it.value, inner, active, vs, ve, fixed ? k : vs, true);
+          if (!had) active.delete(it.src);
         } else {
           const kr = it.key && it.key.range;
           let [vs, ve] = where(it.value);
@@ -910,10 +924,16 @@ export function formatYaml(Y, text, indent = 2) {
   }
   let out = '';
   for (const d of docs) {
-    const s = d.toString({ indent, lineWidth: 0, flowCollectionPadding: false });
+    let s = d.toString({ indent, lineWidth: 0, flowCollectionPadding: false });
+    s = s.replace(/^((?:[#%][^\n]*\n|\n)*---\n)\n+(?=(?:\.\.\.\n)?$)/, '$1'); // (an empty document -- directives, ---, maybe ...: it grew a blank line each Format)
     if (out && s.startsWith('%') && !/(^|\n)\.\.\.\n$/.test(out)) out += '...\n';
     out += s;
   }
+  // (the library's writing, checked: a key !!null "" it wrote "!!null :", the
+  // map under it lost on the next read. A Format that changes a value is none)
+  const before = yamlDocument(Y, text), after = yamlDocument(Y, out);
+  const said = (r) => r.errors.map((e) => e.message).sort().join('\n');
+  if (before.text !== after.text || said(before) !== said(after)) throw new Error('YAML: formatting would change this document (a construct the YAML library writes back wrong) — left as written');
   return out;
 }
 

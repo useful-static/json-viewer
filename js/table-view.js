@@ -20,6 +20,7 @@ export function createTable(container, opts = {}) {
   const cache = new Map();
   const inflight = new Set();
   let generation = 0;
+  let shownCols = 0, allCols = 0;
 
   const head = document.createElement('div');
   head.className = 'table-head';
@@ -40,7 +41,7 @@ export function createTable(container, opts = {}) {
   // (a table to a screen reader: its header a row of column headers, each row
   // and cell placed by its index -- only the rows and columns in view are drawn)
   container.setAttribute('role', 'table');
-  container.setAttribute('aria-label', 'Table');
+  if (!container.getAttribute('aria-label')) container.setAttribute('aria-label', 'Table'); // (the pane's own name kept)
   head.setAttribute('role', 'row');
   head.setAttribute('aria-rowindex', '1');
   body.setAttribute('role', 'rowgroup'); layer.setAttribute('role', 'presentation'); spacer.setAttribute('role', 'presentation');
@@ -82,7 +83,8 @@ export function createTable(container, opts = {}) {
     head.replaceChildren(...columns.map((c, j) => {
       const el = document.createElement('span');
       el.className = 'table-th';
-      el.setAttribute('role', 'columnheader'); el.setAttribute('aria-colindex', String(j + 1));
+      // (the "+N more columns" note is no column of the table: a note, the count in aria-colcount)
+      if (j < shownCols) { el.setAttribute('role', 'columnheader'); el.setAttribute('aria-colindex', String(j + 1)); } else el.setAttribute('role', 'note');
       el.textContent = c;
       return el;
     }));
@@ -103,12 +105,13 @@ export function createTable(container, opts = {}) {
       // (a short window is the array's end: a total past it would ask for it again, and again)
       // (past the first TABLE_MAX_COLS: said, in a last header cell)
       const more = (res.columnsTotal || 0) - res.columns.length;
+      shownCols = res.columns.length; allCols = Math.max(res.columnsTotal || 0, res.columns.length);
       columns = more > 0 ? res.columns.concat(`+${more.toLocaleString()} more columns — Export CSV has all`) : res.columns; total = res.rows.length < WINDOW ? Math.min(res.total, from + res.rows.length) : res.total;
       note.hidden = columns.length > 0;
       res.rows.forEach((row, i) => cache.set(from + i, row));
       tall.size(total * ROW_H); // (first: the header's padding reads the body's scrollbar)
       if (fresh) rebuildHead();
-      container.setAttribute('aria-rowcount', String(total + 1)); container.setAttribute('aria-colcount', String(columns.length));
+      container.setAttribute('aria-rowcount', String(total + 1)); container.setAttribute('aria-colcount', String(allCols));
       render();
     }).catch(() => inflight.delete(key));
   }

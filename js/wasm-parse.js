@@ -82,22 +82,24 @@ export function utf8Text(bytes, charset = null) {
     // are no valid UTF-8 but are its damage; each counts for UTF-8; a lone
     // byte, or a run with a byte of no such shape, once for Windows-1252)
     let u8 = 0, w1252 = 0;
-    // (the first 16 MB or 100,000 runs decide: a 100 MB file of high bytes
-    // took seconds more to weigh, for no other answer)
-    const scanEnd = Math.min(n, 16 << 20);
-    for (let i = 0; i < scanEnd && u8 + w1252 < 100000;) {
+    // (the whole file, to its first 100,000 runs: a byte bound -- 16 MB --
+    // read a file whose accents came after it by no evidence, and a tie is
+    // Windows-1252. A run is weighed by its first 64 bytes: a 100 MB run of
+    // high bytes took seconds to weigh, for no other answer)
+    for (let i = 0; i < n && u8 + w1252 < 100000;) {
       if (bytes[i] < 0x80) { i++; continue; }
-      let j = i + 1; while (j < scanEnd && bytes[j] >= 0x80) j++; // (a run, too, weighed only so far)
+      let j = i + 1; while (j < n && bytes[j] >= 0x80) j++;
       if (j - i === 1) { if (j < n) w1252++; i = j; continue; } // (a lone letter, "Ren\xe9e"; the file's last byte alone says nothing)
+      const end = Math.min(j, i + 64);
       let k = i, odd = false;
-      while (k < j) {
+      while (k < end) {
         const b0 = bytes[k], need = b0 >= 0xf8 ? -1 : b0 >= 0xf0 ? 3 : b0 >= 0xe0 ? 2 : b0 >= 0xc0 ? 1 : -1;
         let m = 0;
-        if (need > 0) while (m < need && k + 1 + m < j && (bytes[k + 1 + m] & 0xc0) === 0x80) m++;
+        if (need > 0) while (m < need && k + 1 + m < end && (bytes[k + 1 + m] & 0xc0) === 0x80) m++;
         if (need > 0 && m === need) { u8++; k += 1 + need; }
         // (a lead and continuations, too few, the run ending: a cut UTF-8 char
         // and "é…" in Windows-1252 alike -- counted for neither)
-        else if (need > 0 && m > 0 && k + 1 + m === j) k = j;
+        else if (need > 0 && m > 0 && k + 1 + m === end) k = end;
         else { odd = true; k++; }
       }
       if (odd) w1252++;

@@ -18,6 +18,17 @@ const JSON_NUM = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/;
 const INT = /^[-+]?[0-9]+$/;
 const CANON_INT = /^(?:0|-?[1-9][0-9]*)$/;
 // (every core-schema number: one not read here makes the whole text the library's)
+// A decimal YAML writes and JSON does not -- +1.5, 1., .5, -.0, 007.5,
+// +12345678901234567890.5 -- as JSON's text of the same decimal: a double
+// rounded the long ones, took 1e-400 to 0 and -.0's sign (null if no such)
+const YAML_DEC = /^([-+]?)([0-9]*)(?:\.([0-9]*))?(?:[eE]([-+]?[0-9]+))?$/;
+export function decimalJson(s) {
+  if (!/[.eE]/.test(s)) return null;
+  const m = YAML_DEC.exec(s);
+  if (!m || !(m[2] || m[3])) return null;
+  const int = m[2].replace(/^0+(?=\d)/, '') || '0';
+  return (m[1] === '-' ? '-' : '') + int + (m[3] ? '.' + m[3] : '') + (m[4] !== undefined ? 'e' + m[4] : '');
+}
 const CORE_NUM = /^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+|[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
 const NULLS = new Set(['~', 'null', 'Null', 'NULL']);
 const TRUES = new Set(['true', 'True', 'TRUE']), FALSES = new Set(['false', 'False', 'FALSE']);
@@ -52,8 +63,8 @@ function plain(s, key) {
     // (0x1F, 0o17: integers, read exactly; 1., .5, +1.5: the number's JSON)
     if (s.charCodeAt(0) === 48 && (s[1] === 'x' || s[1] === 'o')) return String(BigInt(s));
     const v = Number(s);
-    if (!Number.isFinite(v)) bail(); // (.inf, .nan: listed by the library)
-    return key ? String(v) : JSON.stringify(v);
+    if (!Number.isFinite(v) && !(decimalJson(s) && !key)) bail(); // (.inf, .nan: listed by the library; +1e400 is a decimal)
+    return key ? String(v) : decimalJson(s) ?? JSON.stringify(v);
   }
   return key ? s : JSON.stringify(s);
 }

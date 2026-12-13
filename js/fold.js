@@ -89,7 +89,9 @@ export function createFold({ row, more, btn, panel }) {
   const shown = () => [...panel.querySelectorAll('button')].filter((b) => !b.hidden && !b.disabled && b.offsetParent !== null);
   btn.addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowDown' && e.key !== 'Enter' && e.key !== ' ') return;
-    e.preventDefault(); e.stopPropagation(); setOpen(true);
+    e.preventDefault(); e.stopPropagation();
+    if (e.key !== 'ArrowDown' && !panel.hidden) { setOpen(false); return; } // (Enter on it open: closed, as File)
+    setOpen(true);
     requestAnimationFrame(() => { const l = shown(); if (l[0]) l[0].focus(); });
   });
   panel.addEventListener('keydown', (e) => {

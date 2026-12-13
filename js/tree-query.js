@@ -136,6 +136,11 @@ function decimal(raw) {
   const z = digits.length - digits.replace(/0+$/, '').length;
   return { neg: m[1], digits: digits.slice(0, digits.length - z), e: big ? e + BigInt(z) : e + z };
 }
+// a number's value as a key: 1, 1.0, 1E0 and 10e-1 the same, -0 as 0
+export function numberKey(raw) {
+  const d = decimal(raw);
+  return d ? (d.digits === '0' ? '0' : d.neg + d.digits + 'e' + d.e) : raw;
+}
 export function numberOf(raw, exact) {
   const n = Number(raw);
   if (!exact) return n;
