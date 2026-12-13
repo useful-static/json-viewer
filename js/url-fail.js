@@ -40,6 +40,6 @@ export async function urlFailText(url, err, env = globalThis) {
     answered = true;
   } catch { /* the host did not answer */ }
   return answered
-    ? `Warning: ${host} answered but would not let this page read the file (no CORS: it must send Access-Control-Allow-Origin). The file may also not be there. ${drop}`
+    ? `Warning: ${host} answered but would not let this page read the file (no CORS: it — or an address it redirected to — must send Access-Control-Allow-Origin). The file may also not be there. ${drop}`
     : `could not fetch ${url}: ${host} did not answer (it may be down, or the address is wrong).`;
 }

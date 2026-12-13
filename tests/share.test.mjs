@@ -73,8 +73,10 @@ test('a share link is limited by its text\'s length in chars, not its UTF-8 byte
 
 test('decodeShare: a damaged link is refused, not read wrong; white space in it dropped', async () => {
   const p = await encodeShare('{"a":1}');
-  for (const junk of ['%20', '&utm_source=chat', '!']) await assert.rejects(decodeShare(p + junk), /damaged/);
+  for (const junk of ['%2F', '&utm_source=chat', '!']) await assert.rejects(decodeShare(p + junk), /damaged/);
   assert.equal(await decodeShare(p.slice(0, 3) + '\n ' + p.slice(3)), '{"a":1}');
+  // (a space pasted in, as the address bar keeps it: %20 -- location.hash is not decoded)
+  assert.equal(await decodeShare(p.slice(0, 3) + '%20' + p.slice(3) + '%20'), '{"a":1}');
 });
 
 test('decodeShare: a link whose text is past the limit is refused as it inflates, by its chars', async () => {

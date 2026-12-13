@@ -11,7 +11,7 @@ function env({ onLine = true, isolated = false, fetch: fetchFn = async () => ({}
 test('a host that answers without CORS is a warning, and one that does not answer is not', async () => {
   const blocked = await urlFailText('https://files.example/data.json', new TypeError('Failed to fetch'), env());
   assert.match(blocked, /^Warning: files\.example answered but would not let this page read the file/);
-  assert.match(blocked, /no CORS: it must send Access-Control-Allow-Origin/);
+  assert.match(blocked, /no CORS: it — or an address it redirected to — must send Access-Control-Allow-Origin/);
   assert.match(blocked, /Download the file and drop it here\.$/);
   const down = await urlFailText('http://127.0.0.1:9/data.json', new TypeError('Failed to fetch'), env({
     fetch: async () => { throw new TypeError('Failed to fetch'); },

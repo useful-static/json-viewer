@@ -109,7 +109,7 @@ function stringSchema(v) {
   if (RFC_DATE.test(v) && dayOk(v)) s.format = 'date';
   else if (RFC_DATE_TIME.test(v) && dayOk(v)) s.format = 'date-time';
   else if (detectKind(v).kind === 'url' && /^[\x21-\x7e]+$/.test(v)) s.format = 'uri'; // (a URI is ASCII: http://é.com is an IRI)
-  else if (EMAIL.test(v)) s.format = 'email';
+  else if (v.length <= 254 && EMAIL.test(v) && v.indexOf('@') <= 64 && v.slice(v.indexOf('@') + 1).split('.').every((l) => l.length <= 63)) s.format = 'email'; // (RFC 5321's lengths: a local part 64, a label 63, the whole 254)
   else if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)) s.format = 'uuid';
   return s;
 }

@@ -126,7 +126,7 @@ function takeCompact(c) {
 // fetch, so a URL that never answered held every later command for good.
 const STALL_MS = 30000;
 let fetching = null; // the running fetch's AbortController
-let fetchCharset = null; // the last response's charset, if it named one
+let fetchCharset = null, fetchType = ''; // the last response's charset, if it named one, and its type
 async function fetchBytes(url) {
   const ac = new AbortController();
   fetching = ac;
@@ -141,7 +141,7 @@ async function fetchBytes(url) {
     const res = await fetch(url, { signal: ac.signal, referrerPolicy: 'strict-origin-when-cross-origin' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const ct = /charset\s*=\s*"?([^";\s]+)/i.exec(res.headers.get('Content-Type') || '');
-    fetchCharset = ct ? ct[1] : null;
+    fetchCharset = ct ? ct[1] : null; fetchType = (res.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
     const cl = res.headers.get('Content-Length');
     if (cl && Number(cl) > MAX_TEXT) throw new Error(tooLarge(Number(cl)));
     if (!res.body) {
@@ -162,6 +162,21 @@ async function fetchBytes(url) {
     return join(chunks, total);
   } catch (err) { throw why(err); }
   finally { clearTimeout(timer); if (fetching === ac) fetching = null; }
+}
+// gzip's bytes, unpacked -- no more than MAX_TEXT of them (a small file may unpack to gigabytes)
+async function gunzip(bytes) {
+  const r = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+  const chunks = []; let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await r.read();
+      if (done) break;
+      total += value.length;
+      if (total > MAX_TEXT) { r.cancel().catch(() => {}); throw new Error(tooLarge(total) + ' (unpacked)'); }
+      chunks.push(value);
+    }
+  } catch (err) { if (/too large/.test(err.message)) throw err; throw new Error('not a gzip file it could unpack'); }
+  return join(chunks, total);
 }
 function join(chunks, total) {
   const buf = new Uint8Array(total); let o = 0;
@@ -355,11 +370,18 @@ const handle = async (e) => {
       // they are (no decode on the page, no encode here), and the text, decoded
       // once, goes back with the tree
       const t0 = performance.now();
-      fetchCharset = null;
-      const bytes = e.data.file ? new Uint8Array(await e.data.file.arrayBuffer()) : await fetchBytes(e.data.url);
+      fetchCharset = null; fetchType = '';
+      let bytes = e.data.file ? new Uint8Array(await e.data.file.arrayBuffer()) : await fetchBytes(e.data.url);
+      // (a gzip file -- x.json.gz, or served as application/gzip: read as
+      // its bytes it was Windows-1252 noise; a Content-Encoding gzip the
+      // browser already undid)
+      if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = await gunzip(bytes);
       let { text: t, utf8, encoding, badBytes } = utf8Text(bytes, fetchCharset);
       if (t.length > MAX_TEXT) { send({ id, error: tooLarge(t.length) }); return; }
-      if (e.data.yaml) { send({ id, text: t, encoding, badBytes, ...(await yamlResult(t)), readMs: Math.round(performance.now() - t0) }); return; }
+      // (YAML by the type a server gave -- a path with no extension -- or, for
+      // a name that says nothing, by its text, as a paste is)
+      const yaml = e.data.yaml || (!e.data.csv && (/^(application|text)\/(x-)?yaml$/.test(fetchType) || (e.data.sniff && looksLikeYaml(t))));
+      if (yaml) { send({ id, text: t, encoding, badBytes, ...(await yamlResult(t)), readMs: Math.round(performance.now() - t0) }); return; }
       // a CSV file: its JSON text is the document (no bytes of it to hand the parser)
       const y = await convertIn(e.data, t);
       if (y) { t = y.text; utf8 = null; }

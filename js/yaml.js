@@ -937,6 +937,9 @@ export function formatYamlConverted(Y, text, indent = 2, before = null, maxLen =
       // (a plain scalar's own text; one with a tag, the tag's to write)
       // (a 1.1 timestamp too: the library wrote it again as UTC -- 2001-12-14t21:59:43.10-05:00 as 2001-12-15T02:59:43.100Z)
       if (!n.tag && (typeof n.value === 'number' || typeof n.value === 'bigint' || n.value instanceof Date) && n.srcToken && n.srcToken.type === 'scalar') n.value = new RawNumber(n.srcToken.source);
+      // (!!timestamp too, its tag written with it: the library's own wrote
+      // the date again as UTC)
+      else if (n.tag === 'tag:yaml.org,2002:timestamp' && n.value instanceof Date && n.srcToken && n.srcToken.type === 'scalar') { n.value = new RawNumber('!!timestamp ' + n.srcToken.source); n.tag = undefined; }
     } });
   }
   let out = '';

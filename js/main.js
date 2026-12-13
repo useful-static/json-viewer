@@ -119,7 +119,7 @@ function scheduleEdit() {
 // A caller awaiting this has every change so far applied -- after a Format
 // under way, as typing during one is held until it ends (an export, Share
 // or Repair then reads the text with that typing in it).
-let flushing = null, formatRun = null;
+let flushing = null, formatRun = null, editsSent = 0, newGen = 0;
 async function flushEdits() {
   while (formatRun) await formatRun;
   return sendEdits();
@@ -137,6 +137,8 @@ async function flushOnce() {
   if (formatHold) return; // (held in the editor while the worker formats: doFormat sends them)
   const delta = code.takeChanges();
   if (!delta) return;
+  editsSent++;
+  const gen = newGen;
   mark('jp:reparse-start');
   let res;
   // which path ran, counted on <html data-reparse-delta/-full/-spliced> for the tests:
@@ -159,6 +161,7 @@ async function flushOnce() {
     else { count('reparseDelta'); if (res.spliced) count('reparseSpliced'); } // spliced: only the container around the edit re-parsed
   } catch (err) { tell(err.message); return; }
   mark('jp:reparse-parsed');
+  if (gen !== newGen) return; // (New since: the empty page stays empty -- the old document came back on it)
   if (res.editMs) { const d = document.documentElement.dataset; d.editMs = (d.editMs ? d.editMs + ';' : '') + JSON.stringify(res.editMs); } // (the perf probe)
   applyParsed(res, null, { fromEdit: true, keepTree: true, len: delta.len });
   mark('jp:reparse-applied');
@@ -183,9 +186,11 @@ async function asLoad(fn) {
   worker.postMessage({ cmd: 'abortFetch' });
   preRepair = null;
   if (jqStop) jqStop();
+  leaving();
   dropEdits(); loading++; loadGen++;
   let ok = false;
   try { ok = await fn(); } finally {
+    if (!ok) pushNext = false; // (nothing replaced: no new entry)
     if (--loading === 0) {
       if (!ok) dropEdits();
       if (droppedEdits && !ok && code && code.isEditor && !code.isFilling()) {
@@ -223,7 +228,7 @@ async function toggleEdit() {
     if (code && code.destroy) code.destroy(); // (the read-only view: its listeners on #code)
     $('code').replaceChildren();
     let ed;
-    try { ed = await createEditor($('code'), { language: state.kind, onChange: scheduleEdit }); } finally { entering = false; }
+    try { ed = await createEditor($('code'), { language: state.kind, onChange: scheduleEdit, onUndoPast: () => (preRepair ? (undoRepair(), true) : false) }); } finally { entering = false; }
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); tell('editing needs the vendored CodeMirror — run fetch-deps.sh'); return; }
     mark('jp:edit-created');
     code = ed; state.editMode = true;
@@ -405,7 +410,7 @@ function applyParsed(res, text, opts = {}) {
   $('empty').hidden = true; $('viewer').hidden = false;
   $('urlwarn').hidden = true;
   if (!opts.fromEdit) { if (code.isEditor) code.setText(text, { undoable: !!opts.undoable }); else code.setSource(text, res.errors); }
-  else if (!code.isEditor && state.text != null) code.setSource(state.text, res.errors); // (after Done: its problems, the read-only view's)
+  else if (!code.isEditor && state.text != null) code.setSource(state.text, res.errors, { keep: true }); // (after Done: its problems, the read-only view's -- its scroll kept)
   if (code.setDiagnostics) code.setDiagnostics(res.errors);
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
   renderLint();
@@ -474,11 +479,23 @@ async function loadText(text, opts = {}) {
 // The address names the document open: a URL's (?src=), a shared one's
 // (#data=, left as it is), or none -- a link to a document since replaced,
 // kept, would open that one again on a reload or when copied.
+// A load that replaces a document shown gets an entry of its own: the one
+// it replaced is kept (keepShown) under the entry it had, and Back brings it
+// back -- every load replaced the one entry, and Back left the page, the
+// edited document with it. A load Back or Forward made is that entry's.
+let navigating = 0, pushNext = false;
 function pageUrl(src, path = null) {
   // (?path= kept with ?src=: the link still selects that node -- README)
   const want = location.pathname + (src ? '?src=' + encodeURIComponent(src) + (path ? '&path=' + encodeURIComponent(path) : '') : '');
   shownEntry = nextEntry();
-  history.replaceState({ jp: shownEntry }, '', want);
+  if (pushNext && !navigating) history.pushState({ jp: shownEntry }, '', want);
+  else history.replaceState({ jp: shownEntry }, '', want);
+  pushNext = false;
+}
+// (before a load replaces the document shown: it kept, the next address a new entry)
+function leaving() {
+  if (navigating || !state.rootDesc) return;
+  keepShown(); pushNext = true;
 }
 // Back / Forward: each history entry is the document it showed -- a share
 // link's is in its address, a dropped or pasted one's only here (the last
@@ -495,7 +512,7 @@ function keepShown() {
   if (!shownEntry || !state.rootDesc) return;
   const text = String(currentText() ?? '');
   entryDocs.delete(shownEntry);
-  if (text && text.length <= ENTRY_MAX) entryDocs.set(shownEntry, { text, kind: state.kind, name: state.name, nameUrl: state.nameUrl });
+  if (text && text.length <= ENTRY_MAX) entryDocs.set(shownEntry, { text, kind: state.kind, name: state.name, nameUrl: state.nameUrl, parts: state.selectedParts ? [...state.selectedParts] : [] }); // (and the node selected)
   while (entryDocs.size > ENTRY_KEEP) entryDocs.delete(entryDocs.keys().next().value);
 }
 async function loadText1(text, opts) {
@@ -579,9 +596,12 @@ if ('launchQueue' in window) window.launchQueue.setConsumer(async (p) => { if (p
 function openFile(file) {
   if (!file) return;
   if (file.size > MAX_TEXT) { tell(tooLarge(file.size)); return; }
-  const yaml = isYamlName(file.name) || /yaml/i.test(file.type);
-  const csv = !yaml && (csvDelimiterOfName(file.name) || /^text\/(csv|tab-separated-values)$/i.test(file.type));
-  loadBytes({ file, yaml, csv }, { name: file.name }, (err) => (/^(YAML|CSV)/.test(err.message) ? err.message : 'could not read the file'))
+  const nm = file.name.replace(/\.gz$/i, ''); // (x.json.gz: unpacked in the worker, read as x.json)
+  const yaml = isYamlName(nm) || /yaml/i.test(file.type);
+  const csv = !yaml && (csvDelimiterOfName(nm) || /^text\/(csv|tab-separated-values)$/i.test(file.type));
+  // (a name that says nothing of its kind -- no extension, .txt: its text tells, as a paste's)
+  const sniff = !yaml && !csv && !/\.(json|jsonc|json5|geojson)$/i.test(nm);
+  loadBytes({ file, yaml, csv, sniff }, { name: file.name }, (err) => (/^(YAML|CSV)/.test(err.message) ? err.message : 'could not read the file'))
     .then((ok) => { if (ok) pageUrl(null); });
 }
 // selectPath: ?path=, the node to select once it is open
@@ -591,11 +611,16 @@ function loadUrl(url, selectPath = null) {
   // (absolute: the worker resolves a relative URL against its own script)
   let abs;
   try { abs = new URL(url, location.href).href; } catch { tell(`could not fetch ${url}: not a URL`); return; }
-  const path = new URL(abs).pathname, yaml = isYamlName(path);
+  const path = new URL(abs).pathname.replace(/\.gz$/i, ''), yaml = isYamlName(path);
   return loadBytes({ url: abs, yaml, csv: !yaml && csvDelimiterOfName(path) }, { name: url, nameUrl: true, path: selectPath }, async (err) => {
     if (/^cancelled:/.test(err.message)) return null; // (another document opened: no failure card for this one)
     if (/^(YAML|CSV)/.test(err.message)) return err.message;
     // A blocked read stays on the empty card. The status line hides after 4 s.
+    // (a document open: asked for over it, it stays, and the failure is said;
+    // Back to this address, it was another entry's -- the card alone, as the
+    // address says: it was shown under the card)
+    if (state.rootDesc && !navigating) { tell(await urlFailText(abs, err), 10000); return ''; }
+    if (state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); }
     $('empty').hidden = false;
     $('urlwarn').hidden = false;
     $('urlwarn').textContent = await urlFailText(abs, err);
@@ -621,8 +646,24 @@ function openShare(frag, path) {
 // one of them per navigation, popstate first where both come)
 let navSeen = null; // (the address popstate handled: its hashchange, if one comes, is the same navigation)
 addEventListener('popstate', () => { navSeen = location.href; onNav(); });
-addEventListener('hashchange', () => { const seen = navSeen === location.href; navSeen = null; if (!seen) onNav(); });
+addEventListener('hashchange', () => {
+  const seen = navSeen === location.href; navSeen = null;
+  if (seen) return;
+  // (#notes, a link within the page: no document's -- it closed the one open)
+  if (!readShareFragment(location.hash) && state.rootDesc && !(history.state && history.state.jp)) { history.replaceState({ jp: shownEntry }, ''); return; }
+  onNav();
+});
 async function onNav() {
+  navigating++;
+  try { await onNav1(); } finally { navigating--; }
+}
+async function onNav1() {
+  // (a fragment that is no share link -- #notes, a link within the page --
+  // on a new entry: the document stays, the entry its; it closed the
+  // document, popstate coming before hashchange)
+  if (state.rootDesc && !(history.state && history.state.jp) && location.hash && !readShareFragment(location.hash) && !new URLSearchParams(location.search).get('src')) {
+    history.replaceState({ jp: shownEntry }, ''); keepShown(); return;
+  }
   keepShown();
   const id = history.state && history.state.jp;
   const kept = id ? entryDocs.get(id) : null;
@@ -630,11 +671,11 @@ async function onNav() {
   const params = new URLSearchParams(location.search);
   if (kept) {
     // (as it was left; the address stays the entry's own)
-    if (await asLoad(() => loadText1(kept.text, { yaml: kept.kind === 'yaml', name: kept.name ?? undefined, nameUrl: kept.nameUrl }))) shownEntry = id;
+    if (await asLoad(() => loadText1(kept.text, { yaml: kept.kind === 'yaml', name: kept.name ?? undefined, nameUrl: kept.nameUrl, parts: kept.parts }))) shownEntry = id;
   } else if (frag) {
     if (await openShare(frag, params.get('path'))) { shownEntry = nextEntry(); history.replaceState({ jp: shownEntry }, ''); }
-  } else if (params.get('src') || params.get('url')) loadUrl(params.get('src') || params.get('url'), params.get('path'));
-  else if (state.rootDesc) { newDoc(); shownEntry = 0; }
+  } else if (params.get('src') || params.get('url')) await loadUrl(params.get('src') || params.get('url'), params.get('path'));
+  else if (state.rootDesc || loading) { newDoc(); shownEntry = 0; } // (a load still going is cancelled: it landed on this entry)
 }
 // (framed by another site: shown as a link only -- frame-ancestors is a
 // header, and a host that does not send it left the page frameable, its
@@ -752,7 +793,7 @@ function docTitle() {
 }
 function docBase() {
   let n = docName();
-  n = n.replace(/\.(json|jsonc|json5|geojson|ndjson|ya?ml|csv|tsv|txt)(\.gz)?$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
+  n = n.replace(/\.(json|jsonc|json5|geojson|ndjson|jsonl|ya?ml|csv|tsv|txt)(\.gz)?$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
     .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '') // (direction controls: "photo\u202Egpj.json" read as another extension)
     .replace(/^[.\s]+/, '').trim(); // (leading dots: a hidden file, or "..")
   return n || 'document';
@@ -836,7 +877,10 @@ async function doShare() {
 function newDoc() {
   // (a Format or Repair still running is of the document cleared: it must not
   // put that document back; nor may Share/Schema/Validate read it)
-  loadGen++; dropEdits(); if (jqStop) jqStop(); state.name = null; preRepair = null;
+  const push = !navigating && !!state.rootDesc;
+  if (push) keepShown(); // (Back brings it back)
+  worker.postMessage({ cmd: 'abortFetch' }); // (a fetch still going: its bar and its bytes stopped)
+  loadGen++; newGen++; dropEdits(); if (jqStop) jqStop(); state.name = null; preRepair = null;
   $('schematext').value = ''; $('validateerrors').replaceChildren(); $('transformresults').replaceChildren();
   if (state.editMode) { if (code.destroy) code.destroy(); $('code').replaceChildren(); code = makeReadOnly(); state.editMode = false; $('edit').setAttribute('aria-pressed', 'false'); setEditLabel(); }
   syncEditButtons();
@@ -848,7 +892,8 @@ function newDoc() {
   $('viewer').hidden = true; $('empty').hidden = false; $('lint').hidden = true;
   $('paste').value = ''; $('status').textContent = ''; $('selpath').textContent = '$';
   document.title = 'json.place';
-  history.replaceState(null, '', location.pathname); shownEntry = 0;
+  if (push) history.pushState(null, '', location.pathname); else history.replaceState(null, '', location.pathname);
+  shownEntry = 0;
 }
 
 // -- search ----------------------------------------------------------------
@@ -1016,7 +1061,9 @@ async function doCSV() {
 }
 
 // -- M3 workbench: edit / repair / transform / diff / graph / shelf ---------
-function doUndo() { if (code && code.undo) code.undo(); else undoRepair(); }
+// (the editor's own first; past its history, a document a jq Replace or a
+// read-only Repair replaced)
+function doUndo() { if (code && code.undo) { if (!code.undo() && preRepair) undoRepair(); } else undoRepair(); }
 function doRedo() { if (code && code.redo) code.redo(); }
 // (read-only, a repair's original is kept: Ctrl+Z puts it back -- a repair
 // can guess wrong, and the read-only view has no undo of its own)
@@ -1025,12 +1072,13 @@ async function doRepair() {
   if (!haveDoc()) return;
   const gen = loadGen;
   await flushEdits(); // the worker repairs its copy: give it the last keystrokes
-  const before = code.isEditor ? null : { text: currentText(), name: state.name, nameUrl: state.nameUrl };
+  const before = code.isEditor ? null : { text: currentText(), name: state.name, nameUrl: state.nameUrl, kind: state.kind };
+  const sent0 = editsSent;
   let res;
   try { res = await work('repairing…', 'repair'); } catch (err) { tell('repair failed: ' + err.message); return; }
   if (gen !== loadGen) return; // (New, or another document, since: not this one's)
-  if (code.isEditor && !code.isFilling() && code.hasChanges()) {
-    // (typed while it repaired: the repair is of the text before, and the
+  if (code.isEditor && !code.isFilling() && (code.hasChanges() || editsSent !== sent0)) {
+    // (typed while it repaired -- still in the editor, or sent behind it: the repair is of the text before, and the
     // typing was dropped. The worker holds the repaired text: given the
     // editor's back, whole, and the repair asked again)
     const whole = code.getText(); code.takeChanges();
@@ -1045,7 +1093,7 @@ async function doRepair() {
 const isTextControl = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
 function undoRepair() {
   const p = preRepair; preRepair = null;
-  if (p) loadText(p.text, { name: p.name ?? undefined, nameUrl: p.nameUrl });
+  if (p) loadText(p.text, { name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml' }); // (a YAML document back as YAML)
   return !!p;
 }
 function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden; if (!p.hidden) $('jpathinput').focus(); syncPressed(); }
@@ -1110,8 +1158,11 @@ async function runJq() {
     const vals = collectTexts(text);
     if (!vals.length) { tell('no JSON result to apply'); return; }
     // (undoable, as Repair: Ctrl+Z in the editor, or the document back when read-only)
-    const before = code.isEditor ? null : { text: currentText(), name: state.name, nameUrl: state.nameUrl };
-    loadText(resultDocument(vals), { name: 'jq result', undoable: true }).then((ok) => { if (ok) preRepair = before; }); // (numbers as jq wrote them)
+    // (undoable as a document -- its text, name and kind back -- in the
+    // editor or read-only: a large one shown read-only had its result in the
+    // editor, and a YAML one came back as JSON)
+    const before = { text: currentText(), name: state.name, nameUrl: state.nameUrl, kind: state.kind };
+    loadText(resultDocument(vals), { name: 'jq result' }).then((ok) => { if (ok) { preRepair = before; tell('replaced — Ctrl+Z puts the document back'); } }); // (numbers as jq wrote them)
     $('tree').focus(); // (the button goes with the results it replaced)
   });
   box.append(apply);
@@ -1193,7 +1244,7 @@ function doSaveShelf() {
   $('shelfname').select();
 }
 async function doShelfSave() {
-  if (!state.len) return;
+  if (!state.len) { tell('no document open — open, paste or drop one first'); return; }
   const name = $('shelfname').value.trim() || 'document';
   try { await shelfSave(name, currentText(), state.kind); tell('saved to shelf'); refreshShelf(); } catch (err) { tell('shelf: ' + err.message); }
 }
@@ -1290,7 +1341,15 @@ $('pastego').addEventListener('click', () => loadPasted($('paste').value));
 
 window.addEventListener('dragover', (e) => { e.preventDefault(); $('drop').hidden = false; });
 window.addEventListener('dragleave', (e) => { if (e.relatedTarget === null) $('drop').hidden = true; });
-window.addEventListener('drop', (e) => { e.preventDefault(); $('drop').hidden = true; openFile(e.dataTransfer.files[0]); });
+window.addEventListener('drop', (e) => {
+  e.preventDefault(); $('drop').hidden = true;
+  const files = e.dataTransfer.files;
+  // (text or a link dragged in: no file -- said, it did nothing; several
+  // files: the first opened, and said)
+  if (!files.length) { const t = e.dataTransfer.getData('text/plain'); if (t && t.trim()) loadPasted(t); else tell('nothing to open — drop a file'); return; }
+  if (files.length > 1) tell(`${files.length} files dropped: ${files[0].name} opened (one at a time)`, 8000);
+  openFile(files[0]);
+});
 window.addEventListener('paste', (e) => {
   // (a paste into any text control is its own -- the editor's is a
   // contenteditable, and its paste replaced the whole document)
@@ -1316,7 +1375,7 @@ window.addEventListener('keydown', (e) => {
     const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q);
   }
   else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); doDownload(); }
-  else if (mod && !e.shiftKey && e.key.toLowerCase() === 'z' && code && !code.isEditor && preRepair && !isTextControl(document.activeElement)) { e.preventDefault(); undoRepair(); } // (a box's own Ctrl+Z is its typing's)
+  else if (mod && !e.shiftKey && e.key.toLowerCase() === 'z' && code && preRepair && (code.isEditor ? $('code').contains(document.activeElement) : !isTextControl(document.activeElement))) { e.preventDefault(); undoRepair(); } // (a box's own Ctrl+Z is its typing's; the editor's, past its own history -- it undid nothing, and let the key by)
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); doFormat(true); }
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); doCopy(); }
   else if (e.key === 'Escape') {

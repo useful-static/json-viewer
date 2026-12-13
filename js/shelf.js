@@ -21,8 +21,10 @@ function open() {
         };
       }
     };
-    r.onsuccess = () => res(r.result);
+    r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); res(r.result); }; // (a newer version in another tab: this one's let go)
     r.onerror = () => rej(r.error);
+    // (another tab holds an older version open: it waited, saying nothing)
+    r.onblocked = () => rej(new Error('the shelf is open in another tab of an older json.place — reload that tab'));
   });
 }
 const metaOf = (d) => ({ id: d.id, name: d.name, kind: d.kind || 'json', savedAt: d.savedAt, size: (d.text || '').length });

@@ -59,9 +59,18 @@ self.addEventListener('message', (e) => {
     const keys = await c.keys();
     const urls = new Set([...APP, ...OPTIONAL].filter((f) => f !== './').map((f) => keyOf(new URL(f, self.location.href))));
     for (const k of keys) { const u = new URL(k.url); if (u.search || keyOf(u) !== k.url) await c.delete(k); else urls.add(k.url); } // (copies by query: dropped)
-    await Promise.all([...urls].map(async (u) => {
-      try { const res = await fetch(u === PAGE ? './' : u, { cache: 'no-cache' }); if (keepable(res)) await c.put(u, await plain(res)); } catch { /* (offline: kept as it is) */ }
-    }));
+    // (all or none: one file not fetched -- the network gone midway -- and
+    // none is replaced. Some new beside some old was a page of two versions
+    // offline, a module of one importing another's)
+    let fresh;
+    try {
+      fresh = await Promise.all([...urls].map(async (u) => {
+        const res = await fetch(u === PAGE ? './' : u, { cache: 'no-cache' });
+        if (!keepable(res)) { if (OPTIONAL.some((f) => keyOf(new URL(f, self.location.href)) === u) && res.status === 404) return null; throw new Error(u); } // (an optional file not staged: none to keep)
+        return [u, new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers: res.headers })]; // (read whole now: a body cut off midway failed its put, the ones before it put)
+      }));
+    } catch { return; } // (offline, or a file failing: the cache as it was)
+    for (const f of fresh) if (f) await c.put(f[0], f[1]);
   })());
 });
 function isApp(url) {
@@ -81,7 +90,10 @@ self.addEventListener('fetch', (e) => {
     const key = keyOf(url);
     try {
       const res = await fetch(req);
-      if (keepable(res)) { const copy = res.clone(); e.waitUntil(plain(copy).then((r) => caches.open(CACHE).then((c) => c.put(key, r)))); }
+      // (kept only when the cache has none: a file replaced as the page used
+      // it left the offline copy of two versions -- the refresh replaces them,
+      // all or none)
+      if (keepable(res)) { const copy = res.clone(); e.waitUntil(caches.open(CACHE).then(async (c) => { if (!(await c.match(key))) await c.put(key, await plain(copy)); })); }
       return res;
     } catch (err) {
       const hit = await caches.match(key, { ignoreSearch: true });

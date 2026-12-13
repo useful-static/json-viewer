@@ -170,10 +170,12 @@ export function createCode(container, opts = {}) {
     }
   }, live);
 
-  function setSource(text, errors) {
+  // (keep: the same text, its problems new -- an edit's reply after Done:
+  // the scroll and the selection stay)
+  function setSource(text, errors, { keep = false } = {}) {
+    const same = keep && text === src;
     src = text;
-    lineStarts = lineStartsOf(text);
-    lineCount = lineStarts.length;
+    if (!same) { lineStarts = lineStartsOf(text); lineCount = lineStarts.length; }
     errorLines = new Map();
     for (const e of errors || []) {
       // (by its offset: the parser's line numbers count '\n' only)
@@ -182,6 +184,7 @@ export function createCode(container, opts = {}) {
       if (!errorLines.has(li)) errorLines.set(li, []);
       errorLines.get(li).push(`${e.severity === 'warning' ? 'warning' : 'error'}: ${e.message} (col ${col})`);
     }
+    if (same) { render(); return; }
     selRange = null;
     tall.reset();
     sizeSpacer();

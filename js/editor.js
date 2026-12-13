@@ -11,7 +11,7 @@ export async function createEditor(container, opts = {}) {
   mark('jp:edit-import');
   try { CM = await import('../vendor/codemirror.mjs'); } catch { return null; }
   mark('jp:edit-imported');
-  const { EditorView, EditorState, Text, basicSetup, json, yaml, Compartment, ViewPlugin, Decoration, syntaxTree, lintGutter, setDiagnostics, undo, redo, HighlightStyle, syntaxHighlighting, tags: t } = CM;
+  const { EditorView, EditorState, Text, basicSetup, json, yaml, Compartment, ViewPlugin, Decoration, syntaxTree, lintGutter, setDiagnostics, undo, redo, keymap, HighlightStyle, syntaxHighlighting, tags: t } = CM;
   let suppress = false;
   // A large text goes in WITHOUT freezing the page: its line split (most of
   // the cost: one string per line) runs in ~8 ms slices, yielding between,
@@ -61,6 +61,10 @@ export async function createEditor(container, opts = {}) {
   const locked = [EditorState.readOnly.of(true)];
   const lock = (on) => view.dispatch({ effects: lockC.reconfigure(on ? locked : []) });
   const extensions = () => [
+    // (Ctrl+Z past the editor's own history: the page's -- a document a jq
+    // Replace put in place of another comes back; the editor's binding took
+    // the key whether it undid anything or not)
+    ...(keymap && opts.onUndoPast ? [keymap.of([{ key: 'Mod-z', run: (v) => undo(v) || opts.onUndoPast() }])] : []),
     basicSetup,
     lang.of(langExt()),
     labelC.of(label()),
@@ -185,7 +189,7 @@ export async function createEditor(container, opts = {}) {
     selectRange(start, end) { if (filling) wantSel = [start, end]; else applySel([start, end]); },
     scrollToOffset(off) { if (!filling) view.dispatch({ effects: EditorView.scrollIntoView(clamp(off), { y: 'center' }) }); },
     cursorOffset() { return view.state.selection.main.head; },
-    undo() { undo(view); },
+    undo() { return undo(view); }, // (false: nothing to undo)
     redo() { redo(view); },
     focus() { view.focus(); },
     clear() { this.setText(''); },

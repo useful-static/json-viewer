@@ -76,7 +76,7 @@ export function utf8Text(bytes, charset = null) {
     // UTF-8; a lone byte or another pair for Windows-1252; the more wins,
     // a tie Windows-1252 (one pair spelling a UTF-8 char by chance, C9 94 in
     // "\x93CAF\xc9\x94", is not UTF-8). A charset the server named wins.)
-    if (named && named !== 'utf-8') return enc(named);
+    if (named && named !== 'utf-8' && !bom) return enc(named); // (a BOM wins over the header: WHATWG's decode)
     // (a run's chars of UTF-8's shape: a lead C0-F7 and as many
     // continuations as it says -- C0 80 and a CESU-8 half included, which
     // are no valid UTF-8 but are its damage; each counts for UTF-8; a lone
