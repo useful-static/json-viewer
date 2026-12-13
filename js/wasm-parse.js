@@ -70,7 +70,9 @@ export function utf8Text(bytes, charset = null) {
     const lossy = new TextDecoder('utf-8').decode(bytes);
     let bad = 0, good = 0;
     for (let i = 0; i < lossy.length; i++) { const ch = lossy.charCodeAt(i); if (ch === 0xfffd) bad++; else if (ch > 127) good++; }
-    if (bom || named === 'utf-8' || good > 0) return { text: lossy, utf8: null, encoding: 'utf-8', badBytes: bad };
+    // (good UTF-8 at least as often as bad bytes: a Windows-1252 text with one
+    // byte pair that happens to spell a UTF-8 char -- C9 94 in “CAFÉ” -- is not)
+    if (bom || named === 'utf-8' || good >= bad) return { text: lossy, utf8: null, encoding: 'utf-8', badBytes: bad };
     return enc(named || 'windows-1252');
   }
 }

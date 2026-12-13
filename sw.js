@@ -17,17 +17,37 @@ const APP = [
 ];
 // staged at deploy (fetch-deps.sh, build-wasm.sh): cached at install too, each
 // on its own -- one not there does not stop the rest
-const OPTIONAL = ['wasm/parse.wasm', 'vendor/codemirror.mjs', 'vendor/yaml.mjs', 'vendor/jq.mjs', 'vendor/jq.wasm', 'vendor/ajv2020.mjs', 'vendor/jsonrepair.mjs'];
+const OPTIONAL = ['help/index.html', 'help/open-url.html', 'help/share.html', 'help/view-json.html', 'help/yaml.html', 'llms.txt', 'wasm/parse.wasm', 'vendor/codemirror.mjs', 'vendor/yaml.mjs', 'vendor/jq.mjs', 'vendor/jq.wasm', 'vendor/ajv2020.mjs', 'vendor/jsonrepair.mjs'];
 const CACHE = 'jp-app-' + [...APP.join('\n')].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7).toString(36);
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(APP).then(() => Promise.all(OPTIONAL.map((f) => c.add(f).catch(() => {}))))).then(() => self.skipWaiting()));
+  e.waitUntil((async () => {
+    const c = await caches.open(CACHE);
+    // (the page kept as index.html, from './': a host may answer index.html
+    // with a redirect to '/', and a redirect is no page offline)
+    await c.addAll(APP.filter((f) => f !== './' && f !== 'index.html'));
+    const page = await fetch('./', { cache: 'no-cache' });
+    if (!keepable(page)) throw new Error('the page did not load');
+    await c.put(PAGE, await plain(page));
+    await Promise.all(OPTIONAL.map(async (f) => { try { const res = await fetch(f); if (keepable(res)) await c.put(keyOf(new URL(f, self.location.href)), await plain(res)); } catch { /* (not staged: left out) */ } }));
+    await self.skipWaiting();
+  })());
 });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 const scope = new URL('./', self.location.href).pathname;
+const PAGE = new URL('index.html', self.location.href).href;
+// (an error answer is not kept; a redirected one is kept as the page it
+// ended at -- a redirect itself is no page offline: a host may answer
+// index.html with '/', or help/x.html with help/x)
+const keepable = (res) => res.ok && res.type === 'basic';
+const plain = async (res) => (res.redirected ? new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers: res.headers }) : res);
+// (a file is kept once, by its path: a query -- ?v=2 -- made a copy each)
+const keyOf = (url) => { let p = url.pathname.slice(scope.length);
+  if (p === 'help' || p === 'help/') p = 'help/index.html'; else if (/^help\/[\w-]+$/.test(p)) p += '.html'; // (the help's links have no .html)
+  return (p === '' || p.endsWith('.html')) ? new URL(p === '' ? 'index.html' : p, self.location.href).href : url.origin + url.pathname; };
 // The page, online, asks once per visit: every file kept is checked against
 // the server (a revalidation: unchanged ones answer 304) and replaced when it
 // changed -- a deploy that leaves sw.js as it was otherwise left the files
@@ -37,10 +57,10 @@ self.addEventListener('message', (e) => {
   e.waitUntil((async () => {
     const c = await caches.open(CACHE);
     const keys = await c.keys();
-    const urls = new Set([...APP, ...OPTIONAL].map((f) => new URL(f === './' ? 'index.html' : f, self.location.href).href));
-    for (const k of keys) urls.add(k.url);
+    const urls = new Set([...APP, ...OPTIONAL].filter((f) => f !== './').map((f) => keyOf(new URL(f, self.location.href))));
+    for (const k of keys) { const u = new URL(k.url); if (u.search || keyOf(u) !== k.url) await c.delete(k); else urls.add(k.url); } // (copies by query: dropped)
     await Promise.all([...urls].map(async (u) => {
-      try { const res = await fetch(u, { cache: 'no-cache' }); if (res.ok) await c.put(u, res); } catch { /* (offline: kept as it is) */ }
+      try { const res = await fetch(u === PAGE ? './' : u, { cache: 'no-cache' }); if (keepable(res)) await c.put(u, await plain(res)); } catch { /* (offline: kept as it is) */ }
     }));
   })());
 });
@@ -49,7 +69,7 @@ function isApp(url) {
   const p = url.pathname.slice(scope.length);
   // (vendor/: the YAML, editor, jq, Validate and Repair libraries, staged at
   // deploy -- kept once used, so they work offline too)
-  return APP.includes(p || './') || /^js\/[\w.-]+\.js$/.test(p) || /^css\/[\w.-]+\.css$/.test(p) || /^(?:wasm|vendor)\/[\w.-]+\.(?:wasm|m?js)$/.test(p);
+  return APP.includes(p || './') || OPTIONAL.includes(p) || /^help(?:\/(?:[\w-]+(?:\.html)?)?)?$/.test(p) || /^js\/[\w.-]+\.js$/.test(p) || /^css\/[\w.-]+\.css$/.test(p) || /^(?:wasm|vendor)\/[\w.-]+\.(?:wasm|m?js)$/.test(p);
 }
 
 self.addEventListener('fetch', (e) => {
@@ -58,14 +78,13 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (!isApp(url)) return; // ?src= fetches and everything else: the network alone
   e.respondWith((async () => {
-    const p = url.pathname.slice(scope.length);
-    const key = (p === '' || p.endsWith('.html')) ? new Request(new URL(p === '' ? 'index.html' : p, self.location.href)) : req;
+    const key = keyOf(url);
     try {
       const res = await fetch(req);
-      if (res.ok) { const copy = res.clone(); e.waitUntil(caches.open(CACHE).then((c) => c.put(key, copy))); }
+      if (keepable(res)) { const copy = res.clone(); e.waitUntil(plain(copy).then((r) => caches.open(CACHE).then((c) => c.put(key, r)))); }
       return res;
     } catch (err) {
-      const hit = await caches.match(key);
+      const hit = await caches.match(key, { ignoreSearch: true });
       if (hit) return hit;
       throw err;
     }

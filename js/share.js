@@ -166,6 +166,9 @@ export const SHARE_SOFT_CAP = 32 * 1024;
 // a YAML document's link is #yaml= (it opens as YAML); JSON's #data=
 export function shareUrl(base, payload, kind = 'json') {
   const u = new URL(base);
+  // (the document travels in the fragment; the page's query -- a ?src=
+  // address, a token in it -- is not the recipient's, nor the server's)
+  u.search = '';
   u.hash = (kind === 'yaml' ? 'yaml=' : 'data=') + payload;
   return u.toString();
 }

@@ -710,14 +710,15 @@ if (adoc) {
   localStorage.removeItem('jp.mode');
   const rows = Array.from({ length: 30000 }, (_, i) => `  {"id": ${i}, "name": "row ${i}", "tags": ["a", "b"]},`);
   const bigText = '[\n' + rows.join('\n') + '\n  {"last": "TAILMARK"}\n]\n';
-  const marks0 = (n) => app.contentWindow.performance.getEntriesByName(n).length;
-  const first0 = marks0('jp:edit-first'), filled0 = marks0('jp:edit-filled');
+  // (a mark is kept once by name, the last: its time says a new one came)
+  const pm = (n) => app.contentWindow.performance.getEntriesByName(n).slice(-1)[0];
+  const at = (n) => (pm(n) ? pm(n).startTime : -1);
+  const first0 = at('jp:edit-first'), filled0 = at('jp:edit-filled');
   const dt2 = new W.DataTransfer();
   dt2.items.add(new W.File([bigText], 'big.json', { type: 'application/json' }));
   W.dispatchEvent(new W.DragEvent('drop', { dataTransfer: dt2, bubbles: true, cancelable: true }));
-  for (let i = 0; i < 100 && marks0('jp:edit-filled') === filled0; i++) await new Promise((res) => setTimeout(res, 100));
-  const pm = (n) => app.contentWindow.performance.getEntriesByName(n).slice(-1)[0];
-  const firstBeforeSplit = marks0('jp:edit-first') === first0 + 1 && pm('jp:edit-first').startTime < pm('jp:edit-fill-split').startTime;
+  for (let i = 0; i < 100 && at('jp:edit-filled') === filled0; i++) await new Promise((res) => setTimeout(res, 100));
+  const firstBeforeSplit = at('jp:edit-first') > first0 && at('jp:edit-first') > filled0 && pm('jp:edit-first').startTime < pm('jp:edit-fill-split').startTime;
   const bigContent = adoc.querySelector('#code .cm-content');
   const editable = bigContent && bigContent.getAttribute('contenteditable') === 'true';
   bigContent.focus();

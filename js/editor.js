@@ -1,4 +1,6 @@
 import { yamlScalarClass } from './code-view.js';
+// (kept once by name, the last: main.js mark)
+const mark = (name) => { performance.clearMarks(name); performance.mark(name); };
 // json.place editor (M3): a CodeMirror 6 editor for the code pane, lazy-loaded
 // from vendor/codemirror.mjs. Returns null if the bundle is not staged, so the
 // app falls back to the read-only code view. basicSetup carries undo/redo
@@ -6,9 +8,9 @@ import { yamlScalarClass } from './code-view.js';
 // the change listener so loading/formatting does not feed back as an edit.
 export async function createEditor(container, opts = {}) {
   let CM;
-  performance.mark('jp:edit-import');
+  mark('jp:edit-import');
   try { CM = await import('../vendor/codemirror.mjs'); } catch { return null; }
-  performance.mark('jp:edit-imported');
+  mark('jp:edit-imported');
   const { EditorView, EditorState, Text, basicSetup, json, yaml, Compartment, ViewPlugin, Decoration, syntaxTree, lintGutter, setDiagnostics, undo, redo, HighlightStyle, syntaxHighlighting, tags: t } = CM;
   let suppress = false;
   // A large text goes in WITHOUT freezing the page: its line split (most of
@@ -115,7 +117,7 @@ export async function createEditor(container, opts = {}) {
     async setText(text, { undoable = false } = {}) {
       const my = ++gen;
       suppress = true; filling = true; pending = null; // edits to the replaced text are void
-      performance.mark('jp:edit-fill-start');
+      mark('jp:edit-fill-start');
       // a large new document shows its first lines at once, read-only (no
       // edits to carry over), while the rest is split; then the whole text
       // goes in as the editor's state (the shown lines' tree, appended to)
@@ -125,16 +127,16 @@ export async function createEditor(container, opts = {}) {
       if (cut > 0) {
         head = Text.of(text.slice(0, cut).split('\n'));
         view.setState(EditorState.create({ doc: head, extensions: [extensions(), EditorState.readOnly.of(true), EditorView.editable.of(false)] }));
-        performance.mark('jp:edit-first');
+        mark('jp:edit-first');
       }
       const doc = head ? await restOf(head, text, cut + 1, () => my === gen) : await toText(text, () => my === gen);
       if (my !== gen) return false;
-      performance.mark('jp:edit-fill-split');
+      mark('jp:edit-fill-split');
       try {
         if (undoable) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc }, userEvent: 'format' });
         else view.setState(EditorState.create({ doc, extensions: extensions() }));
       } finally { suppress = false; filling = false; pending = null; if (undoable) lock(false); }
-      performance.mark('jp:edit-fill-view');
+      mark('jp:edit-fill-view');
       if (wantDiags) { applyDiags(wantDiags); wantDiags = null; }
       if (wantSel) { applySel(wantSel); wantSel = null; }
       return true;
@@ -150,7 +152,7 @@ export async function createEditor(container, opts = {}) {
       // its own Undo step: a change with no user event joins the typing before it
       try { view.dispatch({ changes: { from, to, insert: doc }, userEvent: 'format' }); }
       finally { suppress = false; filling = false; pending = null; lock(false); }
-      performance.mark('jp:edit-fill-view');
+      mark('jp:edit-fill-view');
       if (wantDiags) { applyDiags(wantDiags); wantDiags = null; }
       if (wantSel) { applySel(wantSel); wantSel = null; }
       return true;

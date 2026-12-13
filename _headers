@@ -1,4 +1,4 @@
 /*
   X-Content-Type-Options: nosniff
-  Referrer-Policy: strict-origin-when-cross-origin
+  Referrer-Policy: no-referrer
   Content-Security-Policy: frame-ancestors 'self'

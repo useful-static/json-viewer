@@ -20,11 +20,11 @@ Example: `https://json.place/?src=https://example.com/data.json&path=items[0]["w
 
 Share copies a link that carries the whole document in the URL fragment (`#data=…`), base64url of the UTF-8 bytes, deflate-raw compressed when the browser supports it. Browsers never send the fragment to a server, so the document is shared without being uploaded or stored. Anyone with the link can read it. Long links may be truncated by chat apps; for a large document, share the file instead.
 
-Example shape: `https://json.place/#data=<copied from Share>`
+Example shape: `https://json.place/#data=<copied from Share>`. A YAML document's link is `#yaml=…`, and opens as YAML.
 
 ## Privacy
 
-A document opened from the device, from a URL, or from a share fragment is read in the browser. Nothing is sent to json.place's server beyond the request for the app's own static files. No analytics on document content.
+A document opened from the device, from a URL, or from a share fragment is read in the browser. Nothing of a document is sent to json.place's server: only the requests for the app's own static files. A `?src=` address is part of the page address, so the server receives that address (never the document); a share link leaves it out. Besides its own files, the page loads its sibling-site list from known.name (no cookies, no referrer, no document data), and a remote image preview loads only when the user asks, contacting the image's host. No analytics on document content.
 
 ## Features
 
@@ -33,13 +33,15 @@ A document opened from the device, from a URL, or from a share fragment is read 
 - Graph of how the document is structured.
 - Insight: a value preview, related values, and the shape of the selected node.
 - An inferred JSON Schema, and validation against it.
-- Transform: a JSONPath query (RFC 9535: filters, unions, slices, descendants, and the length, count, match, search and value functions) or a jq filter (jq 1.7: a number it passes through stays exactly as written; arithmetic on one is in doubles).
+- Transform: a JSONPath query (RFC 9535: filters, unions, slices, descendants, and the length, count, match, search and value functions) or a jq filter (jq 1.7: an integer or decimal it passes through stays exactly as written, an exponent may be re-spelled -- 1E5 as 1E+5; arithmetic on one is in doubles).
 - Diff against a second document.
 - Repair malformed JSON. Pretty-print and minify.
 - YAML: open, edit, format and share YAML as YAML; its tree, table, search, JSONPath, jq, schema and diff work as for JSON. Export converts YAML to JSON and JSON to YAML. Numbers, including big integers, are kept exactly.
-- Edit, with undo and redo. Search. A problems list that shows every syntax error at once.
+- Edit, with undo and redo. Search. A problems list of every syntax error at once (the count is all of them; the list, the first 200).
 - A shelf of documents saved in this browser only.
-- Numbers stay lossless, including big integers. The app works offline after it has loaded.
+- Numbers stay lossless, including big integers. The app works offline after one online visit; installed, it opens .json, .yaml, .csv and .tsv files.
+- Limits: a document up to 100 MiB; a share link up to 2 MiB (long links may be cut by chat apps past 32 KiB); up to 10 MiB opens in the editor, larger read-only.
+- Back and Forward return to the earlier documents of the visit, with their edits.
 
 ## Help pages
 
@@ -53,7 +55,7 @@ A document opened from the device, from a URL, or from a share fragment is read 
 - How do I view a JSON file without uploading it? Open https://json.place/ and drop the file, or paste it. The browser parses it. The document is never uploaded.
 - How do I open a JSON file from a URL? Use `https://json.place/?src=<url>`. The file's host must send CORS headers. A deep link adds `&path=items[0]["weird key"]` for a key that is not a bare name, and `&path=a.b[0].c` for bare names.
 - How do I share JSON without storing it on a server? Share copies a link whose fragment (`#data=`) carries the document. Browsers do not send the fragment to the server.
-- Is json.place free? Yes. No account, no ads, no tracking, and it works offline after the page has loaded.
+- Is json.place free? Yes. No account, no ads, no tracking, and it works offline after one online visit.
 
 ## Source
 

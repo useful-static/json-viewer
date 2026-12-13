@@ -3,7 +3,8 @@
 A private, fast JSON viewer and workbench that runs entirely in the browser.
 Paste, drop or open a JSON document and read it as syntax-highlighted code, an
 expandable tree, a table, or a graph, with fuzzy search, formatting, minifying
-and all-errors-at-once validation. Numbers are kept losslessly, so big integers
+and all-errors-at-once validation (the count is every problem; the list shows
+the first 200). Numbers are kept losslessly, so big integers
 survive a round trip. Insight tools: smart value previews (image, color, date,
 URL, JWT), an inferred JSON Schema with validation, a per-field related-values
 census, and CSV/JSON export. Workbench: edit with undo/redo, repair malformed
@@ -18,12 +19,24 @@ pasted table): an array of one object per row, keyed by the header, numbers as
 written, an empty cell null and a quoted cell always text (`js/csv-import.js`);
 the CSV export reads back as the same values (but a string that is itself
 an object's or array's JSON, which reads back as that value, and one a
-spreadsheet would run as a formula -- `=`, `+`, `-` or `@` first -- which is
-written with a `'` before it). An array of arrays exports as rows of its
+spreadsheet would run as a formula -- `=`, `+`, `-`, `@`, a tab or a carriage
+return first, unless it is a number -- which is written with a `'` before it). An array of arrays exports as rows of its
 elements.
 
 The document is parsed in the browser and never uploaded. No account, no ads,
-no tracking. The app works offline (installable PWA).
+no tracking. A `?src=` address is part of the page's own address, so
+json.place's server receives it (not the document); a share link leaves it
+out. Besides its own files, the page loads the site list of its sibling sites
+from known.name (no cookies, no referrer, no document data), and a remote
+image preview loads only when asked, contacting that image's host. The app
+works offline after one online visit (installable PWA; an installed app opens
+`.json`, `.yaml`, `.csv` and `.tsv` files).
+
+Limits: a document up to 100 MiB; a share link up to 2 MiB (a warning past
+32 KiB, which chat apps may cut); documents up to 10 MiB open in the editor,
+larger ones read-only (Edit edits them). Back and Forward return to earlier
+documents, a dropped or pasted one included, with their edits (the last 8, up
+to 8 MiB each, kept in the page).
 
 ## URL API
 
@@ -31,11 +44,13 @@ no tracking. The app works offline (installable PWA).
 - `?path=a.b[0].c` — select and scroll to a node after load.
 - `#data=…` — a share link carrying the document in the URL fragment, which
   browsers never send to a server. Copy it with the Share button.
+- `#yaml=…` — the same, for a YAML document (shared as YAML).
 
 ## Develop
 
 Vanilla ES modules, no framework. A few features lazy-load vendored
-dependencies (MIT, and yaml's ISC; pinned by sha256, gitignored): CodeMirror 6
+dependencies (MIT; yaml and jq-web ISC; gitignored -- the esm.sh bundles and
+jq.wasm pinned by sha256, the npm packages by version and integrity): CodeMirror 6
 (editing), jsonrepair (repair), jq-web + WASM (jq transforms), Ajv (schema
 validation), yaml (YAML parsing and formatting).
 Run `./fetch-deps.sh` to stage them; the viewer runs without them, each

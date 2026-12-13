@@ -47,6 +47,7 @@ function watchWorker() {
   if (pingTimer) return;
   pingTimer = setInterval(() => {
     if (![...pending.values()].some((p) => !p.ping)) { clearInterval(pingTimer); pingTimer = null; return; }
+    if (pingOut && ![...pending.values()].some((p) => p.ping)) { pingOut = 0; warned = false; } // (its entry dropped -- a timeout's rejectAll: ask again, warn again)
     if (pingOut) { if (!warned && performance.now() - pingOut > PING_WAIT) { warned = true; tell(WORKER_SLOW, 0); } return; } // (one ping out at a time)
     const id = ++reqId;
     pingOut = performance.now();
@@ -59,7 +60,7 @@ function ask(cmd, data = {}) {
   const id = ++reqId;
   return new Promise((resolve, reject) => {
     // (a load includes a download, which takes as long as the network does)
-    const timer = cmd === 'load' ? null : setTimeout(() => { pending.delete(id); reject(new Error('worker timeout on ' + cmd)); }, REQ_TIMEOUT);
+    const timer = cmd === 'load' ? null : setTimeout(() => { pending.delete(id); warned = false; reject(new Error('worker timeout on ' + cmd)); }, REQ_TIMEOUT); // (warned again: its message replaced the warning)
     pending.set(id, { resolve, reject, timer });
     watchWorker();
     maybeStartYamlHelpers(worker, cmd, data);
@@ -76,6 +77,9 @@ const query = {
   table: (parts, from, count) => ask('table', { parts, from, count }),
 };
 let code = null;
+// (a timing mark kept once by name, the last: each load added its own, and
+// a long session held thousands)
+const mark = (name) => { performance.clearMarks(name); performance.mark(name); };
 const tree = createTree($('tree'), { query, onSelect: (parts, desc) => selectNode(parts, desc) });
 const table = createTable($('tablepane'), { query });
 const graph = createGraph($('graphpane'), { onSelect: (parts) => tree.select(parts) });
@@ -121,7 +125,7 @@ async function flushOnce() {
   if (formatHold) return; // (held in the editor while the worker formats: doFormat sends them)
   const delta = code.takeChanges();
   if (!delta) return;
-  performance.mark('jp:reparse-start');
+  mark('jp:reparse-start');
   let res;
   // which path ran, counted on <html data-reparse-delta/-full/-spliced> for the tests:
   // a fallback hides a broken patch, so a test asserts it did not happen
@@ -139,10 +143,10 @@ async function flushOnce() {
     }
     else { count('reparseDelta'); if (res.spliced) count('reparseSpliced'); } // spliced: only the container around the edit re-parsed
   } catch (err) { tell(err.message); return; }
-  performance.mark('jp:reparse-parsed');
+  mark('jp:reparse-parsed');
   if (res.editMs) { const d = document.documentElement.dataset; d.editMs = (d.editMs ? d.editMs + ';' : '') + JSON.stringify(res.editMs); } // (the perf probe)
   applyParsed(res, null, { fromEdit: true, keepTree: true, len: delta.len });
-  performance.mark('jp:reparse-applied');
+  mark('jp:reparse-applied');
 }
 // A new document is going to the worker: the edits not yet sent are to the
 // one it replaces -- sent after its parse they would land on the new text
@@ -184,6 +188,7 @@ function makeReadOnly() {
   return createCode($('code'), { language: state.kind, onOffset: async (off) => { const r = await ask('atOffset', { offset: off }); if (r.hit) tree.select(r.hit.parts); } });
 }
 async function initCode() {
+  if (code && code.destroy) code.destroy();
   $('code').replaceChildren();
   code = makeReadOnly();
   syncEditButtons();
@@ -196,14 +201,16 @@ function rememberMode(read) { try { if (read) localStorage.setItem(MODE_KEY, 're
 function onEditClick() { rememberMode(state.editMode); toggleEdit(); }
 let entering = false; // an editor is being created: a second enter must not make another
 async function toggleEdit() {
+  preRepair = null; // (edits since: Ctrl+Z would drop them)
   if (!state.editMode) {
     if (entering) return;
     entering = true;
+    if (code && code.destroy) code.destroy(); // (the read-only view: its listeners on #code)
     $('code').replaceChildren();
     let ed;
     try { ed = await createEditor($('code'), { language: state.kind, onChange: scheduleEdit }); } finally { entering = false; }
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); tell('editing needs the vendored CodeMirror — run fetch-deps.sh'); return; }
-    performance.mark('jp:edit-created');
+    mark('jp:edit-created');
     code = ed; state.editMode = true;
     const hadCR = state.text.includes('\r'); // its offsets shift with the line breaks
     if (hadCR) {
@@ -221,7 +228,7 @@ async function toggleEdit() {
       // link): a caret, not the node's range, or the first key would replace it
       const d = state.selectedDesc;
       if (d && state.selectedParts.length && !hadCR) { code.selectRange(d.start, d.start); code.scrollToOffset(d.start); }
-      code.focus(); performance.mark('jp:edit-filled');
+      code.focus(); mark('jp:edit-filled');
     }
   } else {
     // leaving: the editor's text becomes the loaded text now; unsent edits
@@ -362,7 +369,7 @@ function applyParsed(res, text, opts = {}) {
   if ($('status').textContent !== st) $('status').textContent = st;
   // (the document's name: kept across a Format, a Repair or an edit -- it
   // named the shelf entry and the downloads; a new load without one has none)
-  if (opts.name !== undefined) state.name = opts.name; else if (!opts.keepTree && !opts.fromEdit) state.name = null;
+  if (opts.name !== undefined) { state.name = opts.name; state.nameUrl = !!opts.nameUrl; } else if (!opts.keepTree && !opts.fromEdit) state.name = null;
   document.title = 'json.place' + (state.name ? ` — ${state.name}` : '');
   if (!opts.fromEdit) tree.select(opts.parts || (opts.path ? parsePath(opts.path) : []));
   if (state.graphView) refreshGraph();
@@ -433,21 +440,23 @@ function keepShown() {
   if (!shownEntry || !state.rootDesc) return;
   const text = String(currentText() ?? '');
   entryDocs.delete(shownEntry);
-  if (text && text.length <= ENTRY_MAX) entryDocs.set(shownEntry, { text, kind: state.kind });
+  if (text && text.length <= ENTRY_MAX) entryDocs.set(shownEntry, { text, kind: state.kind, name: state.name, nameUrl: state.nameUrl });
   while (entryDocs.size > ENTRY_KEEP) entryDocs.delete(entryDocs.keys().next().value);
 }
 async function loadText1(text, opts) {
   let res;
-  performance.mark('jp:load-asked');
+  mark('jp:load-asked');
+  const gen = loadGen; // (New since: this load is not wanted)
   const done = busyAfter($('status'), `reading ${fmtBytes(text.length)}…`, 150, $('loadbar'));
   try { res = await ask('parse', { text, yaml: !!opts.yaml, csv: opts.csv || false }); } catch (err) { done(); tell(err.message); return; }
   done();
-  performance.mark('jp:load-parsed');
+  if (gen !== loadGen) return;
+  mark('jp:load-parsed');
   // for the tests: which parser ran in the worker (wasm | js), and its ms
   Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps) });
   applyParsed(res, res.from ? res.text : text, opts);
   if (res.from) toldFrom(res.from);
-  performance.mark('jp:load-applied');
+  mark('jp:load-applied');
   return true;
 }
 // pasted text: YAML when it reads as YAML and not as JSON (yaml.js
@@ -477,6 +486,8 @@ function renderLint() {
     actionable(li, () => { code.scrollToOffset(e.offset); code.selectRange(e.offset, e.offset + 1); });
     return li;
   }));
+  // (the count is every problem; the list, the first 200: said)
+  if (n > Math.min(200, errs.length) && errs.length) { const li = document.createElement('li'); li.className = 'lint-note'; li.textContent = `the first ${Math.min(200, errs.length).toLocaleString()} of ${n.toLocaleString()} problems listed`; $('lintlist').append(li); }
 }
 
 // -- input routes ----------------------------------------------------------
@@ -485,26 +496,31 @@ function renderLint() {
 function loadBytes(src, opts, failed) { return asLoad(() => loadBytes1(src, opts, failed)); }
 async function loadBytes1(src, opts, failed) {
   let res;
-  performance.mark('jp:load-asked');
+  mark('jp:load-asked');
+  const gen = loadGen; // (New since: this load is not wanted)
   const what = src.file ? `opening ${src.file.name} · ${fmtBytes(src.file.size)}…` : `fetching ${opts.name}…`;
   const done = busyAfter($('status'), what, 150, $('loadbar'));
   try { res = await ask('load', src); } catch (err) {
     done();
+    if (gen !== loadGen) return;
     const text = await Promise.resolve(failed(err));
     if (text) tell(text);
     return;
   }
   done();
-  performance.mark('jp:load-parsed');
+  if (gen !== loadGen) return;
+  mark('jp:load-parsed');
   // for the tests: which parser ran in the worker (wasm | js), and its ms
   Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps), readMs: res.readMs, yamlMs: res.yamlMs ? JSON.stringify(res.yamlMs) : '' });
   applyParsed(res, res.text, opts);
   if (res.from) toldFrom(res.from);
   else if (res.encoding === 'utf-8') tell(`not valid UTF-8: ${res.badBytes.toLocaleString()} bad byte${res.badBytes === 1 ? '' : 's'} shown as �`, 8000);
   else if (res.encoding) tell(`not UTF-8: read as ${res.encoding} — Download saves it as UTF-8`, 8000);
-  performance.mark('jp:load-applied');
+  mark('jp:load-applied');
   return true;
 }
+// (the installed app, opened on a file: manifest file_handlers)
+if ('launchQueue' in window) window.launchQueue.setConsumer(async (p) => { if (p.files && p.files.length) openFile(await p.files[0].getFile()); });
 function openFile(file) {
   if (!file) return;
   if (file.size > MAX_TEXT) { tell(tooLarge(file.size)); return; }
@@ -521,7 +537,7 @@ function loadUrl(url, selectPath = null) {
   let abs;
   try { abs = new URL(url, location.href).href; } catch { tell(`could not fetch ${url}: not a URL`); return; }
   const path = new URL(abs).pathname, yaml = isYamlName(path);
-  return loadBytes({ url: abs, yaml, csv: !yaml && csvDelimiterOfName(path) }, { name: url, path: selectPath }, async (err) => {
+  return loadBytes({ url: abs, yaml, csv: !yaml && csvDelimiterOfName(path) }, { name: url, nameUrl: true, path: selectPath }, async (err) => {
     if (/^cancelled:/.test(err.message)) return null; // (another document opened: no failure card for this one)
     if (/^(YAML|CSV)/.test(err.message)) return err.message;
     // A blocked read stays on the empty card. The status line hides after 4 s.
@@ -557,7 +573,7 @@ async function onNav() {
   const params = new URLSearchParams(location.search);
   if (kept) {
     // (as it was left; the address stays the entry's own)
-    if (await asLoad(() => loadText1(kept.text, { yaml: kept.kind === 'yaml' }))) shownEntry = id;
+    if (await asLoad(() => loadText1(kept.text, { yaml: kept.kind === 'yaml', name: kept.name ?? undefined, nameUrl: kept.nameUrl }))) shownEntry = id;
   } else if (frag) {
     if (await openShare(frag, params.get('path'))) { shownEntry = nextEntry(); history.replaceState({ jp: shownEntry }, ''); }
   } else if (params.get('src') || params.get('url')) loadUrl(params.get('src') || params.get('url'), params.get('path'));
@@ -601,12 +617,12 @@ async function formatOnce(minify) {
   const format = async (opts) => { formatHold++; try { return await work(what, 'format', opts); } finally { formatHold--; } };
   const typed = () => code.isEditor && !code.isFilling() && code.hasChanges();
   let res;
-  performance.mark('jp:edit-format-asked');
+  mark('jp:edit-format-asked');
   // editing: only the changed span comes back, and only it goes into the editor
   const diff = code.isEditor && !code.isFilling();
   try { res = await format({ minify, indent: 2, diff }); } catch (err) { tell(err.message); return; }
   if (gen !== loadGen) return;
-  performance.mark('jp:edit-format-answered');
+  mark('jp:edit-format-answered');
   if (res.formatter) Object.assign(document.documentElement.dataset, { formatter: res.formatter, formatMs: res.formatMs, formatSteps: JSON.stringify(res.formatSteps) });
   if (res.mid != null) {
     // the editor must still hold the text the worker formatted (no typing since)
@@ -647,12 +663,13 @@ function copyNode() {
 }
 // an action on the open document: none, and it says so (it downloaded an
 // empty file, "copied" nothing, shared an empty link)
-function haveDoc() { if (state.rootDesc || state.len) return true; tell('no document open — open, paste or drop one first'); return false; }
+function haveDoc() { if (state.rootDesc || state.len || (code && code.isEditor && code.getText().trim())) return true; // (the editor's text: typing not yet parsed counts)
+  tell('no document open — open, paste or drop one first'); return false; }
 // the downloads' name: the opened file's, its extension replaced
 function docBase() {
   let n = state.name || '';
-  n = n.split(/[?#]/)[0].split('/').pop() || '';
-  try { n = decodeURIComponent(n); } catch { /* (as written) */ }
+  // (a URL's last path part, decoded; a file's name as it is -- "report #3.json")
+  if (state.nameUrl) { n = n.split(/[?#]/)[0].split('/').pop() || ''; try { n = decodeURIComponent(n); } catch { /* (as written) */ } }
   n = n.replace(/\.(json|jsonc|json5|geojson|ndjson|ya?ml|csv|tsv|txt)(\.gz)?$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim();
   return n || 'document';
 }
@@ -895,7 +912,7 @@ async function doRepair() {
   if (!haveDoc()) return;
   const gen = loadGen;
   await flushEdits(); // the worker repairs its copy: give it the last keystrokes
-  const before = code.isEditor ? null : { text: currentText(), name: state.name };
+  const before = code.isEditor ? null : { text: currentText(), name: state.name, nameUrl: state.nameUrl };
   let res;
   try { res = await work('repairing…', 'repair'); } catch (err) { tell('repair failed: ' + err.message); return; }
   if (gen !== loadGen) return; // (New, or another document, since: not this one's)
@@ -903,9 +920,10 @@ async function doRepair() {
   preRepair = before;
   tell(before ? 'repaired — Ctrl+Z puts the original back' : 'repaired');
 }
+const isTextControl = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
 function undoRepair() {
   const p = preRepair; preRepair = null;
-  if (p) loadText(p.text, { name: p.name ?? undefined });
+  if (p) loadText(p.text, { name: p.name ?? undefined, nameUrl: p.nameUrl });
   return !!p;
 }
 function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden; if (!p.hidden) $('jpathinput').focus(); syncPressed(); }
@@ -1163,7 +1181,7 @@ window.addEventListener('keydown', (e) => {
     const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q);
   }
   else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); doDownload(); }
-  else if (mod && !e.shiftKey && e.key.toLowerCase() === 'z' && code && !code.isEditor && preRepair) { e.preventDefault(); undoRepair(); }
+  else if (mod && !e.shiftKey && e.key.toLowerCase() === 'z' && code && !code.isEditor && preRepair && !isTextControl(document.activeElement)) { e.preventDefault(); undoRepair(); } // (a box's own Ctrl+Z is its typing's)
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); doFormat(true); }
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); doCopy(); }
   else if (e.key === 'Escape') {

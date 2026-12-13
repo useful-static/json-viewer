@@ -32,8 +32,9 @@ test('readShareFragment and shareUrl', () => {
   assert.match(shareUrl('https://json.place/', 'zAB', 'yaml'), /#yaml=zAB$/);
   assert.equal(readShareFragment('#other=x'), null);
   assert.equal(readShareFragment(''), null);
-  const u = shareUrl('https://json.place/?url=x', 'rAAA');
-  assert.equal(u, 'https://json.place/?url=x#data=rAAA');
+  // (the query -- a ?src= address, a token in it -- is not carried)
+  const u = shareUrl('https://json.place/?src=https%3A%2F%2Fh%2Fd.json%3Ftoken%3Ds', 'rAAA');
+  assert.equal(u, 'https://json.place/#data=rAAA');
 });
 
 test('decode rejects a bad marker', async () => {

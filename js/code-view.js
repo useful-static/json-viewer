@@ -94,9 +94,21 @@ export function highlightYamlLine(line) {
 // line): a count pass, then a fill pass, so the array is allocated once
 export function lineStartsOf(text) {
   if (text.indexOf('\r') >= 0) {
-    const re = /\n|\r(?!\n)/g, out = [0];
-    for (let m = re.exec(text); m; m = re.exec(text)) out.push(m.index + 1);
-    return Int32Array.from(out);
+    // (indexOf for each, not a regex: faster, and no growing array)
+    const scan = (put) => {
+      let k = 1, n = text.indexOf('\n'), r = text.indexOf('\r');
+      while (n >= 0 || r >= 0) {
+        let p;
+        if (r >= 0 && (n < 0 || r < n)) { p = r; if (text.charCodeAt(r + 1) === 10) { p = r + 1; n = text.indexOf('\n', p + 1); } r = text.indexOf('\r', r + 1); }
+        else { p = n; n = text.indexOf('\n', n + 1); }
+        if (put) put[k] = p + 1;
+        k++;
+      }
+      return k;
+    };
+    const starts = new Int32Array(scan(null));
+    scan(starts);
+    return starts;
   }
   let n = 1;
   for (let p = text.indexOf('\n'); p >= 0; p = text.indexOf('\n', p + 1)) n++;
@@ -128,7 +140,11 @@ export function createCode(container, opts = {}) {
   container.setAttribute('role', 'list');
   container.setAttribute('aria-label', (opts.language === 'yaml' ? 'YAML' : 'JSON') + ' source, read-only');
   container.tabIndex = 0;
-  container.addEventListener('scroll', () => requestAnimationFrame(render));
+  // (the container outlives the view -- #code, reused by the next one: its
+  // listeners go with destroy(), or each old view, its text and its scroll
+  // redraw stayed, one per New or Done)
+  const ac = new AbortController(), live = { signal: ac.signal };
+  container.addEventListener('scroll', () => requestAnimationFrame(render), live);
   // (more lines than a browser lets an element be tall: tall-scroll.js)
   const tall = tallScroll(container, spacer);
   const sizeSpacer = () => tall.size(lineCount * ROW_H);
@@ -152,7 +168,7 @@ export function createCode(container, opts = {}) {
       while (o < e2 && (src.charCodeAt(o) === 32 || src.charCodeAt(o) === 9)) o++;
       onOffset(o < e2 ? o : lineStarts[cursorLine] || 0);
     }
-  });
+  }, live);
 
   function setSource(text, errors) {
     src = text;
@@ -237,6 +253,7 @@ export function createCode(container, opts = {}) {
   }
 
   return {
+    destroy() { ac.abort(); src = ''; lineStarts = new Int32Array(0); lineCount = 0; errorLines = new Map(); layer.replaceChildren(); },
     setSource,
     // 'json' | 'yaml': how lines are highlighted
     setLanguage(lang) {
