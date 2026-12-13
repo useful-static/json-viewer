@@ -71,7 +71,7 @@ const graph = createGraph($('graphpane'), { onSelect: (parts) => tree.select(par
 // worker's copy is stale.
 // the same document parsed again from a text of it (its kind kept)
 const reparse = (text, kind = state.kind) => ask('parse', { text, yaml: kind === 'yaml' });
-let editTimer = null;
+let editTimer = null, formatHold = 0;
 function scheduleEdit() {
   clearTimeout(editTimer);
   editTimer = setTimeout(flushEdits, 300);
@@ -90,8 +90,10 @@ async function flushEdits() {
 async function flushOnce() {
   if (!code || !code.isEditor) return;
   if (loading) { dropEdits(); return; }
+  if (formatHold) return; // (held in the editor while the worker formats: doFormat sends them)
   const delta = code.takeChanges();
   if (!delta) return;
+  const gen = loadGen; // (a load since: its parse is the document now, not this edit's)
   performance.mark('jp:reparse-start');
   let res;
   // which path ran, counted on <html data-reparse-delta/-full/-spliced> for the tests:
@@ -99,9 +101,13 @@ async function flushOnce() {
   const count = (k) => { const d = document.documentElement.dataset; d[k] = String(Number(d[k] || 0) + 1); };
   try {
     res = await ask('edit', delta);
+    if (gen !== loadGen) return;
     if (res.stale) {
-      if (!code.isEditor || code.isFilling()) return; // a new text is going in; it brings its own parse
+      // (a new text is going in -- a load started, or its fill -- it brings its
+      // own parse: the editor's text, the old one's, parsed after it would win)
+      if (loading || !code.isEditor || code.isFilling()) return;
       count('reparseFull'); res = await reparse(code.getText());
+      if (gen !== loadGen) return;
     }
     else { count('reparseDelta'); if (res.spliced) count('reparseSpliced'); } // spliced: only the container around the edit re-parsed
   } catch (err) { tell(err.message); return; }
@@ -116,13 +122,13 @@ async function flushOnce() {
 // edits are dropped, those the editor registers late too (CodeMirror reads
 // typing on its next DOM flush); a load that fails leaves the old text in
 // the editor, which then goes over whole.
-let loading = 0, droppedEdits = false;
+let loading = 0, loadGen = 0, droppedEdits = false;
 function dropEdits() {
   clearTimeout(editTimer);
   if (code && code.isEditor && code.takeChanges()) droppedEdits = true;
 }
 async function asLoad(fn) {
-  dropEdits(); loading++;
+  dropEdits(); loading++; loadGen++;
   let ok = false;
   try { ok = await fn(); } finally {
     if (--loading === 0) {
@@ -444,16 +450,29 @@ async function boot() {
 
 // -- actions ---------------------------------------------------------------
 async function doFormat(minify) {
+  try { await formatOnce(minify); } finally {
+    if (code && code.isEditor && !code.isFilling() && code.hasChanges()) scheduleEdit(); // (typing held while it formatted)
+  }
+}
+async function formatOnce(minify) {
   await flushEdits(); // format the text as typed, and judge its errors, not the last pause's
   if (!state.rootDesc) return;
   if (state.hasError) { tell('fix the syntax errors before formatting'); return; }
   // (its parts, not its path: which of a repeated key is selected)
   const keepParts = state.selectedPath !== null ? state.selectedParts : null;
+  const what = minify ? 'minifying…' : 'formatting…';
+  // Typing while the worker formats is held in the editor (flushOnce): sent
+  // then, an edit would land on the formatted text the worker holds, come back
+  // stale, and send the editor's unformatted text whole behind it. After the
+  // reply, typing since goes first -- whole, as the worker's text is the
+  // formatted one -- and the text is formatted again.
+  const format = async (opts) => { formatHold++; try { return await work(what, 'format', opts); } finally { formatHold--; } };
+  const typed = () => code.isEditor && !code.isFilling() && code.hasChanges();
   let res;
   performance.mark('jp:edit-format-asked');
   // editing: only the changed span comes back, and only it goes into the editor
   const diff = code.isEditor && !code.isFilling();
-  try { res = await work(minify ? 'minifying…' : 'formatting…', 'format', { minify, indent: 2, diff }); } catch (err) { tell(err.message); return; }
+  try { res = await format({ minify, indent: 2, diff }); } catch (err) { tell(err.message); return; }
   performance.mark('jp:edit-format-answered');
   if (res.formatter) Object.assign(document.documentElement.dataset, { formatter: res.formatter, formatMs: res.formatMs, formatSteps: JSON.stringify(res.formatSteps) });
   if (res.mid != null) {
@@ -466,8 +485,15 @@ async function doFormat(minify) {
       tell(minify ? 'minified' : 'formatted');
       return;
     }
-    // it does not: the whole formatted text (the worker holds it now)
-    try { res = await work(minify ? 'minifying…' : 'formatting…', 'format', { minify, indent: 2 }); } catch (err) { tell(err.message); return; }
+    res = null; // it does not: the whole formatted text
+  }
+  for (let tries = 0; res === null || typed(); tries++) {
+    // (typing again each time: given up, the typing sent -- the worker then
+    // holds the editor's text again)
+    if (tries === 3) { tell('the text changed while formatting; format again'); await flushEdits(); return; }
+    await flushEdits();
+    if (state.hasError) { tell('fix the syntax errors before formatting'); return; }
+    try { res = await format({ minify, indent: 2 }); } catch (err) { tell(err.message); return; }
   }
   applyParsed(res, res.text, { keepTree: true, parts: keepParts, undoable: true });
   tell(minify ? 'minified' : 'formatted');

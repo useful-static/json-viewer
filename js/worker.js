@@ -237,6 +237,15 @@ async function yamlInPieces(Y, src) {
 }
 
 // (converted: src's conversion already made; res: its JSON's tree already taken)
+// A YAML text that does not convert: held as it is, its value null, the
+// error its one problem (so Format and export refuse it)
+function unconvertible(src, message) {
+  const res = parseResult('null');
+  const one = (v) => new Int32Array([v]);
+  compact.src = { start: one(0), end: one(src.length), key: one(-1) }; ysrc = src; ylast = null;
+  return { ...res, kind: 'yaml', ok: false, errors: [{ message, line: 1, col: 1, offset: 0, severity: 'error' }], errorsTotal: undefined, hasError: undefined,
+    stats: { ...res.stats, bytes: src.length }, root: descC(compact, 0), documents: 1, yamlEditsInPlace: false };
+}
 async function yamlResult(src, converted, res) {
   const Y = await loadYaml();
   const t0 = performance.now();
@@ -336,8 +345,9 @@ const handle = async (e) => {
         const t1 = performance.now();
         const Y = await loadYaml();
         // (a conversion that throws -- too large, nested too deeply: the text
-        // held is the edited one still, with no conversion, so the next edit
-        // applies to the editor's text and converts it whole)
+        // held is the edited one, with no value -- unconvertible -- so no
+        // query or export answers from the text before it, and the next edit
+        // converts the whole text)
         let part, r, t2;
         try {
           part = ylast && changes.length ? yamlEdit(Y, ylast, ysrc, y, lo, hi, MAX_TEXT) : null;
@@ -352,7 +362,7 @@ const handle = async (e) => {
             }
           }
           t2 = performance.now(); r = await yamlResult(y, part ?? undefined, res);
-        } catch (err) { ysrc = y; ylast = null; throw err; }
+        } catch (err) { t2 = performance.now(); r = unconvertible(y, err.message); }
         send({ id, ...r, yamlSpliced: !!part, editMs: { text: Math.round(t1 - t0), splice: Math.round(t2 - t1), reply: Math.round(performance.now() - t2) } });
         return;
       }
