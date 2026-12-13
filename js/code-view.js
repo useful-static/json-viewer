@@ -11,6 +11,9 @@ const ROW_H = COARSE ? 44 : 20;
 // minified document is one line, and putting 50 MB of it in the page cost
 // seconds of layout on every render (the rest is in the editor, or Format)
 export const LINE_CAP = 10000;
+// (highlighted: the first HL_CAP of them, the rest plain text -- a span a
+// token over 10,000 chars of 1500-key rows was a second a frame)
+const HL_CAP = 1500;
 
 const TOKEN = /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|\b(true|false|null)\b|([{}\[\],:])/g;
 
@@ -130,6 +133,9 @@ export function createCode(container, opts = {}) {
   // second line break)
   const lineAt = (i) => { let e = i + 1 < lineCount ? lineStarts[i + 1] - 1 : src.length; if (e > lineStarts[i] && src.charCodeAt(e - 1) === 13) e--; return src.slice(lineStarts[i], e); };
   let errorLines = new Map(); // line index (0-based) -> [messages]
+  // (rows built, by line, kept from frame to frame: each frame rebuilt every
+  // visible row, a span a token -- a second a frame on lines of 1500 keys)
+  let rows = new Map();
   let selRange = null; // {startLine, endLine}
 
   const spacer = document.createElement('div');
@@ -176,7 +182,7 @@ export function createCode(container, opts = {}) {
     const same = keep && text === src;
     src = text;
     if (!same) { lineStarts = lineStartsOf(text); lineCount = lineStarts.length; }
-    errorLines = new Map();
+    errorLines = new Map(); rows = new Map();
     for (const e of errors || []) {
       // (by its offset: the parser's line numbers count '\n' only)
       const { line, col } = e.offset != null ? lineColAt(e.offset) : { line: e.line, col: e.col };
@@ -211,7 +217,16 @@ export function createCode(container, opts = {}) {
     const first = Math.max(0, Math.floor(top / ROW_H) - 4);
     const last = Math.min(lineCount, Math.ceil((top + h) / ROW_H) + 4);
     const frag = document.createDocumentFragment();
+    const kept = new Map();
     for (let i = first; i < last; i++) {
+      const old = rows.get(i);
+      if (old) {
+        old.classList.toggle('selected', !!(selRange && i >= selRange.startLine && i <= selRange.endLine));
+        old.style.top = i * ROW_H + shift + 'px';
+        if (i === cursorLine) old.setAttribute('aria-current', 'true'); else old.removeAttribute('aria-current');
+        kept.set(i, old); frag.append(old);
+        continue;
+      }
       const line = lineAt(i);
       const el = document.createElement('div');
       el.className = 'code-row';
@@ -228,7 +243,8 @@ export function createCode(container, opts = {}) {
       if (errorLines.has(i)) { gut.title = errorLines.get(i).join('\n'); gut.classList.add('err'); }
       const code = document.createElement('span');
       code.className = 'code-text';
-      code.innerHTML = highlight(line.length > LINE_CAP ? line.slice(0, LINE_CAP) : line) || '&nbsp;';
+      code.innerHTML = highlight(line.length > HL_CAP ? line.slice(0, HL_CAP) : line) || '&nbsp;';
+      if (line.length > HL_CAP) code.append(line.slice(HL_CAP, LINE_CAP));
       el.append(gut, code);
       if (line.length > LINE_CAP) {
         const more = document.createElement('span');
@@ -243,8 +259,9 @@ export function createCode(container, opts = {}) {
         cursorLine = i; // (the keyboard goes on from the line clicked)
         onOffset(lineStarts[i] + idx);
       });
-      frag.append(el);
+      kept.set(i, el); frag.append(el);
     }
+    rows = kept;
     layer.replaceChildren(frag);
   }
 
@@ -258,7 +275,7 @@ export function createCode(container, opts = {}) {
 
   return {
     destroy() {
-      ac.abort(); src = ''; lineStarts = new Int32Array(0); lineCount = 0; errorLines = new Map(); layer.replaceChildren();
+      ac.abort(); src = ''; lineStarts = new Int32Array(0); lineCount = 0; errorLines = new Map(); rows = new Map(); layer.replaceChildren();
       // (#code is the editor's next: not a read-only list, nor a Tab stop of its own)
       container.removeAttribute('role'); container.removeAttribute('aria-label'); container.removeAttribute('tabindex');
     },
@@ -266,6 +283,7 @@ export function createCode(container, opts = {}) {
     // 'json' | 'yaml': how lines are highlighted
     setLanguage(lang) {
       highlight = lang === 'yaml' ? highlightYamlLine : highlightLine;
+      rows = new Map();
       container.setAttribute('aria-label', (lang === 'yaml' ? 'YAML' : 'JSON') + ' source, read-only');
       render();
     },
@@ -289,7 +307,7 @@ export function createCode(container, opts = {}) {
     },
     clearSelection() { selRange = null; render(); },
     lineCol: (offset) => lineColAt(offset),
-    clear() { src = ''; lineStarts = new Int32Array(0); lineCount = 0; errorLines = new Map(); selRange = null; tall.reset(); tall.size(0); layer.replaceChildren(); },
+    clear() { src = ''; lineStarts = new Int32Array(0); lineCount = 0; errorLines = new Map(); rows = new Map(); selRange = null; tall.reset(); tall.size(0); layer.replaceChildren(); },
     get lineCount() { return lineCount; },
   };
 }

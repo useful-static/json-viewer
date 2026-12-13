@@ -4,7 +4,13 @@ const DB = 'jsonplace', STORE = 'docs', META = 'meta';
 
 // (version 2: a "meta" store -- each document's name, kind, size and date --
 // so a list reads no text; version 1's records get theirs on the upgrade)
+// (one request at a time: a second open queued behind one blocked by another
+// tab got no blocked event of its own -- Save waited, saying nothing, then
+// saved after; now it is refused with the first, until that one opens)
+let blocked = null;
 function open() {
+  if (blocked) return Promise.reject(blocked);
+  let settled = false;
   return new Promise((res, rej) => {
     const r = indexedDB.open(DB, 2);
     r.onupgradeneeded = () => {
@@ -21,10 +27,14 @@ function open() {
         };
       }
     };
-    r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); res(r.result); }; // (a newer version in another tab: this one's let go)
-    r.onerror = () => rej(r.error);
+    r.onsuccess = () => {
+      if (settled) { blocked = null; r.result.close(); return; } // (refused already: blocked)
+      r.result.onversionchange = () => r.result.close(); // (a newer version in another tab: this one's let go)
+      res(r.result);
+    };
+    r.onerror = () => { if (settled) blocked = null; rej(r.error); };
     // (another tab holds an older version open: it waited, saying nothing)
-    r.onblocked = () => rej(new Error('the shelf is open in another tab of an older json.place — reload that tab'));
+    r.onblocked = () => { settled = true; rej(blocked = new Error('the shelf is open in another tab of an older json.place — reload that tab')); };
   });
 }
 const metaOf = (d) => ({ id: d.id, name: d.name, kind: d.kind || 'json', savedAt: d.savedAt, size: (d.text || '').length });

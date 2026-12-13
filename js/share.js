@@ -137,6 +137,9 @@ export const TOO_LARGE = 'too large to share as a link — download the file and
 // the rest once decoded)
 export async function decodeShare(payload, maxLen = Infinity) {
   const maxBytes = 3 * maxLen;
+  // (white space -- a chat app wrapping the link, a space pasted in, %20 as
+  // location.hash keeps it -- dropped, before the marker too)
+  payload = String(payload || '').replace(/%(?:20|0[9AaDd])|\s+/g, '');
   if (!payload) throw new Error('empty share payload');
   const marker = payload[0];
   // (white space -- a chat app wrapping the link -- dropped; any other

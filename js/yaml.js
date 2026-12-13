@@ -16,6 +16,15 @@ import { fastYaml, decimalJson } from './yaml-fast.js';
 
 let lib = null;
 // the YAML parser (vendor/yaml.mjs, staged by fetch-deps.sh), loaded on first use
+// (a text with many problems -- an indent broken high in a 3 MB file has
+// 400,000 -- made as many Errors, each taking a stack trace and its
+// context lines: 14 s. Their line and column are reported's own: linePos)
+function quiet(f) {
+  const was = Error.stackTraceLimit;
+  Error.stackTraceLimit = 0;
+  try { return f(); } finally { Error.stackTraceLimit = was; }
+}
+
 export async function loadYaml() {
   if (!lib) lib = await import('../vendor/yaml.mjs');
   return lib;
@@ -94,13 +103,13 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
   // before it, quadratic: duplicateKeys finds them in one pass, where the
   // library would)
   if (nestBound(text) > YAML_NEST) throw new Error('YAML: nested too deeply to convert');
-  let docs = [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: false, keepSourceTokens: true })];
+  let docs = quiet(() => [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: false, keepSourceTokens: true, prettyErrors: false })]);
   let dups = docs.map((d) => duplicateKeys(Y, d));
   // (the library's own check, where it orders them among other errors -- a
   // pass per key, quadratic: a small text only; a larger keeps the offsets
   // found in one pass, its problems in another order)
   if (dups.includes(null) && text.length <= EXACT_DUPS_MAX) {
-    docs = [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: true, keepSourceTokens: true })];
+    docs = quiet(() => [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: true, keepSourceTokens: true, prettyErrors: false })]);
     dups = docs.map(() => []);
   } else if (dups.includes(null)) dups = docs.map((d) => duplicateKeys(Y, d, true));
   // (a problem's line and column: counted in the text -- the library's
@@ -930,7 +939,7 @@ export function formatYaml(Y, text, indent = 2) { return formatYamlConverted(Y, 
 // it as the new document's -- not converted again. before: the text's own,
 // when the caller holds it)
 export function formatYamlConverted(Y, text, indent = 2, before = null, maxLen = Infinity) {
-  const docs = [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: false, keepSourceTokens: true, customTags: [RAW_NUMBER] })];
+  const docs = quiet(() => [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: false, keepSourceTokens: true, customTags: [RAW_NUMBER], prettyErrors: false })]);
   if (docs.some((d) => d.errors.length || duplicateKeys(Y, d)?.length !== 0)) throw new Error('YAML: fix the problems before formatting');
   for (const d of docs) {
     Y.visit(d, { Scalar: (_, n) => {

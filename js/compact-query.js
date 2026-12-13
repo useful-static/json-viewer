@@ -273,6 +273,9 @@ const cache = new Map();
 export function childIds(c, id) {
   const hit = cache.get(id);
   if (hit && hit.c === c) return hit.ids;
+  // (another document's: all of them dropped -- each held its whole tree,
+  // 115 MB of a 50 MB document's, until 9 more containers were opened)
+  for (const v of cache.values()) { if (v.c !== c) cache.clear(); break; }
   const ids = new Int32Array(c.count[id]);
   for (let k = c.first[id], i = 0; k >= 0; k = c.next[k]) ids[i++] = k;
   cache.set(id, { c, ids });

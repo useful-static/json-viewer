@@ -162,7 +162,7 @@ async function flushOnce() {
   } catch (err) { tell(err.message); return; }
   mark('jp:reparse-parsed');
   if (gen !== newGen) return; // (New since: the empty page stays empty -- the old document came back on it)
-  if (res.editMs) { const d = document.documentElement.dataset; d.editMs = (d.editMs ? d.editMs + ';' : '') + JSON.stringify(res.editMs); } // (the perf probe)
+  if (res.editMs) { const d = document.documentElement.dataset; d.editMs = (d.editMs ? d.editMs + ';' : '') + JSON.stringify({ ...res.editMs, ...(res.yamlMs ? { yaml: res.yamlMs, spliced: res.yamlSpliced } : null) }); } // (the perf probe)
   applyParsed(res, null, { fromEdit: true, keepTree: true, len: delta.len });
   mark('jp:reparse-applied');
 }
@@ -186,11 +186,13 @@ async function asLoad(fn) {
   worker.postMessage({ cmd: 'abortFetch' });
   preRepair = null;
   if (jqStop) jqStop();
-  leaving();
+  const nav = navLoad; navLoad = false;
+  if (!nav) leaving();
   dropEdits(); loading++; loadGen++;
+  const myGen = loadGen;
   let ok = false;
   try { ok = await fn(); } finally {
-    if (!ok) pushNext = false; // (nothing replaced: no new entry)
+    if (!ok && pushFor === myGen) pushFor = 0; // (nothing replaced: no new entry)
     if (--loading === 0) {
       if (!ok) dropEdits();
       if (droppedEdits && !ok && code && code.isEditor && !code.isFilling()) {
@@ -483,19 +485,26 @@ async function loadText(text, opts = {}) {
 // it replaced is kept (keepShown) under the entry it had, and Back brings it
 // back -- every load replaced the one entry, and Back left the page, the
 // edited document with it. A load Back or Forward made is that entry's.
-let navigating = 0, pushNext = false;
+// (pushFor: the load that pushes -- its generation: a load cancelled by the
+// next one unset the flag the next had set, and replaced the entry kept.
+// navLoad: the next load is Back's or Forward's, taken by it alone -- a paste
+// while Back's fetch ran was taken as Back's too)
+let navigating = 0, pushFor = 0, navLoad = false;
 function pageUrl(src, path = null) {
   // (?path= kept with ?src=: the link still selects that node -- README)
   const want = location.pathname + (src ? '?src=' + encodeURIComponent(src) + (path ? '&path=' + encodeURIComponent(path) : '') : '');
   shownEntry = nextEntry();
-  if (pushNext && !navigating) history.pushState({ jp: shownEntry }, '', want);
+  if (pushFor && pushFor === loadGen) history.pushState({ jp: shownEntry }, '', want);
   else history.replaceState({ jp: shownEntry }, '', want);
-  pushNext = false;
+  pushFor = 0;
 }
 // (before a load replaces the document shown: it kept, the next address a new entry)
 function leaving() {
-  if (navigating || !state.rootDesc) return;
-  keepShown(); pushNext = true;
+  // (a load still going holds this entry -- Back's refetch: the next load is
+  // a new entry, not this one's)
+  if (!state.rootDesc && !pushFor && !loading) return;
+  if (state.rootDesc) keepShown();
+  pushFor = loadGen + 1; // (this load's, asLoad's next)
 }
 // Back / Forward: each history entry is the document it showed -- a share
 // link's is in its address, a dropped or pasted one's only here (the last
@@ -601,25 +610,27 @@ function openFile(file) {
   const csv = !yaml && (csvDelimiterOfName(nm) || /^text\/(csv|tab-separated-values)$/i.test(file.type));
   // (a name that says nothing of its kind -- no extension, .txt: its text tells, as a paste's)
   const sniff = !yaml && !csv && !/\.(json|jsonc|json5|geojson)$/i.test(nm);
-  loadBytes({ file, yaml, csv, sniff }, { name: file.name }, (err) => (/^(YAML|CSV)/.test(err.message) ? err.message : 'could not read the file'))
+  loadBytes({ file, yaml, csv, sniff }, { name: file.name }, (err) => (/^(YAML|CSV)|too large|gzip/.test(err.message) ? err.message : 'could not read the file'))
     .then((ok) => { if (ok) pageUrl(null); });
 }
 // selectPath: ?path=, the node to select once it is open
 function loadUrl(url, selectPath = null) {
-  if (!url) return;
+  const nav = navLoad; // (Back's: the address is this one's -- read before the load takes it)
+  if (!url) { navLoad = false; return; }
   tell('fetching…');
   // (absolute: the worker resolves a relative URL against its own script)
   let abs;
   try { abs = new URL(url, location.href).href; } catch { tell(`could not fetch ${url}: not a URL`); return; }
-  const path = new URL(abs).pathname.replace(/\.gz$/i, ''), yaml = isYamlName(path);
-  return loadBytes({ url: abs, yaml, csv: !yaml && csvDelimiterOfName(path) }, { name: url, nameUrl: true, path: selectPath }, async (err) => {
+  const path = new URL(abs).pathname.replace(/\.gz$/i, ''), yaml = isYamlName(path), csv = !yaml && csvDelimiterOfName(path);
+  // (a path that says nothing of its kind: the server's type, else the text)
+  return loadBytes({ url: abs, yaml, csv, sniff: !yaml && !csv && !/\.(json|jsonc|json5|geojson)$/i.test(path) }, { name: url, nameUrl: true, path: selectPath }, async (err) => {
     if (/^cancelled:/.test(err.message)) return null; // (another document opened: no failure card for this one)
     if (/^(YAML|CSV)/.test(err.message)) return err.message;
     // A blocked read stays on the empty card. The status line hides after 4 s.
     // (a document open: asked for over it, it stays, and the failure is said;
     // Back to this address, it was another entry's -- the card alone, as the
     // address says: it was shown under the card)
-    if (state.rootDesc && !navigating) { tell(await urlFailText(abs, err), 10000); return ''; }
+    if (state.rootDesc && !nav) { tell(await urlFailText(abs, err), 10000); return ''; }
     if (state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); }
     $('empty').hidden = false;
     $('urlwarn').hidden = false;
@@ -661,7 +672,8 @@ async function onNav1() {
   // (a fragment that is no share link -- #notes, a link within the page --
   // on a new entry: the document stays, the entry its; it closed the
   // document, popstate coming before hashchange)
-  if (state.rootDesc && !(history.state && history.state.jp) && location.hash && !readShareFragment(location.hash) && !new URLSearchParams(location.search).get('src')) {
+  // (a bare '#' too: location.hash is '' for it)
+  if (state.rootDesc && !(history.state && history.state.jp) && (location.hash || location.href.endsWith('#')) && !readShareFragment(location.hash)) {
     history.replaceState({ jp: shownEntry }, ''); keepShown(); return;
   }
   keepShown();
@@ -671,11 +683,14 @@ async function onNav1() {
   const params = new URLSearchParams(location.search);
   if (kept) {
     // (as it was left; the address stays the entry's own)
+    navLoad = true;
     if (await asLoad(() => loadText1(kept.text, { yaml: kept.kind === 'yaml', name: kept.name ?? undefined, nameUrl: kept.nameUrl, parts: kept.parts }))) shownEntry = id;
   } else if (frag) {
+    navLoad = true;
     if (await openShare(frag, params.get('path'))) { shownEntry = nextEntry(); history.replaceState({ jp: shownEntry }, ''); }
-  } else if (params.get('src') || params.get('url')) await loadUrl(params.get('src') || params.get('url'), params.get('path'));
-  else if (state.rootDesc || loading) { newDoc(); shownEntry = 0; } // (a load still going is cancelled: it landed on this entry)
+  } else if (params.get('src') || params.get('url')) { navLoad = true; await loadUrl(params.get('src') || params.get('url'), params.get('path')); }
+  else if (state.rootDesc || loading) { newDoc(); shownEntry = 0; }
+  else $('urlwarn').hidden = true; // (an entry's failure card: not this one's) // (a load still going is cancelled: it landed on this entry)
 }
 // (framed by another site: shown as a link only -- frame-ancestors is a
 // header, and a host that does not send it left the page frameable, its
@@ -843,12 +858,12 @@ async function doExportYaml() {
   if (state.kind === 'yaml') {
     try { res = await work('writing JSON…', 'json'); } catch (err) { tell(err.message); return; }
     saveAs(res.text, 'application/json', docBase() + '.json');
-    document.documentElement.dataset.jsonOut = res.text; // for the tests
+    document.documentElement.dataset.jsonOut = res.text.length <= 1 << 16 ? res.text : ''; // for the tests (a 100 MB one stayed held on <html>)
     return;
   }
   try { res = await work('writing YAML…', 'yaml'); } catch (err) { tell(err.message); return; }
   saveAs(res.text, 'application/yaml', docBase() + '.yaml');
-  document.documentElement.dataset.yamlOut = res.text; // for the tests
+  document.documentElement.dataset.yamlOut = res.text.length <= 1 << 16 ? res.text : ''; // for the tests (a 100 MB one stayed held on <html>)
 }
 async function doShare() {
   if (!haveDoc()) return;
@@ -1118,7 +1133,7 @@ async function runJsonPath() {
 // the current run AND undoes its busy state at once, so a run replacing it
 // starts clean; the ended run then writes nothing.
 let jqWorker = null, jqSeq = 0, jqStop = null;
-const JQ_SHOWN = 1 << 18;
+const JQ_SHOWN = 1 << 18; const JQ_LINES = 5000;
 async function runJq() {
   if (jqStop) jqStop(); // (a new run replaces one still going)
   const box = $('transformresults'); box.replaceChildren();
@@ -1145,14 +1160,20 @@ async function runJq() {
   const docText = state.kind === 'yaml' ? flushEdits().then(() => ask('json')).then((r) => r.text) : Promise.resolve(currentText());
   docText.then((t) => { if (jqStop === stop) w.postMessage({ id, text: t, filter }); }, (err) => finish({ error: err.message }));
   const r = await result;
+  // (jq's wasm memory only grows: after a 100 MB document it held 1.1 GB for
+  // the session -- a large run's worker ended, the next starts afresh)
+  if (!r.stopped && state.len > 8 << 20) end();
   if (r.stopped) { if (!jqStop) box.append(fineLi('jq: stopped')); return; }
   if (r.error != null) { box.append(errLi('jq: ' + r.error)); return; }
   const text = r.out;
   // (the first JQ_SHOWN chars shown: a 20 MB result laid out in the page
   // froze it for 19 s; Replace document takes all of it)
   const pre = document.createElement('pre'); pre.className = 'insight-schema';
-  pre.textContent = text.length > JQ_SHOWN ? cutText(text, JQ_SHOWN) + '\n…' : text; box.append(pre);
-  if (text.length > JQ_SHOWN) box.append(fineLi(`the first ${JQ_SHOWN.toLocaleString()} of ${text.length.toLocaleString()} characters shown — Replace document opens all of it`));
+  // (and no more than JQ_LINES lines: 90,000 short lines laid out took 0.6 s)
+  let shown = text.length > JQ_SHOWN ? cutText(text, JQ_SHOWN) : text;
+  for (let i = 0, n = 0; (i = shown.indexOf('\n', i) + 1) > 0;) if (++n === JQ_LINES) { shown = shown.slice(0, i - 1); break; }
+  pre.textContent = shown.length < text.length ? shown + '\n…' : text; box.append(pre);
+  if (shown.length < text.length) box.append(fineLi(`the first ${shown.length.toLocaleString()} of ${text.length.toLocaleString()} characters shown — Replace document opens all of it`));
   const apply = document.createElement('button'); apply.textContent = 'Replace document with result';
   apply.addEventListener('click', () => {
     const vals = collectTexts(text);
@@ -1339,9 +1360,16 @@ $('emptyurlgo').addEventListener('click', () => loadUrl($('emptyurl').value.trim
 $('paste').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); loadPasted($('paste').value); } });
 $('pastego').addEventListener('click', () => loadPasted($('paste').value));
 
-window.addEventListener('dragover', (e) => { e.preventDefault(); $('drop').hidden = false; });
+// (a drag that started in this page -- text moved within the editor, a
+// tree label -- is the editor's or nothing: the overlay took it, and the
+// dragged piece replaced the whole document)
+let dragInside = false;
+window.addEventListener('dragstart', () => { dragInside = true; });
+window.addEventListener('dragend', () => { dragInside = false; });
+window.addEventListener('dragover', (e) => { if (dragInside) return; e.preventDefault(); $('drop').hidden = false; });
 window.addEventListener('dragleave', (e) => { if (e.relatedTarget === null) $('drop').hidden = true; });
 window.addEventListener('drop', (e) => {
+  if (dragInside) { dragInside = false; return; }
   e.preventDefault(); $('drop').hidden = true;
   const files = e.dataTransfer.files;
   // (text or a link dragged in: no file -- said, it did nothing; several

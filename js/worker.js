@@ -21,7 +21,7 @@ import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
 import { loadYaml, yamlDocument, yamlEdit, yamlSplit, yamlLocate, pieceJob, runPieceJob, yamlJoin, formatYamlConverted, jsonToYaml, isYamlName, looksLikeYaml } from './yaml.js';
-import { csvToJson } from './csv-import.js';
+import { csvToJson, looksLikeCsv } from './csv-import.js';
 import { PIECES_MIN } from './yaml-helpers.js';
 
 // the WebAssembly parser (wasm/parse.wasm, built at deploy): a whole-text
@@ -163,20 +163,39 @@ async function fetchBytes(url) {
   } catch (err) { throw why(err); }
   finally { clearTimeout(timer); if (fetching === ac) fetching = null; }
 }
-// gzip's bytes, unpacked -- no more than MAX_TEXT of them (a small file may unpack to gigabytes)
+// gzip's bytes, unpacked -- no more than MAX_TEXT of them (a small file may
+// unpack to gigabytes). Each member in turn: Chromium's stream stops at the
+// end of the first and errors on the rest -- cat a.gz b.gz, a log
+// rotated by appending. The next member starts where the 8-byte trailer
+// ends, its ISIZE the length just unpacked.
 async function gunzip(bytes) {
-  const r = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
-  const chunks = []; let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await r.read();
-      if (done) break;
-      total += value.length;
-      if (total > MAX_TEXT) { r.cancel().catch(() => {}); throw new Error(tooLarge(total) + ' (unpacked)'); }
-      chunks.push(value);
-    }
-  } catch (err) { if (/too large/.test(err.message)) throw err; throw new Error('not a gzip file it could unpack'); }
+  const chunks = []; let total = 0, off = 0;
+  while (off < bytes.length) {
+    const r = new Blob([bytes.subarray(off)]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+    let size = 0, failed = false;
+    try {
+      for (;;) {
+        const { done, value } = await r.read();
+        if (done) break;
+        total += value.length; size += value.length;
+        if (total > MAX_TEXT) { r.cancel().catch(() => {}); throw new Error(tooLarge(total) + ' (unpacked)'); }
+        chunks.push(value);
+      }
+    } catch (err) { if (/too large/.test(err.message)) throw err; failed = true; }
+    if (!failed) break;
+    const next = size ? nextMember(bytes, off, size) : -1;
+    if (next < 0) throw new Error('not a gzip file it could unpack');
+    off = next;
+  }
   return join(chunks, total);
+}
+function nextMember(b, off, size) {
+  const want = size >>> 0;
+  for (let k = off + 18; k + 3 <= b.length; k++) {
+    if (b[k] !== 0x1f || b[k + 1] !== 0x8b || b[k + 2] !== 8) continue;
+    if (((b[k - 4] | (b[k - 3] << 8) | (b[k - 2] << 16) | (b[k - 1] << 24)) >>> 0) === want) return k;
+  }
+  return -1;
 }
 function join(chunks, total) {
   const buf = new Uint8Array(total); let o = 0;
@@ -372,6 +391,7 @@ const handle = async (e) => {
       const t0 = performance.now();
       fetchCharset = null; fetchType = '';
       let bytes = e.data.file ? new Uint8Array(await e.data.file.arrayBuffer()) : await fetchBytes(e.data.url);
+      if (/json/.test(fetchType)) e.data.sniff = false; // (served as JSON: JSON, broken or not)
       // (a gzip file -- x.json.gz, or served as application/gzip: read as
       // its bytes it was Windows-1252 noise; a Content-Encoding gzip the
       // browser already undid)
@@ -380,10 +400,13 @@ const handle = async (e) => {
       if (t.length > MAX_TEXT) { send({ id, error: tooLarge(t.length) }); return; }
       // (YAML by the type a server gave -- a path with no extension -- or, for
       // a name that says nothing, by its text, as a paste is)
-      const yaml = e.data.yaml || (!e.data.csv && (/^(application|text)\/(x-)?yaml$/.test(fetchType) || (e.data.sniff && looksLikeYaml(t))));
+      // (+yaml: application/vnd.foo+yaml, RFC 9512's suffix)
+      const yaml = e.data.yaml || (!e.data.csv && (/^(application|text)\/((x-)?yaml|[\w.-]+\+yaml)$/.test(fetchType) || (e.data.sniff && looksLikeYaml(t))));
       if (yaml) { send({ id, text: t, encoding, badBytes, ...(await yamlResult(t)), readMs: Math.round(performance.now() - t0) }); return; }
       // a CSV file: its JSON text is the document (no bytes of it to hand the parser)
-      const y = await convertIn(e.data, t);
+      // (and a table, by its text, as a paste's)
+      const asCsv = !e.data.csv && (/^text\/(csv|tab-separated-values)$/.test(fetchType) ? (fetchType.endsWith('values') ? '\t' : true) : e.data.sniff && looksLikeCsv(t));
+      const y = await convertIn(asCsv ? { ...e.data, csv: asCsv } : e.data, t);
       if (y) { t = y.text; utf8 = null; }
       const runs = wasmParse.runs, t1 = performance.now();
       const res = parseResult(t, { utf8 });

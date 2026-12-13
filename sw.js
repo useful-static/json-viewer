@@ -66,11 +66,14 @@ self.addEventListener('message', (e) => {
     try {
       fresh = await Promise.all([...urls].map(async (u) => {
         const res = await fetch(u === PAGE ? './' : u, { cache: 'no-cache' });
-        if (!keepable(res)) { if (OPTIONAL.some((f) => keyOf(new URL(f, self.location.href)) === u) && res.status === 404) return null; throw new Error(u); } // (an optional file not staged: none to keep)
+        // (a 404 for a file the app does not need -- an optional one not
+        // staged, or one kept lazily that a deploy removed: its copy dropped.
+        // It threw, and the offline copy stayed of the old deploy for good)
+        if (!keepable(res)) { if (res.status === 404 && !APP.some((f) => f !== './' && keyOf(new URL(f, self.location.href)) === u)) return [u, null]; throw new Error(u); }
         return [u, new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers: res.headers })]; // (read whole now: a body cut off midway failed its put, the ones before it put)
       }));
     } catch { return; } // (offline, or a file failing: the cache as it was)
-    for (const f of fresh) if (f) await c.put(f[0], f[1]);
+    for (const [u, r] of fresh) { if (r) await c.put(u, r); else await c.delete(u); }
   })());
 });
 function isApp(url) {
