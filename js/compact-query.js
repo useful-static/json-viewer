@@ -10,7 +10,7 @@ import { partsKey, placeIn } from './path.js';
 import { fuzzyScorer, topMatches } from './fuzzy.js';
 import { csvCell, csvString, csvHeader } from './csv.js';
 import { yamlString, LONG_KEY } from './yaml.js';
-import { setMember, numberOf } from './tree-query.js';
+import { setMember, numberOf, graphWalk, descOf } from './tree-query.js';
 import { pickHint, HINT_SCAN } from './hint.js';
 import { cutText } from './limits.js';
 
@@ -603,21 +603,30 @@ export function formatCompact(c, opts = {}) {
   }
 }
 
+const tableCols = new WeakMap(); // tree -> array id -> its columns
 export function tableWindowC(c, parts, from, count) {
   settle(c);
   const id = resolveC(c, parts);
   if (id < 0 || c.type[id] !== ARR) return { columns: [], total: 0, rows: [], isTable: false };
   const ids = childIds(c, id);
-  const cols = [];
-  const seen = new Set();
-  let objCount = 0;
-  for (let i = 0; i < Math.min(200, ids.length); i++) {
-    const el = ids[i];
-    if (c.type[el] !== OBJ) continue;
-    objCount++;
-    for (let k = c.first[el]; k >= 0; k = c.next[k]) { const key = keyOf(c, k) ?? ''; if (!seen.has(key)) { seen.add(key); cols.push(key); } }
+  // (the columns: every item's keys, read once per tree and array -- the
+  // first 200 items' left out a key only a later item has)
+  let per = tableCols.get(c);
+  if (!per) { per = new Map(); tableCols.set(c, per); }
+  let tc = per.get(id);
+  if (!tc) {
+    const cols = [], seen = new Set();
+    let objCount = 0;
+    for (let i = 0; i < ids.length; i++) {
+      const el = ids[i];
+      if (c.type[el] !== OBJ) continue;
+      objCount++;
+      for (let k = c.first[el]; k >= 0; k = c.next[k]) { const key = keyOf(c, k) ?? ''; if (!seen.has(key)) { seen.add(key); cols.push(key); } }
+    }
+    tc = { cols, objCount };
+    per.set(id, tc);
   }
-  const columns = objCount ? cols : ['value'];
+  const objCount = tc.objCount, columns = objCount ? tc.cols : ['value'];
   const total = c.count[id];
   const lo = Math.max(0, from), hi = Math.min(total, lo + Math.max(0, count));
   const rows = [];
@@ -662,4 +671,25 @@ export function lastPartsC(c, parts) {
     id = childIds(c, id)[i];
   }
   return out;
+}
+
+// graphModel on a compact tree: the members read off first/next as the walk
+// reaches them (a view's children list is every child of a node, made whole)
+export function graphModelC(c, parts, maxNodes = 200) {
+  settle(c);
+  const id0 = resolveC(c, parts);
+  if (id0 < 0) return { nodes: [], links: [], truncated: false };
+  // kids: a cursor over the sibling list (length the count, read in order)
+  const kids = (id) => (c.type[id] === OBJ || c.type[id] === ARR ? { length: c.count[id], k: c.first[id] } : null);
+  return graphWalk({
+    root: id0, parts, kids,
+    child: (id, cur, i) => {
+      const k = cur.k; cur.k = c.next[k];
+      return c.type[id] === OBJ ? { node: k, part: keyPartC(c, id, i, k), label: memberKey(c, k) ?? '' } : { node: k, part: { index: i }, label: String(i) };
+    },
+    info: (id) => {
+      const v = new VNode(c, id), t = c.type[id];
+      return { type: v.type, size: v.size ?? 0, preview: t !== OBJ && t !== ARR ? descOf(v).preview : undefined };
+    },
+  }, maxNodes);
 }

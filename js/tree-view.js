@@ -22,6 +22,17 @@ export function createTree(container, opts = {}) {
   const inflight = new Set();
   let selectedPath = null;
   let cursorRow = 0;
+  // the selected node's place (its parent's path and its index there, or the
+  // root): the keyboard row is found from it again whenever the rows renumber
+  // -- a container above it folded, members added before it by an edit
+  let selAt = null;
+  const placeOf = (r) => (r.seg.root ? { parentPath: null, index: 0, parts: [] } : r.seg.single ? null : { parentPath: r.seg.path, index: r.childIndex, parts: r.parts });
+  function cursorFromSelection() {
+    if (!selAt) return;
+    const row = selAt.parentPath === null ? 0 : rowIndexForPath(model, selAt.parentPath, selAt.index);
+    if (row != null) cursorRow = row;
+    else cursorRow = Math.min(cursorRow, Math.max(0, model.totalRows - 1)); // (inside a folded container)
+  }
   let pendingRow = null; // the keyboard cursor's row, not yet fetched: selected when its window arrives
   let generation = 0;
 
@@ -50,9 +61,21 @@ export function createTree(container, opts = {}) {
   // (the rows renumber: a keyboard row still waiting for its window is dropped)
   // (more rows than a browser lets an element be tall: tall-scroll.js)
   const tall = tallScroll(container, spacer);
+  // (rows drawn for the pane's height: one hidden -- a table or graph over it
+  // -- has none, and drew 4 rows; shown again, or resized, it draws again,
+  // the keyboard row in view)
+  let lastH = -1;
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => {
+    const h = container.clientHeight;
+    if (h === lastH) return;
+    const was = lastH; lastH = h;
+    if (!model.totalRows) return;
+    if (was <= 0 && h > 0) ensureVisible(cursorRow);
+    render();
+  }).observe(container);
   const sizeSpacer = () => tall.size(model.totalRows * ROW_H);
   const viewTop = tall.top;
-  function rebuild() { pendingRow = null; model = buildModel(rootDesc, expanded); sizeSpacer(); render(); }
+  function rebuild() { pendingRow = null; model = buildModel(rootDesc, expanded); sizeSpacer(); cursorFromSelection(); render(); }
 
   function fetchWindow(path, parts, from, count) {
     const key = path + '|' + from + '|' + count;
@@ -116,13 +139,13 @@ export function createTree(container, opts = {}) {
       const toggle = document.createElement('span');
       toggle.className = 'tree-toggle' + (hasChildren ? '' : ' leaf');
       toggle.textContent = hasChildren ? (isOpen ? '▾' : '▸') : '';
-      const key = document.createElement('span'); key.className = 'tree-key'; key.textContent = label;
+      const key = document.createElement('span'); key.className = 'tree-key'; key.textContent = String(label).replace(/\r\n|[\n\r\u2028\u2029]/g, '⏎'); // (one line, as a value's)
       const val = document.createElement('span'); val.className = 'tree-val t-' + (desc ? desc.type : 'pending'); val.textContent = summary(desc);
       el.append(toggle, key, val);
       // a collapsed object says which one it is (its name, id...: hint.js)
       if (desc && desc.hint && !isOpen) { const h = document.createElement('span'); h.className = 'tree-hint'; h.textContent = desc.hint; el.append(h); }
       if (hasChildren) toggle.addEventListener('click', (ev) => { ev.stopPropagation(); toggleRow(parts, desc, childIndex, seg); });
-      el.addEventListener('click', () => { if (parts && desc) { pendingRow = null; cursorRow = row; selectedPath = partsKey(parts); onSelect(parts, desc); render(); } });
+      el.addEventListener('click', () => { if (parts && desc) { pendingRow = null; cursorRow = row; selectedPath = partsKey(parts); const r = rowInfo(row); selAt = r ? placeOf(r) : null; onSelect(parts, desc); render(); } });
       el.addEventListener('dblclick', () => { if (hasChildren) toggleRow(parts, desc, childIndex, seg); });
       frag.append(el);
     }
@@ -167,7 +190,7 @@ export function createTree(container, opts = {}) {
   function selectRow(row) {
     const r = rowInfo(row);
     if (!r) return;
-    if (r.desc && r.parts) { pendingRow = null; selectedPath = partsKey(r.parts); onSelect(r.parts, r.desc); render(); }
+    if (r.desc && r.parts) { pendingRow = null; selectedPath = partsKey(r.parts); selAt = placeOf(r); onSelect(r.parts, r.desc); render(); }
     else if (!r.seg.root && !r.seg.single) { pendingRow = row; fetchWindow(r.seg.path, r.seg.parts, Math.floor(r.childIndex / WINDOW) * WINDOW, WINDOW); }
   }
   function goTo(row) {
@@ -207,7 +230,7 @@ export function createTree(container, opts = {}) {
 
   return {
     setRoot(desc) {
-      generation++; rootDesc = desc; expanded = new Map(); cache.clear(); selectedPath = null; cursorRow = 0; pendingRow = null; tall.reset(); // (a new document starts at its top)
+      generation++; rootDesc = desc; expanded = new Map(); cache.clear(); selectedPath = null; selAt = null; cursorRow = 0; pendingRow = null; tall.reset(); // (a new document starts at its top)
       if (desc && (desc.type === 'object' || desc.type === 'array')) {
         expanded.set('', entryFor([], desc, 0, null));
         rebuild();
@@ -233,9 +256,12 @@ export function createTree(container, opts = {}) {
       const rootEntry = expanded.get('');
       if (rootEntry && desc) { rootEntry.desc = desc; rootEntry.size = desc.size ?? 0; rootEntry.type = desc.type; }
       const open = [...expanded].filter(([p]) => p !== '');
-      if (!open.length) { rebuild(); return Promise.resolve(); }
-      return Promise.all(open.map(([p, e]) => query.locate(e.parts).then((loc) => [p, e, loc], () => [p, e, null]))).then((rs) => {
+      const sel = selAt && selAt.parentPath !== null ? selAt : null;
+      if (!open.length && !sel) { rebuild(); return Promise.resolve(); }
+      const selLoc = sel ? query.locate(sel.parts).catch(() => null) : Promise.resolve(null);
+      return Promise.all([selLoc, ...open.map(([p, e]) => query.locate(e.parts).then((loc) => [p, e, loc], () => [p, e, null]))]).then(([sl, ...rs]) => {
         if (gen !== generation) return;
+        if (sel && selAt === sel) { if (sl) sel.index = sl.index; else selAt = null; } // (its place now: members may have come before it)
         for (const [p, e, loc] of rs) {
           if (!loc || !isOpenable(loc.desc)) { expanded.delete(p); continue; }
           Object.assign(e, { desc: loc.desc, size: loc.desc.size ?? 0, type: loc.desc.type, index: loc.index });
@@ -257,6 +283,7 @@ export function createTree(container, opts = {}) {
       // (the root is no child: cached as one it took its first child's row)
       if (parts.length) cachePut(parentPath, [{ index: loc.index, key: last.key !== undefined ? last.key : undefined, ...(last.nth ? { nth: last.nth } : {}), desc: loc.desc }]); // (nth: which of a repeated key)
       selectedPath = partsKey(parts);
+      selAt = { parentPath: parts.length ? parentPath : null, index: parts.length ? loc.index : 0, parts };
       rebuild();
       const row = parts.length === 0 ? 0 : rowIndexForPath(model, parentPath, loc.index);
       pendingRow = null;
@@ -265,6 +292,6 @@ export function createTree(container, opts = {}) {
       onSelect(parts, loc.desc);
       return loc.desc;
     },
-    clear() { generation++; rootDesc = null; expanded = new Map(); cache.clear(); model = { segments: [], totalRows: 0, childRowStart: new Map() }; selectedPath = null; pendingRow = null; tall.reset(); tall.size(0); layer.replaceChildren(); },
+    clear() { generation++; rootDesc = null; expanded = new Map(); cache.clear(); model = { segments: [], totalRows: 0, childRowStart: new Map() }; selectedPath = null; selAt = null; pendingRow = null; tall.reset(); tall.size(0); layer.replaceChildren(); },
   };
 }

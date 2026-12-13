@@ -13,9 +13,12 @@ const isSep = (code, ch) => (code < 128 ? code === 32 || (code >= 9 && code <= 1
 // fuzzyScore for one query, over many texts (a search: the query folded once)
 export function fuzzyScorer(query) {
   if (!query) return () => 0;
-  const q = query.toLowerCase(), m = q.length;
+  // (final sigma folded: toLowerCase makes a word-final Σ "ς", a query's
+  // lone Σ "σ" -- 'Σ' did not find "ΑΣ")
+  const fold = (x) => (x.indexOf('ς') >= 0 ? x.replace(/ς/g, 'σ') : x);
+  const q = fold(query.toLowerCase()), m = q.length;
   return (text) => {
-    const t = text.toLowerCase();
+    const t = fold(text.toLowerCase());
     let qi = 0, score = 0, run = 0, prev = -2, want = q.charCodeAt(0);
     for (let ti = 0; ti < t.length; ti++) {
       if (t.charCodeAt(ti) !== want) continue;

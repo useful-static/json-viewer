@@ -137,7 +137,12 @@ export function createCode(container, opts = {}) {
       render();
     } else if (e.key === 'Enter' && lineCount) {
       e.preventDefault();
-      onOffset(lineStarts[cursorLine] || 0);
+      // (the line's first character past its indent: its start is in the
+      // indent, which is the enclosing container's)
+      let o = lineStarts[cursorLine] || 0;
+      const e2 = cursorLine + 1 < lineCount ? lineStarts[cursorLine + 1] : src.length;
+      while (o < e2 && (src.charCodeAt(o) === 32 || src.charCodeAt(o) === 9)) o++;
+      onOffset(o < e2 ? o : lineStarts[cursorLine] || 0);
     }
   });
 
@@ -205,6 +210,7 @@ export function createCode(container, opts = {}) {
         let idx = caretIndex(code, ev.clientX, ev.clientY);
         if (idx < 0) { const rect = code.getBoundingClientRect(); idx = Math.floor((ev.clientX - rect.left) / charWidth()); } // (no caret API: by one char's width)
         idx = Math.max(0, Math.min(line.length, LINE_CAP, idx));
+        cursorLine = i; // (the keyboard goes on from the line clicked)
         onOffset(lineStarts[i] + idx);
       });
       frag.append(el);
@@ -233,6 +239,15 @@ export function createCode(container, opts = {}) {
     },
     selectRange(start, end) {
       selRange = { startLine: lineOfOffset(start), endLine: lineOfOffset(Math.max(start, end - 1)) };
+      cursorLine = selRange.startLine;
+      render();
+    },
+    // selectRange then scrollToOffset(start), drawn once (a tree move did
+    // both: two renders, each forcing a layout)
+    selectAndScroll(start, end) {
+      selRange = { startLine: lineOfOffset(start), endLine: lineOfOffset(Math.max(start, end - 1)) };
+      cursorLine = selRange.startLine;
+      scrollToY(selRange.startLine * ROW_H - container.clientHeight / 3);
       render();
     },
     clearSelection() { selRange = null; render(); },

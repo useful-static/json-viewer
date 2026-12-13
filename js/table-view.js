@@ -7,6 +7,8 @@ const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)
 const ROW_H = COARSE ? 44 : 24;
 const WINDOW = 64;
 const MIN_COL = 48, MAX_COL = 320, PAD = 18; // px; PAD: a cell's padding + border
+const SIZE_ROWS = 30; // rows a column's width is measured over (all 64 x 1000 columns: seconds)
+const COL_PAD = 4; // columns drawn past each side of the view
 
 export function createTable(container, opts = {}) {
   const query = opts.query;
@@ -14,6 +16,7 @@ export function createTable(container, opts = {}) {
   let columns = [];
   let total = 0;
   let template = '';
+  let colX = null; // each column's left edge, px (and the right edge last)
   const cache = new Map();
   const inflight = new Set();
   let generation = 0;
@@ -50,10 +53,12 @@ export function createTable(container, opts = {}) {
     const headFont = getComputedStyle(head).font || cellFont;
     const widths = columns.map((c, j) => {
       let w = textWidth(String(c), headFont);
-      for (let i = 0; i < WINDOW; i++) { const row = cache.get(i); if (row && row[j] != null) w = Math.max(w, textWidth(String(row[j]).slice(0, 80), cellFont)); }
+      for (let i = 0; i < SIZE_ROWS; i++) { const row = cache.get(i); if (row && row[j] != null) w = Math.max(w, textWidth(String(row[j]).slice(0, 80), cellFont)); }
       return Math.round(Math.min(MAX_COL, Math.max(MIN_COL, w + PAD)));
     });
     const full = widths.reduce((a, b) => a + b, 0);
+    colX = new Float64Array(widths.length + 1);
+    for (let j = 0; j < widths.length; j++) colX[j + 1] = colX[j] + widths[j];
     template = widths.map((w, j) => j === widths.length - 1 ? `minmax(${w}px, 1fr)` : `${w}px`).join(' ');
     head.style.gridTemplateColumns = template;
     head.style.paddingRight = (body.offsetWidth - body.clientWidth) + 'px'; // (the body's scrollbar: so both scroll as far)
@@ -89,6 +94,17 @@ export function createTable(container, opts = {}) {
     }).catch(() => inflight.delete(key));
   }
 
+  // the columns [c0, c1) the body shows (by their left edges), with COL_PAD
+  // more on each side; every column before the widths are known
+  function colRange(n) {
+    if (!colX || colX.length !== n + 1) return [0, n];
+    const L = body.scrollLeft, R = L + body.clientWidth;
+    let lo = 0, hi = n;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (colX[m + 1] <= L) lo = m + 1; else hi = m; }
+    let c1 = lo;
+    while (c1 < n && colX[c1] < R) c1++;
+    return [Math.max(0, lo - COL_PAD), Math.min(n, c1 + COL_PAD)];
+  }
   function render() {
     if (tall.k !== 1) tall.size(total * ROW_H); // (the view's height is in k)
     const top = tall.top(), h = body.clientHeight, shift = body.scrollTop - top;
@@ -104,13 +120,21 @@ export function createTable(container, opts = {}) {
       el.style.height = ROW_H + 'px';
       el.style.gridTemplateColumns = template;
       if (row) {
-        el.replaceChildren(...row.map((cell) => {
+        // (the columns in view, and a few either side: each placed in its own
+        // grid column -- a row of 1000 cells was 680 ms a scroll step)
+        const [c0, c1] = colRange(row.length);
+        const cells = [];
+        for (let j = c0; j < c1; j++) {
+          const cell = row[j];
           const c = document.createElement('span');
           c.className = 'table-td';
+          c.style.gridColumnStart = String(j + 1);
+          c.style.gridRowStart = '1';
           c.textContent = cell;
           c.title = cell;
-          return c;
-        }));
+          cells.push(c);
+        }
+        el.replaceChildren(...cells);
       } else {
         el.classList.add('pending');
         if (needFrom < 0) needFrom = Math.floor(i / WINDOW) * WINDOW;
@@ -123,7 +147,7 @@ export function createTable(container, opts = {}) {
 
   return {
     setTarget(p) {
-      generation++; parts = p; cache.clear(); columns = []; total = 0; template = ''; note.hidden = true;
+      generation++; parts = p; cache.clear(); columns = []; total = 0; template = ''; colX = null; note.hidden = true;
       head.replaceChildren(); layer.replaceChildren(); tall.size(0); spacer.style.width = '1px'; layer.style.minWidth = '';
       tall.reset(); body.scrollLeft = 0; head.scrollLeft = 0;
       fetchWindow(0);
@@ -135,6 +159,6 @@ export function createTable(container, opts = {}) {
       generation++; cache.clear();
       fetchWindow(Math.floor(tall.top() / ROW_H / WINDOW) * WINDOW);
     },
-    clear() { generation++; parts = []; cache.clear(); columns = []; total = 0; template = ''; note.hidden = true; head.replaceChildren(); layer.replaceChildren(); tall.size(0); },
+    clear() { generation++; parts = []; cache.clear(); columns = []; total = 0; template = ''; colX = null; note.hidden = true; head.replaceChildren(); layer.replaceChildren(); tall.size(0); },
   };
 }

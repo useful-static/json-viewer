@@ -201,14 +201,21 @@ export function toPlain(node, exact = false) {
 
 // tableWindow: columns (union of keys over sampled object items) and a window
 // of rows for an array-of-objects table view.
+const tableCols = new WeakMap(); // array node -> its columns
 export function tableWindow(root, parts, from, count) {
   const node = resolvePath(root, parts);
   if (!node || node.type !== 'array') return { columns: [], total: 0, rows: [], isTable: false };
-  const cols = []; const seen = new Set(); let objCount = 0;
-  for (const el of node.children.slice(0, 200)) {
-    if (el.type === 'object') { objCount++; for (const c of el.children) { const k = c.key ?? ''; if (!seen.has(k)) { seen.add(k); cols.push(k); } } }
+  // (every item's keys, read once per array node: tableWindowC's)
+  let tc = tableCols.get(node);
+  if (!tc) {
+    const cols = []; const seen = new Set(); let objCount = 0;
+    for (const el of node.children) {
+      if (el.type === 'object') { objCount++; for (const c of el.children) { const k = c.key ?? ''; if (!seen.has(k)) { seen.add(k); cols.push(k); } } }
+    }
+    tc = { cols, objCount };
+    tableCols.set(node, tc);
   }
-  const columns = objCount ? cols : ['value'];
+  const objCount = tc.objCount, columns = objCount ? tc.cols : ['value'];
   const total = node.size;
   const lo = Math.max(0, from), hi = Math.min(total, lo + Math.max(0, count));
   const rows = [];
@@ -241,28 +248,43 @@ function cellText(n) {
 // preview (descOf's), which the node shows after its label.
 export function graphModel(root, parts, maxNodes = 200) {
   const start = resolvePath(root, parts);
+  if (!start) return { nodes: [], links: [], truncated: false };
+  return graphWalk({
+    root: start, parts,
+    kids: (node) => (node.type === 'object' || node.type === 'array' ? node.children : null),
+    child: (node, kids, i) => (node.type === 'object'
+      ? { node: kids[i].node, part: keyPart(kids, i), label: kids[i].key ?? '' }
+      : { node: kids[i], part: { index: i }, label: String(i) }),
+    info: (node) => ({ type: node.type, size: node.size ?? 0, preview: node.type !== 'object' && node.type !== 'array' ? descOf(node).preview : undefined }),
+  }, maxNodes);
+}
+// The graph's DFS, preorder, children in order, over any tree (t: its root
+// and parts, kids(node) -> a child list or null, child(node, kids, i) ->
+// {node, part, label}, info(node)): a node's children are read one at a
+// time, as the walk reaches them -- stopping at maxNodes reads ~maxNodes,
+// not every child of each node visited (925 ms for a 1e6-key root before).
+export function graphWalk(t, maxNodes) {
   const nodes = [], links = [];
-  if (!start) return { nodes, links, truncated: false };
-  let id = 0, truncated = false;
-  const stack = [{ node: start, parts, depth: 0, parentId: null, label: 'root' }];
-  while (stack.length) {
-    if (nodes.length >= maxNodes) { truncated = true; break; }
-    const { node, parts: p, depth, parentId, label } = stack.pop();
-    const myId = id++;
-    const n = { id: myId, label, type: node.type, depth, path: formatPath(p), parts: p, size: node.size ?? 0 }; // (parts: which of a repeated key, as path cannot say)
-    if (node.type !== 'object' && node.type !== 'array') n.preview = descOf(node).preview;
+  let truncated = false;
+  const visit = (node, parts, depth, parentId, label) => {
+    const myId = nodes.length, f = t.info(node);
+    const n = { id: myId, label, type: f.type, depth, path: formatPath(parts), parts, size: f.size }; // (parts: which of a repeated key, as path cannot say)
+    if (f.preview !== undefined) n.preview = f.preview;
     nodes.push(n);
     if (parentId !== null) links.push({ source: parentId, target: myId });
-    if (node.type === 'object') {
-      for (let i = node.children.length - 1; i >= 0; i--) {
-        const c = node.children[i];
-        stack.push({ node: c.node, parts: [...p, keyPart(node.children, i)], depth: depth + 1, parentId: myId, label: c.key ?? '' });
-      }
-    } else if (node.type === 'array') {
-      for (let i = node.children.length - 1; i >= 0; i--) {
-        stack.push({ node: node.children[i], parts: [...p, { index: i }], depth: depth + 1, parentId: myId, label: String(i) });
-      }
-    }
+    const kids = t.kids(node);
+    return kids && kids.length ? { node, kids, parts, depth, id: myId, i: 0 } : null;
+  };
+  const stack = [];
+  const top = visit(t.root, t.parts, 0, null, 'root');
+  if (top) stack.push(top);
+  while (stack.length) {
+    const fr = stack[stack.length - 1];
+    if (fr.i >= fr.kids.length) { stack.pop(); continue; }
+    if (nodes.length >= maxNodes) { truncated = true; break; }
+    const ch = t.child(fr.node, fr.kids, fr.i++);
+    const next = visit(ch.node, [...fr.parts, ch.part], fr.depth + 1, fr.id, ch.label);
+    if (next) stack.push(next);
   }
   return { nodes, links, truncated };
 }

@@ -26,28 +26,38 @@ export function diffPreview(v) {
   return s.length > PREVIEW ? cutText(s, PREVIEW - 1) + '…' : s;
 }
 
+// (one pass: a container is walked, not first compared whole -- that was
+// once per level, depth x size; the path is one stack, copied into a change)
 function walk(a, b, parts, out, cap) {
   if (out.length >= cap) return;
-  if (deepEqual(a, b)) return;
   const ta = kind(a), tb = kind(b);
   if (ta === 'object' && tb === 'object') {
-    const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-    for (const k of keys) {
-      const p = [...parts, { key: k }];
-      if (!Object.hasOwn(a, k)) push(out, { parts: p, kind: 'added', new: b[k] }, cap);
-      else if (!Object.hasOwn(b, k)) push(out, { parts: p, kind: 'removed', old: a[k] }, cap);
-      else walk(a[k], b[k], p, out, cap);
+    for (const k of Object.keys(a)) {
+      parts.push({ key: k });
+      if (!Object.hasOwn(b, k)) push(out, { parts: parts.slice(), kind: 'removed', old: a[k] }, cap);
+      else walk(a[k], b[k], parts, out, cap);
+      parts.pop();
+      if (out.length >= cap) return;
+    }
+    for (const k of Object.keys(b)) {
+      if (Object.hasOwn(a, k)) continue;
+      parts.push({ key: k });
+      push(out, { parts: parts.slice(), kind: 'added', new: b[k] }, cap);
+      parts.pop();
+      if (out.length >= cap) return;
     }
   } else if (ta === 'array' && tb === 'array') {
     const n = Math.max(a.length, b.length);
     for (let i = 0; i < n; i++) {
-      const p = [...parts, { index: i }];
-      if (i >= a.length) push(out, { parts: p, kind: 'added', new: b[i] }, cap);
-      else if (i >= b.length) push(out, { parts: p, kind: 'removed', old: a[i] }, cap);
-      else walk(a[i], b[i], p, out, cap);
+      parts.push({ index: i });
+      if (i >= a.length) push(out, { parts: parts.slice(), kind: 'added', new: b[i] }, cap);
+      else if (i >= b.length) push(out, { parts: parts.slice(), kind: 'removed', old: a[i] }, cap);
+      else walk(a[i], b[i], parts, out, cap);
+      parts.pop();
+      if (out.length >= cap) return;
     }
-  } else {
-    push(out, { parts, kind: 'changed', old: a, new: b }, cap);
+  } else if (!deepEqual(a, b)) {
+    push(out, { parts: parts.slice(), kind: 'changed', old: a, new: b }, cap);
   }
 }
 

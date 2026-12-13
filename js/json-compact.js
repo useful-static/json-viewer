@@ -498,14 +498,26 @@ export function editCompact(c, text, from, to) {
     if (s) {
       // (taken off the old tree: the counts change for the new one, and an old
       // tree used again -- an undo -- counts its keys afresh)
-      const counts = c.objKeys && c.objKeys.id === C ? c.objKeys.counts : keyCounts(c, C);
+      // The run's keys as they were, and no repeated key among the run's
+      // members (none listed, or warned of, at their keys): no repeat
+      // changes, and the keys need no counting -- a value typed into.
+      const held = c.objKeys && c.objKeys.id === C ? c.objKeys.counts : null;
       c.objKeys = null;
-      const runKeys = s.top.keys.filter((k) => k !== null), was = new Set(oldKeys.filter((k) => k !== null)), now = new Set(runKeys);
-      const free = now.size === runKeys.length && [...was].every((k) => counts.get(k) === 1) && runKeys.every((k) => (counts.get(k) ?? 0) === (was.has(k) ? 1 : 0));
+      let free, counts = held;
+      const sameKeys = oldKeys.length === s.top.keys.length && oldKeys.every((k, i) => k === s.top.keys[i]);
+      if (sameKeys) {
+        const ks = new Set();
+        for (let x = atOpen ? first[C] : p; x >= 0 && x !== j; x = next[x]) ks.add(keyStart[x]);
+        free = loose ? !c.errors.some((e) => ks.has(e.offset) && e.message.startsWith('duplicate key')) : !(c.dups || []).some((d) => ks.has(d[0]));
+      }
+      if (!free) {
+        counts = counts || keyCounts(c, C);
+        const runKeys = s.top.keys.filter((k) => k !== null), was = new Set(oldKeys.filter((k) => k !== null)), now = new Set(runKeys);
+        free = now.size === runKeys.length && [...was].every((k) => counts.get(k) === 1) && runKeys.every((k) => (counts.get(k) ?? 0) === (was.has(k) ? 1 : 0));
+        if (free) { for (const k of was) counts.delete(k); for (const k of now) counts.set(k, 1); }
+      }
       if (free) {
-        for (const k of was) counts.delete(k);
-        for (const k of now) counts.set(k, 1);
-        objKeys = { id: C, counts };
+        if (counts) objKeys = { id: C, counts };
         sub = s; subLoose = sl; A = atOpen ? C + 1 : p; B = j >= 0 ? j : tailOf(C); R0 = r0; R1 = r1; run = { prev, j, oldTop }; editStats.objRuns = (editStats.objRuns || 0) + 1;
       }
     }

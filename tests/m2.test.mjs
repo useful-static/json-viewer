@@ -176,3 +176,9 @@ test('schema: every document validates against its own schema; linear in depth; 
   const big = inferSchema(parse('[' + Array.from({ length: 200 }, (_, i) => i).join(',') + ']').root, { budget: 10, sample: 5 });
   assert.match(big.$comment, /sample/);
 });
+
+test('detectKind: a JWT has an object header and claims -- "W10.W10.x" (two []) is not one', () => {
+  const tok = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  assert.equal(detectKind('W10.W10.x').kind, 'none');
+  assert.equal(detectKind(tok({ alg: 'HS256' }) + '.' + tok({ sub: 1 }) + '.sig').kind, 'jwt');
+});

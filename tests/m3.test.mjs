@@ -322,3 +322,52 @@ test('exact numbers: an exponent past 2^53 is exact', async () => {
   assert.equal(String(n('1e10000000000000000000000000')), '1e10000000000000000000000000');
   assert.equal(numCompare(n('-1e-9007199254740993'), n('0')), -1);
 });
+
+test('diff: one pass -- deep nesting over a large object costs its size, not depth x size', () => {
+  let a = Object.fromEntries(Array.from({ length: 20000 }, (_, i) => ['k' + i, i])), b = { ...a, k19999: -1 };
+  for (let d = 0; d < 300; d++) { a = { a }; b = { a: b }; }
+  const t0 = performance.now(), r = diff(a, b);
+  assert.ok(performance.now() - t0 < 1500);
+  assert.equal(r.length, 1);
+  assert.equal(r[0].parts.length, 301);
+  assert.deepEqual(diff({ x: 1, y: 2 }, { y: 2, z: 3 }).map((c) => [c.kind, c.path]), [['removed', '$.x'], ['added', '$.z']]);
+});
+
+test('graphModel: a graph of maxNodes reads about that many nodes, on a tree and on a compact one', async () => {
+  const { graphModel } = await import('../js/tree-query.js');
+  const { parseCompact } = await import('../js/json-compact.js');
+  const { graphModelC, view } = await import('../js/compact-query.js');
+  const t = '{"a":[1,{"b":2,"b":3}],"c":{"d":[]},"e":"x"}';
+  const want = JSON.stringify(graphModel(parse(t).root, [], 200));
+  assert.equal(JSON.stringify(graphModelC(parseCompact(t), [], 200)), want);
+  assert.equal(JSON.stringify(graphModel(view(parseCompact(t), 0), [], 200)), want);
+  for (const max of [1, 3, 5]) assert.deepEqual(graphModelC(parseCompact(t), [], max).nodes.map((n) => n.path), graphModel(parse(t).root, [], max).nodes.map((n) => n.path));
+  const big = parseCompact('[' + '0,'.repeat(1e6) + '0]');
+  const t0 = performance.now(), g = graphModelC(big, [], 200);
+  assert.ok(performance.now() - t0 < 50);
+  assert.equal(g.nodes.length, 200); assert.equal(g.truncated, true);
+});
+
+test('busyAfter: two at once -- the line shows the latest, and the last one done puts back the line from before', async () => {
+  const { busyAfter } = await import('../js/busy.js');
+  const el = { textContent: 'stats', attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } };
+  const a = busyAfter(el, 'inferring the schema…', 0);
+  await new Promise((r) => setTimeout(r, 5));
+  const b = busyAfter(el, 'searching…', 0);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(el.textContent, 'searching…');
+  b(); assert.equal(el.textContent, 'inferring the schema…');
+  a(); assert.equal(el.textContent, 'stats'); assert.equal(el.attrs['aria-busy'], undefined);
+  const c = busyAfter(el, 'x', 0); await new Promise((r) => setTimeout(r, 5)); const d = busyAfter(el, 'y', 0); await new Promise((r) => setTimeout(r, 5));
+  c(); assert.equal(el.textContent, 'y'); d(); assert.equal(el.textContent, 'stats');
+});
+
+test('table columns: every item\'s keys, not the first 200 items\'', async () => {
+  const { tableWindow } = await import('../js/tree-query.js');
+  const { parseCompact } = await import('../js/json-compact.js');
+  const { tableWindowC } = await import('../js/compact-query.js');
+  const t = JSON.stringify(Array.from({ length: 300 }, (_, i) => (i === 250 ? { a: i, late: 'L' } : { a: i })));
+  assert.deepEqual(tableWindow(parse(t).root, [], 250, 1).columns, ['a', 'late']);
+  const w = tableWindowC(parseCompact(t), [], 250, 1);
+  assert.deepEqual(w.columns, ['a', 'late']); assert.deepEqual(w.rows[0], ['250', 'L']);
+});

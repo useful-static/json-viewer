@@ -16,7 +16,7 @@ import { jsonPath, previewJSON } from './jsonpath.js';
 import { diff, diffPreview } from './diff.js';
 import { MAX_TEXT, SHARE_HARD_CAP, tooLarge, firstProblems, cutText } from './limits.js';
 import { parseCompact, parseLoose, editCompact, lineCol, settle, BAIL, INVALID } from './json-compact.js';
-import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, searchC, csvC, jsonToYamlC, plainC, lastPartsC } from './compact-query.js';
+import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, searchC, csvC, jsonToYamlC, plainC, lastPartsC, graphModelC } from './compact-query.js';
 import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
@@ -545,7 +545,7 @@ const handle = async (e) => {
       }));
       send({ id, changes, more: !!all.truncated, otherOk });
     } else if (cmd === 'graph') {
-      send({ id, ...graphModel(R(), e.data.parts, e.data.maxNodes ?? 200) });
+      send({ id, ...(compact ? graphModelC(compact, e.data.parts, e.data.maxNodes ?? 200) : graphModel(R(), e.data.parts, e.data.maxNodes ?? 200)) });
     } else {
       send({ id, error: `unknown command ${cmd}` });
     }

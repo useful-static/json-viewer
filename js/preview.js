@@ -44,13 +44,14 @@ function isoDate(v) {
   return isNaN(at.getTime()) ? null : { text: at.toISOString().replace('T', ' ').replace(/(?:\.000)?Z$/, '') + ' UTC', date: at };
 }
 
+const isObj = (x) => typeof x === 'object' && x !== null && !Array.isArray(x);
 function tryJwt(v) {
   const parts = v.split('.');
   if (parts.length !== 3 || !parts.every((p) => p.length > 0 && B64URL.test(p))) return null;
   try {
     const header = JSON.parse(b64urlDecode(parts[0]));
     const payload = JSON.parse(b64urlDecode(parts[1]));
-    if (typeof header !== 'object' || header === null) return null;
+    if (!isObj(header) || !isObj(payload)) return null; // (a JWT's header and claims are objects: "W10" is [])
     return { header, payload };
   } catch { return null; }
 }

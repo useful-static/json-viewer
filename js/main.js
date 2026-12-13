@@ -256,7 +256,7 @@ function selectNode(parts, desc) {
   // the root is the whole text: selected, it is a caret at its start, never
   // all of it (in the editor that was a whole-document selection after every
   // load, which the next keystroke replaced), and no highlight in the view
-  if (desc && parts.length) { code.selectRange(desc.start, desc.end); code.scrollToOffset(desc.start); }
+  if (desc && parts.length) { if (code.selectAndScroll) code.selectAndScroll(desc.start, desc.end); else { code.selectRange(desc.start, desc.end); code.scrollToOffset(desc.start); } }
   else if (desc) { if (code.clearSelection) code.clearSelection(); else code.selectRange(desc.start, desc.start); }
   const sp = jsonPath(parts);
   $('selpath').textContent = sp;
@@ -330,6 +330,9 @@ function applyParsed(res, text, opts = {}) {
   document.title = 'json.place' + (opts.name ? ` — ${opts.name}` : '');
   if (!opts.fromEdit) tree.select(opts.parts || (opts.path ? parsePath(opts.path) : []));
   if (state.graphView) refreshGraph();
+  // (the search list is this document's: run again on a load or an edit --
+  // the last document's matches selected the wrong node)
+  { const q = $('searchinput').value.trim(); if (q || $('searchresults').children.length) { clearTimeout(searchTimer); searchTimer = setTimeout(() => runSearch(q), opts.fromEdit ? 300 : 0); } }
   // after an edit the selected node moved or changed: its desc read again
   // (copy-node takes its range from it) and the table it shows read again --
   // after every edit: one that took the selected node away leaves the table
@@ -679,13 +682,15 @@ function toggleTable() {
   if (state.tableView) table.setTarget(nearestArray(state.selectedParts));
   syncPressed();
 }
+let insightSeq = 0;
 async function updateInsight(parts) {
-  const body = $('insightbody');
+  const body = $('insightbody'), my = ++insightSeq;
   body.replaceChildren();
   if (!state.rootDesc) return;
   let ins, cen, sch;
   try { [ins, cen, sch] = await Promise.all([ask('inspect', { parts }), ask('census', { parts }), ask('schema', { parts }).catch((err) => ({ text: `(${err.message})` }))]); } // (a schema it cannot write: said in its place)
-  catch (err) { body.textContent = err.message; return; }
+  catch (err) { if (my === insightSeq) body.textContent = err.message; return; }
+  if (my !== insightSeq) return; // (a later selection's sections are the ones shown: two quick moves stacked both)
   const pv = document.createElement('div'); pv.className = 'insight-sec';
   const h = document.createElement('h3'); h.textContent = 'Value'; pv.append(h);
   pv.append(ins.preview && ins.preview.kind !== 'none' ? renderPreview(ins.preview, ins.value) : fineText(ins.desc ? ins.desc.type : 'no value'));
@@ -1024,8 +1029,12 @@ window.addEventListener('dragover', (e) => { e.preventDefault(); $('drop').hidde
 window.addEventListener('dragleave', (e) => { if (e.relatedTarget === null) $('drop').hidden = true; });
 window.addEventListener('drop', (e) => { e.preventDefault(); $('drop').hidden = true; openFile(e.dataTransfer.files[0]); });
 window.addEventListener('paste', (e) => {
-  const tag = document.activeElement && document.activeElement.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+  // (a paste into any text control is its own -- the editor's is a
+  // contenteditable, and its paste replaced the whole document)
+  if (e.defaultPrevented) return;
+  const el = document.activeElement, tag = el && el.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || (el && el.isContentEditable)) return;
+  if (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])')) return;
   const text = e.clipboardData.getData('text');
   if (text && text.trim()) { e.preventDefault(); loadPasted(text); }
 });

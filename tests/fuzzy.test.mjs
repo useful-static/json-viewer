@@ -29,3 +29,7 @@ test('searchTree caps results', () => {
   const m = searchTree(r.root, 'hit', { cap: 5 });
   assert.ok(m.length <= 5);
 });
+test('fuzzyScore: a final sigma matches either way (toLowerCase makes it ς at a word end)', async () => {
+  const { fuzzyScore } = await import('../js/fuzzy.js');
+  for (const [q, t] of [['Σ', 'ΑΣ'], ['ΥΣ', 'ΟΔΥΣΣΕΥΣ'], ['σ', 'ΑΣ'], ['ς', 'σοφία']]) assert.notEqual(fuzzyScore(q, t), null, q + ' in ' + t);
+});
