@@ -291,3 +291,19 @@ test('JSONPath: surrogate escapes in pairs only; no space before the ( of a func
   const big = '1' + '0'.repeat(449);
   assert.equal(jsonPath([BigInt(big)], `$[?@ == ${big}]`).length, 1);
 });
+
+test('exact numbers past a double: Decimal, compared by value in diff and JSONPath', async () => {
+  const { toPlain, numberOf, numCompare, Decimal } = await import('../js/tree-query.js');
+  const P = (t) => toPlain(parse(t).root, true);
+  assert.ok(numberOf('0.10000000000000000001', true) instanceof Decimal);
+  assert.equal(typeof numberOf('0.30000000000000004', true), 'number');
+  assert.equal(typeof numberOf('1.10', true), 'number');
+  assert.equal(numCompare(numberOf('11091.0000000000000000000001', true), 11091), 1); // (a double rounds it to an integer: it is not one)
+  assert.equal(numCompare(numberOf('1e1000', true), numberOf('1E1000', true)), 0);
+  for (const [a, b] of [['[1e1000]', '[2e1000]'], ['[0.1]', '[0.10000000000000000001]'], ['[1e-400]', '[0]']]) assert.equal(diff(P(a), P(b)).length, 1, a + ' ' + b);
+  assert.deepEqual(diff(P('{"a": 1}'), P('{"toString": 1, "a": 1}')).map((c) => c.kind + ' ' + c.path), ['added $.toString']);
+  const d = P('[1e1000, 2e1000, 0.1, 1e-400]');
+  assert.deepEqual(jsonPath(d, '$[?@ > 1e999]').map((m) => m.path), ['$[0]', '$[1]']);
+  assert.deepEqual(jsonPath(d, '$[?@ < 0.1]').map((m) => m.path), ['$[3]']);
+  assert.deepEqual(jsonPath(d, '$[0].*'), []);
+});

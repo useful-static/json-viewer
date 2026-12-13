@@ -4,6 +4,7 @@
 // A change: { kind, path (path.js jsonPath), parts, old?, new? }.
 import { jsonPath } from './path.js';
 import { cutText } from './limits.js';
+import { Decimal, numCompare } from './tree-query.js';
 
 const CAP = 5000;
 const PREVIEW = 60;
@@ -21,7 +22,7 @@ export function diffPreview(v) {
   const k = kind(v);
   if (k === 'array') return `[${v.length}]`;
   if (k === 'object') return `{${Object.keys(v).length}}`;
-  const s = k === 'bigint' ? String(v) : JSON.stringify(v);
+  const s = k === 'bigint' || k === 'decimal' ? String(v) : JSON.stringify(v);
   return s.length > PREVIEW ? cutText(s, PREVIEW - 1) + '…' : s;
 }
 
@@ -55,12 +56,14 @@ function push(out, change, cap) { if (out.length < cap) { change.path = jsonPath
 function kind(v) {
   if (v === null) return 'null';
   if (Array.isArray(v)) return 'array';
+  if (v instanceof Decimal) return 'decimal'; // (tree-query numberOf: past what a Number or BigInt holds)
   return typeof v;
 }
 
 function deepEqual(a, b) {
   if (a === b) return true;
   const ta = kind(a), tb = kind(b);
+  if (ta === 'decimal' && tb === 'decimal') return numCompare(a, b) === 0;
   if (ta !== tb) return false;
   if (ta === 'array') {
     if (a.length !== b.length) return false;
@@ -69,7 +72,7 @@ function deepEqual(a, b) {
   if (ta === 'object') {
     const ka = Object.keys(a), kb = Object.keys(b);
     if (ka.length !== kb.length) return false;
-    return ka.every((k) => k in b && deepEqual(a[k], b[k]));
+    return ka.every((k) => Object.hasOwn(b, k) && deepEqual(a[k], b[k])); // (own: "toString" in any object)
   }
   return false;
 }

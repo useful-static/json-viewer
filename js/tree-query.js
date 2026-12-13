@@ -117,9 +117,12 @@ export function setMember(o, key, v) {
 // give back -- its shortest decimal is another value -- is a BigInt (for diff
 // and JSONPath: 9007199254740993 is not 9007199254740992), in whatever
 // spelling (9.007199254740993e15 too); every other is a Number, 1e23 and
-// 6.02e23 as written. The choice depends on the value only, so one value is
-// always one type (1e16 === 10000000000000000). Not exact: a Number (Ajv
-// validates Numbers).
+// 6.02e23 as written; and one no Number or BigInt holds -- more digits than a
+// double keeps (0.10000000000000000001 is not 0.1), past its range (1e400,
+// 1e-400), or an integer of more than 1000 digits -- is a Decimal, its digits
+// exact. The choice depends on the value only, so one value is always one type
+// (1e16 === 10000000000000000). Compare numbers of any of the three by
+// numCompare. Not exact: a Number (Ajv validates Numbers).
 const NUM_PARTS = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
 // (sign, significant digits, exponent: the decimal value, trailing zeros out)
 function decimal(raw) {
@@ -134,17 +137,53 @@ function decimal(raw) {
 export function numberOf(raw, exact) {
   const n = Number(raw);
   if (!exact) return n;
-  // (a finite Number not an integer: the value is not one; an integer under
-  // 2^53: it is exact -- only one past it, or past any Number, can be a BigInt)
   const finite = Number.isFinite(n);
-  if (finite && (!Number.isInteger(n) || Math.abs(n) < 2 ** 53)) return n;
+  // (at most 15 chars: at most 15 significant digits, which a double gives
+  // back -- unless out of its normal range, 1e-400 a 0 -- and an integer
+  // written as one, under 2^53, is exact)
+  const normal = finite && (n === 0 ? !/[1-9]/.test(raw.replace(/[eE].*$/, '')) : Math.abs(n) >= 2.2250738585072014e-308);
+  if (normal && (raw.length <= 15 || (Math.abs(n) < 2 ** 53 && /^-?\d+$/.test(raw)))) return n; // (written as an integer: 11091.0000000000000000000001 is a Number 11091, not the value)
   const s = String(n); // (written as JS writes it -- 1.5e+300: the value is the Number's)
-  if (finite && (raw === s || (s.length > 2 && raw.length === s.length - 1 && raw === s.replace('e+', 'e')))) return n;
+  if (normal && (raw === s || (s.length > 2 && raw.length === s.length - 1 && raw === s.replace('e+', 'e')))) return n;
   const d = decimal(raw);
-  if (!d || d.e < 0 || d.digits.length + d.e > 1000) return n; // (not an integer; or more digits than any BigInt worth writing: Infinity)
-  const back = finite ? decimal(s.replace('e+', 'e')) : null;
-  if (back && back.digits === d.digits && back.e === d.e) return n;
-  return BigInt(d.digits) * 10n ** BigInt(d.e) * (d.neg ? -1n : 1n);
+  if (!d) return n;
+  const back = normal ? decimal(s.replace('e+', 'e')) : null;
+  if (back && back.digits === d.digits && back.e === d.e) return n; // (the Number's shortest decimal is the value)
+  if (d.e >= 0 && d.digits.length + d.e <= 1000) return BigInt(d.digits) * 10n ** BigInt(d.e) * (d.neg ? -1n : 1n);
+  return new Decimal(d);
+}
+// a number no Number or BigInt holds: sign, significant digits, exponent
+export class Decimal {
+  constructor({ neg, digits, e }) { this.neg = digits !== '0' && !!neg; this.digits = digits; this.e = digits === '0' ? 0 : e; }
+  // (as JSON: d.ddd e N, the value exactly)
+  toString() {
+    const { digits: d, e } = this, x = e + d.length - 1;
+    return (this.neg ? '-' : '') + d[0] + (d.length > 1 ? '.' + d.slice(1) : '') + (x ? 'e' + x : '');
+  }
+  toJSON() { return this.toString(); }
+}
+const isNumeric = (v) => typeof v === 'number' || typeof v === 'bigint' || v instanceof Decimal;
+export { isNumeric };
+// a Number, BigInt or Decimal as { neg, digits, e }
+function decimalOf(v) {
+  if (v instanceof Decimal) return v;
+  if (typeof v === 'bigint') return decimal(String(v));
+  return decimal(String(v).replace('e+', 'e')); // (a Number: its shortest decimal, the literal it came from)
+}
+// -1, 0 or 1: a before, equal to or after b, by value (-0 is 0); NaN if
+// either is no number
+export function numCompare(a, b) {
+  if (!isNumeric(a) || !isNumeric(b)) return NaN;
+  if (!(a instanceof Decimal) && !(b instanceof Decimal)) return a < b ? -1 : a > b ? 1 : 0;
+  const x = decimalOf(a), y = decimalOf(b);
+  const sx = x.digits === '0' ? 0 : x.neg ? -1 : 1, sy = y.digits === '0' ? 0 : y.neg ? -1 : 1;
+  if (sx !== sy) return sx < sy ? -1 : 1;
+  if (sx === 0) return 0;
+  // (magnitudes: the place of the first digit, then the digits)
+  const mx = x.e + x.digits.length, my = y.e + y.digits.length;
+  let c = mx !== my ? (mx < my ? -1 : 1) : 0;
+  if (!c) { const n = Math.max(x.digits.length, y.digits.length); const dx = x.digits.padEnd(n, '0'), dy = y.digits.padEnd(n, '0'); c = dx < dy ? -1 : dx > dy ? 1 : 0; }
+  return sx * c;
 }
 export function toPlain(node, exact = false) {
   if (!node) return null;

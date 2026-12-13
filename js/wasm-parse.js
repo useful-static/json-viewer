@@ -65,7 +65,8 @@ const utf8 = new WeakMap();
 export function formatFast(c, opts = {}) {
   settle(c); // (the module reads its offsets whole)
   const text = String(c.text);
-  if (!mod || c.errors || text.length < wasmParse.min || c.depth > 1000 || !(text.isWellFormed ? text.isWellFormed() : false)) return formatCompact(c, opts);
+  // (indent 0 without minify: line breaks, no indent -- the module reads 0 as minify)
+  if (!mod || c.errors || text.length < wasmParse.min || c.depth > 1000 || (!opts.minify && opts.indent === 0) || !(text.isWellFormed ? text.isWellFormed() : false)) return formatCompact(c, opts);
   return fmt(c, text, opts) || formatCompact(c, opts);
 }
 

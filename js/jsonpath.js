@@ -18,7 +18,7 @@
 // Each match: { path (as path.js jsonPath shows one), parts, value }.
 // Pure; Node-testable.
 
-import { numberOf } from './tree-query.js';
+import { numberOf, Decimal, numCompare } from './tree-query.js';
 import { jsonPath as showPath } from './path.js';
 import { compileIRegexp } from './iregexp.js';
 
@@ -273,7 +273,7 @@ function asTest(p, a) {
 }
 
 // -- evaluation --------------------------------------------------------------
-const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Decimal); // (a Decimal is a number)
 const own = (v, k) => Object.hasOwn(v, k);
 // segment k on, from value: emit(v) for each match (parts, when tracked, is its path)
 function run(segs, k, value, parts, ctx, emit) {
@@ -329,14 +329,15 @@ function select(sel, v, ctx, next) {
 }
 
 // comparisons (RFC 9535 2.3.5.2.2); each counts its work toward LIMIT
-const isNum = (v) => typeof v === 'number' || typeof v === 'bigint';
+const isNum = (v) => typeof v === 'number' || typeof v === 'bigint' || v instanceof Decimal;
 function tick(ctx, n) {
   if ((ctx.steps += n) > LIMIT) throw new Error(`JSONPath: stopped after ${LIMIT.toLocaleString('en')} steps -- the query does too much work on this document`);
 }
 function equal(a, b, ctx) {
   tick(ctx, 1);
   if (a === NOTHING || b === NOTHING) return a === b;
-  if (isNum(a) && isNum(b)) return a == b; // eslint-disable-line eqeqeq -- (a BigInt and a Number, by value)
+  if (isNum(a) && isNum(b)) return numCompare(a, b) === 0; // (Number, BigInt, Decimal: by value)
+  if (isNum(a) || isNum(b)) return false;
   if (typeof a === 'string') { if (typeof b === 'string') tick(ctx, Math.min(a.length, b.length) >> 4); return a === b; }
   if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => equal(x, b[i], ctx));
   if (isObj(a)) {
@@ -348,7 +349,7 @@ function equal(a, b, ctx) {
 }
 function less(a, b, ctx) {
   tick(ctx, 1);
-  if (isNum(a) && isNum(b)) return a < b;
+  if (isNum(a) && isNum(b)) return numCompare(a, b) < 0;
   if (typeof a === 'string' && typeof b === 'string') return codePointLess(a, b, ctx);
   return false;
 }
@@ -406,7 +407,7 @@ export function previewJSON(v, max = 300) {
   const put = (t) => { out += t; if (out.length > max) throw STOP; };
   const w = (x) => {
     if (x === null) put('null');
-    else if (typeof x === 'bigint') put(String(x));
+    else if (typeof x === 'bigint' || x instanceof Decimal) put(String(x));
     else if (typeof x !== 'object') put(JSON.stringify(x) ?? 'null');
     else if (Array.isArray(x)) { put('['); x.forEach((y, i) => { if (i) put(','); w(y); }); put(']'); }
     else { put('{'); Object.keys(x).forEach((k, i) => { if (i) put(','); put(JSON.stringify(k) + ':'); w(x[k]); }); put('}'); }
