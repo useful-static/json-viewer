@@ -73,7 +73,7 @@ export function createGraph(container, opts = {}) {
       const tip = document.createElementNS('http://www.w3.org/2000/svg', 'title');
       tip.textContent = n.preview !== undefined ? `${n.label}: ${n.preview}` : label;
       g.append(rect, text, tip);
-      g.addEventListener('click', () => onSelect(n.path));
+      g.addEventListener('click', () => onSelect(n.parts));
       svg.append(g);
     }
   }

@@ -4,7 +4,7 @@
 // and lint in sync. Nothing is uploaded; inputs are capped.
 import { parsePath, formatPath, jsonPath } from './path.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP } from './share.js';
-import { MAX_TEXT, SHARE_HARD_CAP, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_EDIT_MS, tooLarge } from './limits.js';
+import { MAX_TEXT, SHARE_HARD_CAP, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_EDIT_MS, tooLarge, firstProblems } from './limits.js';
 import { createTree } from './tree-view.js';
 import { createCode } from './code-view.js';
 import { createTable } from './table-view.js';
@@ -57,7 +57,7 @@ const query = {
 let code = null;
 const tree = createTree($('tree'), { query, onSelect: (parts, desc) => selectNode(parts, desc) });
 const table = createTable($('tablepane'), { query });
-const graph = createGraph($('graphpane'), { onSelect: (path) => tree.select(parsePath(path)) });
+const graph = createGraph($('graphpane'), { onSelect: (parts) => tree.select(parts) });
 
 // A document up to EDIT_DEFAULT_MAX opens in the CodeMirror editor; a larger
 // one opens in the fast read-only virtualized view, and editing it is opt-in
@@ -305,11 +305,13 @@ function applyParsed(res, text, opts = {}) {
   $('status').textContent = (state.kind === 'yaml' ? 'YAML · ' : '') + `${fmtBytes(res.stats.bytes)} · ${res.stats.nodes.toLocaleString()} nodes · depth ${res.stats.depth}` +
     (state.errorsTotal ? ` · ${state.errorsTotal.toLocaleString()} problem${state.errorsTotal > 1 ? 's' : ''}` : ' · valid');
   document.title = 'json.place' + (opts.name ? ` — ${opts.name}` : '');
-  if (!opts.fromEdit) { if (opts.path) tree.select(parsePath(opts.path)); else tree.select([]); }
+  if (!opts.fromEdit) tree.select(opts.parts || (opts.path ? parsePath(opts.path) : []));
   if (state.graphView) refreshGraph();
   // after an edit the selected node moved or changed: its desc read again
-  // (copy-node takes its range from it) and the table it shows read again
-  if (opts.fromEdit && state.selectedDesc) {
+  // (copy-node takes its range from it) and the table it shows read again --
+  // after every edit: one that took the selected node away leaves the table
+  // showing what is there now, and the edits after it too
+  if (opts.fromEdit) {
     const parts = state.selectedParts;
     ask('locate', { parts }).then((r) => {
       if (state.selectedParts !== parts) return;
@@ -367,7 +369,7 @@ function renderLint() {
   // the icons-only bar hides the label, so the count is in the name too
   $('linttoggle').setAttribute('aria-label', n ? `Problems (${n})` : 'Problems');
   $('lint').hidden = n === 0;
-  $('lintlist').replaceChildren(...errs.slice(0, 200).map((e) => {
+  $('lintlist').replaceChildren(...firstProblems(errs, 200).map((e) => {
     const li = document.createElement('li');
     li.className = 'lint-' + e.severity;
     li.textContent = `${e.severity === 'warning' ? '⚠' : '✕'} line ${e.line}, col ${e.col}: ${e.message}`;
@@ -445,7 +447,8 @@ async function doFormat(minify) {
   await flushEdits(); // format the text as typed, and judge its errors, not the last pause's
   if (!state.rootDesc) return;
   if (state.hasError) { tell('fix the syntax errors before formatting'); return; }
-  const keepPath = state.selectedPath;
+  // (its parts, not its path: which of a repeated key is selected)
+  const keepParts = state.selectedPath !== null ? state.selectedParts : null;
   let res;
   performance.mark('jp:edit-format-asked');
   // editing: only the changed span comes back, and only it goes into the editor
@@ -459,14 +462,14 @@ async function doFormat(minify) {
       code.replaceRange(res.from, res.to, res.mid);
       const d = document.documentElement.dataset; d.formatSpan = String(Number(d.formatSpan || 0) + 1); // for the tests
       applyParsed(res, null, { fromEdit: true, keepTree: true, len: res.len });
-      tree.select(keepPath ? parsePath(keepPath) : []);
+      tree.select(keepParts || []);
       tell(minify ? 'minified' : 'formatted');
       return;
     }
     // it does not: the whole formatted text (the worker holds it now)
     try { res = await work(minify ? 'minifying…' : 'formatting…', 'format', { minify, indent: 2 }); } catch (err) { tell(err.message); return; }
   }
-  applyParsed(res, res.text, { keepTree: true, path: keepPath, undoable: true });
+  applyParsed(res, res.text, { keepTree: true, parts: keepParts, undoable: true });
   tell(minify ? 'minified' : 'formatted');
 }
 // the selected node: its path (the status bar's button), or its JSON exactly
@@ -691,7 +694,7 @@ async function runJsonPath() {
     const li = document.createElement('li');
     // (a big integer is a BigInt: written as its digits)
     li.textContent = m.path + ' = ' + JSON.stringify(m.value, (k, v) => (typeof v === 'bigint' ? (JSON.rawJSON ? JSON.rawJSON(String(v)) : String(v)) : v));
-    li.addEventListener('click', () => tree.select(parsePath(m.path)));
+    li.addEventListener('click', () => tree.select(m.parts || parsePath(m.path)));
     box.append(li);
   }
 }

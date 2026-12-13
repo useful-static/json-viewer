@@ -4,6 +4,7 @@
 // from the worker. A 570k-child array is one segment and a 64-item fetch, not
 // 570k row objects. Selection carries paths, so there is no O(n) pathOf.
 import { partsKey } from './path.js';
+import { tallScroll } from './tall-scroll.js';
 import { buildModel, segmentAt, rowIndexForPath, parentPathOf } from './tree-model.js';
 
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
@@ -47,18 +48,10 @@ export function createTree(container, opts = {}) {
     return added;
   }
   // (the rows renumber: a keyboard row still waiting for its window is dropped)
-  // Browsers cap an element's height (Chromium 33.5 M px, Firefox ~17.9 M):
-  // past MAX_PX the spacer is MAX_PX tall and a scroll position maps to the
-  // rows' own offset by their ratio (k); rows are placed from the current
-  // scroll position, so each is ROW_H tall still. (k = 1 below it.)
-  const MAX_PX = 15e6;
-  let k = 1;
-  function sizeSpacer() {
-    const total = model.totalRows * ROW_H, h = container.clientHeight;
-    if (total <= MAX_PX) { k = 1; spacer.style.height = total + 'px'; } else { spacer.style.height = MAX_PX + 'px'; k = (total - h) / (MAX_PX - h); }
-  }
-  // (the rows' offset at the top of the view)
-  const viewTop = () => (k === 1 ? container.scrollTop : container.scrollTop * k);
+  // (more rows than a browser lets an element be tall: tall-scroll.js)
+  const tall = tallScroll(container, spacer);
+  const sizeSpacer = () => tall.size(model.totalRows * ROW_H);
+  const viewTop = tall.top;
   function rebuild() { pendingRow = null; model = buildModel(rootDesc, expanded); sizeSpacer(); render(); }
 
   function fetchWindow(path, parts, from, count) {
@@ -86,7 +79,7 @@ export function createTree(container, opts = {}) {
   }
 
   function render() {
-    if (k !== 1) sizeSpacer(); // (the view's height is in k)
+    if (tall.k !== 1) sizeSpacer(); // (the view's height is in k)
     const top = viewTop(), h = container.clientHeight, shift = container.scrollTop - top;
     const first = Math.max(0, Math.floor(top / ROW_H) - 4);
     const last = Math.min(model.totalRows, Math.ceil((top + h) / ROW_H) + 4);
@@ -157,8 +150,8 @@ export function createTree(container, opts = {}) {
 
   function ensureVisible(row) {
     const y = row * ROW_H, top = viewTop();
-    if (y < top) container.scrollTop = y / k;
-    else if (y + ROW_H > top + container.clientHeight) container.scrollTop = (y + ROW_H - container.clientHeight) / k;
+    if (y < top) tall.scrollTo(y);
+    else if (y + ROW_H > top + container.clientHeight) tall.scrollTo(y + ROW_H - container.clientHeight);
   }
 
   // a row's node: { seg, childIndex, desc, parts } (desc and parts null while its window is unfetched)
@@ -214,7 +207,7 @@ export function createTree(container, opts = {}) {
 
   return {
     setRoot(desc) {
-      generation++; rootDesc = desc; expanded = new Map(); cache.clear(); selectedPath = null; cursorRow = 0; pendingRow = null; container.scrollTop = 0; // (a new document starts at its top)
+      generation++; rootDesc = desc; expanded = new Map(); cache.clear(); selectedPath = null; cursorRow = 0; pendingRow = null; tall.reset(); // (a new document starts at its top)
       if (desc && (desc.type === 'object' || desc.type === 'array')) {
         expanded.set('', entryFor([], desc, 0, null));
         rebuild();
@@ -254,11 +247,15 @@ export function createTree(container, opts = {}) {
       const loc = await query.locate(parts);
       if (!loc) return null;
       if (!expanded.has('') && rootDesc) expanded.set('', entryFor([], rootDesc, 0, null));
-      for (const a of loc.ancestors) if (!expanded.has(a.path)) expanded.set(a.path, { parts: a.parts, path: a.path, type: a.type, size: a.size, index: a.index, parentPath: parentPathOf(a.parts), desc: a.desc });
+      // (an ancestor's own place in its parent: the step before it -- a.index
+      // is the next step's place inside it)
+      loc.ancestors.forEach((a, i) => {
+        if (!expanded.has(a.path)) expanded.set(a.path, { parts: a.parts, path: a.path, type: a.type, size: a.size, index: i ? loc.ancestors[i - 1].index : 0, parentPath: parentPathOf(a.parts), desc: a.desc });
+      });
       const parentPath = parentPathOf(parts);
       const last = parts[parts.length - 1];
       // (the root is no child: cached as one it took its first child's row)
-      if (parts.length) cachePut(parentPath, [{ index: loc.index, key: last.key !== undefined ? last.key : undefined, desc: loc.desc }]);
+      if (parts.length) cachePut(parentPath, [{ index: loc.index, key: last.key !== undefined ? last.key : undefined, ...(last.nth ? { nth: last.nth } : {}), desc: loc.desc }]); // (nth: which of a repeated key)
       selectedPath = partsKey(parts);
       rebuild();
       const row = parts.length === 0 ? 0 : rowIndexForPath(model, parentPath, loc.index);
@@ -268,6 +265,6 @@ export function createTree(container, opts = {}) {
       onSelect(parts, loc.desc);
       return loc.desc;
     },
-    clear() { generation++; rootDesc = null; expanded = new Map(); cache.clear(); model = { segments: [], totalRows: 0, childRowStart: new Map() }; selectedPath = null; pendingRow = null; k = 1; spacer.style.height = '0px'; layer.replaceChildren(); },
+    clear() { generation++; rootDesc = null; expanded = new Map(); cache.clear(); model = { segments: [], totalRows: 0, childRowStart: new Map() }; selectedPath = null; pendingRow = null; tall.reset(); tall.size(0); layer.replaceChildren(); },
   };
 }

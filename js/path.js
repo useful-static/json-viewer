@@ -76,15 +76,28 @@ function keyPositions(children) {
   }
   return m;
 }
+// the last member with key (as a plain value has it: JSON.parse keeps a
+// repeated key's last): { i, nth }, or null
+export function lastMember(children, key) {
+  const a = keyPositions(children).get(key);
+  return a ? { i: a[a.length - 1], nth: a.length - 1 } : null;
+}
 // the position of an object's nth member with key, or -1
 export function memberAt(children, key, nth = 0) {
   const a = keyPositions(children).get(key);
   return a && nth < a.length ? a[nth] : -1;
 }
 // the part naming an object's member at position i
+// position i's place in a key's positions (ascending), searched -- indexOf
+// was quadratic over a key repeated 600k times (the graph: ~14 s)
+export function placeIn(a, i) {
+  let lo = 0, hi = a.length - 1;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (a[mid] < i) lo = mid + 1; else hi = mid; }
+  return a[lo] === i ? lo : -1;
+}
 export function keyPart(children, i) {
   const key = children[i].key ?? '', a = keyPositions(children).get(key);
-  const nth = a.length > 1 ? a.indexOf(i) : 0;
+  const nth = a.length > 1 ? placeIn(a, i) : 0;
   return nth > 0 ? { key, nth } : { key };
 }
 // formatPath, and which member of a repeated key: a node's identity

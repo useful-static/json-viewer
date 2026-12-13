@@ -146,3 +146,30 @@ test('exact numbers: one value is one type, whatever its spelling', async () => 
   assert.deepEqual(jsonPath(doc, '$[?(@.n==1e16)]').map((m) => m.path), ['$[0]', '$[1]']);
   assert.deepEqual(diff({ n: numberOf('1e16', true) }, { n: numberOf('10000000000000000', true) }), []);
 });
+
+test('problems capped: errors before warnings, in text order', async () => {
+  const { firstProblems } = await import('../js/limits.js');
+  const list = [...Array.from({ length: 5 }, (_, i) => ({ severity: 'warning', offset: i })), { severity: 'error', offset: 9 }, { severity: 'warning', offset: 10 }];
+  assert.deepEqual(firstProblems(list, 3).map((e) => e.offset), [0, 1, 9]);
+  assert.deepEqual(firstProblems(list, 10), list);
+  const errs = Array.from({ length: 4 }, (_, i) => ({ severity: 'error', offset: i }));
+  assert.deepEqual(firstProblems([{ severity: 'warning', offset: -1 }, ...errs], 2).map((e) => e.offset), [0, 1]);
+});
+
+test('a repeated key: JSONPath and diff name its last member, as the value they read', async () => {
+  const { parseCompact } = await import('../js/json-compact.js');
+  const { lastPartsC } = await import('../js/compact-query.js');
+  const { lastParts } = await import('../js/tree-query.js');
+  const { parse } = await import('../js/json-parse.js');
+  const { keyPart, placeIn } = await import('../js/path.js');
+  const big = '{' + Array.from({ length: 50 }, (_, i) => `"a": ${i}`).join(', ') + ', "o": {"x": 1, "x": {"y": 2}}}';
+  for (const t of ['{"a": 111, "a": 222, "b": 3}', big]) {
+    const c = parseCompact(t), r = parse(t).root;
+    for (const p of [[{ key: 'a' }], [{ key: 'b' }], [{ key: 'zz' }], [{ key: 'o' }, { key: 'x' }, { key: 'y' }], [{ key: 'a', nth: 1 }]]) assert.deepEqual(lastPartsC(c, p), lastParts(r, p), JSON.stringify(p));
+  }
+  assert.deepEqual(lastPartsC(parseCompact(big), [{ key: 'a' }]), [{ key: 'a', nth: 49 }]);
+  assert.deepEqual(lastPartsC(parseCompact(big), [{ key: 'o' }, { key: 'x' }, { key: 'y' }]), [{ key: 'o' }, { key: 'x', nth: 1 }, { key: 'y' }]);
+  const kids = parse(big).root.children;
+  assert.deepEqual(keyPart(kids, 37), { key: 'a', nth: 37 });
+  assert.equal(placeIn([2, 5, 9], 9), 2); assert.equal(placeIn([2, 5, 9], 4), -1);
+});

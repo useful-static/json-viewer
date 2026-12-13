@@ -2,7 +2,7 @@
 // thread asks for windows of child descriptors, a path's location, or the node
 // at a source offset. Descriptors are small (type, range, size, capped preview)
 // so nothing clones the whole tree. Pure functions over the parsed tree.
-import { resolvePath, formatPath, partsKey, keyPart, memberAt } from './path.js';
+import { resolvePath, formatPath, partsKey, keyPart, memberAt, lastMember } from './path.js';
 import { parse } from './json-parse.js';
 import { pickHint, HINT_SCAN } from './hint.js';
 
@@ -205,7 +205,7 @@ export function graphModel(root, parts, maxNodes = 200) {
     if (nodes.length >= maxNodes) { truncated = true; break; }
     const { node, parts: p, depth, parentId, label } = stack.pop();
     const myId = id++;
-    const n = { id: myId, label, type: node.type, depth, path: formatPath(p), size: node.size ?? 0 };
+    const n = { id: myId, label, type: node.type, depth, path: formatPath(p), parts: p, size: node.size ?? 0 }; // (parts: which of a repeated key, as path cannot say)
     if (node.type !== 'object' && node.type !== 'array') n.preview = descOf(node).preview;
     nodes.push(n);
     if (parentId !== null) links.push({ source: parentId, target: myId });
@@ -236,4 +236,21 @@ export function collectValues(text) {
     rest = rest.slice(r.root.end);
   }
   return values;
+}
+// A path read as a plain value reads it (JSONPath, diff: a repeated key's
+// last member wins) as the tree's parts: each key step without nth names that
+// key's last member. A path not in the tree comes back as it is.
+export function lastParts(root, parts) {
+  let node = root;
+  const out = [];
+  for (const p of parts) {
+    if (!node) return parts;
+    if (p.index !== undefined || p.nth) { out.push(p); node = p.index !== undefined ? (node.type === 'array' ? node.children[p.index] : null) : node.type === 'object' ? (node.children[memberAt(node.children, p.key, p.nth)] || {}).node : null; continue; }
+    if (node.type !== 'object') return parts;
+    const m = lastMember(node.children, p.key);
+    if (!m) return parts;
+    out.push(m.nth ? { key: p.key, nth: m.nth } : { key: p.key });
+    node = node.children[m.i].node;
+  }
+  return out;
 }

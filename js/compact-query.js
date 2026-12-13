@@ -6,7 +6,7 @@
 // worker makes a fresh one each time, so browsing never rebuilds the object
 // tree the compact form replaced.
 import { OBJ, ARR, STR, NUM, TRUE, FALSE, NUL, ERR, lineCol, settle, startC, endC, keyStartC } from './json-compact.js';
-import { partsKey } from './path.js';
+import { partsKey, placeIn } from './path.js';
 import { fuzzyScore } from './fuzzy.js';
 import { csvCell, COLUMN_SAMPLE } from './csv.js';
 import { yamlString } from './yaml.js';
@@ -392,7 +392,7 @@ function keyPartC(c, id, i, k) {
   const key = memberKey(c, k ?? childIds(c, id)[i]);
   let nth = 0;
   if (!hasDups(c)) return { key };
-  if (c.count[id] > SMALL) { const a = keyPositions(c, id, true).get(key); if (typeof a !== 'number') nth = a.indexOf(i); }
+  if (c.count[id] > SMALL) { const a = keyPositions(c, id, true).get(key); if (typeof a !== 'number') nth = placeIn(a, i); }
   else { const ids = childIds(c, id); for (let j = 0; j < i; j++) if (memberKey(c, ids[j]) === key) nth++; }
   return nth > 0 ? { key, nth } : { key };
 }
@@ -633,4 +633,24 @@ function cellText(c, id) {
     case ERR: return '';
     default: return 'null';
   }
+}
+
+// tree-query lastParts, on the compact tree
+export function lastPartsC(c, parts) {
+  if (!hasDups(c)) return parts;
+  let id = 0;
+  const out = [];
+  for (const p of parts) {
+    const t = c.type[id];
+    if (p.index !== undefined) { if (t !== ARR || p.index >= c.count[id]) return parts; out.push(p); id = childIds(c, id)[p.index]; continue; }
+    if (t !== OBJ) return parts;
+    let i, nth;
+    if (p.nth) { i = memberIndex(c, id, p.key, p.nth); nth = p.nth; }
+    else if (c.count[id] > SMALL) { const a = keyPositions(c, id, true).get(p.key); if (a === undefined) return parts; if (typeof a === 'number') { i = a; nth = 0; } else { i = a[a.length - 1]; nth = a.length - 1; } }
+    else { const ids = childIds(c, id); i = -1; nth = -1; for (let j = 0; j < ids.length; j++) if (memberKey(c, ids[j]) === p.key) { i = j; nth++; } }
+    if (i < 0) return parts;
+    out.push(nth ? { key: p.key, nth } : { key: p.key });
+    id = childIds(c, id)[i];
+  }
+  return out;
 }

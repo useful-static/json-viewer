@@ -174,3 +174,8 @@ test('searchC: a capital sigma at a word\'s end folds to ς, as searchTree has i
   const t = '{"w": "ΟΔΟΣ", "x": "ΣΑ"}', c = parseCompact(t), r = parse(t).root;
   for (const q of ['οδος', 'οδοσ', 'ς', 'σα']) assert.deepEqual(searchC(c, q).map((m) => m.preview), searchTree(r, q).map((m) => m.preview), q);
 });
+
+test('the graph: each node carries its parts, which of a repeated key', () => {
+  const t = '{"a": 111, "a": {"b": 1}}', g = graphModel(parse(t).root, [], 50);
+  assert.deepEqual(g.nodes.map((n) => n.parts), [[], [{ key: 'a' }], [{ key: 'a', nth: 1 }], [{ key: 'a', nth: 1 }, { key: 'b' }]]);
+});

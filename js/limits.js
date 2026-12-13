@@ -19,3 +19,17 @@ export const YAML_EDIT_MS = 1400;
 export function tooLarge(bytes) {
   return `document is too large (${(bytes / 1048576).toFixed(1)} MB); the limit is ${MAX_TEXT / 1048576} MB`;
 }
+// The first cap problems to show, errors before warnings (in text order
+// still): a syntax error after a thousand repeated-key warnings is shown
+export function firstProblems(list, cap) {
+  if (list.length <= cap) return list;
+  let errors = 0;
+  for (const e of list) if (e.severity === 'error') errors++;
+  let e = Math.min(errors, cap), w = cap - e;
+  const out = [];
+  for (const x of list) {
+    if (x.severity === 'error' ? e-- > 0 : w-- > 0) out.push(x);
+    if (out.length === cap) break;
+  }
+  return out;
+}

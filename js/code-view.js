@@ -2,6 +2,8 @@
 // in the viewport are rendered; each line is highlighted independently (a JSON
 // string never spans a raw newline, so per-line highlighting is exact). The
 // gutter marks lint errors; clicking a line reports its source offset.
+import { tallScroll } from './tall-scroll.js';
+
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 const ROW_H = COARSE ? 44 : 20;
 
@@ -119,18 +121,10 @@ export function createCode(container, opts = {}) {
   container.setAttribute('aria-label', (opts.language === 'yaml' ? 'YAML' : 'JSON') + ' source, read-only');
   container.tabIndex = 0;
   container.addEventListener('scroll', () => requestAnimationFrame(render));
-  // Browsers cap an element's height (Chromium 33.5 M px): past MAX_PX the
-  // spacer is MAX_PX tall and a scroll position maps to the lines' own offset
-  // by their ratio k (tree-view.js does the same); k = 1 below it
-  const MAX_PX = 15e6;
-  let k = 1;
-  function sizeSpacer() {
-    const total = lineCount * ROW_H, h = container.clientHeight;
-    if (total <= MAX_PX) { k = 1; spacer.style.height = total + 'px'; } else { spacer.style.height = MAX_PX + 'px'; k = (total - h) / (MAX_PX - h); }
-  }
-  const viewTop = () => (k === 1 ? container.scrollTop : container.scrollTop * k);
-  // (the scroll position showing the lines' offset y at the top)
-  const scrollToY = (y) => { container.scrollTop = Math.max(0, y) / k; };
+  // (more lines than a browser lets an element be tall: tall-scroll.js)
+  const tall = tallScroll(container, spacer);
+  const sizeSpacer = () => tall.size(lineCount * ROW_H);
+  const viewTop = tall.top, scrollToY = tall.scrollTo;
   let cursorLine = 0;
   container.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -158,8 +152,8 @@ export function createCode(container, opts = {}) {
       errorLines.get(li).push(`${e.severity === 'warning' ? 'warning' : 'error'}: ${e.message} (col ${e.col})`);
     }
     selRange = null;
+    tall.reset();
     sizeSpacer();
-    container.scrollTop = 0;
     render();
   }
 
@@ -177,7 +171,7 @@ export function createCode(container, opts = {}) {
   }
 
   function render() {
-    if (k !== 1) sizeSpacer(); // (the view's height is in k)
+    if (tall.k !== 1) sizeSpacer(); // (the view's height is in k)
     const top = viewTop(), shift = container.scrollTop - top;
     const h = container.clientHeight;
     const first = Math.max(0, Math.floor(top / ROW_H) - 4);
@@ -242,7 +236,7 @@ export function createCode(container, opts = {}) {
       render();
     },
     clearSelection() { selRange = null; render(); },
-    clear() { src = ''; lineStarts = new Int32Array(0); lineCount = 0; errorLines = new Map(); selRange = null; k = 1; spacer.style.height = '0px'; layer.replaceChildren(); },
+    clear() { src = ''; lineStarts = new Int32Array(0); lineCount = 0; errorLines = new Map(); selRange = null; tall.reset(); tall.size(0); layer.replaceChildren(); },
     get lineCount() { return lineCount; },
   };
 }

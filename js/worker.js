@@ -6,17 +6,17 @@ import { parse } from './json-parse.js';
 import { searchTree } from './fuzzy.js';
 import { format, formatParsed } from './format.js';
 import { encodeShare, decodeShare } from './share.js';
-import { descOf, childrenWindow, locate, atOffset, toPlain, tableWindow, graphModel } from './tree-query.js';
-import { resolvePath, pointerParts } from './path.js';
+import { descOf, childrenWindow, locate, atOffset, toPlain, tableWindow, graphModel, lastParts } from './tree-query.js';
+import { resolvePath, pointerParts, parsePath } from './path.js';
 import { inferSchema, inferDocumentSchema } from './schema.js';
 import { relatedValues } from './census.js';
 import { toCSV } from './csv.js';
 import { detectKind } from './preview.js';
 import { jsonPath } from './jsonpath.js';
 import { diff, diffPreview } from './diff.js';
-import { MAX_TEXT, SHARE_HARD_CAP, tooLarge } from './limits.js';
+import { MAX_TEXT, SHARE_HARD_CAP, tooLarge, firstProblems } from './limits.js';
 import { parseCompact, parseLoose, editCompact, lineCol, settle, BAIL, INVALID } from './json-compact.js';
-import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, searchC, csvC, jsonToYamlC, plainC } from './compact-query.js';
+import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, searchC, csvC, jsonToYamlC, plainC, lastPartsC } from './compact-query.js';
 import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
@@ -48,6 +48,8 @@ function flat() {
 const R = () => (compact ? (flat(), view(compact, 0)) : root);
 // the document as a plain JS value (a compact tree: built straight from its arrays)
 // (exact: big integers as BigInts -- diff, JSONPath; Ajv takes Numbers)
+// (a plain value's path as this document's parts: tree-query lastParts)
+const lastOfDoc = (parts) => (compact ? lastPartsC(compact, parts) : root ? lastParts(root, parts) : parts);
 const plainDoc = (exact = false) => (compact ? (flat(), plainC(compact, 0, exact)) : toPlain(root, exact));
 // { all: true }: the caller reads the whole value (schema, CSV), not a few of its chars
 const resolve = (parts, { all = false } = {}) => {
@@ -82,7 +84,7 @@ function send(msg, transfer) {
     const es = msg.errors;
     msg.errorsTotal = es.length;
     msg.hasError = es.some((e) => e.severity === 'error');
-    if (es.length > ERR_CAP) msg.errors = es.slice(0, ERR_CAP);
+    if (es.length > ERR_CAP) msg.errors = firstProblems(es, ERR_CAP);
   }
   if (transfer) self.postMessage(msg, transfer); else self.postMessage(msg);
   settleIdle();
@@ -462,7 +464,9 @@ const handle = async (e) => {
       send({ id, text: out, ...parseResult(out) });
     } else if (cmd === 'jsonpath') {
       const matches = jsonPath(plainDoc(true), e.data.expr);
-      send({ id, matches: matches.slice(0, 1000), total: matches.length });
+      // (parts: the node each names, a repeated key's last -- the value shown)
+      const out = matches.slice(0, 1000).map((m) => ({ ...m, parts: lastOfDoc(parsePath(m.path)) }));
+      send({ id, matches: out, total: matches.length });
     } else if (cmd === 'diff') {
       // the second document: YAML (a .yaml/.yml file, or a text that reads as
       // YAML) through its JSON; a valid JSON one through the fast parser and
@@ -484,7 +488,7 @@ const handle = async (e) => {
       }
       // each change's values as previews (a removed subtree is not posted whole)
       const changes = diff(plainDoc(true), otherPlain).map((c) => ({
-        kind: c.kind, path: c.path, parts: c.parts,
+        kind: c.kind, path: c.path, parts: c.kind === 'added' ? [...lastOfDoc(c.parts.slice(0, -1)), ...c.parts.slice(-1)] : lastOfDoc(c.parts), // (this document's node, or an added one's parent: a repeated key's last)
         ...('old' in c ? { old: diffPreview(c.old) } : {}), ...('new' in c ? { new: diffPreview(c.new) } : {}),
       }));
       send({ id, changes, otherOk });
