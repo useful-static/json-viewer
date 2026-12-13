@@ -89,9 +89,15 @@ export function highlightYamlLine(line) {
   return out;
 }
 
-// where each '\n'-separated line starts (as text.split('\n') would cut it):
-// a count pass, then a fill pass, so the array is allocated once
+// where each line starts (as text.split('\n') would cut it -- and at a lone
+// '\r', an old Mac file's line break, which showed the whole file as one
+// line): a count pass, then a fill pass, so the array is allocated once
 export function lineStartsOf(text) {
+  if (text.indexOf('\r') >= 0) {
+    const re = /\n|\r(?!\n)/g, out = [0];
+    for (let m = re.exec(text); m; m = re.exec(text)) out.push(m.index + 1);
+    return Int32Array.from(out);
+  }
   let n = 1;
   for (let p = text.indexOf('\n'); p >= 0; p = text.indexOf('\n', p + 1)) n++;
   const starts = new Int32Array(n);
@@ -108,7 +114,9 @@ export function createCode(container, opts = {}) {
   let src = '';
   let lineStarts = new Int32Array(0);
   let lineCount = 0;
-  const lineAt = (i) => src.slice(lineStarts[i], i + 1 < lineCount ? lineStarts[i + 1] - 1 : src.length);
+  // (a CRLF line's \r left off: written into the row, the page made it a
+  // second line break)
+  const lineAt = (i) => { let e = i + 1 < lineCount ? lineStarts[i + 1] - 1 : src.length; if (e > lineStarts[i] && src.charCodeAt(e - 1) === 13) e--; return src.slice(lineStarts[i], e); };
   let errorLines = new Map(); // line index (0-based) -> [messages]
   let selRange = null; // {startLine, endLine}
 
@@ -152,9 +160,11 @@ export function createCode(container, opts = {}) {
     lineCount = lineStarts.length;
     errorLines = new Map();
     for (const e of errors || []) {
-      const li = e.line - 1;
+      // (by its offset: the parser's line numbers count '\n' only)
+      const { line, col } = e.offset != null ? lineColAt(e.offset) : { line: e.line, col: e.col };
+      const li = line - 1;
       if (!errorLines.has(li)) errorLines.set(li, []);
-      errorLines.get(li).push(`${e.severity === 'warning' ? 'warning' : 'error'}: ${e.message} (col ${e.col})`);
+      errorLines.get(li).push(`${e.severity === 'warning' ? 'warning' : 'error'}: ${e.message} (col ${col})`);
     }
     selRange = null;
     tall.reset();
@@ -218,6 +228,8 @@ export function createCode(container, opts = {}) {
     layer.replaceChildren(frag);
   }
 
+  // an offset's 1-based line and column (UTF-16 units, as the parser's)
+  function lineColAt(offset) { const li = lineOfOffset(offset); return { line: li + 1, col: offset - lineStarts[li] + 1 }; }
   function lineOfOffset(offset) {
     let lo = 0, hi = lineStarts.length - 1;
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (lineStarts[mid] <= offset) lo = mid; else hi = mid - 1; }
@@ -251,6 +263,7 @@ export function createCode(container, opts = {}) {
       render();
     },
     clearSelection() { selRange = null; render(); },
+    lineCol: (offset) => lineColAt(offset),
     clear() { src = ''; lineStarts = new Int32Array(0); lineCount = 0; errorLines = new Map(); selRange = null; tall.reset(); tall.size(0); layer.replaceChildren(); },
     get lineCount() { return lineCount; },
   };

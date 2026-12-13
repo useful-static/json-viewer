@@ -141,6 +141,10 @@ test("a load's bytes: decoded as TextDecoder does, parsed from the bytes themsel
     assert.equal(encoding, 'windows-1252');
     assert.equal(text, new TextDecoder('windows-1252').decode(bad));
     assert.ok(!text.includes('�'));
+    // (with good UTF-8 beside the bad byte, it is UTF-8: only that byte lost)
+    const mixed = cat(enc('["é'), bad.subarray(2, bad.length - 2), enc('"]'));
+    const m = utf8Text(mixed);
+    assert.equal(m.encoding, 'utf-8'); assert.ok(m.badBytes >= 1); assert.equal(m.text, new TextDecoder().decode(mixed));
     assert.deepEqual(upToLen(parseFast(text, utf8)), upToLen(parseCompact(text)));
   }
 });
@@ -176,4 +180,13 @@ test('utf8Text: UTF-16 by its BOM or its zero bytes; a named charset for bytes t
   assert.deepEqual([utf8Text(new Uint8Array([0xff, 0xfe, ...le('{"a":"é"}')])).text, utf8Text(le('{"a":1}')).encoding], ['{"a":"é"}', 'UTF-16LE']);
   assert.equal(utf8Text(new Uint8Array([0xfe, 0xff, ...Buffer.from(le('[1]')).swap16()])).text, '[1]');
   assert.deepEqual([utf8Text(new Uint8Array(Buffer.from('{"n":"\xe9"}', 'latin1')), 'koi8-r').text, utf8Text(new TextEncoder().encode('"é"'), 'iso-8859-1').encoding], ['{"n":"И"}', null]);
+});
+
+test('utf8Text: a UTF-8 BOM or charset=utf-8 keeps a damaged file UTF-8', () => {
+  const bytes = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode('{"a": "x'), 0xff, ...new TextEncoder().encode('"}')]);
+  const r = utf8Text(bytes);
+  assert.deepEqual([r.encoding, r.badBytes, r.text], ['utf-8', 1, '{"a": "x\ufffd"}']);
+  const plain = new Uint8Array([...new TextEncoder().encode('{"a": "caf'), 0xe9, ...new TextEncoder().encode('"}')]);
+  assert.equal(utf8Text(plain).encoding, 'windows-1252');
+  assert.equal(utf8Text(plain, 'utf-8').encoding, 'utf-8');
 });

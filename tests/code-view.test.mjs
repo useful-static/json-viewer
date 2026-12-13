@@ -17,3 +17,12 @@ test('lineStartsOf cuts lines exactly as split("\\n")', () => {
     for (let i = 0; i < want.length; i++) assert.equal(slice(t, starts, i), want[i], `line ${i} of ${JSON.stringify(t.slice(0, 40))}`);
   }
 });
+
+test('lineStartsOf: a lone \\r is a line break too (an old Mac file); \\r\\n one break', () => {
+  for (const t of ['{\r  "a": 1,\r  "b": 2\r}', 'a\r\nb\rc\nd\r', '\r\r\n\r']) {
+    const want = t.split(/\n|\r(?!\n)/);
+    const starts = lineStartsOf(t);
+    assert.equal(starts.length, want.length, JSON.stringify(t));
+    for (let i = 0; i < want.length; i++) assert.equal(slice(t, starts, i), want[i], `line ${i} of ${JSON.stringify(t)}`);
+  }
+});

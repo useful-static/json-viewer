@@ -354,16 +354,16 @@ const handle = async (e) => {
       const t0 = performance.now();
       fetchCharset = null;
       const bytes = e.data.file ? new Uint8Array(await e.data.file.arrayBuffer()) : await fetchBytes(e.data.url);
-      let { text: t, utf8, encoding } = utf8Text(bytes, fetchCharset);
+      let { text: t, utf8, encoding, badBytes } = utf8Text(bytes, fetchCharset);
       if (t.length > MAX_TEXT) { send({ id, error: tooLarge(t.length) }); return; }
-      if (e.data.yaml) { send({ id, text: t, encoding, ...(await yamlResult(t)), readMs: Math.round(performance.now() - t0) }); return; }
+      if (e.data.yaml) { send({ id, text: t, encoding, badBytes, ...(await yamlResult(t)), readMs: Math.round(performance.now() - t0) }); return; }
       // a CSV file: its JSON text is the document (no bytes of it to hand the parser)
       const y = await convertIn(e.data, t);
       if (y) { t = y.text; utf8 = null; }
       const runs = wasmParse.runs, t1 = performance.now();
       const res = parseResult(t, { utf8 });
       const wasm = wasmParse.runs > runs;
-      send({ id, text: t, encoding, ...(y ? { from: y.from } : null), ...res, parser: wasm ? 'wasm' : 'js', readMs: Math.round(t1 - t0), parseMs: Math.round(performance.now() - t1), parseSteps: wasm ? wasmParse.steps : null });
+      send({ id, text: t, encoding, badBytes, ...(y ? { from: y.from } : null), ...res, parser: wasm ? 'wasm' : 'js', readMs: Math.round(t1 - t0), parseMs: Math.round(performance.now() - t1), parseSteps: wasm ? wasmParse.steps : null });
     } else if (cmd === 'edit') {
       // the editor's changes against the text held here: applied back to front
       // (positions are in the base text), then parsed. A base or result length

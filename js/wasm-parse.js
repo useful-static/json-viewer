@@ -60,9 +60,18 @@ export function utf8Text(bytes, charset = null) {
   try {
     return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), utf8: bom ? bytes.subarray(3) : bytes, encoding: null };
   } catch {
-    let label = 'windows-1252';
-    if (charset) { try { const d = new TextDecoder(charset); if (d.encoding !== 'utf-8') label = d.encoding; } catch { /* (a label TextDecoder does not know) */ } }
-    return enc(label);
+    // UTF-8 with a few bad bytes -- it has a UTF-8 BOM, the server said
+    // UTF-8, or it spells any char past ASCII as UTF-8 -- stays UTF-8, each
+    // bad byte U+FFFD (read whole as Windows-1252, its good letters were all
+    // garbled); else (a Latin-1 file's lone high bytes) the server's charset
+    // or Windows-1252
+    let named = null;
+    if (charset) { try { named = new TextDecoder(charset).encoding; } catch { /* (a label TextDecoder does not know) */ } }
+    const lossy = new TextDecoder('utf-8').decode(bytes);
+    let bad = 0, good = 0;
+    for (let i = 0; i < lossy.length; i++) { const ch = lossy.charCodeAt(i); if (ch === 0xfffd) bad++; else if (ch > 127) good++; }
+    if (bom || named === 'utf-8' || good > 0) return { text: lossy, utf8: null, encoding: 'utf-8', badBytes: bad };
+    return enc(named || 'windows-1252');
   }
 }
 

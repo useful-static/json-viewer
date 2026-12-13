@@ -33,23 +33,24 @@ worker.onmessage = (e) => {
   pending.delete(e.data.id); clearTimeout(p.timer);
   if (e.data.error) p.reject(new Error(e.data.error)); else p.resolve(e.data);
 };
-worker.onerror = (e) => { rejectAll(new Error('worker error: ' + (e.message || 'unknown'))); tell(WORKER_DEAD); };
+worker.onerror = (e) => { rejectAll(new Error('worker error: ' + (e.message || 'unknown'))); tell('the page’s document worker failed — reload the page (Download first to keep your edits)', 0); };
 // While a command waits, the worker is asked every PING_MS whether it is
-// alive (a ping is answered out of its queue, between tasks): no answer in
-// PING_WAIT -- it was ended, or ran out of memory -- and every waiting
-// command fails with that said, not a "searching…" line for good. (PING_WAIT
-// is past the longest single parse step, which answers nothing while it runs.)
+// alive (a ping is answered out of its queue, between tasks). No answer in
+// PING_WAIT is said -- it may have stopped (ended, out of memory), or be in
+// one long step (a repair of a 95 MB text with 630 errors: 57 s), which
+// answers nothing while it runs -- and nothing is failed: an answer clears
+// the warning. (Failing the waiting commands lost that repair.)
 const PING_MS = 5000, PING_WAIT = 30000;
-const WORKER_DEAD = 'the page’s document worker stopped answering — reload the page (Download first to keep your edits)';
-let pingTimer = null;
+const WORKER_SLOW = 'the page’s document worker has not answered for 30 s — still working, or stopped: if this stays, reload the page (Download first to keep your edits)';
+let pingTimer = null, pingOut = 0, warned = false;
 function watchWorker() {
   if (pingTimer) return;
   pingTimer = setInterval(() => {
     if (![...pending.values()].some((p) => !p.ping)) { clearInterval(pingTimer); pingTimer = null; return; }
-    if ([...pending.values()].some((p) => p.ping)) return; // (one ping out at a time)
+    if (pingOut) { if (!warned && performance.now() - pingOut > PING_WAIT) { warned = true; tell(WORKER_SLOW, 0); } return; } // (one ping out at a time)
     const id = ++reqId;
-    const timer = setTimeout(() => { pending.delete(id); clearInterval(pingTimer); pingTimer = null; rejectAll(new Error(WORKER_DEAD)); tell(WORKER_DEAD); }, PING_WAIT);
-    pending.set(id, { resolve() {}, reject() {}, timer, ping: true });
+    pingOut = performance.now();
+    pending.set(id, { resolve() { pingOut = 0; if (warned) { warned = false; hideTell(WORKER_SLOW); } }, reject() { pingOut = 0; }, timer: null, ping: true });
     worker.postMessage({ id, cmd: 'ping' });
   }, PING_MS);
 }
@@ -161,6 +162,7 @@ async function asLoad(fn) {
   // (a fetch still going for an earlier load is cancelled: the worker's queue
   // waits on it; and a jq run on the document being replaced is stopped)
   worker.postMessage({ cmd: 'abortFetch' });
+  preRepair = null;
   if (jqStop) jqStop();
   dropEdits(); loading++; loadGen++;
   let ok = false;
@@ -353,9 +355,15 @@ function applyParsed(res, text, opts = {}) {
   if (code.setDiagnostics) code.setDiagnostics(res.errors);
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
   renderLint();
-  $('status').textContent = (state.kind === 'yaml' ? 'YAML · ' : '') + `${fmtBytes(res.stats.bytes)} · ${res.stats.nodes.toLocaleString()} nodes · depth ${res.stats.depth}` +
+  // (written only when it changes: a live region says each write -- ten edits
+  // said the same line ten times)
+  const st = (state.kind === 'yaml' ? 'YAML · ' : '') + `${fmtBytes(res.stats.bytes)} · ${res.stats.nodes.toLocaleString()} nodes · depth ${res.stats.depth}` +
     (state.errorsTotal ? ` · ${state.errorsTotal.toLocaleString()} problem${state.errorsTotal > 1 ? 's' : ''}` : ' · valid');
-  document.title = 'json.place' + (opts.name ? ` — ${opts.name}` : '');
+  if ($('status').textContent !== st) $('status').textContent = st;
+  // (the document's name: kept across a Format, a Repair or an edit -- it
+  // named the shelf entry and the downloads; a new load without one has none)
+  if (opts.name !== undefined) state.name = opts.name; else if (!opts.keepTree && !opts.fromEdit) state.name = null;
+  document.title = 'json.place' + (state.name ? ` — ${state.name}` : '');
   if (!opts.fromEdit) tree.select(opts.parts || (opts.path ? parsePath(opts.path) : []));
   if (state.graphView) refreshGraph();
   // (the search list is this document's: run again on a load or an edit --
@@ -462,7 +470,10 @@ function renderLint() {
   $('lintlist').replaceChildren(...firstProblems(errs, 200).map((e) => {
     const li = document.createElement('li');
     li.className = 'lint-' + e.severity;
-    li.textContent = `${e.severity === 'warning' ? '⚠' : '✕'} line ${e.line}, col ${e.col}: ${e.message}`;
+    // (read-only: line and column as the code view counts them -- a lone \r is
+    // a line break there; the editor makes every break a \n)
+    const lc = !code.isEditor && code.lineCol && e.offset != null ? code.lineCol(e.offset) : e;
+    li.textContent = `${e.severity === 'warning' ? '⚠' : '✕'} line ${lc.line}, col ${lc.col}: ${e.message}`;
     actionable(li, () => { code.scrollToOffset(e.offset); code.selectRange(e.offset, e.offset + 1); });
     return li;
   }));
@@ -489,7 +500,8 @@ async function loadBytes1(src, opts, failed) {
   Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps), readMs: res.readMs, yamlMs: res.yamlMs ? JSON.stringify(res.yamlMs) : '' });
   applyParsed(res, res.text, opts);
   if (res.from) toldFrom(res.from);
-  else if (res.encoding) tell(`not UTF-8: read as ${res.encoding} — Download saves it as UTF-8`);
+  else if (res.encoding === 'utf-8') tell(`not valid UTF-8: ${res.badBytes.toLocaleString()} bad byte${res.badBytes === 1 ? '' : 's'} shown as �`, 8000);
+  else if (res.encoding) tell(`not UTF-8: read as ${res.encoding} — Download saves it as UTF-8`, 8000);
   performance.mark('jp:load-applied');
   return true;
 }
@@ -510,6 +522,7 @@ function loadUrl(url, selectPath = null) {
   try { abs = new URL(url, location.href).href; } catch { tell(`could not fetch ${url}: not a URL`); return; }
   const path = new URL(abs).pathname, yaml = isYamlName(path);
   return loadBytes({ url: abs, yaml, csv: !yaml && csvDelimiterOfName(path) }, { name: url, path: selectPath }, async (err) => {
+    if (/^cancelled:/.test(err.message)) return null; // (another document opened: no failure card for this one)
     if (/^(YAML|CSV)/.test(err.message)) return err.message;
     // A blocked read stays on the empty card. The status line hides after 4 s.
     $('empty').hidden = false;
@@ -632,7 +645,19 @@ function copyNode() {
   copyText(currentText().slice(d.start, d.end), 'value');
   return true;
 }
+// an action on the open document: none, and it says so (it downloaded an
+// empty file, "copied" nothing, shared an empty link)
+function haveDoc() { if (state.rootDesc || state.len) return true; tell('no document open — open, paste or drop one first'); return false; }
+// the downloads' name: the opened file's, its extension replaced
+function docBase() {
+  let n = state.name || '';
+  n = n.split(/[?#]/)[0].split('/').pop() || '';
+  try { n = decodeURIComponent(n); } catch { /* (as written) */ }
+  n = n.replace(/\.(json|jsonc|json5|geojson|ndjson|ya?ml|csv|tsv|txt)(\.gz)?$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim();
+  return n || 'document';
+}
 async function doCopy() {
+  if (!haveDoc()) return;
   try { await navigator.clipboard.writeText(currentText()); tell('copied'); }
   catch { tell('clipboard blocked — select the text and copy manually'); }
 }
@@ -642,35 +667,47 @@ function saveAs(text, type, name) {
   a.href = URL.createObjectURL(blob); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-function doDownload() { if (state.kind === 'yaml') saveAs(currentText(), 'application/yaml', 'document.yaml'); else saveAs(currentText(), 'application/json', 'document.json'); }
+function doDownload() { if (!haveDoc()) return; if (state.kind === 'yaml') saveAs(currentText(), 'application/yaml', docBase() + '.yaml'); else saveAs(currentText(), 'application/json', docBase() + '.json'); }
 // the document in the other language: a JSON one as YAML (worker: yaml.js
 // jsonToYaml; numbers as written), a YAML one as the JSON it converts to
 async function doExportYaml() {
+  if (!haveDoc()) return;
   await flushEdits(); // export the text as typed
   if (!state.rootDesc) return;
   if (state.hasError) { tell('fix the syntax errors before exporting'); return; }
   let res;
   if (state.kind === 'yaml') {
     try { res = await work('writing JSON…', 'json'); } catch (err) { tell(err.message); return; }
-    saveAs(res.text, 'application/json', 'document.json');
+    saveAs(res.text, 'application/json', docBase() + '.json');
     document.documentElement.dataset.jsonOut = res.text; // for the tests
     return;
   }
   try { res = await work('writing YAML…', 'yaml'); } catch (err) { tell(err.message); return; }
-  saveAs(res.text, 'application/yaml', 'document.yaml');
+  saveAs(res.text, 'application/yaml', docBase() + '.yaml');
   document.documentElement.dataset.yamlOut = res.text; // for the tests
 }
 async function doShare() {
+  if (!haveDoc()) return;
+  const gen = loadGen;
   await flushEdits(); // the worker encodes its copy: give it the last keystrokes
   let payload, kind;
   try { ({ payload, kind } = await work('making the link…', 'share')); } catch (err) { tell(err.message); return; }
   if (payload.length > SHARE_HARD_CAP) { tell('too large to share as a link — download the file and share that instead'); return; } // (the worker refuses one as it deflates: share.js)
+  if (gen !== loadGen) return; // (New, or another document, since)
   const url = shareUrl(location.href.split('#')[0], payload, kind);
-  try { await navigator.clipboard.writeText(url); } catch { /* show it anyway */ }
+  let copied = true;
+  try { await navigator.clipboard.writeText(url); } catch { copied = false; }
   $('shareurl').value = url; $('share').hidden = false;
   $('sharewarn').hidden = payload.length <= SHARE_SOFT_CAP;
+  // (said, and the link focused and selected: a blocked clipboard was silent)
+  tell(copied ? 'link copied' : 'the clipboard is blocked — the link is selected: copy it');
+  $('shareurl').focus(); $('shareurl').select();
 }
 function newDoc() {
+  // (a Format or Repair still running is of the document cleared: it must not
+  // put that document back; nor may Share/Schema/Validate read it)
+  loadGen++; dropEdits(); if (jqStop) jqStop(); state.name = null; preRepair = null;
+  $('schematext').value = ''; $('validateerrors').replaceChildren(); $('transformresults').replaceChildren();
   if (state.editMode) { if (code.destroy) code.destroy(); $('code').replaceChildren(); code = makeReadOnly(); state.editMode = false; $('edit').setAttribute('aria-pressed', 'false'); setEditLabel(); }
   syncEditButtons();
   setKind('json');
@@ -805,7 +842,10 @@ function renderPreview(p, value) {
 function toggleInsight() { const p = $('insightpanel'); p.hidden = !p.hidden; if (!p.hidden) { updateInsight(state.selectedParts); focusPanel('insightpanel'); } syncPressed(); }
 async function toggleSchema() {
   const p = $('schemapanel'); p.hidden = !p.hidden;
-  if (!p.hidden && state.rootDesc) { try { const r = await work('inferring the schema…', 'schema', { parts: [] }); $('schematext').value = r.text; } catch (err) { tell(err.message); } }
+  // (a recovered tree's schema is a guess -- a key "]" made up, members lost)
+  if (!p.hidden && state.rootDesc && state.hasError) { $('schematext').value = ''; tell('fix the syntax errors before inferring a schema'); }
+  else if (!p.hidden && state.rootDesc) { const gen = loadGen; try { const r = await work('inferring the schema…', 'schema', { parts: [] }); if (gen === loadGen) $('schematext').value = r.text; } catch (err) { tell(err.message); } }
+  else if (!p.hidden) $('schematext').value = '';
   if (!p.hidden) focusPanel('schemapanel');
   syncPressed();
 }
@@ -818,6 +858,7 @@ async function doValidate() {
   const box = $('validateerrors'); box.replaceChildren();
   const schemaText = $('validatetext').value.trim();
   if (!schemaText) { tell('paste a JSON Schema to validate against'); return; }
+  if (!haveDoc()) return;
   await flushEdits(); // the worker validates its copy: give it the last keystrokes
   let r;
   try { r = await work('validating…', 'validate', { schemaText }); }
@@ -833,25 +874,39 @@ async function doValidate() {
   }
 }
 async function doCSV() {
+  if (!haveDoc()) return;
   await flushEdits(); // (the worker writes its copy)
   if (!state.rootDesc) return;
+  if (state.hasError) { tell('fix the syntax errors before exporting'); return; } // (a recovered tree: keys made up, members lost)
   let r;
   try { r = await work('writing CSV…', 'csv', { parts: nearestArray(state.selectedParts) }); } catch (err) { tell(err.message); return; }
   const blob = new Blob([r.text], { type: 'text/csv' });
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'document.csv'; a.click();
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = docBase() + '.csv'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 // -- M3 workbench: edit / repair / transform / diff / graph / shelf ---------
-function doUndo() { if (code && code.undo) code.undo(); }
+function doUndo() { if (code && code.undo) code.undo(); else undoRepair(); }
 function doRedo() { if (code && code.redo) code.redo(); }
+// (read-only, a repair's original is kept: Ctrl+Z puts it back -- a repair
+// can guess wrong, and the read-only view has no undo of its own)
+let preRepair = null;
 async function doRepair() {
-  if (!state.len) return;
+  if (!haveDoc()) return;
+  const gen = loadGen;
   await flushEdits(); // the worker repairs its copy: give it the last keystrokes
+  const before = code.isEditor ? null : { text: currentText(), name: state.name };
   let res;
   try { res = await work('repairing…', 'repair'); } catch (err) { tell('repair failed: ' + err.message); return; }
+  if (gen !== loadGen) return; // (New, or another document, since: not this one's)
   applyParsed(res, res.text, { keepTree: true, undoable: true });
-  tell('repaired');
+  preRepair = before;
+  tell(before ? 'repaired — Ctrl+Z puts the original back' : 'repaired');
+}
+function undoRepair() {
+  const p = preRepair; preRepair = null;
+  if (p) loadText(p.text, { name: p.name ?? undefined });
+  return !!p;
 }
 function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden; if (!p.hidden) $('jpathinput').focus(); syncPressed(); }
 async function runJsonPath() {
@@ -909,7 +964,7 @@ async function runJq() {
   // froze it for 19 s; Replace document takes all of it)
   const pre = document.createElement('pre'); pre.className = 'insight-schema';
   pre.textContent = text.length > JQ_SHOWN ? cutText(text, JQ_SHOWN) + '\n…' : text; box.append(pre);
-  if (text.length > JQ_SHOWN) box.append(fineLi(`the first ${fmtBytes(JQ_SHOWN)} of ${fmtBytes(text.length)} shown — Replace document opens all of it`));
+  if (text.length > JQ_SHOWN) box.append(fineLi(`the first ${JQ_SHOWN.toLocaleString()} of ${text.length.toLocaleString()} characters shown — Replace document opens all of it`));
   const apply = document.createElement('button'); apply.textContent = 'Replace document with result';
   apply.addEventListener('click', () => {
     const vals = collectTexts(text);
@@ -1001,7 +1056,9 @@ async function doShelfSave() {
 // -- theme / help / tell ---------------------------------------------------
 // (the page theme is the family's shared component, theme.js: Theme.mount below)
 let tellTimer = null;
-function tell(msg) { const el = $('tell'); el.textContent = msg; el.hidden = false; clearTimeout(tellTimer); tellTimer = setTimeout(() => { el.hidden = true; }, 4000); }
+// (ms 0: it stays until hideTell(msg) or another message)
+function tell(msg, ms = 4000) { const el = $('tell'); el.textContent = msg; el.hidden = false; clearTimeout(tellTimer); if (ms) tellTimer = setTimeout(() => { el.hidden = true; }, ms); }
+function hideTell(msg) { const el = $('tell'); if (el.textContent === msg) el.hidden = true; }
 function fmtBytes(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
 
 // -- wiring ----------------------------------------------------------------
@@ -1068,6 +1125,8 @@ listKeys($('searchinput'), $('searchresults'), {
 // moves through the matches, as the search box's)
 $('jpathinput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('transformresults').querySelector('li.active')) { e.preventDefault(); e.stopImmediatePropagation(); $('jpathgo').click(); } });
 listKeys($('jpathinput'), $('transformresults'));
+// (a match picked, then the query typed over: Enter runs the new query)
+$('jpathinput').addEventListener('input', () => { for (const r of $('transformresults').querySelectorAll('li.active')) { r.classList.remove('active'); r.setAttribute('aria-selected', 'false'); } $('jpathinput').removeAttribute('aria-activedescendant'); });
 $('jqinput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runJq(); } });
 $('linttoggle').addEventListener('click', () => { $('lintlist').hidden = !$('lintlist').hidden; });
 $('emptyopen').addEventListener('click', () => $('file').click());
@@ -1104,6 +1163,7 @@ window.addEventListener('keydown', (e) => {
     const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q);
   }
   else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); doDownload(); }
+  else if (mod && !e.shiftKey && e.key.toLowerCase() === 'z' && code && !code.isEditor && preRepair) { e.preventDefault(); undoRepair(); }
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); doFormat(true); }
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); doCopy(); }
   else if (e.key === 'Escape') {
@@ -1132,5 +1192,9 @@ Switcher.mount($('siteswitch'), 'json.place'); // the family site switcher (swit
 createMenus(document.querySelector('#tb .tools'));
 createFold({ row: document.querySelector('#tb .tools'), more: $('more'), btn: $('morebtn'), panel: $('morepanel') });
 initA11y();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+  // (online: the offline copy brought to this version, once the page is up)
+  if (navigator.onLine) setTimeout(() => navigator.serviceWorker.ready.then((r) => r.active && r.active.postMessage('refresh')).catch(() => {}), 1000);
+}
 boot();

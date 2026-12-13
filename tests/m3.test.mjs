@@ -371,3 +371,12 @@ test('table columns: every item\'s keys, not the first 200 items\'', async () =>
   const w = tableWindowC(parseCompact(t), [], 250, 1);
   assert.deepEqual(w.columns, ['a', 'late']); assert.deepEqual(w.rows[0], ['250', 'L']);
 });
+
+test('sw.js caches every module of the app (one left out: the page dead offline)', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const src = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+  const app = src.slice(src.indexOf('const APP = ['), src.indexOf('];', src.indexOf('const APP = [')));
+  const listed = new Set([...app.matchAll(/'([^']+)'/g)].map((m) => m[1]));
+  const missing = readdirSync(new URL('../js/', import.meta.url)).filter((f) => f.endsWith('.js') && !listed.has('js/' + f));
+  assert.deepEqual(missing, []);
+});

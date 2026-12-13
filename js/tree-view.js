@@ -27,14 +27,19 @@ export function createTree(container, opts = {}) {
   // -- a container above it folded, members added before it by an edit
   let selAt = null;
   const placeOf = (r) => (r.seg.root ? { parentPath: null, index: 0, parts: [] } : r.seg.single ? null : { parentPath: r.seg.path, index: r.childIndex, parts: r.parts });
-  let foldedAt = null; // (a folded container holding the selection: its place)
+  // the folded containers holding the selection (their places and depths):
+  // the keyboard goes on from the deepest one in view -- one kept, folding
+  // an outer one and unfolding it again lost the inner one
+  let foldedAt = [];
   const rowAt = (at) => (at.parentPath === null ? 0 : rowIndexForPath(model, at.parentPath, at.index));
   function cursorFromSelection() {
     if (!selAt) return;
     const row = rowAt(selAt);
-    if (row != null) { cursorRow = row; foldedAt = null; return; }
-    const f = foldedAt ? rowAt(foldedAt) : null;
-    cursorRow = f != null ? f : Math.min(cursorRow, Math.max(0, model.totalRows - 1)); // (inside a folded container)
+    if (row != null) { cursorRow = row; foldedAt = []; return; }
+    let best = null, bestDepth = -1;
+    foldedAt = foldedAt.filter((f) => f.depth < selAt.parts.length && partsKey(selAt.parts.slice(0, f.depth)) === f.path); // (another node selected since: not its)
+    for (const f of foldedAt) { const r = rowAt(f); if (r != null && f.depth > bestDepth) { best = r; bestDepth = f.depth; } }
+    cursorRow = best != null ? best : Math.min(cursorRow, Math.max(0, model.totalRows - 1)); // (inside a folded container)
   }
   let pendingRow = null; // the keyboard cursor's row, not yet fetched: selected when its window arrives
   let generation = 0;
@@ -176,8 +181,11 @@ export function createTree(container, opts = {}) {
       expanded.delete(path);
       // (the selection inside what folds: the keyboard goes on from the
       // folded container's row -- the old row number was some other node)
-      if (selAt && selAt.parts.length > parts.length && partsKey(selAt.parts.slice(0, parts.length)) === path) foldedAt = seg.root ? { parentPath: null, index: 0 } : { parentPath: parentPathOf(parts), index };
-    } else expanded.set(path, entryFor(parts, desc, index, seg.root ? null : parentPathOf(parts)));
+      if (selAt && selAt.parts.length > parts.length && partsKey(selAt.parts.slice(0, parts.length)) === path) foldedAt.push({ ...(seg.root ? { parentPath: null, index: 0 } : { parentPath: parentPathOf(parts), index }), depth: parts.length, path });
+    } else {
+      expanded.set(path, entryFor(parts, desc, index, seg.root ? null : parentPathOf(parts)));
+      foldedAt = foldedAt.filter((f) => f.path !== path);
+    }
     rebuild();
   }
 
