@@ -5,6 +5,7 @@
 import { resolvePath, formatPath, partsKey, keyPart, memberAt, lastMember } from './path.js';
 import { parse } from './json-parse.js';
 import { pickHint, HINT_SCAN } from './hint.js';
+import { cutText } from './limits.js';
 
 const PREVIEW = 200;
 
@@ -21,7 +22,7 @@ export function descOf(node) {
       if (h !== undefined) d.hint = h;
     }
   } else if (node.type === 'string') {
-    d.preview = node.value.length > PREVIEW ? node.value.slice(0, PREVIEW) + '…' : node.value;
+    d.preview = node.value.length > PREVIEW ? cutText(node.value, PREVIEW) + '…' : node.value;
     d.len = node.value.length;
   } else if (node.type === 'number') d.preview = node.raw;
   else if (node.type === 'boolean') d.preview = String(node.value);
@@ -132,14 +133,16 @@ function decimal(raw) {
 }
 export function numberOf(raw, exact) {
   const n = Number(raw);
-  // (a Number not an integer: the value is not one; an integer under 2^53: it
-  // is exact -- only one past it can be a BigInt)
-  if (!exact || !Number.isInteger(n) || Math.abs(n) < 2 ** 53) return n;
+  if (!exact) return n;
+  // (a finite Number not an integer: the value is not one; an integer under
+  // 2^53: it is exact -- only one past it, or past any Number, can be a BigInt)
+  const finite = Number.isFinite(n);
+  if (finite && (!Number.isInteger(n) || Math.abs(n) < 2 ** 53)) return n;
   const s = String(n); // (written as JS writes it -- 1.5e+300: the value is the Number's)
-  if (raw === s || (s.length > 2 && raw.length === s.length - 1 && raw === s.replace('e+', 'e'))) return n;
+  if (finite && (raw === s || (s.length > 2 && raw.length === s.length - 1 && raw === s.replace('e+', 'e')))) return n;
   const d = decimal(raw);
-  if (!d || d.e < 0 || d.digits.length + d.e > 1000 || !Number.isFinite(n)) return n; // (not an integer; or past any Number)
-  const back = decimal(s.replace('e+', 'e'));
+  if (!d || d.e < 0 || d.digits.length + d.e > 1000) return n; // (not an integer; or more digits than any BigInt worth writing: Infinity)
+  const back = finite ? decimal(s.replace('e+', 'e')) : null;
   if (back && back.digits === d.digits && back.e === d.e) return n;
   return BigInt(d.digits) * 10n ** BigInt(d.e) * (d.neg ? -1n : 1n);
 }
@@ -181,7 +184,7 @@ function tableCell(el, col) {
 
 function cellText(n) {
   switch (n.type) {
-    case 'string': return n.value.length > 120 ? n.value.slice(0, 120) + '…' : n.value;
+    case 'string': return n.value.length > 120 ? cutText(n.value, 120) + '…' : n.value;
     case 'number': return n.raw;
     case 'boolean': return String(n.value);
     case 'null': return 'null';

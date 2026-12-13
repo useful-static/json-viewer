@@ -7,11 +7,12 @@
 // tree the compact form replaced.
 import { OBJ, ARR, STR, NUM, TRUE, FALSE, NUL, ERR, lineCol, settle, startC, endC, keyStartC } from './json-compact.js';
 import { partsKey, placeIn } from './path.js';
-import { fuzzyScore } from './fuzzy.js';
-import { csvCell, COLUMN_SAMPLE } from './csv.js';
+import { fuzzyScorer, topMatches } from './fuzzy.js';
+import { csvCell, csvString, COLUMN_SAMPLE } from './csv.js';
 import { yamlString } from './yaml.js';
 import { setMember, numberOf } from './tree-query.js';
 import { pickHint, HINT_SCAN } from './hint.js';
+import { cutText } from './limits.js';
 
 const NAMES = [null, 'object', 'array', 'string', 'number', 'boolean', 'boolean', 'null', 'error'];
 const PREVIEW = 200;
@@ -46,8 +47,8 @@ const rawOf = (c, id) => c.text.slice(startC(c, id), endC(c, id));
 // folded): most do not, and that check allocates nothing.
 export function searchC(c, query, opts = {}) {
   settle(c);
-  const cap = opts.cap ?? 500;
-  const matches = [];
+  const cap = Math.max(1, opts.cap ?? 500);
+  const top = topMatches(cap), score = fuzzyScorer(query); // (the cap best over the whole tree: fuzzy.js)
   const text = c.text;
   const lq = query.toLowerCase(), q = Array.from({ length: lq.length }, (_, i) => lq.charCodeAt(i)); // (code units, as maybe reads)
   // [from, to) of the source might hold q as a subsequence (escapes: always
@@ -71,11 +72,10 @@ export function searchC(c, query, opts = {}) {
   };
   const parts = [];
   const consider = (str, kind) => {
-    const sc = fuzzyScore(query, str);
-    if (sc !== null) matches.push({ path: parts.map((x) => (x.pid !== undefined ? keyPartC(c, x.pid, x.pos, x.k) : x)), kind, score: sc, preview: str.length > 120 ? str.slice(0, 120) + '…' : str });
+    const sc = score(str);
+    if (sc !== null && top.wants(sc)) top.add({ path: parts.map((x) => (x.pid !== undefined ? keyPartC(c, x.pid, x.pos, x.k) : x)), kind, score: sc, preview: str.length > 120 ? cutText(str, 120) + '…' : str });
   };
   const walk = (id) => {
-    if (matches.length > cap * 4) return;
     const t = c.type[id];
     if (t === OBJ) {
       for (let k = c.first[id], pos = 0; k >= 0; k = c.next[k], pos++) {
@@ -105,8 +105,7 @@ export function searchC(c, query, opts = {}) {
     }
   };
   walk(0);
-  matches.sort((a, b) => b.score - a.score);
-  return matches.slice(0, cap);
+  return top.result();
 }
 
 // CSV of the node at id (csv.js toCSV's answer, from the typed arrays): columns
@@ -118,12 +117,13 @@ export function csvC(c, id) {
   if (id < 0) return '';
   const items = c.type[id] === ARR ? childIds(c, id) : [id];
   const cols = [], col = new Map();
-  let objectItems = 0;
+  let objectItems = 0, scalars = 0;
   for (let i = 0; i < items.length && i < COLUMN_SAMPLE; i++) {
-    if (c.type[items[i]] !== OBJ) continue;
+    if (c.type[items[i]] !== OBJ) { if (c.type[items[i]] !== ARR) scalars++; continue; }
     objectItems++;
     for (let k = c.first[items[i]]; k >= 0; k = c.next[k]) { const key = keyOf(c, k) ?? ''; if (!col.has(key)) { col.set(key, cols.length); cols.push(key); } }
   }
+  if (objectItems && scalars && !col.has('value')) { col.set('value', cols.length); cols.push('value'); } // (csv.js: items no object, among objects)
   const columns = objectItems ? cols : ['value'];
   const out = [columns.map(csvCell).join(',')];
   const cell = new Array(columns.length);
@@ -139,37 +139,27 @@ export function csvC(c, id) {
     if (!recovered && ks >= 0) { layoutRaw[p] = text.slice(ks, strEnd(text, ks)); layoutCol[p] = j; }
     return j;
   };
-  const got = new Uint8Array(columns.length);
+  // (csv.js: a cell is written to read back as its value)
+  const scalarCell = (id) => { const t = c.type[id]; return t === NUM ? rawOf(c, id) : t === TRUE ? 'true' : t === FALSE ? 'false' : t === STR ? csvString(valueOf(c, id)) : ''; };
   for (const el of items) {
     cell.fill('');
     if (c.type[el] === OBJ) {
-      got.fill(0);
       let p = 0;
+      // (a repeated key's cell: its last member's, as JSON.parse keeps)
       for (let k = c.first[el]; k >= 0; k = c.next[k], p++) {
         const j = objectItems ? columnOf(k, p) : undefined;
-        if (j === undefined || got[j]) continue;
-        got[j] = 1;
+        if (j === undefined) continue;
         const t = c.type[k];
-        cell[j] = t === NUM ? rawOf(c, k) : t === TRUE ? 'true' : t === FALSE ? 'false' : csvCell(csvValueC(c, k)); // (a number or boolean never needs quoting)
+        cell[j] = t === OBJ || t === ARR ? csvCell(nestedJSONC(c, k)) : scalarCell(k);
       }
     } else {
-      // an item that is no object fills a "value" column (toCSV: its primitive, '' for a container)
+      // an item that is no object fills the "value" column ('' for a container)
       const j = objectItems ? col.get('value') : 0;
-      if (j !== undefined) { const t = c.type[el]; cell[j] = csvCell(t === OBJ || t === ARR ? '' : csvValueC(c, el)); }
+      if (j !== undefined) { const t = c.type[el]; cell[j] = t === OBJ || t === ARR ? '' : scalarCell(el); }
     }
     out.push(cell.join(','));
   }
   return out.join('\n') + '\n';
-}
-function csvValueC(c, id) {
-  switch (c.type[id]) {
-    case OBJ: case ARR: return nestedJSONC(c, id);
-    case STR: return valueOf(c, id);
-    case NUM: return rawOf(c, id);
-    case TRUE: return 'true';
-    case FALSE: return 'false';
-    default: return '';
-  }
 }
 function nestedJSONC(c, id) {
   switch (c.type[id]) {
@@ -341,7 +331,7 @@ export function descC(c, id) {
       const h = pickHint(ms);
       if (h !== undefined) d.hint = h;
     }
-  } else if (t === STR) { const v = valueOf(c, id); d.preview = v.length > PREVIEW ? v.slice(0, PREVIEW) + '…' : v; d.len = v.length; }
+  } else if (t === STR) { const v = valueOf(c, id); d.preview = v.length > PREVIEW ? cutText(v, PREVIEW) + '…' : v; d.len = v.length; }
   else if (t === NUM) d.preview = rawOf(c, id);
   else d.preview = t === TRUE ? 'true' : t === FALSE ? 'false' : t === ERR ? 'invalid' : 'null';
   return d;
@@ -624,7 +614,7 @@ function cellC(c, el, col) {
 }
 function cellText(c, id) {
   switch (c.type[id]) {
-    case STR: { const v = valueOf(c, id); return v.length > 120 ? v.slice(0, 120) + '…' : v; }
+    case STR: { const v = valueOf(c, id); return v.length > 120 ? cutText(v, 120) + '…' : v; }
     case NUM: return rawOf(c, id);
     case TRUE: return 'true';
     case FALSE: return 'false';

@@ -33,3 +33,11 @@ export function firstProblems(list, cap) {
   }
   return out;
 }
+
+// the first n code units of s, one fewer rather than half a surrogate pair
+// (a preview cut there would end in a lone surrogate)
+export function cutText(s, n) {
+  if (n <= 0) return '';
+  const c = s.charCodeAt(n - 1);
+  return n < s.length && c >= 0xd800 && c < 0xdc00 ? s.slice(0, n - 1) : s.slice(0, n);
+}

@@ -2,7 +2,13 @@
 // CSV. Columns are the union of keys (discovered over a sample so a huge array
 // stays bounded); every item is a row. Nested values are JSON-encoded into the
 // cell as compact JSON AS WRITTEN: numbers verbatim (a big integer or 1.10
-// stays exact), every member kept. Pure; operates on the parsed tree.
+// stays exact), every member kept. It reads back (csv-import.js) as the same
+// rows: a string that would read as another value -- "42", "true", "null",
+// "" -- is quoted, null is an empty cell; a repeated key's cell is its last
+// member's (as JSON.parse keeps); items that are no object, among objects,
+// fill a "value" column. (A string that is itself the JSON of an object or
+// array reads back as that value: a nested value's cell is that text.)
+// Pure; operates on the parsed tree.
 // (compact-query csvC writes the same CSV from the compact tree.)
 export const COLUMN_SAMPLE = 1000;
 
@@ -12,7 +18,7 @@ export function toCSV(node, opts = {}) {
   const columns = discoverColumns(items, opts.columnSample ?? COLUMN_SAMPLE);
   const lines = [columns.map(csvCell).join(',')];
   for (const el of items) {
-    const row = columns.map((col) => csvCell(cellValue(el, col)));
+    const row = columns.map((col) => cellOut(el, col));
     lines.push(row.join(','));
   }
   return lines.join('\n') + '\n';
@@ -21,9 +27,10 @@ export function toCSV(node, opts = {}) {
 function discoverColumns(items, sample) {
   const cols = [];
   const seen = new Set();
-  let objectItems = 0;
+  let objectItems = 0, scalars = 0;
   for (let i = 0; i < items.length && i < sample; i++) {
     const el = items[i];
+    if (el.type !== 'object' && el.type !== 'array') scalars++;
     if (el.type === 'object') {
       objectItems++;
       for (const c of el.children) {
@@ -33,27 +40,34 @@ function discoverColumns(items, sample) {
     }
   }
   if (!objectItems) return ['value'];
+  if (scalars && !seen.has('value')) cols.push('value');
   return cols;
 }
 
-function cellValue(item, col) {
-  if (col === 'value' && item.type !== 'object') return primitive(item);
-  if (item.type !== 'object') return '';
-  const c = item.children.find((c) => (c.key ?? '') === col);
+// one item's cell in column col, as written in the CSV
+function cellOut(item, col) {
+  if (item.type !== 'object') return col === 'value' ? scalarCell(item) : '';
+  const c = item.children.findLast((c) => (c.key ?? '') === col);
   if (!c) return '';
   const n = c.node;
-  if (n.type === 'object' || n.type === 'array') return nestedJSON(n);
-  return primitive(n);
+  if (n.type === 'object' || n.type === 'array') return csvCell(nestedJSON(n));
+  return scalarCell(n);
 }
 
-function primitive(n) {
+function scalarCell(n) {
   switch (n.type) {
-    case 'string': return n.value;
+    case 'string': return csvString(n.value);
     case 'number': return n.raw;
     case 'boolean': return String(n.value);
-    case 'null': return '';
-    default: return '';
+    default: return ''; // (null; a container where a scalar goes)
   }
+}
+
+const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/; // (csv-import's)
+// a string's cell: quoted when, unquoted, it would read back as another value
+export function csvString(s) {
+  if (s === '' || s === 'true' || s === 'false' || s === 'null' || NUMBER.test(s)) return '"' + s + '"';
+  return csvCell(s);
 }
 
 function nestedJSON(n) {

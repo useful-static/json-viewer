@@ -3,13 +3,16 @@
 // index. Bounded by a change cap so a large diff stays responsive. Pure.
 // A change: { kind, path (path.js jsonPath), parts, old?, new? }.
 import { jsonPath } from './path.js';
+import { cutText } from './limits.js';
 
 const CAP = 5000;
 const PREVIEW = 60;
 
+// (past cap: the first cap, and out.truncated -- there are more)
 export function diff(a, b, cap = CAP) {
   const out = [];
-  walk(a, b, [], out, cap);
+  walk(a, b, [], out, cap + 1);
+  if (out.length > cap) { out.length = cap; out.truncated = true; }
   return out;
 }
 
@@ -19,7 +22,7 @@ export function diffPreview(v) {
   if (k === 'array') return `[${v.length}]`;
   if (k === 'object') return `{${Object.keys(v).length}}`;
   const s = k === 'bigint' ? String(v) : JSON.stringify(v);
-  return s.length > PREVIEW ? s.slice(0, PREVIEW - 1) + '…' : s;
+  return s.length > PREVIEW ? cutText(s, PREVIEW - 1) + '…' : s;
 }
 
 function walk(a, b, parts, out, cap) {

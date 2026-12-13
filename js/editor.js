@@ -50,10 +50,19 @@ export async function createEditor(container, opts = {}) {
   const langExt = () => (language === 'yaml' ? [yaml(), yamlScalars] : json());
   const label = () => EditorView.contentAttributes.of({ 'aria-label': (language === 'yaml' ? 'YAML' : 'JSON') + ' source editor', spellcheck: 'false' });
   const labelC = new Compartment();
+  // read-only while a text goes in over the current one (Format's undoable
+  // setText, replaceRange): typing then would be replaced, unrecorded, when
+  // the split lands -- the page holds it off for that long instead
+  const lockC = new Compartment();
+  // (readOnly only: editable false would take the focus from the editor, and
+  // the typing after a Format would go elsewhere)
+  const locked = [EditorState.readOnly.of(true)];
+  const lock = (on) => view.dispatch({ effects: lockC.reconfigure(on ? locked : []) });
   const extensions = () => [
     basicSetup,
     lang.of(langExt()),
     labelC.of(label()),
+    lockC.of([]),
     lintGutter(),
     EditorView.updateListener.of((u) => {
       if (!u.docChanged || suppress) return;
@@ -111,6 +120,7 @@ export async function createEditor(container, opts = {}) {
       // edits to carry over), while the rest is split; then the whole text
       // goes in as the editor's state (the shown lines' tree, appended to)
       const cut = !undoable && text.length >= SLICE_MIN && !text.includes('\r') ? text.indexOf('\n', FIRST_CHARS) : -1;
+      if (undoable) lock(true);
       let head = null;
       if (cut > 0) {
         head = Text.of(text.slice(0, cut).split('\n'));
@@ -123,7 +133,7 @@ export async function createEditor(container, opts = {}) {
       try {
         if (undoable) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc }, userEvent: 'format' });
         else view.setState(EditorState.create({ doc, extensions: extensions() }));
-      } finally { suppress = false; filling = false; pending = null; }
+      } finally { suppress = false; filling = false; pending = null; if (undoable) lock(false); }
       performance.mark('jp:edit-fill-view');
       if (wantDiags) { applyDiags(wantDiags); wantDiags = null; }
       if (wantSel) { applySel(wantSel); wantSel = null; }
@@ -134,12 +144,12 @@ export async function createEditor(container, opts = {}) {
     // Not an edit. Resolves true once in, false if a setText overtook it.
     async replaceRange(from, to, insert) {
       const my = ++gen;
-      suppress = true; filling = true; pending = null;
+      suppress = true; filling = true; pending = null; lock(true);
       const doc = await toText(insert, () => my === gen);
       if (my !== gen) return false;
       // its own Undo step: a change with no user event joins the typing before it
       try { view.dispatch({ changes: { from, to, insert: doc }, userEvent: 'format' }); }
-      finally { suppress = false; filling = false; pending = null; }
+      finally { suppress = false; filling = false; pending = null; lock(false); }
       performance.mark('jp:edit-fill-view');
       if (wantDiags) { applyDiags(wantDiags); wantDiags = null; }
       if (wantSel) { applySel(wantSel); wantSel = null; }

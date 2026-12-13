@@ -20,7 +20,7 @@ test('csvToJson: header keys, cells typed by what they say', () => {
     + '1,Ann,9001111111140993123,1.10,true,null,007,"42","{""a"":[1,2]}",\n';
   const { text, rows, columns } = csvToJson(t);
   assert.equal(rows, 1); assert.equal(columns, 10);
-  assert.equal(text, '[\n  {"id": 1, "name": "Ann", "big": 9001111111140993123, "f": 1.10, "ok": true, "none": null, "zip": "007", "quoted": "42", "nested": {"a":[1,2]}, "empty": ""}\n]\n');
+  assert.equal(text, '[\n  {"id": 1, "name": "Ann", "big": 9001111111140993123, "f": 1.10, "ok": true, "none": null, "zip": "007", "quoted": "42", "nested": {"a":[1,2]}, "empty": null}\n]\n'); // (an empty cell: null -- csv.js writes "" quoted)
   assert.equal(parse(text).ok, true);
 });
 
@@ -59,4 +59,24 @@ test('our CSV export reads back as the same rows', () => {
   const back = csvToJson(toCSV(parse(doc).root)).text;
   assert.deepEqual(JSON.parse(back), JSON.parse(doc));
   assert.match(back, /12345678901234567890/);
+});
+
+test('our CSV export reads back as the same values: strings that read as others, null, repeated keys, mixed items', async () => {
+  const { parseCompact } = await import('../js/json-compact.js');
+  const { csvC } = await import('../js/compact-query.js');
+  const docs = [
+    '[{"zip": "42", "flag": "true", "n": null, "s": "null", "e": "", "neg": "-1.5e3", "x": "042"}]',
+    '[{"a": 1, "a": 2, "b": "x"}]',
+    '[{"a": 1}, 5, "x", null, {"a": 2}]',
+  ];
+  const want = [JSON.parse(docs[0]), [{ a: 2, b: 'x' }], [{ a: 1, value: null }, { a: null, value: 5 }, { a: null, value: 'x' }, { a: null, value: null }, { a: 2, value: null }]];
+  docs.forEach((d, i) => {
+    const out = toCSV(parse(d).root);
+    assert.equal(csvC(parseCompact(d), 0), out, 'csvC = toCSV');
+    assert.deepEqual(JSON.parse(csvToJson(out).text), want[i], d);
+  });
+});
+
+test('csvToJson: a header name repeated keeps both columns', () => {
+  assert.deepEqual(JSON.parse(csvToJson('a,a,b\n1,2,3\n').text), [{ a: 1, 'a (2)': 2, b: 3 }]);
 });

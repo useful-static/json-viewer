@@ -15,7 +15,9 @@ the worker, each keeping its place in the YAML -- feed the tree and every
 query. Export converts between the two, numbers exact both ways (`js/yaml.js`).
 A CSV/TSV table comes in too, unadvertised (a `.csv`/`.tsv` file or URL, or a
 pasted table): an array of one object per row, keyed by the header, numbers as
-written and a quoted cell always text (`js/csv-import.js`).
+written, an empty cell null and a quoted cell always text (`js/csv-import.js`);
+the CSV export reads back as the same values (but a string that is itself
+an object's or array's JSON, which reads back as that value).
 
 The document is parsed in the browser and never uploaded. No account, no ads,
 no tracking. The app works offline (installable PWA).

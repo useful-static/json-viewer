@@ -79,7 +79,14 @@ function settleIdle() {
 // there are (errorsTotal) and whether any is an error (hasError) -- the page
 // lists 200 and counts them all
 const ERR_CAP = 1000;
+// The text held here, versioned: each reply with a document (root) is a new
+// text, ver one more. An edit names the ver it was made against (the text the
+// page's editor last took from a reply): another means the two copies differ,
+// whatever their lengths -- a format the page did not apply is the same
+// length as the text before it, often.
+let ver = 0;
 function send(msg, transfer) {
+  if (msg && msg.root !== undefined) msg.ver = ++ver;
   if (msg && Array.isArray(msg.errors) && msg.errorsTotal === undefined) {
     const es = msg.errors;
     msg.errorsTotal = es.length;
@@ -331,6 +338,7 @@ const handle = async (e) => {
       const { base, len, changes } = e.data;
       const t0 = performance.now();
       if (len > MAX_TEXT) { send({ id, error: tooLarge(len) }); return; }
+      if (e.data.ver !== undefined && e.data.ver !== ver) { send({ id, stale: true }); return; }
       if (ysrc !== null) {
         // YAML: the changes to its text; then only the top-level entries they
         // touch converted (yamlEdit), or, when it cannot, the whole text
@@ -497,11 +505,12 @@ const handle = async (e) => {
         }
       }
       // each change's values as previews (a removed subtree is not posted whole)
-      const changes = diff(plainDoc(true), otherPlain).map((c) => ({
+      const all = diff(plainDoc(true), otherPlain);
+      const changes = all.map((c) => ({
         kind: c.kind, path: c.path, parts: c.kind === 'added' ? [...lastOfDoc(c.parts.slice(0, -1)), ...c.parts.slice(-1)] : lastOfDoc(c.parts), // (this document's node, or an added one's parent: a repeated key's last)
         ...('old' in c ? { old: diffPreview(c.old) } : {}), ...('new' in c ? { new: diffPreview(c.new) } : {}),
       }));
-      send({ id, changes, otherOk });
+      send({ id, changes, more: !!all.truncated, otherOk });
     } else if (cmd === 'graph') {
       send({ id, ...graphModel(R(), e.data.parts, e.data.maxNodes ?? 200) });
     } else {

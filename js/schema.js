@@ -1,7 +1,9 @@
 // json.place schema inference: generate a JSON Schema (draft 2020-12) from the
-// parsed tree. Arrays and objects are sampled (default 50 items) so inference
-// stays bounded on a large document; mixed types become anyOf, and required is
-// the keys present in every sampled item. Pure; operates on the parsed tree.
+// parsed tree. Arrays are sampled (default 50 items) so inference stays
+// bounded on a large document; an object's members are all read (each is a
+// property: a sample would drop some). Mixed types become anyOf (integer and
+// number: number), and required is the keys present in every sampled item.
+// Pure; operates on the parsed tree.
 import { detectKind } from './preview.js';
 
 const SAMPLE = 50;
@@ -23,16 +25,15 @@ export function inferSchema(node, opts = {}) {
       return { type: 'array', items: mergeSchemas(items) };
     }
     case 'object': {
-      const sampled = node.children.slice(0, sample);
-      // (no prototype: a key "__proto__" or "constructor" is a key like any)
+      // (no prototype: a key "__proto__" or "constructor" is a key like any;
+      // a repeated key's members merge into its one property)
       const props = Object.create(null);
-      const counts = Object.create(null);
-      for (const c of sampled) {
+      for (const c of node.children) {
         const key = c.key ?? '';
         props[key] = mergeSchemas([props[key], inferSchema(c.node, opts)].filter(Boolean));
-        counts[key] = (counts[key] || 0) + 1;
       }
-      const required = Object.keys(counts).filter((k) => counts[k] === sampled.length).sort();
+      // (one object: each of its keys is in it)
+      const required = Object.keys(props).sort();
       const s = { type: 'object', properties: props };
       if (required.length) s.required = required;
       return s;
@@ -64,11 +65,15 @@ export function mergeSchemas(schemas) {
     if (!byType.has(t)) byType.set(t, []);
     byType.get(t).push(s);
   }
+  // (integers among numbers: numbers)
+  if (byType.has('integer') && byType.has('number')) { byType.get('number').push(...byType.get('integer')); byType.delete('integer'); }
   const merged = [];
   for (const [t, group] of byType) {
     if (t === 'object') merged.push(mergeObjects(group));
     else if (t === 'array') merged.push({ type: 'array', items: mergeSchemas(group.map((g) => g.items)) });
     else if (t === 'anyOf') merged.push(...group.flatMap((g) => g.anyOf));
+    else if (t === 'string') merged.push(group.every((g) => g.format === group[0].format) ? group[0] : { type: 'string' }); // (a format only if every one has it)
+    else if (t === 'number') merged.push({ type: 'number' });
     else merged.push(group[0]);
   }
   const uniq = dedupe(merged);

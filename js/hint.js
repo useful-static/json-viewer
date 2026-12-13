@@ -3,6 +3,7 @@
 // indexes. One rule for both trees (tree-query.js descOf, compact-query.js
 // descC): of the first HINT_SCAN members, the first whose key names it (in
 // HINT_KEYS' order), else the first scalar member; none, no hint.
+import { cutText } from './limits.js';
 export const HINT_SCAN = 16;
 const HINT_KEYS = ['name', 'title', 'label', 'id', 'key', 'type'];
 const HINT_LEN = 40;
@@ -19,5 +20,5 @@ export function pickHint(members) {
   }
   if (!best) return undefined;
   const s = `${best.key}: ${best.preview}`;
-  return s.length > HINT_LEN ? s.slice(0, HINT_LEN - 1) + '…' : s;
+  return s.length > HINT_LEN ? cutText(s, HINT_LEN - 1) + '…' : s;
 }

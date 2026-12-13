@@ -122,3 +122,13 @@ test('csvCell quotes only when needed', () => {
   assert.equal(csvCell('a"b'), '"a""b"');
   assert.equal(csvCell('a\nb'), '"a\nb"');
 });
+test('schema: one object requires each of its keys; every member read; a format only if all have it', async () => {
+  const { inferSchema } = await import('../js/schema.js');
+  const { parse } = await import('../js/json-parse.js');
+  const one = (t) => inferSchema(parse(t).root);
+  assert.deepEqual(one('{"a": 1, "b": 2}').required, ['a', 'b']);
+  assert.equal(Object.keys(one(JSON.stringify(Object.fromEntries(Array.from({ length: 60 }, (_, i) => ['k' + i, i])))).properties).length, 60);
+  assert.deepEqual(one('["2020-01-01", "hello"]').items, { type: 'string' });
+  assert.deepEqual(one('["2020-01-01", "2021-02-03"]').items, { type: 'string', format: 'date' });
+  assert.deepEqual(one('[1, 2.5]').items, { type: 'number' });
+});

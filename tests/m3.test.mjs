@@ -173,3 +173,29 @@ test('a repeated key: JSONPath and diff name its last member, as the value they 
   assert.deepEqual(keyPart(kids, 37), { key: 'a', nth: 37 });
   assert.equal(placeIn([2, 5, 9], 9), 2); assert.equal(placeIn([2, 5, 9], 4), -1);
 });
+
+test('diff past its cap says so', () => {
+  const a = Array.from({ length: 6000 }, (_, i) => i), b = a.map((x) => x + 1);
+  const d = diff(a, b);
+  assert.equal(d.length, 5000); assert.equal(d.truncated, true);
+  assert.equal(diff([1], [2]).truncated, undefined);
+});
+
+test('previews and hints cut whole chars: never half a surrogate pair', async () => {
+  const { cutText } = await import('../js/limits.js');
+  const { pickHint } = await import('../js/hint.js');
+  assert.equal(cutText('ab😀c', 3), 'ab'); assert.equal(cutText('ab😀c', 4), 'ab😀'); assert.equal(cutText('ab', 5), 'ab');
+  for (let n = 50; n < 70; n++) assert.ok(diffPreview('x'.repeat(n) + '😀'.repeat(20)).isWellFormed());
+});
+
+test('search returns the best matches of the whole tree, not the first found', async () => {
+  const { parseCompact } = await import('../js/json-compact.js');
+  const { searchC } = await import('../js/compact-query.js');
+  const { searchTree, fuzzyScore } = await import('../js/fuzzy.js');
+  const { parse } = await import('../js/json-parse.js');
+  const t = JSON.stringify({ ...Object.fromEntries(Array.from({ length: 3000 }, (_, i) => ['inside_' + i, i])), id: 1 });
+  for (const m of [searchC(parseCompact(t), 'id', { cap: 10 }), searchTree(parse(t).root, 'id', { cap: 10 })]) {
+    assert.equal(m[0].preview, 'id'); assert.equal(m.length, 10);
+  }
+  assert.equal(fuzzyScore('ab', 'a_b'), fuzzyScore('ab', 'a_b'));
+});

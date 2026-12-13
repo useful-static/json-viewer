@@ -5,12 +5,15 @@
 //
 // A cell keeps what it says. Unquoted: a JSON number stays a number exactly as
 // written (a big integer or 1.10 is not rounded), true/false/null are those
-// literals, anything else is a string. Quoted: always a string -- quoting marks
+// literals, an empty cell is null (csv.js writes null so, and "" quoted),
+// anything else is a string. Quoted: always a string -- quoting marks
 // text ("007" stays "007"). Either way, a cell holding a JSON object or array
 // (what csv.js writes for a nested value) is that value again, as written.
 // Fields follow RFC 4180 (quotes doubled inside quotes; CRLF, LF or CR rows);
 // blank rows are skipped; a short row has only the keys it has; a field past
-// the header, or under an empty header, is keyed "column N". Pure.
+// the header, or under an empty header, is keyed "column N", and a header
+// name already taken "name (N)" -- column N's (no member is lost to a
+// repeated key). Pure.
 
 const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 
@@ -100,6 +103,7 @@ function lineOf(text, at) {
 // one cell as JSON text
 function cellJSON({ v, q }) {
   if (!q) {
+    if (v === '') return 'null';
     if (NUMBER.test(v)) return v;
     if (v === 'true' || v === 'false' || v === 'null') return v;
   }
@@ -115,7 +119,11 @@ export function csvToJson(text, delim = sniffDelimiter(text)) {
   let keys = null, rows = 0;
   const out = [];
   eachRow(text, delim, (row) => {
-    if (!keys) { keys = row.map((f, i) => JSON.stringify(f.v === '' ? `column ${i + 1}` : f.v)); return true; }
+    if (!keys) {
+      const taken = new Set();
+      keys = row.map((f, i) => { let k = f.v === '' ? `column ${i + 1}` : f.v; if (taken.has(k)) k = `${k} (${i + 1})`; taken.add(k); return JSON.stringify(k); });
+      return true;
+    }
     let line = rows++ ? '},\n  {' : '[\n  {';
     for (let i = 0; i < row.length; i++) {
       line += (i ? ', ' : '') + (keys[i] ?? JSON.stringify(`column ${i + 1}`)) + ': ' + cellJSON(row[i]);

@@ -1,6 +1,7 @@
 // json.place graph view (M3): a horizontal node-link tree rendered as SVG from
 // the worker's bounded graph model. x is depth, y is a tidy leaf-order layout.
 // Clicking a node selects its path. The pane scrolls for a large graph.
+import { cutText } from './limits.js';
 const X_GAP = 190, Y_GAP = 34, NODE_W = 150, NODE_H = 26, PAD = 24;
 const MAX_CHARS = 21; // 11px monospace: ~6.6px a char, in NODE_W less 8px each side
 
@@ -61,7 +62,7 @@ export function createGraph(container, opts = {}) {
       // a container: its label and size; a scalar: its label, then its value
       // in the value's colour -- MAX_CHARS fit the box, the rest is an ellipsis
       const label = n.label + (n.type === 'object' ? ` {${n.size}}` : n.type === 'array' ? ` [${n.size}]` : '');
-      const cut = (s, max) => (s.length > max ? s.slice(0, Math.max(0, max - 1)) + '…' : s);
+      const cut = (s, max) => (s.length > max ? cutText(s, Math.max(0, max - 1)) + '…' : s);
       const head = cut(label, MAX_CHARS);
       text.textContent = head;
       if (n.preview !== undefined && head.length < MAX_CHARS - 2) {

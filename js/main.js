@@ -93,21 +93,21 @@ async function flushOnce() {
   if (formatHold) return; // (held in the editor while the worker formats: doFormat sends them)
   const delta = code.takeChanges();
   if (!delta) return;
-  const gen = loadGen; // (a load since: its parse is the document now, not this edit's)
   performance.mark('jp:reparse-start');
   let res;
   // which path ran, counted on <html data-reparse-delta/-full/-spliced> for the tests:
   // a fallback hides a broken patch, so a test asserts it did not happen
   const count = (k) => { const d = document.documentElement.dataset; d[k] = String(Number(d[k] || 0) + 1); };
   try {
-    res = await ask('edit', delta);
-    if (gen !== loadGen) return;
+    res = await ask('edit', { ...delta, ver: docVer });
     if (res.stale) {
-      // (a new text is going in -- a load started, or its fill -- it brings its
-      // own parse: the editor's text, the old one's, parsed after it would win)
+      // (a new text is going in -- a load under way, or its fill -- it brings
+      // its own parse: the editor's text, the old one's, sent now would be
+      // parsed after it and win. A reply, stale or not, that went before the
+      // load is applied: the load's own comes after it, and one that fails
+      // leaves this edit's text as the document)
       if (loading || !code.isEditor || code.isFilling()) return;
       count('reparseFull'); res = await reparse(code.getText());
-      if (gen !== loadGen) return;
     }
     else { count('reparseDelta'); if (res.spliced) count('reparseSpliced'); } // spliced: only the container around the edit re-parsed
   } catch (err) { tell(err.message); return; }
@@ -123,6 +123,9 @@ async function flushOnce() {
 // typing on its next DOM flush); a load that fails leaves the old text in
 // the editor, which then goes over whole.
 let loading = 0, loadGen = 0, droppedEdits = false;
+// the worker's text the editor holds, by its version (worker.js send): an
+// edit is made against it
+let docVer = 0;
 function dropEdits() {
   clearTimeout(editTimer);
   if (code && code.isEditor && code.takeChanges()) droppedEdits = true;
@@ -296,6 +299,9 @@ function applyParsed(res, text, opts = {}) {
     reparse(lf, res.kind).then((r) => applyParsed(r, lf, opts), (err) => tell(err.message));
     return;
   }
+  // (the editor holds this reply's text from here: an edit taken now is
+  // against it -- the fill voids the ones before it)
+  if (res.ver !== undefined) docVer = res.ver;
   // text is null for an edit re-parse (the editor holds it; opts.len its length)
   setKind(res.kind || 'json');
   state.text = text; state.len = text != null ? text.length : opts.len; state.rootDesc = res.root; state.errors = res.errors; state.stats = res.stats;
@@ -461,6 +467,7 @@ async function formatOnce(minify) {
   // (its parts, not its path: which of a repeated key is selected)
   const keepParts = state.selectedPath !== null ? state.selectedParts : null;
   const what = minify ? 'minifying…' : 'formatting…';
+  const gen = loadGen; // (a load since: the document is another -- not this Format's)
   // Typing while the worker formats is held in the editor (flushOnce): sent
   // then, an edit would land on the formatted text the worker holds, come back
   // stale, and send the editor's unformatted text whole behind it. After the
@@ -473,6 +480,7 @@ async function formatOnce(minify) {
   // editing: only the changed span comes back, and only it goes into the editor
   const diff = code.isEditor && !code.isFilling();
   try { res = await format({ minify, indent: 2, diff }); } catch (err) { tell(err.message); return; }
+  if (gen !== loadGen) return;
   performance.mark('jp:edit-format-answered');
   if (res.formatter) Object.assign(document.documentElement.dataset, { formatter: res.formatter, formatMs: res.formatMs, formatSteps: JSON.stringify(res.formatSteps) });
   if (res.mid != null) {
@@ -492,8 +500,10 @@ async function formatOnce(minify) {
     // holds the editor's text again)
     if (tries === 3) { tell('the text changed while formatting; format again'); await flushEdits(); return; }
     await flushEdits();
+    if (gen !== loadGen) return;
     if (state.hasError) { tell('fix the syntax errors before formatting'); return; }
     try { res = await format({ minify, indent: 2 }); } catch (err) { tell(err.message); return; }
+    if (gen !== loadGen) return;
   }
   applyParsed(res, res.text, { keepTree: true, parts: keepParts, undoable: true });
   tell(minify ? 'minified' : 'formatted');
@@ -748,7 +758,9 @@ async function runJq() {
   const end = () => { w.terminate(); if (jqWorker === w) jqWorker = null; };
   const stop = () => { end(); finish({ stopped: true }); };
   jqStop = stop;
-  w.onmessage = (e) => { if (e.data.id === id) finish(e.data); };
+  // (after an error -- invalid JSON, a bad filter -- jq-web answers "" to every
+  // later run in that instance, and an import is the same instance: a new worker)
+  w.onmessage = (e) => { if (e.data.id === id) { if (e.data.error != null) end(); finish(e.data); } };
   w.onerror = (e) => { e.preventDefault(); end(); finish({ error: e.message || 'jq did not load' }); };
   // (jq reads JSON: a YAML document's is the worker's)
   // (after the last keystrokes reach it)
@@ -786,7 +798,7 @@ async function runDiff() {
   if ((!req.otherFile && !req.otherText) || !state.rootDesc) { tell('paste a second document to diff against'); return; }
   let r; try { r = await work('comparing…', 'diff', req); } catch (err) { box.append(fineLi(err.message)); return; }
   if (!r.otherOk) box.append(fineLi('the second document has syntax errors; diffing its parsed structure'));
-  box.append(fineLi(`${r.changes.length} change${r.changes.length === 1 ? '' : 's'}`));
+  box.append(fineLi(r.more ? `more than ${r.changes.length.toLocaleString()} changes (the first ${r.changes.length.toLocaleString()} found)` : `${r.changes.length} change${r.changes.length === 1 ? '' : 's'}`));
   for (const c of r.changes.slice(0, 300)) {
     const li = document.createElement('li');
     li.className = 'diff-' + c.kind;
