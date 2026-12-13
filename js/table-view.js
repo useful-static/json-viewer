@@ -38,6 +38,12 @@ export function createTable(container, opts = {}) {
   note.textContent = 'Not an array. Select an array (in the tree or the code) to see it as a table.';
   container.append(head, note, body); // (above the body, which takes the pane's height)
   body.addEventListener('scroll', () => { head.scrollLeft = body.scrollLeft; requestAnimationFrame(render); });
+  // (the columns drawn are those in view: a wider pane shows more of them --
+  // drawn again on a resize, not only on a scroll)
+  if (typeof ResizeObserver === 'function') {
+    let lastW = -1;
+    new ResizeObserver(() => { const w = body.clientWidth; if (w !== lastW) { lastW = w; requestAnimationFrame(render); } }).observe(body);
+  }
 
   // each column as wide as its header and its first window's cells (clamped);
   // the last one also takes what is left of the pane. The body scrolls across

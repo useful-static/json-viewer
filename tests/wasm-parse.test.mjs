@@ -133,12 +133,14 @@ test("a load's bytes: decoded as TextDecoder does, parsed from the bytes themsel
     }
   }
   // not UTF-8 (a lone continuation byte, a cut 3-byte sequence, an overlong
-  // form): no bytes for the parser, the decode's U+FFFD text parsed as text
+  // form): no bytes for the parser; read as Windows-1252 (a Latin-1 file's
+  // letters kept, not U+FFFD), and said so -- or by the charset named
   for (const bad of [cat(enc('["a'), new Uint8Array([0x80]), enc('"]')), cat(enc('["'), new Uint8Array([0xe4, 0xb8]), enc('"]')), cat(enc('["'), new Uint8Array([0xc0, 0xaf]), enc('"]'))]) {
-    const { text, utf8 } = utf8Text(bad);
+    const { text, utf8, encoding } = utf8Text(bad);
     assert.equal(utf8, null);
-    assert.equal(text, new TextDecoder().decode(bad));
-    assert.ok(text.includes('�'));
+    assert.equal(encoding, 'windows-1252');
+    assert.equal(text, new TextDecoder('windows-1252').decode(bad));
+    assert.ok(!text.includes('�'));
     assert.deepEqual(upToLen(parseFast(text, utf8)), upToLen(parseCompact(text)));
   }
 });
@@ -167,4 +169,11 @@ test('a large text: the UTF-8 room grows, the most nodes a text can have fit', (
 
 test('a text with a lone surrogate is formatted in JS', () => {
   for (const s of ['{"\ud800": 1, "a": ["x\udc00"]}']) assert.equal(sameFormat(parseCompact(s), {}, JSON.stringify(s)), 0);
+});
+
+test('utf8Text: UTF-16 by its BOM or its zero bytes; a named charset for bytes that are no UTF-8', () => {
+  const le = (t) => new Uint8Array(Buffer.from(t, 'utf16le'));
+  assert.deepEqual([utf8Text(new Uint8Array([0xff, 0xfe, ...le('{"a":"é"}')])).text, utf8Text(le('{"a":1}')).encoding], ['{"a":"é"}', 'UTF-16LE']);
+  assert.equal(utf8Text(new Uint8Array([0xfe, 0xff, ...Buffer.from(le('[1]')).swap16()])).text, '[1]');
+  assert.deepEqual([utf8Text(new Uint8Array(Buffer.from('{"n":"\xe9"}', 'latin1')), 'koi8-r').text, utf8Text(new TextEncoder().encode('"é"'), 'iso-8859-1').encoding], ['{"n":"И"}', null]);
 });

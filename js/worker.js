@@ -120,25 +120,47 @@ function takeCompact(c) {
 
 // a URL's bytes, at most MAX_TEXT of them: a known length is checked before
 // the read, an unknown one bounds a streamed read
+// A server that stops answering -- before its headers or mid-body, for
+// STALL_MS -- is given up on, and a new load (the page's 'abortFetch',
+// taken out of the queue) cancels one still going: the queue waits on the
+// fetch, so a URL that never answered held every later command for good.
+const STALL_MS = 30000;
+let fetching = null; // the running fetch's AbortController
+let fetchCharset = null; // the last response's charset, if it named one
 async function fetchBytes(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const cl = res.headers.get('Content-Length');
-  if (cl && Number(cl) > MAX_TEXT) throw new Error(tooLarge(Number(cl)));
-  if (cl || !res.body) {
-    const b = new Uint8Array(await res.arrayBuffer());
-    if (b.length > MAX_TEXT) throw new Error(tooLarge(b.length));
-    return b;
-  }
-  const reader = res.body.getReader();
-  const chunks = []; let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.length;
-    if (total > MAX_TEXT) { reader.cancel(); throw new Error(tooLarge(total)); }
-    chunks.push(value);
-  }
+  const ac = new AbortController();
+  fetching = ac;
+  let timer = null, stalled = false;
+  const arm = () => { clearTimeout(timer); timer = setTimeout(() => { stalled = true; ac.abort(); }, STALL_MS); };
+  const why = (err) => (stalled ? new Error(`the server stopped answering (nothing for ${STALL_MS / 1000} s)`) : ac.signal.aborted ? new Error('cancelled: another document was opened') : err);
+  try {
+    arm();
+    const res = await fetch(url, { signal: ac.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const ct = /charset\s*=\s*"?([^";\s]+)/i.exec(res.headers.get('Content-Type') || '');
+    fetchCharset = ct ? ct[1] : null;
+    const cl = res.headers.get('Content-Length');
+    if (cl && Number(cl) > MAX_TEXT) throw new Error(tooLarge(Number(cl)));
+    if (!res.body) {
+      const b = new Uint8Array(await res.arrayBuffer());
+      if (b.length > MAX_TEXT) throw new Error(tooLarge(b.length));
+      return b;
+    }
+    const reader = res.body.getReader();
+    const chunks = []; let total = 0;
+    for (;;) {
+      arm();
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > MAX_TEXT) { reader.cancel().catch(() => {}); throw new Error(tooLarge(total)); }
+      chunks.push(value);
+    }
+    return join(chunks, total);
+  } catch (err) { throw why(err); }
+  finally { clearTimeout(timer); if (fetching === ac) fetching = null; }
+}
+function join(chunks, total) {
   const buf = new Uint8Array(total); let o = 0;
   for (const c of chunks) { buf.set(c, o); o += c.length; }
   return buf;
@@ -305,6 +327,10 @@ let queue = Promise.resolve();
 self.onmessage = (e) => {
   if (e.data.cmd === 'helpers') { setHelpers(e.data.ports); return; }
   if (e.data.cmd === 'helperFailed') { helperFailed(e.data.index); return; }
+  // (out of the queue: answered while a command runs -- the page's check
+  // that this worker is alive, and a new load cancelling a fetch)
+  if (e.data.cmd === 'ping') { send({ id: e.data.id, pong: true }); return; }
+  if (e.data.cmd === 'abortFetch') { if (fetching) fetching.abort(); return; }
   queue = queue.then(() => handle(e));
 };
 const handle = async (e) => {
@@ -326,17 +352,18 @@ const handle = async (e) => {
       // they are (no decode on the page, no encode here), and the text, decoded
       // once, goes back with the tree
       const t0 = performance.now();
+      fetchCharset = null;
       const bytes = e.data.file ? new Uint8Array(await e.data.file.arrayBuffer()) : await fetchBytes(e.data.url);
-      let { text: t, utf8 } = utf8Text(bytes);
+      let { text: t, utf8, encoding } = utf8Text(bytes, fetchCharset);
       if (t.length > MAX_TEXT) { send({ id, error: tooLarge(t.length) }); return; }
-      if (e.data.yaml) { send({ id, text: t, ...(await yamlResult(t)), readMs: Math.round(performance.now() - t0) }); return; }
+      if (e.data.yaml) { send({ id, text: t, encoding, ...(await yamlResult(t)), readMs: Math.round(performance.now() - t0) }); return; }
       // a CSV file: its JSON text is the document (no bytes of it to hand the parser)
       const y = await convertIn(e.data, t);
       if (y) { t = y.text; utf8 = null; }
       const runs = wasmParse.runs, t1 = performance.now();
       const res = parseResult(t, { utf8 });
       const wasm = wasmParse.runs > runs;
-      send({ id, text: t, ...(y ? { from: y.from } : null), ...res, parser: wasm ? 'wasm' : 'js', readMs: Math.round(t1 - t0), parseMs: Math.round(performance.now() - t1), parseSteps: wasm ? wasmParse.steps : null });
+      send({ id, text: t, encoding, ...(y ? { from: y.from } : null), ...res, parser: wasm ? 'wasm' : 'js', readMs: Math.round(t1 - t0), parseMs: Math.round(performance.now() - t1), parseSteps: wasm ? wasmParse.steps : null });
     } else if (cmd === 'edit') {
       // the editor's changes against the text held here: applied back to front
       // (positions are in the base text), then parsed. A base or result length

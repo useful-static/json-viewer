@@ -17,7 +17,12 @@ export const YAML_EDIT_DEFAULT_MAX = 1048576;
 export const YAML_EDIT_MS = 1400;
 
 export function tooLarge(bytes) {
-  return `document is too large (${(bytes / 1048576).toFixed(1)} MB); the limit is ${MAX_TEXT / 1048576} MB`;
+  // (rounded up, and to more places near the limit: 1 byte over read "100.0 MB")
+  const mb = bytes / 1048576;
+  let shown = (Math.ceil(mb * 10) / 10).toFixed(1);
+  if (Number(shown) <= MAX_TEXT / 1048576) shown = `${MAX_TEXT / 1048576} MB + ${(bytes - MAX_TEXT).toLocaleString('en-US')} bytes`;
+  else shown += ' MB';
+  return `document is too large (${shown}); the limit is ${MAX_TEXT / 1048576} MB`;
 }
 // The first cap problems to show, errors before warnings (in text order
 // still): a syntax error after a thousand repeated-key warnings is shown

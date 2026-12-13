@@ -108,7 +108,7 @@ function unwtf8(bytes) {
   const dec = utf8();
   let s = '', at = 0;
   for (let i = 0; i + 2 < bytes.length; i++) {
-    if (bytes[i] !== 0xed || bytes[i + 1] < 0xa0) continue;
+    if (bytes[i] !== 0xed || bytes[i + 1] < 0xa0 || bytes[i + 1] > 0xbf || (bytes[i + 2] & 0xc0) !== 0x80) continue; // (a lone surrogate's three bytes; any other ED is the decoder's -- a damaged one read as 3 bytes made 1 char of what the inflate counted as 2)
     s += dec.decode(bytes.subarray(at, i)) + String.fromCharCode(((bytes[i] & 0x0f) << 12) | ((bytes[i + 1] & 0x3f) << 6) | (bytes[i + 2] & 0x3f));
     at = i + 3; i += 2;
   }

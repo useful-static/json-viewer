@@ -4,7 +4,7 @@
 // and lint in sync. Nothing is uploaded; inputs are capped.
 import { parsePath, formatPath, jsonPath } from './path.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP } from './share.js';
-import { MAX_TEXT, SHARE_HARD_CAP, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_EDIT_MS, tooLarge, firstProblems } from './limits.js';
+import { MAX_TEXT, SHARE_HARD_CAP, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_EDIT_MS, tooLarge, firstProblems, cutText } from './limits.js';
 import { createTree } from './tree-view.js';
 import { createCode } from './code-view.js';
 import { createTable } from './table-view.js';
@@ -33,7 +33,26 @@ worker.onmessage = (e) => {
   pending.delete(e.data.id); clearTimeout(p.timer);
   if (e.data.error) p.reject(new Error(e.data.error)); else p.resolve(e.data);
 };
-worker.onerror = (e) => rejectAll(new Error('worker error: ' + (e.message || 'unknown')));
+worker.onerror = (e) => { rejectAll(new Error('worker error: ' + (e.message || 'unknown'))); tell(WORKER_DEAD); };
+// While a command waits, the worker is asked every PING_MS whether it is
+// alive (a ping is answered out of its queue, between tasks): no answer in
+// PING_WAIT -- it was ended, or ran out of memory -- and every waiting
+// command fails with that said, not a "searching…" line for good. (PING_WAIT
+// is past the longest single parse step, which answers nothing while it runs.)
+const PING_MS = 5000, PING_WAIT = 30000;
+const WORKER_DEAD = 'the page’s document worker stopped answering — reload the page (Download first to keep your edits)';
+let pingTimer = null;
+function watchWorker() {
+  if (pingTimer) return;
+  pingTimer = setInterval(() => {
+    if (![...pending.values()].some((p) => !p.ping)) { clearInterval(pingTimer); pingTimer = null; return; }
+    if ([...pending.values()].some((p) => p.ping)) return; // (one ping out at a time)
+    const id = ++reqId;
+    const timer = setTimeout(() => { pending.delete(id); clearInterval(pingTimer); pingTimer = null; rejectAll(new Error(WORKER_DEAD)); tell(WORKER_DEAD); }, PING_WAIT);
+    pending.set(id, { resolve() {}, reject() {}, timer, ping: true });
+    worker.postMessage({ id, cmd: 'ping' });
+  }, PING_MS);
+}
 worker.onmessageerror = () => rejectAll(new Error('worker message error'));
 function ask(cmd, data = {}) {
   const id = ++reqId;
@@ -41,6 +60,7 @@ function ask(cmd, data = {}) {
     // (a load includes a download, which takes as long as the network does)
     const timer = cmd === 'load' ? null : setTimeout(() => { pending.delete(id); reject(new Error('worker timeout on ' + cmd)); }, REQ_TIMEOUT);
     pending.set(id, { resolve, reject, timer });
+    watchWorker();
     maybeStartYamlHelpers(worker, cmd, data);
     worker.postMessage({ id, cmd, ...data });
   });
@@ -138,6 +158,10 @@ function dropEdits() {
   if (code && code.isEditor && code.takeChanges()) droppedEdits = true;
 }
 async function asLoad(fn) {
+  // (a fetch still going for an earlier load is cancelled: the worker's queue
+  // waits on it; and a jq run on the document being replaced is stopped)
+  worker.postMessage({ cmd: 'abortFetch' });
+  if (jqStop) jqStop();
   dropEdits(); loading++; loadGen++;
   let ok = false;
   try { ok = await fn(); } finally {
@@ -235,8 +259,12 @@ function initA11y() {
   $('searchinput').setAttribute('aria-label', 'Fuzzy search keys and values');
   syncPressed();
 }
+// (who opened a panel: Escape gives the focus back to it, not to the page)
+const PANEL_BUTTON = { search: 'searchtoggle', share: 'sharebtn', helpbox: 'help', insightpanel: 'insight', schemapanel: 'schema', transformpanel: 'transform', diffpanel: 'diff', shelfpanel: 'shelf' };
+const opener = new Map();
 function focusPanel(id) {
   const p = $(id);
+  if (document.activeElement && document.activeElement !== document.body && !p.contains(document.activeElement)) opener.set(id, document.activeElement);
   const f = p.querySelector('input:not([readonly]), textarea, button');
   if (f) f.focus();
 }
@@ -332,7 +360,14 @@ function applyParsed(res, text, opts = {}) {
   if (state.graphView) refreshGraph();
   // (the search list is this document's: run again on a load or an edit --
   // the last document's matches selected the wrong node)
-  { const q = $('searchinput').value.trim(); if (q || $('searchresults').children.length) { clearTimeout(searchTimer); searchTimer = setTimeout(() => runSearch(q), opts.fromEdit ? 300 : 0); } }
+  // (with the box closed, no search work -- it queued ahead of each edit:
+  // the list is dropped, and run again when the box opens)
+  { const q = $('searchinput').value.trim(), box = $('searchresults');
+    if (!$('search').hidden && (q || box.children.length)) { clearTimeout(searchTimer); searchTimer = setTimeout(() => runSearch(q), opts.fromEdit ? 300 : 0); }
+    else if (box.children.length) { searchSeq++; box.replaceChildren(); box.dataset.q = ''; } }
+  // (the Transform list is the last document's: a load drops it -- its
+  // matches selected nodes of this one; a jq result replaced this one)
+  if (!opts.fromEdit) $('transformresults').replaceChildren();
   // after an edit the selected node moved or changed: its desc read again
   // (copy-node takes its range from it) and the table it shows read again --
   // after every edit: one that took the selected node away leaves the table
@@ -428,7 +463,7 @@ function renderLint() {
     const li = document.createElement('li');
     li.className = 'lint-' + e.severity;
     li.textContent = `${e.severity === 'warning' ? '⚠' : '✕'} line ${e.line}, col ${e.col}: ${e.message}`;
-    li.addEventListener('click', () => { code.scrollToOffset(e.offset); code.selectRange(e.offset, e.offset + 1); });
+    actionable(li, () => { code.scrollToOffset(e.offset); code.selectRange(e.offset, e.offset + 1); });
     return li;
   }));
 }
@@ -454,6 +489,7 @@ async function loadBytes1(src, opts, failed) {
   Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps), readMs: res.readMs, yamlMs: res.yamlMs ? JSON.stringify(res.yamlMs) : '' });
   applyParsed(res, res.text, opts);
   if (res.from) toldFrom(res.from);
+  else if (res.encoding) tell(`not UTF-8: read as ${res.encoding} — Download saves it as UTF-8`);
   performance.mark('jp:load-applied');
   return true;
 }
@@ -709,6 +745,12 @@ async function updateInsight(parts) {
   const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = sch.text; ss.append(pre);
   body.append(ss);
 }
+// a list item that acts on a click -- and on Enter or Space, focused by Tab
+function actionable(li, fn) {
+  li.tabIndex = 0; li.setAttribute('role', 'button');
+  li.addEventListener('click', fn);
+  li.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } });
+}
 function fineText(t) { const p = document.createElement('p'); p.className = 'fine'; p.textContent = t; return p; }
 // a results list driven from its input: Up/Down move the active row (shown
 // and announced: listbox / option / aria-activedescendant), Enter picks it --
@@ -718,7 +760,7 @@ function listKeys(input, list, { stale = () => false, refresh = null } = {}) {
   list.setAttribute('role', 'listbox');
   input.setAttribute('aria-controls', list.id);
   input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list'); input.setAttribute('aria-expanded', 'false');
-  const rows = () => [...list.children].filter((li) => !li.classList.contains('sr-none'));
+  const rows = () => [...list.children].filter((li) => li.tagName === 'LI' && !li.classList.contains('sr-none')); // (a jq result's pre and button are no rows)
   const mark = (li) => {
     for (const r of rows()) { r.classList.toggle('active', r === li); r.setAttribute('aria-selected', String(r === li)); }
     if (li) { if (!li.id) li.id = 'opt-' + (++listSeq); input.setAttribute('aria-activedescendant', li.id); li.scrollIntoView({ block: 'nearest' }); }
@@ -823,7 +865,7 @@ async function runJsonPath() {
   for (const m of r.matches.slice(0, 200)) {
     const li = document.createElement('li');
     li.textContent = m.path + ' = ' + m.preview; // (worker: jsonpath.js previewJSON, a big integer as its digits)
-    li.addEventListener('click', () => tree.select(m.parts || parsePath(m.path)));
+    actionable(li, () => tree.select(m.parts || parsePath(m.path)));
     box.append(li);
   }
 }
@@ -833,11 +875,13 @@ async function runJsonPath() {
 // the current run AND undoes its busy state at once, so a run replacing it
 // starts clean; the ended run then writes nothing.
 let jqWorker = null, jqSeq = 0, jqStop = null;
+const JQ_SHOWN = 1 << 18;
 async function runJq() {
   if (jqStop) jqStop(); // (a new run replaces one still going)
   const box = $('transformresults'); box.replaceChildren();
   const filter = $('jqinput').value.trim();
   if (!filter || !state.rootDesc) return;
+  if (loading) { box.append(fineLi('jq: a document is still opening — run it again once it is open')); return; } // (it read the document being replaced)
   if (!jqWorker) jqWorker = new Worker(new URL('./jq-worker.js', import.meta.url), { type: 'module' });
   const w = jqWorker, id = ++jqSeq, btn = $('jqgo');
   const done = busyAfter($('status'), 'running jq…', 150, $('loadbar'));
@@ -861,7 +905,11 @@ async function runJq() {
   if (r.stopped) { if (!jqStop) box.append(fineLi('jq: stopped')); return; }
   if (r.error != null) { box.append(fineLi('jq: ' + r.error)); return; }
   const text = r.out;
-  const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = text; box.append(pre);
+  // (the first JQ_SHOWN chars shown: a 20 MB result laid out in the page
+  // froze it for 19 s; Replace document takes all of it)
+  const pre = document.createElement('pre'); pre.className = 'insight-schema';
+  pre.textContent = text.length > JQ_SHOWN ? cutText(text, JQ_SHOWN) + '\n…' : text; box.append(pre);
+  if (text.length > JQ_SHOWN) box.append(fineLi(`the first ${fmtBytes(JQ_SHOWN)} of ${fmtBytes(text.length)} shown — Replace document opens all of it`));
   const apply = document.createElement('button'); apply.textContent = 'Replace document with result';
   apply.addEventListener('click', () => {
     const vals = collectTexts(text);
@@ -1003,7 +1051,7 @@ $('shelfsave').addEventListener('click', doShelfSave);
 $('shelfname').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doShelfSave(); } });
 $('help').addEventListener('click', () => { $('helpbox').hidden = !$('helpbox').hidden; });
 $('helpclose').addEventListener('click', () => { $('helpbox').hidden = true; });
-$('searchtoggle').addEventListener('click', () => { const p = $('search'); p.hidden = !p.hidden; if (!p.hidden) $('searchinput').focus(); syncPressed(); });
+$('searchtoggle').addEventListener('click', () => { const p = $('search'); p.hidden = !p.hidden; if (!p.hidden) { $('searchinput').focus(); const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q); } syncPressed(); });
 $('searchclose').addEventListener('click', () => { $('search').hidden = true; });
 $('selpath').addEventListener('click', () => copyText($('selpath').textContent, 'path'));
 $('tree').addEventListener('keydown', (e) => {
@@ -1016,7 +1064,10 @@ listKeys($('searchinput'), $('searchresults'), {
   refresh: () => { clearTimeout(searchTimer); return runSearch($('searchinput').value.trim()); },
 });
 // Enter runs a transform's input, as its button does
-$('jpathinput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('jpathgo').click(); } });
+// (Enter runs the query -- or, a match picked by Up/Down, goes to it; listKeys
+// moves through the matches, as the search box's)
+$('jpathinput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('transformresults').querySelector('li.active')) { e.preventDefault(); e.stopImmediatePropagation(); $('jpathgo').click(); } });
+listKeys($('jpathinput'), $('transformresults'));
 $('jqinput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runJq(); } });
 $('linttoggle').addEventListener('click', () => { $('lintlist').hidden = !$('lintlist').hidden; });
 $('emptyopen').addEventListener('click', () => $('file').click());
@@ -1045,13 +1096,28 @@ window.addEventListener('keydown', (e) => {
   if (e.defaultPrevented && e.key !== 'Escape') return;
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === 'o') { e.preventDefault(); $('file').click(); }
-  else if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); $('search').hidden = false; $('searchinput').focus(); }
+  else if (mod && e.key.toLowerCase() === 'f') {
+    e.preventDefault();
+    if (document.activeElement && document.activeElement !== document.body && !$('search').contains(document.activeElement)) opener.set('search', document.activeElement);
+    $('search').hidden = false; $('searchinput').focus();
+    // (results left out while it was closed: this document's, now)
+    const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q);
+  }
   else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); doDownload(); }
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); doFormat(true); }
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); doCopy(); }
-  else if (e.key === 'Escape') { $('search').hidden = true; $('helpbox').hidden = true; $('share').hidden = true; $('insightpanel').hidden = true; $('schemapanel').hidden = true; $('transformpanel').hidden = true; $('diffpanel').hidden = true; $('shelfpanel').hidden = true; }
+  else if (e.key === 'Escape') {
+    // (a jq run stops with its panel: its Stop was in it)
+    if (jqStop) jqStop();
+    const inPanel = Object.keys(PANEL_BUTTON).find((id) => $(id).contains(document.activeElement));
+    const back = inPanel && (opener.get(inPanel) || $(PANEL_BUTTON[inPanel]));
+    closePanels();
+    if (back && back.isConnected && back.offsetParent !== null) back.focus();
+    else if (inPanel) $('tree').focus();
+  }
   // (? presses the ? button: the family's theme.js owns that key on every site)
 });
+function closePanels() { $('search').hidden = true; $('helpbox').hidden = true; $('share').hidden = true; $('insightpanel').hidden = true; $('schemapanel').hidden = true; $('transformpanel').hidden = true; $('diffpanel').hidden = true; $('shelfpanel').hidden = true; }
 
 const SAMPLE = JSON.stringify({
   name: 'json.place', kind: 'viewer', private: true,

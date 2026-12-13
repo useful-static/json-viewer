@@ -27,11 +27,14 @@ export function createTree(container, opts = {}) {
   // -- a container above it folded, members added before it by an edit
   let selAt = null;
   const placeOf = (r) => (r.seg.root ? { parentPath: null, index: 0, parts: [] } : r.seg.single ? null : { parentPath: r.seg.path, index: r.childIndex, parts: r.parts });
+  let foldedAt = null; // (a folded container holding the selection: its place)
+  const rowAt = (at) => (at.parentPath === null ? 0 : rowIndexForPath(model, at.parentPath, at.index));
   function cursorFromSelection() {
     if (!selAt) return;
-    const row = selAt.parentPath === null ? 0 : rowIndexForPath(model, selAt.parentPath, selAt.index);
-    if (row != null) cursorRow = row;
-    else cursorRow = Math.min(cursorRow, Math.max(0, model.totalRows - 1)); // (inside a folded container)
+    const row = rowAt(selAt);
+    if (row != null) { cursorRow = row; foldedAt = null; return; }
+    const f = foldedAt ? rowAt(foldedAt) : null;
+    cursorRow = f != null ? f : Math.min(cursorRow, Math.max(0, model.totalRows - 1)); // (inside a folded container)
   }
   let pendingRow = null; // the keyboard cursor's row, not yet fetched: selected when its window arrives
   let generation = 0;
@@ -64,13 +67,16 @@ export function createTree(container, opts = {}) {
   // (rows drawn for the pane's height: one hidden -- a table or graph over it
   // -- has none, and drew 4 rows; shown again, or resized, it draws again,
   // the keyboard row in view)
-  let lastH = -1;
+  let lastH = -1, movedHidden = false;
   if (typeof ResizeObserver === 'function') new ResizeObserver(() => {
     const h = container.clientHeight;
     if (h === lastH) return;
     const was = lastH; lastH = h;
     if (!model.totalRows) return;
-    if (was <= 0 && h > 0) ensureVisible(cursorRow);
+    // (shown again: to the selection only if it changed while hidden -- a
+    // graph click; else where it was scrolled)
+    if (was <= 0 && h > 0 && movedHidden) ensureVisible(cursorRow);
+    if (h > 0) movedHidden = false;
     render();
   }).observe(container);
   const sizeSpacer = () => tall.size(model.totalRows * ROW_H);
@@ -166,8 +172,12 @@ export function createTree(container, opts = {}) {
   function toggleRow(parts, desc, index, seg) {
     if (!desc || !(desc.type === 'object' || desc.type === 'array') || !desc.size) return;
     const path = partsKey(parts);
-    if (expanded.has(path)) expanded.delete(path);
-    else expanded.set(path, entryFor(parts, desc, index, seg.root ? null : parentPathOf(parts)));
+    if (expanded.has(path)) {
+      expanded.delete(path);
+      // (the selection inside what folds: the keyboard goes on from the
+      // folded container's row -- the old row number was some other node)
+      if (selAt && selAt.parts.length > parts.length && partsKey(selAt.parts.slice(0, parts.length)) === path) foldedAt = seg.root ? { parentPath: null, index: 0 } : { parentPath: parentPathOf(parts), index };
+    } else expanded.set(path, entryFor(parts, desc, index, seg.root ? null : parentPathOf(parts)));
     rebuild();
   }
 
@@ -288,6 +298,7 @@ export function createTree(container, opts = {}) {
       const row = parts.length === 0 ? 0 : rowIndexForPath(model, parentPath, loc.index);
       pendingRow = null;
       if (row != null) { cursorRow = row; ensureVisible(row); }
+      if (!container.clientHeight) movedHidden = true;
       render();
       onSelect(parts, loc.desc);
       return loc.desc;

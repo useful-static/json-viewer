@@ -50,7 +50,7 @@ export function searchC(c, query, opts = {}) {
   const cap = Math.max(1, opts.cap ?? 500);
   const top = topMatches(cap), score = fuzzyScorer(query); // (the cap best over the whole tree: fuzzy.js)
   const text = c.text;
-  const lq = query.toLowerCase(), q = Array.from({ length: lq.length }, (_, i) => lq.charCodeAt(i)); // (code units, as maybe reads)
+  const lq = query.toLowerCase().replace(/ς/g, 'σ'), q = Array.from({ length: lq.length }, (_, i) => lq.charCodeAt(i)); // (code units, as maybe reads; final sigma folded, as fuzzyScore folds it)
   // [from, to) of the source might hold q as a subsequence (escapes: always
   // maybe); a char past ASCII is folded whole, as fuzzyScore's toLowerCase
   // folds it ("İ" is two chars lower case; a pair is one char). Σ folds by
@@ -62,7 +62,7 @@ export function searchC(c, query, opts = {}) {
       const code = text.charCodeAt(i);
       if (code === 92) return true;
       if (code < 128) { if ((code >= 65 && code <= 90 ? code + 32 : code) === q[qi]) qi++; continue; }
-      if (code === 0x3a3) { if (q[qi] === 0x3c3 || q[qi] === 0x3c2) qi++; continue; }
+      if (code === 0x3a3 || code === 0x3c2) { if (q[qi] === 0x3c3) qi++; continue; }
       const pair = code >= 0xd800 && code < 0xdc00 && i + 1 < to && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00;
       const l = text.slice(i, pair ? i + 2 : i + 1).toLowerCase();
       if (pair) i++;

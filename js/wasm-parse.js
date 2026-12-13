@@ -44,12 +44,25 @@ export function parseFast(text, bytes = null) {
 // spell exactly that text -- or null when they are not valid UTF-8 (their
 // decode then has U+FFFD in place of bad bytes, and only an encode of it
 // matches it)
-export function utf8Text(bytes) {
-  const bom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+// Not UTF-8 (encoding says what it was read as, else null): UTF-16 by its BOM
+// or, with none, by the zero bytes of its first ASCII characters (as RFC 4627
+// tells them apart); bytes that are no UTF-8 by the charset the server named,
+// or else as Windows-1252 (Latin-1's superset) -- read as UTF-8 they were
+// U+FFFD, and the download lost every accented letter, said nowhere.
+export function utf8Text(bytes, charset = null) {
+  const n = bytes.length;
+  const enc = (label) => ({ text: new TextDecoder(label).decode(bytes), utf8: null, encoding: label === 'utf-16le' ? 'UTF-16LE' : label === 'utf-16be' ? 'UTF-16BE' : label });
+  if (n >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) return enc('utf-16le');
+  if (n >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) return enc('utf-16be');
+  if (n >= 4 && bytes[0] !== 0 && bytes[1] === 0 && bytes[2] !== 0 && bytes[3] === 0) return enc('utf-16le');
+  if (n >= 4 && bytes[0] === 0 && bytes[1] !== 0 && bytes[2] === 0 && bytes[3] !== 0) return enc('utf-16be');
+  const bom = n >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
   try {
-    return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), utf8: bom ? bytes.subarray(3) : bytes };
+    return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), utf8: bom ? bytes.subarray(3) : bytes, encoding: null };
   } catch {
-    return { text: new TextDecoder().decode(bytes), utf8: null };
+    let label = 'windows-1252';
+    if (charset) { try { const d = new TextDecoder(charset); if (d.encoding !== 'utf-8') label = d.encoding; } catch { /* (a label TextDecoder does not know) */ } }
+    return enc(label);
   }
 }
 

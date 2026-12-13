@@ -75,6 +75,9 @@ export function createGraph(container, opts = {}) {
       tip.textContent = n.preview !== undefined ? `${n.label}: ${n.preview}` : label;
       g.append(rect, text, tip);
       g.addEventListener('click', () => onSelect(n.parts));
+      // (by keyboard too: Tab to a node, Enter or Space selects it)
+      g.setAttribute('tabindex', '0'); g.setAttribute('role', 'button'); g.setAttribute('aria-label', tip.textContent);
+      g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(n.parts); } });
       svg.append(g);
     }
   }
