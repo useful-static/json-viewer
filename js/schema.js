@@ -94,8 +94,11 @@ function write(acc) {
   return out.length === 0 ? {} : out.length === 1 ? out[0] : { anyOf: out };
 }
 
+// (RFC 5321's dot-atom@domain, ASCII: "é@x.com" and "a..b@x.com" are none; a
+// second 60 is a leap second's alone, so none is taken)
+const EMAIL = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$/;
 const RFC_DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
-const RFC_DATE_TIME = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])[Tt]([01]\d|2[0-3]):[0-5]\d:([0-5]\d|60)(\.\d+)?([Zz]|[+-]([01]\d|2[0-3]):[0-5]\d)$/;
+const RFC_DATE_TIME = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])[Tt]([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?([Zz]|[+-]([01]\d|2[0-3]):[0-5]\d)$/;
 // (the day within its month: 2024-02-30 is no date)
 const dayOk = (v) => { const y = +v.slice(0, 4), m = +v.slice(5, 7), d = +v.slice(8, 10); return d <= [31, (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1]; };
 function stringSchema(v) {
@@ -106,7 +109,7 @@ function stringSchema(v) {
   if (RFC_DATE.test(v) && dayOk(v)) s.format = 'date';
   else if (RFC_DATE_TIME.test(v) && dayOk(v)) s.format = 'date-time';
   else if (detectKind(v).kind === 'url' && /^[\x21-\x7e]+$/.test(v)) s.format = 'uri'; // (a URI is ASCII: http://é.com is an IRI)
-  else if (/^[^@\s\p{C}]+@[^@\s\p{C}]+\.[^@\s\p{C}]+$/u.test(v)) s.format = 'email';
+  else if (EMAIL.test(v)) s.format = 'email';
   else if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)) s.format = 'uuid';
   return s;
 }

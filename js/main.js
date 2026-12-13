@@ -151,7 +151,10 @@ async function flushOnce() {
       // load is applied: the load's own comes after it, and one that fails
       // leaves this edit's text as the document)
       if (loading || !code.isEditor || code.isFilling()) return;
-      count('reparseFull'); res = await reparse(code.getText());
+      // (the whole text holds the changes typed since this edit was taken:
+      // sent again after it, they were applied twice)
+      const whole = code.getText(); code.takeChanges();
+      count('reparseFull'); res = await reparse(whole);
     }
     else { count('reparseDelta'); if (res.spliced) count('reparseSpliced'); } // spliced: only the container around the edit re-parsed
   } catch (err) { tell(err.message); return; }
@@ -305,9 +308,10 @@ const PANEL_BUTTON = { search: 'searchtoggle', share: 'sharebtn', helpbox: 'help
 const opener = new Map();
 // (an item in a menu or in More goes with its closing panel: its button is the opener)
 function openerOf(el) {
-  const m = el.closest('.menu-panel, #morepanel');
-  if (!m) return el;
-  return m.id === 'morepanel' ? $('morebtn') : (m.parentElement.querySelector('.menu-btn') || el);
+  // (More first: a menu folded into it has its button hidden with it)
+  if (el.closest('#morepanel')) return $('morebtn');
+  const m = el.closest('.menu-panel');
+  return m ? (m.parentElement.querySelector('.menu-btn') || el) : el;
 }
 function focusPanel(id) {
   const p = $(id);
@@ -390,13 +394,18 @@ function applyParsed(res, text, opts = {}) {
   if (res.ver !== undefined) docVer = res.ver;
   // text is null for an edit re-parse (the editor holds it; opts.len its length)
   setKind(res.kind || 'json');
-  state.text = text; state.len = text != null ? text.length : opts.len; state.rootDesc = res.root; state.errors = res.errors; state.stats = res.stats;
+  // (null: the editor holds it -- but an edit's reply that comes after Done,
+  // or while a text fills the editor, keeps the text held: it was the
+  // document's, and Download, Copy and Edit read it)
+  if (text != null || (code.isEditor && !code.isFilling())) state.text = text;
+  state.len = text != null ? text.length : opts.len; state.rootDesc = res.root; state.errors = res.errors; state.stats = res.stats;
   // (the worker sends the first problems: how many, and whether any is an error)
   state.errorsTotal = res.errorsTotal ?? res.errors.length; state.hasError = res.hasError ?? res.errors.some((e) => e.severity === 'error');
   if (!opts.fromEdit) state.selectedPath = null;
   $('empty').hidden = true; $('viewer').hidden = false;
   $('urlwarn').hidden = true;
   if (!opts.fromEdit) { if (code.isEditor) code.setText(text, { undoable: !!opts.undoable }); else code.setSource(text, res.errors); }
+  else if (!code.isEditor && state.text != null) code.setSource(state.text, res.errors); // (after Done: its problems, the read-only view's)
   if (code.setDiagnostics) code.setDiagnostics(res.errors);
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
   renderLint();
@@ -682,9 +691,11 @@ async function formatOnce(minify) {
   if (res.mid != null) {
     // the editor must still hold the text the worker formatted (no typing since)
     if (code.isEditor && !code.isFilling() && !code.hasChanges() && code.length() === res.base) {
+      const old = code.getText();
       code.replaceRange(res.from, res.to, res.mid);
       const d = document.documentElement.dataset; d.formatSpan = String(Number(d.formatSpan || 0) + 1); // for the tests
       applyParsed(res, null, { fromEdit: true, keepTree: true, len: res.len });
+      if (code.isFilling()) state.text = old.slice(0, res.from) + res.mid + old.slice(res.to); // (a large span goes in by parts: Download and Copy read this meanwhile)
       tree.select(keepParts || []);
       tell(minify ? 'minified' : 'formatted');
       return;
@@ -756,10 +767,21 @@ async function doCopy() {
 // be in a string, it is written as its escape; elsewhere it is said)
 const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 function wellFormed(text, type) {
+  LONE.lastIndex = 0; // (a /g regex's test() goes on from its last match)
   if (typeof text.isWellFormed === 'function' ? text.isWellFormed() : !LONE.test(text)) return text;
-  if (type === 'application/json') return text.replace(LONE, (c) => '\\u' + c.charCodeAt(0).toString(16));
-  const n = (text.match(LONE) || []).length;
-  tell(`${n.toLocaleString()} unpaired surrogate${n === 1 ? '' : 's'} written as U+FFFD — this format has no escape for them`, 10000);
+  let n = 0;
+  if (type === 'application/json') {
+    // (one after a backslash -- "\" then U+D800, a broken escape -- is not
+    // escaped: "\\ud800" read back is six other chars, a valid string)
+    const out = text.replace(LONE, (c, at) => {
+      let k = at; while (k > 0 && text.charCodeAt(k - 1) === 92) k--;
+      if ((at - k) % 2) { n++; return c; }
+      return '\\u' + c.charCodeAt(0).toString(16);
+    });
+    if (!n) return out;
+    text = out;
+  } else n = (text.match(LONE) || []).length;
+  tell(`${n.toLocaleString()} unpaired surrogate${n === 1 ? '' : 's'} written as U+FFFD — ${type === 'application/json' ? 'each follows a backslash, a broken escape' : 'this format has no escape for them'}`, 10000);
   return text;
 }
 function saveAs(text, type, name) {
@@ -1007,6 +1029,15 @@ async function doRepair() {
   let res;
   try { res = await work('repairing…', 'repair'); } catch (err) { tell('repair failed: ' + err.message); return; }
   if (gen !== loadGen) return; // (New, or another document, since: not this one's)
+  if (code.isEditor && !code.isFilling() && code.hasChanges()) {
+    // (typed while it repaired: the repair is of the text before, and the
+    // typing was dropped. The worker holds the repaired text: given the
+    // editor's back, whole, and the repair asked again)
+    const whole = code.getText(); code.takeChanges();
+    try { applyParsed(await reparse(whole), null, { fromEdit: true, keepTree: true, len: whole.length }); } catch (err) { tell(err.message); }
+    tell('the text changed while repairing; repair again');
+    return;
+  }
   applyParsed(res, res.text, { keepTree: true, undoable: true });
   preRepair = before;
   tell(before ? 'repaired — Ctrl+Z puts the original back' : 'repaired');
@@ -1078,7 +1109,9 @@ async function runJq() {
   apply.addEventListener('click', () => {
     const vals = collectTexts(text);
     if (!vals.length) { tell('no JSON result to apply'); return; }
-    loadText(resultDocument(vals), { name: 'jq result' }); // (numbers as jq wrote them)
+    // (undoable, as Repair: Ctrl+Z in the editor, or the document back when read-only)
+    const before = code.isEditor ? null : { text: currentText(), name: state.name, nameUrl: state.nameUrl };
+    loadText(resultDocument(vals), { name: 'jq result', undoable: true }).then((ok) => { if (ok) preRepair = before; }); // (numbers as jq wrote them)
     $('tree').focus(); // (the button goes with the results it replaced)
   });
   box.append(apply);

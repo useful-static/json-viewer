@@ -113,8 +113,12 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     while (lo < hi) { const m = (lo + hi + 1) >> 1; if (starts[m] <= offset) lo = m; else hi = m - 1; }
     return { line: lo + 1, col: offset - starts[lo] + 1 };
   };
-  const errors = [];
+  const errors = [], reported = new Set();
   const report = (message, offset, severity = 'error') => {
+    // (once at a place: a map's problem seen through 2,000 aliases was said 2,001 times)
+    const said = offset + ' ' + message;
+    if (reported.has(said)) return;
+    reported.add(said);
     const p = linePos(offset);
     errors.push({ message, line: p.line, col: p.col, offset, severity });
   };
@@ -219,12 +223,19 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
   const isMerge = (it) => Y.isScalar(it.key) && typeof it.key.value === 'symbol';
   const mergedItems = (doc, items, active, fixed) => {
     const out = [], at = new Map();
-    const add = (pair, via, src) => {
+    // (a map's own key wins over what its own merges brought, at any
+    // depth: "mid: {<<: *b, x: 2}" merged elsewhere brings x 2, not b's 1 --
+    // but not over what another source brought; among sources, the first.
+    // up: the maps whose merges brought an entry, the map itself first)
+    const TOP = {};
+    const add = (pair, via, src, up) => {
       const kt = keyText(doc, pair.key);
       const j = at.get(kt);
-      if (j !== undefined && (via || out[j].via)) { if (!via) out[j] = pair; return; } // (explicit over merged, in its place; merged: the first)
+      const entry = via ? { key: pair.key, value: pair.value, via, src, up } : pair;
+      const owner = src || TOP;
+      if (j !== undefined && (via || out[j].via)) { const was = out[j]; if (was.up && was.up.includes(owner) && was.src !== owner) out[j] = entry; return; } // (in the overridden entry's place)
       if (j === undefined) at.set(kt, out.length);
-      out.push(via ? { key: pair.key, value: pair.value, via, src } : pair); // (explicit twice: both, a duplicate key)
+      out.push(entry); // (explicit twice: both, a duplicate key)
     };
     const seen = new Set(active);
     const sources = (v) => {
@@ -242,13 +253,14 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
       if (v != null) report('a merge source that is no map (ignored here)', pos);
       return [];
     };
-    const expand = (m, via) => {
+    const expand = (m, via, up) => {
       if (seen.has(m)) return; // (a map merged into itself)
       seen.add(m);
-      for (const p of m.items) { if (isMerge(p)) for (const src of sources(p.value)) expand(src, via); else add(p, via, m); }
+      const mine = [m, ...up];
+      for (const p of m.items) { if (isMerge(p)) for (const src of sources(p.value)) expand(src, via, mine); else add(p, via, m, mine); }
       seen.delete(m);
     };
-    for (const it of items) { if (isMerge(it)) for (const src of sources(it.value)) expand(src, it.value); else add(it, null, null); }
+    for (const it of items) { if (isMerge(it)) for (const src of sources(it.value)) expand(src, it.value, [TOP]); else add(it, null, null, null); }
     return out;
   };
   // where a block collection's entry starts: its "-" or "?" indicator, else
@@ -913,13 +925,18 @@ function duplicateKeys(Y, d, loose = false) {
 // and a directive is only after a document's end: "..." before it.
 class RawNumber { constructor(s) { this.s = s; } }
 const RAW_NUMBER = { identify: (v) => v instanceof RawNumber, default: true, tag: 'tag:json.place,2026:raw-number', stringify: ({ value }) => value.s };
-export function formatYaml(Y, text, indent = 2) {
+export function formatYaml(Y, text, indent = 2) { return formatYamlConverted(Y, text, indent).text; }
+// (and the formatted text's conversion, made by its check: the worker holds
+// it as the new document's -- not converted again. before: the text's own,
+// when the caller holds it)
+export function formatYamlConverted(Y, text, indent = 2, before = null, maxLen = Infinity) {
   const docs = [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: false, keepSourceTokens: true, customTags: [RAW_NUMBER] })];
   if (docs.some((d) => d.errors.length || duplicateKeys(Y, d)?.length !== 0)) throw new Error('YAML: fix the problems before formatting');
   for (const d of docs) {
     Y.visit(d, { Scalar: (_, n) => {
       // (a plain scalar's own text; one with a tag, the tag's to write)
-      if (!n.tag && (typeof n.value === 'number' || typeof n.value === 'bigint') && n.srcToken && n.srcToken.type === 'scalar') n.value = new RawNumber(n.srcToken.source);
+      // (a 1.1 timestamp too: the library wrote it again as UTC -- 2001-12-14t21:59:43.10-05:00 as 2001-12-15T02:59:43.100Z)
+      if (!n.tag && (typeof n.value === 'number' || typeof n.value === 'bigint' || n.value instanceof Date) && n.srcToken && n.srcToken.type === 'scalar') n.value = new RawNumber(n.srcToken.source);
     } });
   }
   let out = '';
@@ -931,10 +948,11 @@ export function formatYaml(Y, text, indent = 2) {
   }
   // (the library's writing, checked: a key !!null "" it wrote "!!null :", the
   // map under it lost on the next read. A Format that changes a value is none)
-  const before = yamlDocument(Y, text), after = yamlDocument(Y, out);
+  before ??= yamlDocument(Y, text, maxLen);
+  const after = yamlDocument(Y, out, maxLen);
   const said = (r) => r.errors.map((e) => e.message).sort().join('\n');
   if (before.text !== after.text || said(before) !== said(after)) throw new Error('YAML: formatting would change this document (a construct the YAML library writes back wrong) — left as written');
-  return out;
+  return { text: out, converted: after };
 }
 
 // a string as a YAML scalar: plain when it cannot read as anything else (a

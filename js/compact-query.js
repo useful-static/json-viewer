@@ -61,7 +61,7 @@ export function searchC(c, query, opts = {}) {
     for (let i = from; i < to && qi < q.length; i++) {
       const code = text.charCodeAt(i);
       if (code === 92) return true;
-      if (code === 0xdf || isMark(code)) return true; // (ß, an accent apart: folded with their neighbours -- the scorer says)
+      if (code === 0xdf || code === 0x1e9e || isMark(code)) return true; // (ß, an accent apart: folded with their neighbours -- the scorer says)
       if (code < 128) { if ((code >= 65 && code <= 90 ? code + 32 : code) === q[qi]) qi++; continue; }
       if (code === 0x3a3 || code === 0x3c2) { if (q[qi] === 0x3c3) qi++; continue; }
       const pair = code >= 0xd800 && code < 0xdc00 && i + 1 < to && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00;

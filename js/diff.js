@@ -18,8 +18,9 @@ export function diff(a, b, cap = CAP) {
 }
 
 function shortInt(v) {
-  const t = String(v), m = /^(-?\d*?)(0{6,})$/.exec(t);
-  return t.length > 21 && m && m[1] && m[1] !== '-' ? `${m[1].length > 2 ? m[1][0] + (m[1][0] === '-' ? m[1][1] + '.' + m[1].slice(2) : '.' + m[1].slice(1)) : m[1]}e${m[2].length + Math.max(0, m[1].replace('-', '').length - 1)}`.replace(/\.e/, 'e') : t;
+  const t = String(v), neg = t[0] === '-', d = neg ? t.slice(1) : t, m = /^(\d*?[1-9])(0{6,})$/.exec(d);
+  if (t.length <= 21 || !m) return t;
+  return (neg ? '-' : '') + d[0] + (m[1].length > 1 ? '.' + m[1].slice(1) : '') + 'e' + (d.length - 1);
 }
 // a value as one short line: a container by its size, a scalar as JSON (capped)
 export function diffPreview(v) {

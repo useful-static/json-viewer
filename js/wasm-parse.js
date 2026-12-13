@@ -86,8 +86,14 @@ export function utf8Text(bytes, charset = null) {
     // read a file whose accents came after it by no evidence, and a tie is
     // Windows-1252. A run is weighed by its first 64 bytes: a 100 MB run of
     // high bytes took seconds to weigh, for no other answer)
+    // (ASCII skipped four bytes at a time: the whole file is read now)
+    const w32 = bytes.byteOffset % 4 === 0 ? new Uint32Array(bytes.buffer, bytes.byteOffset, n >> 2) : null, wn = n >> 2;
     for (let i = 0; i < n && u8 + w1252 < 100000;) {
-      if (bytes[i] < 0x80) { i++; continue; }
+      if (bytes[i] < 0x80) {
+        i++;
+        if (w32 && (i & 3) === 0) { let w = i >> 2; while (w < wn && (w32[w] & 0x80808080) === 0) w++; i = w << 2; }
+        continue;
+      }
       let j = i + 1; while (j < n && bytes[j] >= 0x80) j++;
       if (j - i === 1) { if (j < n) w1252++; i = j; continue; } // (a lone letter, "Ren\xe9e"; the file's last byte alone says nothing)
       const end = Math.min(j, i + 64);
@@ -99,7 +105,8 @@ export function utf8Text(bytes, charset = null) {
         if (need > 0 && m === need) { u8++; k += 1 + need; }
         // (a lead and continuations, too few, the run ending: a cut UTF-8 char
         // and "é…" in Windows-1252 alike -- counted for neither)
-        else if (need > 0 && m > 0 && k + 1 + m === end) k = end;
+        // (or cut by the 64-byte window: no answer either way)
+        else if (need > 0 && k + 1 + m === end && (m > 0 || end < j)) k = end;
         else { odd = true; k++; }
       }
       if (odd) w1252++;

@@ -20,7 +20,7 @@ import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindow
 import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
-import { loadYaml, yamlDocument, yamlEdit, yamlSplit, yamlLocate, pieceJob, runPieceJob, yamlJoin, formatYaml, jsonToYaml, isYamlName, looksLikeYaml } from './yaml.js';
+import { loadYaml, yamlDocument, yamlEdit, yamlSplit, yamlLocate, pieceJob, runPieceJob, yamlJoin, formatYamlConverted, jsonToYaml, isYamlName, looksLikeYaml } from './yaml.js';
 import { csvToJson } from './csv-import.js';
 import { PIECES_MIN } from './yaml-helpers.js';
 
@@ -451,8 +451,9 @@ const handle = async (e) => {
       // YAML: written again by the yaml library -- its comments kept -- and
       // held as the new YAML text (Minify is JSON's)
       if (e.data.minify) { send({ id, error: 'Minify is for JSON: export the document as JSON to minify it' }); return; }
-      const out = formatYaml(await loadYaml(), ysrc, e.data.indent ?? 2);
-      send({ id, text: out, ...(await yamlResult(out)) });
+      // (checked against the document's own conversion, held; its own the new document's)
+      const f = formatYamlConverted(await loadYaml(), ysrc, e.data.indent ?? 2, ylast, MAX_TEXT);
+      send({ id, text: f.text, ...(await yamlResult(f.text, f.converted)) });
     } else if (cmd === 'format') {
       const opts = { minify: !!e.data.minify, indent: e.data.indent ?? 2 };
       // { diff: true } (the editor holds the text): only what changed goes

@@ -83,11 +83,13 @@ export function createTable(container, opts = {}) {
     head.replaceChildren(...columns.map((c, j) => {
       const el = document.createElement('span');
       el.className = 'table-th';
-      // (the "+N more columns" note is no column of the table: a note, the count in aria-colcount)
-      if (j < shownCols) { el.setAttribute('role', 'columnheader'); el.setAttribute('aria-colindex', String(j + 1)); } else el.setAttribute('role', 'note');
+      // (the "+N more columns" note is no column of the table, and a row holds
+      // cells only: hidden there, said as the table's description)
+      if (j < shownCols) { el.setAttribute('role', 'columnheader'); el.setAttribute('aria-colindex', String(j + 1)); } else el.setAttribute('aria-hidden', 'true');
       el.textContent = c;
       return el;
     }));
+    if (columns.length > shownCols) container.setAttribute('aria-description', columns[columns.length - 1]); else container.removeAttribute('aria-description');
     sizeColumns();
   }
 
