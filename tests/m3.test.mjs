@@ -380,3 +380,22 @@ test('sw.js caches every module of the app (one left out: the page dead offline)
   const missing = readdirSync(new URL('../js/', import.meta.url)).filter((f) => f.endsWith('.js') && !listed.has('js/' + f));
   assert.deepEqual(missing, []);
 });
+
+test('hostile input: a wide table is capped, empty regex steps are counted, paths are unambiguous', async () => {
+  const { parseCompact } = await import('../js/json-compact.js');
+  const { tableWindowC } = await import('../js/compact-query.js');
+  const { jsonPath: run } = await import('../js/jsonpath.js');
+  const { jsonPath, parsePath } = await import('../js/path.js');
+  const row = '{' + Array.from({ length: 30000 }, (_, i) => `"k${i}":${i}`).join(',') + '}';
+  const t0 = performance.now();
+  const w = tableWindowC(parseCompact('[' + row + ']'), [], 0, 30);
+  assert.ok(performance.now() - t0 < 2000);
+  assert.equal(w.columns.length, 1000); assert.equal(w.columnsTotal, 30000); assert.equal(w.rows[0][999], '999');
+  const doc = { items: [{ s: 'b'.repeat(10000), re: '()*'.repeat(33000) + 'a' }] };
+  const t1 = performance.now();
+  assert.throws(() => run(doc, '$.items[?search(@.s, @.re)]'), /stopped after/);
+  assert.ok(performance.now() - t1 < 5000);
+  assert.equal(jsonPath([{ key: '$schema' }]), '$["$schema"]');
+  assert.equal(jsonPath([{ key: 'a\u202eb' }]), '$["a\\u202eb"]');
+  assert.deepEqual(parsePath(jsonPath([{ key: 'a\u202eb' }])), [{ key: 'a\u202eb' }]);
+});

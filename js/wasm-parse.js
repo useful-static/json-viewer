@@ -68,11 +68,23 @@ export function utf8Text(bytes, charset = null) {
     let named = null;
     if (charset) { try { named = new TextDecoder(charset).encoding; } catch { /* (a label TextDecoder does not know) */ } }
     const lossy = new TextDecoder('utf-8').decode(bytes);
-    let bad = 0, good = 0;
-    for (let i = 0; i < lossy.length; i++) { const ch = lossy.charCodeAt(i); if (ch === 0xfffd) bad++; else if (ch > 127) good++; }
-    // (good UTF-8 at least as often as bad bytes: a Windows-1252 text with one
-    // byte pair that happens to spell a UTF-8 char -- C9 94 in “CAFÉ” -- is not)
-    if (bom || named === 'utf-8' || good >= bad) return { text: lossy, utf8: null, encoding: 'utf-8', badBytes: bad };
+    let bad = 0;
+    for (let i = 0; i < lossy.length; i++) if (lossy.charCodeAt(i) === 0xfffd) bad++;
+    // (by the bytes' shape: every char past ASCII is two bytes or more in
+    // UTF-8, damaged or not -- a cut char, a CESU-8 pair, C0 80; in
+    // Windows-1252 it is one byte between ASCII ones -- "Ren\xe9e". Runs of
+    // two or more high bytes at least as many as lone ones: UTF-8. A count of
+    // good chars against bad ones misread both: one pair spelling a UTF-8
+    // char, C9 94 in “CAFÉ”, made a Windows-1252 file UTF-8, and a UTF-8 file
+    // with more damage than accents was read as Windows-1252.)
+    let lone = 0, runs = 0;
+    for (let i = 0; i < n;) {
+      if (bytes[i] < 0x80) { i++; continue; }
+      let j = i + 1; while (j < n && bytes[j] >= 0x80) j++;
+      if (j - i === 1) lone++; else runs++;
+      i = j;
+    }
+    if (bom || named === 'utf-8' || runs >= lone) return { text: lossy, utf8: null, encoding: 'utf-8', badBytes: bad };
     return enc(named || 'windows-1252');
   }
 }

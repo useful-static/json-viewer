@@ -135,7 +135,10 @@ async function fetchBytes(url) {
   const why = (err) => (stalled ? new Error(`the server stopped answering (nothing for ${STALL_MS / 1000} s)`) : ac.signal.aborted ? new Error('cancelled: another document was opened') : err);
   try {
     arm();
-    const res = await fetch(url, { signal: ac.signal });
+    // (the origin alone as the Referer -- some hosts refuse a fetch with
+    // none, and the page's own policy is no-referrer; the worker's address
+    // has no ?src= in it either way)
+    const res = await fetch(url, { signal: ac.signal, referrerPolicy: 'strict-origin-when-cross-origin' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const ct = /charset\s*=\s*"?([^";\s]+)/i.exec(res.headers.get('Content-Type') || '');
     fetchCharset = ct ? ct[1] : null;
@@ -577,6 +580,9 @@ const handle = async (e) => {
       send({ id, error: `unknown command ${cmd}` });
     }
   } catch (err) {
+    // (a document nested past what a step can recurse -- Validate's, Diff's:
+    // said as that, not as the engine's "Maximum call stack size exceeded")
+    if (err instanceof RangeError && /call stack/i.test(err.message)) { send({ id, error: `the document nests too deeply for ${cmd === 'validate' ? 'validation' : cmd === 'diff' ? 'a diff' : 'this'}` }); return; }
     send({ id, error: String(err && err.message || err) });
   }
 };

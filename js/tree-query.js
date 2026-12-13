@@ -5,7 +5,7 @@
 import { resolvePath, formatPath, partsKey, keyPart, memberAt, lastMember } from './path.js';
 import { parse } from './json-parse.js';
 import { pickHint, HINT_SCAN } from './hint.js';
-import { cutText } from './limits.js';
+import { cutText, TABLE_MAX_COLS } from './limits.js';
 
 const PREVIEW = 200;
 
@@ -215,12 +215,19 @@ export function tableWindow(root, parts, from, count) {
     tc = { cols, objCount };
     tableCols.set(node, tc);
   }
-  const objCount = tc.objCount, columns = objCount ? tc.cols : ['value'];
+  const objCount = tc.objCount, allColumns = objCount ? tc.cols : ['value'];
+  const columns = allColumns.length > TABLE_MAX_COLS ? allColumns.slice(0, TABLE_MAX_COLS) : allColumns;
   const total = node.size;
   const lo = Math.max(0, from), hi = Math.min(total, lo + Math.max(0, count));
   const rows = [];
-  for (let i = lo; i < hi; i++) rows.push(columns.map((col) => tableCell(node.children[i], col)));
-  return { columns, total, rows, isTable: objCount > 0 };
+  // (a row's members by key, once: per column, every key walked again)
+  for (let i = lo; i < hi; i++) {
+    const el = node.children[i];
+    if (el.type !== 'object') { rows.push(columns.map((col) => tableCell(el, col))); continue; }
+    const at = new Map(); for (const m of el.children) at.set(m.key ?? '', m); // (a repeated key: its last member)
+    rows.push(columns.map((col) => { const m = at.get(col); return m ? cellText(m.node) : ''; }));
+  }
+  return { columns, columnsTotal: allColumns.length, total, rows, isTable: objCount > 0 };
 }
 
 function tableCell(el, col) {

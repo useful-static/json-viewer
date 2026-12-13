@@ -13,7 +13,7 @@ const COL_PAD = 4; // columns drawn past each side of the view
 export function createTable(container, opts = {}) {
   const query = opts.query;
   let parts = [];
-  let columns = [];
+  let columns = [], colsKey = '';
   let total = 0;
   let template = '';
   let colX = null; // each column's left edge, px (and the right edge last)
@@ -89,9 +89,12 @@ export function createTable(container, opts = {}) {
     query.table(parts, from, WINDOW).then((res) => {
       inflight.delete(key);
       if (gen !== generation) return;
-      const fresh = String(res.columns) !== String(columns) || !template;
+      const fresh = String(res.columns) !== colsKey || !template;
+      colsKey = String(res.columns);
       // (a short window is the array's end: a total past it would ask for it again, and again)
-      columns = res.columns; total = res.rows.length < WINDOW ? Math.min(res.total, from + res.rows.length) : res.total;
+      // (past the first TABLE_MAX_COLS: said, in a last header cell)
+      const more = (res.columnsTotal || 0) - res.columns.length;
+      columns = more > 0 ? res.columns.concat(`+${more.toLocaleString()} more columns — Export CSV has all`) : res.columns; total = res.rows.length < WINDOW ? Math.min(res.total, from + res.rows.length) : res.total;
       note.hidden = columns.length > 0;
       res.rows.forEach((row, i) => cache.set(from + i, row));
       tall.size(total * ROW_H); // (first: the header's padding reads the body's scrollbar)
@@ -103,7 +106,7 @@ export function createTable(container, opts = {}) {
   // the columns [c0, c1) the body shows (by their left edges), with COL_PAD
   // more on each side; every column before the widths are known
   function colRange(n) {
-    if (!colX || colX.length !== n + 1) return [0, n];
+    if (!colX || colX.length < n + 1) return [0, n]; // (a row may be short of the header: its last cell says how many more columns)
     const L = body.scrollLeft, R = L + body.clientWidth;
     let lo = 0, hi = n;
     while (lo < hi) { const m = (lo + hi) >> 1; if (colX[m + 1] <= L) lo = m + 1; else hi = m; }
@@ -153,7 +156,7 @@ export function createTable(container, opts = {}) {
 
   return {
     setTarget(p) {
-      generation++; parts = p; cache.clear(); columns = []; total = 0; template = ''; colX = null; note.hidden = true;
+      generation++; parts = p; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; note.hidden = true;
       head.replaceChildren(); layer.replaceChildren(); tall.size(0); spacer.style.width = '1px'; layer.style.minWidth = '';
       tall.reset(); body.scrollLeft = 0; head.scrollLeft = 0;
       fetchWindow(0);
@@ -165,6 +168,6 @@ export function createTable(container, opts = {}) {
       generation++; cache.clear();
       fetchWindow(Math.floor(tall.top() / ROW_H / WINDOW) * WINDOW);
     },
-    clear() { generation++; parts = []; cache.clear(); columns = []; total = 0; template = ''; colX = null; note.hidden = true; head.replaceChildren(); layer.replaceChildren(); tall.size(0); },
+    clear() { generation++; parts = []; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; note.hidden = true; head.replaceChildren(); layer.replaceChildren(); tall.size(0); },
   };
 }

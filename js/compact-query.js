@@ -12,7 +12,7 @@ import { csvCell, csvString, csvHeader } from './csv.js';
 import { yamlString, LONG_KEY } from './yaml.js';
 import { setMember, numberOf, graphWalk, descOf } from './tree-query.js';
 import { pickHint, HINT_SCAN } from './hint.js';
-import { cutText } from './limits.js';
+import { cutText, TABLE_MAX_COLS } from './limits.js';
 
 const NAMES = [null, 'object', 'array', 'string', 'number', 'boolean', 'boolean', 'null', 'error'];
 const PREVIEW = 200;
@@ -626,19 +626,22 @@ export function tableWindowC(c, parts, from, count) {
     tc = { cols, objCount };
     per.set(id, tc);
   }
-  const objCount = tc.objCount, columns = objCount ? tc.cols : ['value'];
+  const objCount = tc.objCount, allColumns = objCount ? tc.cols : ['value'];
+  const columns = allColumns.length > TABLE_MAX_COLS ? allColumns.slice(0, TABLE_MAX_COLS) : allColumns;
   const total = c.count[id];
   const lo = Math.max(0, from), hi = Math.min(total, lo + Math.max(0, count));
   const rows = [];
-  for (let i = lo; i < hi; i++) rows.push(columns.map((col) => cellC(c, ids[i], col)));
-  return { columns, total, rows, isTable: objCount > 0 };
-}
-function cellC(c, el, col) {
-  if (col === 'value' && c.type[el] !== OBJ) return cellText(c, el);
-  if (c.type[el] !== OBJ) return '';
-  let last = -1; // (a repeated key: its last member, as tree-query's tableCell)
-  for (let k = c.first[el]; k >= 0; k = c.next[k]) if ((keyOf(c, k) ?? '') === col) last = k;
-  return last >= 0 ? cellText(c, last) : '';
+  // (a row's members looked up once, by key: per column, every key walked
+  // again -- one row of 30,000 columns took 38 s, a million, the worker for
+  // good)
+  for (let i = lo; i < hi; i++) {
+    const el = ids[i];
+    if (c.type[el] !== OBJ) { rows.push(columns.map((col) => (col === 'value' ? cellText(c, el) : ''))); continue; }
+    const at = new Map(); // (a repeated key: its last member, as tree-query's tableCell)
+    for (let k = c.first[el]; k >= 0; k = c.next[k]) at.set(keyOf(c, k) ?? '', k);
+    rows.push(columns.map((col) => { const k = at.get(col); return k === undefined ? '' : cellText(c, k); }));
+  }
+  return { columns, columnsTotal: allColumns.length, total, rows, isTable: objCount > 0 };
 }
 function cellText(c, id) {
   switch (c.type[id]) {

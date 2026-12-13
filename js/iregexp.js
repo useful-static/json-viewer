@@ -169,11 +169,15 @@ function build(ast) {
   return { start, size: count + copies };
 }
 function run(start, s, whole, tick) {
-  let gen = 0;
+  let gen = 0, walked = 0;
+  // (every state visited counts toward the caller's limit, the empty steps
+  // too: ()*()*()*... has few live states and many empty ones, and a pattern
+  // taken from the document ran for minutes on one string, uncounted)
   const add = (list, st) => {
     const stack = [st];
     while (stack.length) {
       const x = stack.pop();
+      walked++;
       if (x.mark === gen) continue;
       x.mark = gen;
       if (x.eps) for (let i = x.eps.length - 1; i >= 0; i--) stack.push(x.eps[i]);
@@ -189,7 +193,7 @@ function run(start, s, whole, tick) {
     const next = [];
     for (const x of cur) if (x.test && x.test(c.codePointAt(0))) add(next, x.next);
     if (!whole) add(next, start);
-    if (tick) tick(cur.length + 1);
+    if (tick) { tick(cur.length + walked + 1); walked = 0; }
     cur = next;
     if (!cur.length) return false;
   }

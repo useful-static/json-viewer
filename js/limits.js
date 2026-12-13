@@ -4,6 +4,9 @@
 export const MAX_TEXT = 100 * 1048576;        // 100 MiB of text
 export const SHARE_HARD_CAP = 2 * 1048576;    // 2 MiB encoded fragment
 export const SHARE_SOFT_CAP = 32 * 1024;      // warn past this (chat apps truncate)
+// the table's columns: the first this many (a row of a million columns
+// never drew -- one grid track and one header cell each; CSV export has all)
+export const TABLE_MAX_COLS = 1000;
 export const EDIT_DEFAULT_MAX = 10 * 1048576; // a document up to this opens in the editor
 // a YAML one up to this when its edits cannot convert where they land (a parse
 // error, several documents, a flow root: yaml.js yamlEdit) -- each converts

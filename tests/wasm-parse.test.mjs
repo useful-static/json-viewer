@@ -132,26 +132,28 @@ test("a load's bytes: decoded as TextDecoder does, parsed from the bytes themsel
       assert.equal(wasmParse.runs - runs, 1, `${name}: through the module`);
     }
   }
-  // not UTF-8 (a lone continuation byte, a cut 3-byte sequence, an overlong
-  // form): no bytes for the parser; read as Windows-1252 (a Latin-1 file's
-  // letters kept, not U+FFFD), and said so -- or by the charset named
-  for (const bad of [cat(enc('["a'), new Uint8Array([0x80]), enc('"]')), cat(enc('["'), new Uint8Array([0xe4, 0xb8]), enc('"]')), cat(enc('["'), new Uint8Array([0xc0, 0xaf]), enc('"]'))]) {
+  // not UTF-8: a lone high byte between ASCII ones -- a Latin-1 file's
+  // letter -- is read as Windows-1252 (its letters kept, not U+FFFD), and
+  // said so; a run of them -- a cut 3-byte sequence, an overlong form -- is
+  // damaged UTF-8: kept UTF-8, the bad bytes U+FFFD
+  {
+    const bad = cat(enc('["a'), new Uint8Array([0x80]), enc('"]'));
     const { text, utf8, encoding } = utf8Text(bad);
     assert.equal(utf8, null);
     assert.equal(encoding, 'windows-1252');
     assert.equal(text, new TextDecoder('windows-1252').decode(bad));
-    assert.ok(!text.includes('�'));
-    // (with good UTF-8 beside the bad byte -- as many good chars as bad bytes,
-    // or more -- it is UTF-8: only that byte lost)
-    const mixed = cat(enc('["é ü'), bad.subarray(2, bad.length - 2), enc('"]'));
-    // (one pair that happens to be UTF-8 among a Windows-1252 text's bad bytes
-    // is not: C9 94 in “CAFÉ”)
-    const w = new Uint8Array([0x5b, 0x22, 0x52, 0x65, 0x6e, 0xe9, 0x65, 0x20, 0x4c, 0x65, 0x66, 0xe8, 0x76, 0x72, 0x65, 0x20, 0x93, 0x43, 0x41, 0x46, 0xc9, 0x94, 0x22, 0x5d]);
-    assert.equal(utf8Text(w).encoding, 'windows-1252');
-    const m = utf8Text(mixed);
-    assert.equal(m.encoding, 'utf-8'); assert.ok(m.badBytes >= 1); assert.equal(m.text, new TextDecoder().decode(mixed));
+    assert.ok(!text.includes('\ufffd'));
     assert.deepEqual(upToLen(parseFast(text, utf8)), upToLen(parseCompact(text)));
   }
+  for (const bad of [cat(enc('["'), new Uint8Array([0xe4, 0xb8]), enc('"]')), cat(enc('["'), new Uint8Array([0xc0, 0xaf]), enc('"]')), cat(enc('["é ü'), new Uint8Array([0x80]), enc('"]'))]) {
+    const m = utf8Text(bad);
+    assert.equal(m.utf8, null);
+    assert.equal(m.encoding, 'utf-8'); assert.ok(m.badBytes >= 1); assert.equal(m.text, new TextDecoder().decode(bad));
+  }
+  // (one pair that happens to be UTF-8 among a Windows-1252 text's lone high
+  // bytes is not: C9 94 in “CAFÉ”)
+  const w = new Uint8Array([0x5b, 0x22, 0x52, 0x65, 0x6e, 0xe9, 0x65, 0x20, 0x4c, 0x65, 0x66, 0xe8, 0x76, 0x72, 0x65, 0x20, 0x93, 0x43, 0x41, 0x46, 0xc9, 0x94, 0x22, 0x5d]);
+  assert.equal(utf8Text(w).encoding, 'windows-1252');
 });
 
 test('a large text: the UTF-8 room grows, the most nodes a text can have fit', () => {

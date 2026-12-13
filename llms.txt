@@ -40,7 +40,7 @@ A document opened from the device, from a URL, or from a share fragment is read 
 - Edit, with undo and redo. Search. A problems list of every syntax error at once (the count is all of them; the list, the first 200).
 - A shelf of documents saved in this browser only.
 - Numbers stay lossless, including big integers. The app works offline after one online visit; installed, it opens .json, .yaml, .csv and .tsv files.
-- Limits: a document up to 100 MiB; a share link up to 2 MiB (long links may be cut by chat apps past 32 KiB); up to 10 MiB opens in the editor, larger read-only.
+- Limits: a document up to 100 MiB; a share link up to 2 MiB (long links may be cut by chat apps past 32 KiB); up to 10 MiB opens in the editor, larger read-only; the table shows the first 1,000 columns.
 - Back and Forward return to the earlier documents of the visit, with their edits.
 
 ## Help pages

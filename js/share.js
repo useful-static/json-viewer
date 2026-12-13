@@ -168,7 +168,9 @@ export function shareUrl(base, payload, kind = 'json') {
   const u = new URL(base);
   // (the document travels in the fragment; the page's query -- a ?src=
   // address, a token in it -- is not the recipient's, nor the server's)
+  const path = u.searchParams.get('path'); // (the node to show: kept)
   u.search = '';
+  if (path) u.searchParams.set('path', path);
   u.hash = (kind === 'yaml' ? 'yaml=' : 'data=') + payload;
   return u.toString();
 }

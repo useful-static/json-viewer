@@ -2,7 +2,13 @@
 // selection address. Accepts `a.b[0].c` and Hero-style `a.0.b`; keys that are
 // not bare identifiers are bracket-quoted. No dependencies.
 
-const BARE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+// (a name JSONPath reads after a dot -- RFC 9535's member-name-shorthand,
+// ASCII part: "$schema" bare was refused by the JSONPath box)
+const BARE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+// (the direction controls a key can hide -- U+202E made "a\u202Eb.c" show as
+// another path -- written as escapes, which parsePath reads back)
+const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+const quoteKey = (k) => JSON.stringify(k).replace(BIDI, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
 
 // parsePath('a.b[0]["x y"]') -> [{key:'a'},{key:'b'},{index:0},{key:'x y'}]
 export function parsePath(str) {
@@ -49,8 +55,8 @@ export function formatPath(parts) {
   let out = '';
   for (const p of parts) {
     if (p.index !== undefined) out += `[${p.index}]`;
-    else if (BARE.test(p.key) && p.key !== '$') out += (out ? '.' : '') + p.key; // ("$" bare reads as the root)
-    else out += `[${JSON.stringify(p.key)}]`;
+    else if (BARE.test(p.key)) out += (out ? '.' : '') + p.key;
+    else out += `[${quoteKey(p.key)}]`;
   }
   return out;
 }

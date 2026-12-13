@@ -34,7 +34,8 @@ works offline after one online visit (installable PWA; an installed app opens
 
 Limits: a document up to 100 MiB; a share link up to 2 MiB (a warning past
 32 KiB, which chat apps may cut); documents up to 10 MiB open in the editor,
-larger ones read-only (Edit edits them). Back and Forward return to earlier
+larger ones read-only (Edit edits them); the table shows the first 1,000
+columns (CSV export has all). Back and Forward return to earlier
 documents, a dropped or pasted one included, with their edits (the last 8, up
 to 8 MiB each, kept in the page).
 

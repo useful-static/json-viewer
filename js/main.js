@@ -371,7 +371,13 @@ function applyParsed(res, text, opts = {}) {
   // named the shelf entry and the downloads; a new load without one has none)
   if (opts.name !== undefined) { state.name = opts.name; state.nameUrl = !!opts.nameUrl; } else if (!opts.keepTree && !opts.fromEdit) state.name = null;
   document.title = 'json.place' + (state.name ? ` — ${state.name}` : '');
-  if (!opts.fromEdit) tree.select(opts.parts || (opts.path ? parsePath(opts.path) : []));
+  if (!opts.fromEdit) {
+    // (a ?path= that does not parse -- [-1] -- selects the root, said; it threw,
+    // and the rest of the load was skipped)
+    let sel = opts.parts || [];
+    if (!opts.parts && opts.path) { try { sel = parsePath(opts.path); } catch (err) { sel = []; setTimeout(() => tell('path not used: ' + err.message), 0); } }
+    tree.select(sel);
+  }
   if (state.graphView) refreshGraph();
   // (the search list is this document's: run again on a load or an edit --
   // the last document's matches selected the wrong node)
@@ -552,7 +558,9 @@ function loadUrl(url, selectPath = null) {
 function openShare(frag, path) {
   return asLoad(async () => {
     try {
+      const gen = loadGen;
       const res = await work('opening the shared document…', 'parseShare', frag);
+      if (gen !== loadGen) return false; // (New since)
       applyParsed(res, res.text, { path });
       return true;
     } catch (err) { tell('bad share link: ' + err.message); return false; }
@@ -666,10 +674,15 @@ function copyNode() {
 function haveDoc() { if (state.rootDesc || state.len || (code && code.isEditor && code.getText().trim())) return true; // (the editor's text: typing not yet parsed counts)
   tell('no document open — open, paste or drop one first'); return false; }
 // the downloads' name: the opened file's, its extension replaced
-function docBase() {
+// (a URL's last path part, decoded -- never its query, a token in it; a
+// file's name as it is -- "report #3.json")
+function docName() {
   let n = state.name || '';
-  // (a URL's last path part, decoded; a file's name as it is -- "report #3.json")
   if (state.nameUrl) { n = n.split(/[?#]/)[0].split('/').pop() || ''; try { n = decodeURIComponent(n); } catch { /* (as written) */ } }
+  return n;
+}
+function docBase() {
+  let n = docName();
   n = n.replace(/\.(json|jsonc|json5|geojson|ndjson|ya?ml|csv|tsv|txt)(\.gz)?$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim();
   return n || 'document';
 }
@@ -1047,7 +1060,9 @@ async function refreshShelf() {
     const li = document.createElement('li');
     const load = document.createElement('button'); load.textContent = it.name; load.title = new Date(it.savedAt).toLocaleString();
     load.addEventListener('click', async () => {
+      const gen = loadGen; // (New while it is read: not wanted)
       let rec; try { rec = await shelfLoad(it.id); } catch (err) { tell('shelf: ' + err.message); return; }
+      if (gen !== loadGen) return;
       if (!rec) { tell('that document is no longer on the shelf'); refreshShelf(); return; }
       loadText(rec.text, { name: rec.name, yaml: rec.kind === 'yaml' }); $('shelfpanel').hidden = true;
     });
@@ -1059,7 +1074,7 @@ async function refreshShelf() {
 function doSaveShelf() {
   if (!state.len) return;
   $('shelfpanel').hidden = false;
-  $('shelfname').value = (document.title.replace(/^json\.place — /, '') || 'document');
+  $('shelfname').value = docName().trim() || 'document';
   refreshShelf();
   syncPressed();
   $('shelfname').focus();

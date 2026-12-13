@@ -83,7 +83,8 @@ if (!booted) {
     const tb = performance.now();
     adoc.getElementById('edit').click();
     // the editor shows at once; it is ready when the text is in (its fill mark)
-    const marks = (name) => app.contentWindow.performance.getEntriesByName(name).length;
+    // (a mark is kept once by name, the last: its time, not a count, says a new one came)
+    const marks = (name) => { const m = app.contentWindow.performance.getEntriesByName(name).slice(-1)[0]; return m ? m.startTime : 0; };
     const edOk = await until(() => marks('jp:edit-filled') > 0 && adoc.querySelector('#code .cm-content .cm-line'), 60000);
     await raf();
     const enterMs = performance.now() - tb;
