@@ -89,8 +89,9 @@ export function createTable(container, opts = {}) {
     query.table(parts, from, WINDOW).then((res) => {
       inflight.delete(key);
       if (gen !== generation) return;
-      const fresh = String(res.columns) !== colsKey || !template;
-      colsKey = String(res.columns);
+      const shape = (res.columnsTotal || 0) + ':' + String(res.columns); // (a change past the shown columns: the count)
+      const fresh = shape !== colsKey || !template;
+      colsKey = shape;
       // (a short window is the array's end: a total past it would ask for it again, and again)
       // (past the first TABLE_MAX_COLS: said, in a last header cell)
       const more = (res.columnsTotal || 0) - res.columns.length;

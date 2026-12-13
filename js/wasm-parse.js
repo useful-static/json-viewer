@@ -70,21 +70,42 @@ export function utf8Text(bytes, charset = null) {
     const lossy = new TextDecoder('utf-8').decode(bytes);
     let bad = 0;
     for (let i = 0; i < lossy.length; i++) if (lossy.charCodeAt(i) === 0xfffd) bad++;
-    // (by the bytes' shape: every char past ASCII is two bytes or more in
-    // UTF-8, damaged or not -- a cut char, a CESU-8 pair, C0 80; in
-    // Windows-1252 it is one byte between ASCII ones -- "Ren\xe9e". Runs of
-    // two or more high bytes at least as many as lone ones: UTF-8. A count of
-    // good chars against bad ones misread both: one pair spelling a UTF-8
-    // char, C9 94 in “CAFÉ”, made a Windows-1252 file UTF-8, and a UTF-8 file
-    // with more damage than accents was read as Windows-1252.)
-    let lone = 0, runs = 0;
+    // (by the high bytes' runs. UTF-8: each char past ASCII is a run of 2-4
+    // bytes, a lead and continuations (80-BF); damaged, still that shape --
+    // a cut char, a CESU-8 pair, C0 80, a lone surrogate. Windows-1252: a
+    // letter is one byte between ASCII ones -- "Ren\xe9e" -- or two
+    // letters side by side, the second no continuation -- "a\xe7\xe3o",
+    // "Gr\xfc\xdfe". A run valid as UTF-8, or of its shape, counts for
+    // UTF-8; a lone byte or another pair for Windows-1252; the more wins,
+    // a tie Windows-1252 (one pair spelling a UTF-8 char by chance, C9 94 in
+    // "\x93CAF\xc9\x94", is not UTF-8). A charset the server named wins.)
+    if (named && named !== 'utf-8') return enc(named);
+    // (a run's chars of UTF-8's shape: a lead C0-F7 and as many
+    // continuations as it says -- C0 80 and a CESU-8 half included, which
+    // are no valid UTF-8 but are its damage; each counts for UTF-8, and a
+    // run with anything else in it once for Windows-1252: "\xe9\x85",
+    // "é…", is an E9 lead short of a continuation. A char cut by the end of
+    // the file -- a lead and too few continuations -- is UTF-8's damage too)
+    let u8 = 0, w1252 = 0;
     for (let i = 0; i < n;) {
       if (bytes[i] < 0x80) { i++; continue; }
       let j = i + 1; while (j < n && bytes[j] >= 0x80) j++;
-      if (j - i === 1) lone++; else runs++;
+      let k = i, odd = false;
+      while (k < j) {
+        const b0 = bytes[k], need = b0 >= 0xf8 ? -1 : b0 >= 0xf0 ? 3 : b0 >= 0xe0 ? 2 : b0 >= 0xc0 ? 1 : -1;
+        let m = 0;
+        if (need > 0) while (m < need && k + 1 + m < j && (bytes[k + 1 + m] & 0xc0) === 0x80) m++;
+        if (need > 0 && m === need) { u8++; k += 1 + need; }
+        else if (need > 0 && k + 1 + m === n) { u8++; k = j; } // (cut by the end)
+        // (a lead and continuations, too few, the run ending: a cut UTF-8 char
+        // and "é…" in Windows-1252 alike -- counted for neither; the rest decides)
+        else if (need > 0 && k + 1 + m === j) k = j;
+        else { odd = true; k++; }
+      }
+      if (odd) w1252++;
       i = j;
     }
-    if (bom || named === 'utf-8' || runs >= lone) return { text: lossy, utf8: null, encoding: 'utf-8', badBytes: bad };
+    if (bom || named === 'utf-8' || u8 > w1252) return { text: lossy, utf8: null, encoding: 'utf-8', badBytes: bad };
     return enc(named || 'windows-1252');
   }
 }

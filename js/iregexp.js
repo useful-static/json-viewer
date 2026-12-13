@@ -177,9 +177,9 @@ function run(start, s, whole, tick) {
     const stack = [st];
     while (stack.length) {
       const x = stack.pop();
-      walked++;
       if (x.mark === gen) continue;
       x.mark = gen;
+      walked++; // (a state reached again this step is no work: counted once)
       if (x.eps) for (let i = x.eps.length - 1; i >= 0; i--) stack.push(x.eps[i]);
       else list.push(x);
     }
@@ -193,7 +193,7 @@ function run(start, s, whole, tick) {
     const next = [];
     for (const x of cur) if (x.test && x.test(c.codePointAt(0))) add(next, x.next);
     if (!whole) add(next, start);
-    if (tick) { tick(cur.length + walked + 1); walked = 0; }
+    if (tick) { tick(walked + 1); walked = 0; } // (the states this step reached, live ones included)
     cur = next;
     if (!cur.length) return false;
   }

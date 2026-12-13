@@ -370,12 +370,14 @@ function applyParsed(res, text, opts = {}) {
   // (the document's name: kept across a Format, a Repair or an edit -- it
   // named the shelf entry and the downloads; a new load without one has none)
   if (opts.name !== undefined) { state.name = opts.name; state.nameUrl = !!opts.nameUrl; } else if (!opts.keepTree && !opts.fromEdit) state.name = null;
-  document.title = 'json.place' + (state.name ? ` — ${state.name}` : '');
+  // (a URL's file name only: the whole ?src= string, its query and fragment
+  // included, put a link's own words in the title)
+  document.title = 'json.place' + (state.name ? ` — ${docName()}` : '');
   if (!opts.fromEdit) {
     // (a ?path= that does not parse -- [-1] -- selects the root, said; it threw,
     // and the rest of the load was skipped)
     let sel = opts.parts || [];
-    if (!opts.parts && opts.path) { try { sel = parsePath(opts.path); } catch (err) { sel = []; setTimeout(() => tell('path not used: ' + err.message), 0); } }
+    if (!opts.parts && opts.path) { try { sel = parsePath(opts.path); } catch { sel = []; setTimeout(() => tell('the link’s path is not one this document has: the top is shown'), 0); } } // (not echoed: a link's text in the page's voice)
     tree.select(sel);
   }
   if (state.graphView) refreshGraph();
@@ -587,7 +589,19 @@ async function onNav() {
   } else if (params.get('src') || params.get('url')) loadUrl(params.get('src') || params.get('url'), params.get('path'));
   else if (state.rootDesc) { newDoc(); shownEntry = 0; }
 }
+// (framed by another site: shown as a link only -- frame-ancestors is a
+// header, and a host that does not send it left the page frameable, its
+// buttons under another site's clicks)
+function framedElsewhere() {
+  if (window.top === window.self) return false;
+  try { return window.top.location.origin !== location.origin; } catch { return true; }
+}
 async function boot() {
+  if (framedElsewhere()) {
+    const a = document.createElement('a'); a.href = location.href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Open json.place in its own tab';
+    document.body.replaceChildren(a);
+    return;
+  }
   await initCode();
   const frag = readShareFragment(location.hash);
   const params = new URLSearchParams(location.search);
@@ -683,7 +697,9 @@ function docName() {
 }
 function docBase() {
   let n = docName();
-  n = n.replace(/\.(json|jsonc|json5|geojson|ndjson|ya?ml|csv|tsv|txt)(\.gz)?$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim();
+  n = n.replace(/\.(json|jsonc|json5|geojson|ndjson|ya?ml|csv|tsv|txt)(\.gz)?$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
+    .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '') // (direction controls: "photo\u202Egpj.json" read as another extension)
+    .replace(/^[.\s]+/, '').trim(); // (leading dots: a hidden file, or "..")
   return n || 'document';
 }
 async function doCopy() {
@@ -724,7 +740,12 @@ async function doShare() {
   try { ({ payload, kind } = await work('making the link…', 'share')); } catch (err) { tell(err.message); return; }
   if (payload.length > SHARE_HARD_CAP) { tell('too large to share as a link — download the file and share that instead'); return; } // (the worker refuses one as it deflates: share.js)
   if (gen !== loadGen) return; // (New, or another document, since)
-  const url = shareUrl(location.href.split('#')[0], payload, kind);
+  // (the node selected now goes with the link, as ?path= -- the address's
+  // was the load's, and a dropped document had none)
+  const base = new URL(location.href.split('#')[0]);
+  base.searchParams.delete('path');
+  if (state.selectedParts && state.selectedParts.length) base.searchParams.set('path', formatPath(state.selectedParts));
+  const url = shareUrl(base.href, payload, kind);
   let copied = true;
   try { await navigator.clipboard.writeText(url); } catch { copied = false; }
   $('shareurl').value = url; $('share').hidden = false;

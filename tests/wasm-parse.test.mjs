@@ -134,8 +134,9 @@ test("a load's bytes: decoded as TextDecoder does, parsed from the bytes themsel
   }
   // not UTF-8: a lone high byte between ASCII ones -- a Latin-1 file's
   // letter -- is read as Windows-1252 (its letters kept, not U+FFFD), and
-  // said so; a run of them -- a cut 3-byte sequence, an overlong form -- is
-  // damaged UTF-8: kept UTF-8, the bad bytes U+FFFD
+  // said so; a run of UTF-8's shape -- an overlong form, a cut char beside
+  // good UTF-8 -- is damaged UTF-8: kept UTF-8, the bad bytes U+FFFD (a cut
+  // char alone is "é…" in Windows-1252 too: the rest of the file decides)
   {
     const bad = cat(enc('["a'), new Uint8Array([0x80]), enc('"]'));
     const { text, utf8, encoding } = utf8Text(bad);
@@ -145,7 +146,7 @@ test("a load's bytes: decoded as TextDecoder does, parsed from the bytes themsel
     assert.ok(!text.includes('\ufffd'));
     assert.deepEqual(upToLen(parseFast(text, utf8)), upToLen(parseCompact(text)));
   }
-  for (const bad of [cat(enc('["'), new Uint8Array([0xe4, 0xb8]), enc('"]')), cat(enc('["'), new Uint8Array([0xc0, 0xaf]), enc('"]')), cat(enc('["é ü'), new Uint8Array([0x80]), enc('"]'))]) {
+  for (const bad of [cat(enc('["naïve", "'), new Uint8Array([0xe4, 0xb8]), enc('"]')), cat(enc('["'), new Uint8Array([0xc0, 0xaf]), enc('"]')), cat(enc('["é ü'), new Uint8Array([0x80]), enc('"]'))]) {
     const m = utf8Text(bad);
     assert.equal(m.utf8, null);
     assert.equal(m.encoding, 'utf-8'); assert.ok(m.badBytes >= 1); assert.equal(m.text, new TextDecoder().decode(bad));
@@ -154,6 +155,12 @@ test("a load's bytes: decoded as TextDecoder does, parsed from the bytes themsel
   // bytes is not: C9 94 in “CAFÉ”)
   const w = new Uint8Array([0x5b, 0x22, 0x52, 0x65, 0x6e, 0xe9, 0x65, 0x20, 0x4c, 0x65, 0x66, 0xe8, 0x76, 0x72, 0x65, 0x20, 0x93, 0x43, 0x41, 0x46, 0xc9, 0x94, 0x22, 0x5d]);
   assert.equal(utf8Text(w).encoding, 'windows-1252');
+  // (two letters side by side, the second no continuation byte -- "ação",
+  // "Grüße" in Latin-1 -- are Windows-1252, not UTF-8's damage)
+  for (const t of ['{"d":"Informa\xe7\xe3o","w":"Viele Gr\xfc\xdfe"}', '"a\xe7\xe3o"', '{"t":"Caf\xe9\x85","u":"r\xe9sum\xe9\x97final"}', '{"x":"\xc6\xd8\xc5"}']) {
+    const b = Uint8Array.from(t, (ch) => ch.charCodeAt(0));
+    assert.equal(utf8Text(b).encoding, 'windows-1252', t);
+  }
 });
 
 test('a large text: the UTF-8 room grows, the most nodes a text can have fit', () => {

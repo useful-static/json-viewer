@@ -16,6 +16,11 @@ export async function urlFailText(url, err, env = globalThis) {
         : `could not fetch ${url}: the browser would not read this ${u.protocol} link.`;
     }
     if (u.origin !== loc.origin) host = u.host;
+    // (an http: address from an https: page, loopback aside: the browser
+    // blocks it before it is sent -- "did not answer" was wrong)
+    if (loc.protocol === 'https:' && u.protocol === 'http:' && !/^(?:localhost|127\.\d+\.\d+\.\d+|\[::1\])$/i.test(u.hostname)) {
+      return `could not fetch ${url}: the browser blocks an http:// address from this https:// page (mixed content). Use its https:// address, or download the file and drop it here.`;
+    }
   } catch {
     return `could not fetch ${url}: not a URL`;
   }

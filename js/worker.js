@@ -582,7 +582,7 @@ const handle = async (e) => {
   } catch (err) {
     // (a document nested past what a step can recurse -- Validate's, Diff's:
     // said as that, not as the engine's "Maximum call stack size exceeded")
-    if (err instanceof RangeError && /call stack/i.test(err.message)) { send({ id, error: `the document nests too deeply for ${cmd === 'validate' ? 'validation' : cmd === 'diff' ? 'a diff' : 'this'}` }); return; }
+    if (err instanceof RangeError && /call stack/i.test(err.message)) { send({ id, error: cmd === 'validate' ? 'validation ran out of stack — the document nests too deeply, or a schema pattern is too costly on a long value' : `the document nests too deeply for ${cmd === 'diff' ? 'a diff' : 'this'}` }); return; }
     send({ id, error: String(err && err.message || err) });
   }
 };
