@@ -300,6 +300,7 @@ function moveBy(s, d) {
   return s;
 }
 export function editCompact(c, text, from, to) {
+  settle(c); // (a shift still held from the edit before: applied, the tree read as it is)
   const delta = text.length - c.text.length;
   // The parsers read one flat string; text may be a PieceText (piece-text.js),
   // whose flat copy costs the whole text. So a parse reads a window: from its
@@ -507,7 +508,9 @@ export function editCompact(c, text, from, to) {
   for (const x of ancestors) { E[x] = end[x] + delta; N[x] = remap(next[x]); }
   if (run) { E[C] = oldEnd + delta; N[C] = remap(nextC); }
   // after it, every offset moves by delta
-  if (delta) for (let y = y0; y < len; y++) { S[y] += delta; E[y] += delta; if (KS[y] >= 0) KS[y] += delta; }
+  // (held, not applied: every id from y0 on reads delta more -- shift, below;
+  // the loop over the whole tree was ~11 ms at 3 M nodes, every keystroke)
+  const nodeShift = delta && y0 < len ? { y0, d: delta } : null;
   // the new values, ids moved up by A
   T.set(sub.type, A); S.set(sub.start, A); E.set(sub.end, A); K.set(sub.count, A); KS.set(sub.keyStart, A);
   for (let i = 0; i < newSize; i++) { const f = sub.first[i], nx = sub.next[i]; F[A + i] = f < 0 ? f : f + A; N[A + i] = nx < 0 ? nx : nx + A; }
@@ -529,11 +532,13 @@ export function editCompact(c, text, from, to) {
   let L = ls;
   if (b - a === sl.length) L.set(sl, a);
   else { L = new Uint32Array(a + sl.length + ls.length - b); L.set(ls.subarray(0, a)); L.set(sl, a); L.set(ls.subarray(b), a + sl.length); }
-  if (delta) for (let j = a + sl.length; j < L.length; j++) L[j] += delta;
+  const lineShift = delta && a + sl.length < L.length ? { j0: a + sl.length, ld: delta } : null; // (held too: ~9 ms at 4 M lines)
   // depth: the new subtree's, unless the old deepest value was outside it
   let depth;
   if (sub.depth >= c.depth || oldSubDepth < c.depth) depth = Math.max(sub.depth, c.depth);
   else {
+    // (the scan reads every offset: the held shift applied first)
+    if (nodeShift) { applyNodes(S, E, KS, nodeShift.y0, len, nodeShift.d); nodeShift.y0 = len; }
     // it can only have fallen: the first value still at the old depth ends
     // the scan (in most documents one comes early)
     depth = 0; stack.length = 0;
@@ -545,6 +550,7 @@ export function editCompact(c, text, from, to) {
   }
   const nodes = c.nodes - oldCounted + sub.nodes;
   const out = { text, len, type: T, start: S, end: E, first: F, next: N, count: K, keyStart: KS, lineStarts: L, nodes, depth, dups };
+  if ((nodeShift && nodeShift.y0 < len) || lineShift) out.shift = { y0: nodeShift && nodeShift.y0 < len ? nodeShift.y0 : len, d: nodeShift ? nodeShift.d : 0, j0: lineShift ? lineShift.j0 : L.length, ld: lineShift ? lineShift.ld : 0 };
   if (errs) {
     if (errs.some(([e]) => e.severity === 'error')) {
       out.dups = []; out.vals = vals; out.keys = keys;
@@ -890,9 +896,33 @@ export function parseLoose(text, range = null) {
 
 // 1-based line/col of an offset (col counts UTF-16 units, as parse() does)
 export function lineCol(c, offset) {
-  const ls = c.lineStarts;
+  const ls = c.lineStarts, h = c.shift, j0 = h ? h.j0 : Infinity, ld = h ? h.ld : 0;
+  const at = (j) => (j >= j0 ? ls[j] + ld : ls[j]); // (a held shift: settle)
   let lo = 0;
   let hi = ls.length - 1;
-  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (ls[mid] <= offset) lo = mid; else hi = mid - 1; }
-  return { line: lo + 1, col: offset - ls[lo] + 1 };
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (at(mid) <= offset) lo = mid; else hi = mid - 1; }
+  return { line: lo + 1, col: offset - at(lo) + 1 };
 }
+
+// An edit's offset shift, held: { y0, d, j0, ld } -- ids from y0 on read d
+// more (start, end, a key's start), line starts from j0 on ld more. editCompact
+// holds it rather than move every offset after the edit (~20 ms a keystroke
+// near the start of a 60 MB document); point reads add it (startC, endC,
+// keyStartC, lineCol), whole-tree readers settle first, and the worker
+// settles in its idle time, a slice at a time (settle(c, budget)): a slice
+// moves y0 / j0 up, so what is still held is exact.
+function applyNodes(S, E, KS, from, to, d) {
+  for (let y = from; y < to; y++) { S[y] += d; E[y] += d; const k = KS[y]; if (k >= 0) KS[y] = k + d; }
+}
+export function settle(c, budget = Infinity) {
+  const h = c && c.shift;
+  if (!h) return true;
+  const L = c.lineStarts;
+  if (h.y0 < c.len) { const to = Math.min(c.len, h.y0 + budget); applyNodes(c.start, c.end, c.keyStart, h.y0, to, h.d); budget -= to - h.y0; h.y0 = to; }
+  if (budget > 0 && h.j0 < L.length) { const to = Math.min(L.length, h.j0 + budget); for (let j = h.j0; j < to; j++) L[j] += h.ld; h.j0 = to; }
+  if (h.y0 >= c.len && h.j0 >= L.length) { delete c.shift; return true; } // (a settled tree is as a parse makes it)
+  return false;
+}
+export const startC = (c, id) => { const h = c.shift; return h && id >= h.y0 ? c.start[id] + h.d : c.start[id]; };
+export const endC = (c, id) => { const h = c.shift; return h && id >= h.y0 ? c.end[id] + h.d : c.end[id]; };
+export const keyStartC = (c, id) => { const h = c.shift, k = c.keyStart[id]; return h && id >= h.y0 && k >= 0 ? k + h.d : k; };

@@ -8,7 +8,7 @@
 // spelling of it, so two such keys could read as the same), or when the
 // module runs out of memory. Each parse gets its own instance, dropped after:
 // its memory (text, arrays) goes with it.
-import { parseCompact, BAIL } from './json-compact.js';
+import { parseCompact, BAIL, settle } from './json-compact.js';
 import { strEnd, strValue, formatCompact } from './compact-query.js';
 
 let mod = null;
@@ -63,6 +63,7 @@ export const wasmFormat = { runs: 0, steps: null };
 // module parsed; an edit makes a new tree object, which has none
 const utf8 = new WeakMap();
 export function formatFast(c, opts = {}) {
+  settle(c); // (the module reads its offsets whole)
   const text = String(c.text);
   if (!mod || c.errors || text.length < wasmParse.min || c.depth > 1000 || !(text.isWellFormed ? text.isWellFormed() : false)) return formatCompact(c, opts);
   return fmt(c, text, opts) || formatCompact(c, opts);

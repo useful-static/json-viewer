@@ -4,7 +4,10 @@
 // text does not parse it must answer null or INVALID, and INVALID only then.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCompact, parseLoose, editCompact, editStats, editWindow, BAIL, INVALID } from '../js/json-compact.js';
+import { parseCompact, parseLoose, editCompact as editCompact0, settle, editStats, editWindow, BAIL, INVALID, lineCol } from '../js/json-compact.js';
+// (an edited tree may hold its offset shift -- json-compact settle; these
+// tests read its arrays whole, so each edit's tree is settled)
+const editCompact = (...a) => { const r = editCompact0(...a); if (r && typeof r === 'object') settle(r); return r; };
 import { PieceText } from '../js/piece-text.js';
 import { formatC, formatCompact } from '../js/compact-query.js';
 import { generatedDoc, fixtures, scalars } from './sample-docs.mjs';
@@ -257,4 +260,37 @@ test('editCompact: depth falls when the deepest value is replaced', () => {
   const got = editCompact(c, text, at, at + 9);
   assert.deepEqual(flat(got), parseCompact(text));
   assert.equal(got.depth, 2); // was 5; now the 2 inside "b"
+});
+
+// (held: the reads a keystroke's reply and the tree's queries make, before
+// the shift is applied, against a fresh parse of the same text)
+test('an edited tree holding its offset shift reads as a fresh parse does', async () => {
+  const { descC, childrenWindowC, locateC, atOffsetC, resolveC } = await import('../js/compact-query.js');
+  const rows = Array.from({ length: 400 }, (_, i) => `  {"id": ${i}, "name": "n${i}",\n   "tags": ["a", "b"]}`).join(',\n');
+  let text = `{"rows": [\n${rows}\n], "end": true}`, c = parseCompact(text);
+  let held = 0;
+  const at0 = (s, from) => text.indexOf(s, text.indexOf(from));
+  for (const [s, from, ins] of [['5"', '"n5"', 'xyz'], ['"tags"', '"n7"', '\n   '], ['"name": "n9"', '"name": "n9"', '"q": 1, '], ['3"', '"n3"', '']]) {
+    const at = at0(s, from);
+    const t = text.slice(0, at) + ins + text.slice(at + (ins === '' ? 1 : 0));
+    const r = editCompact0(c, t, at, at + (ins === '' ? 1 : 0));
+    assert.ok(r && typeof r === 'object', 'spliced');
+    if (r.shift) held++;
+    const want = parseCompact(t);
+    for (const parts of [[], [{ key: 'rows' }], [{ key: 'rows' }, { index: 300 }], [{ key: 'end' }]]) {
+      assert.deepEqual(descC(r, resolveC(r, parts)), descC(want, resolveC(want, parts)), JSON.stringify(parts));
+      assert.deepEqual(locateC(r, parts), locateC(want, parts));
+    }
+    assert.deepEqual(childrenWindowC(r, [{ key: 'rows' }, { index: 399 }], 0, 5), childrenWindowC(want, [{ key: 'rows' }, { index: 399 }], 0, 5));
+    for (const off of [5, t.indexOf('"n398"'), t.length - 3]) assert.deepEqual(lineCol(r, off), lineCol(want, off));
+    assert.deepEqual(atOffsetC(r, t.indexOf('"n398"') + 1), atOffsetC(want, t.indexOf('"n398"') + 1)); // (settles it)
+    assert.equal(r.shift, undefined);
+    // settled a slice at a time: exact at each step
+    const q = t.indexOf('"tags"'), t2 = t.slice(0, q) + ' ' + t.slice(q), r2 = editCompact0(r, t2, q, q), w2 = parseCompact(t2), p2 = [{ key: 'rows' }, { index: 250 }];
+    assert.ok(r2 && r2.shift, 'held');
+    while (!settle(r2, 997)) assert.deepEqual(descC(r2, resolveC(r2, p2)), descC(w2, resolveC(w2, p2)));
+    assert.deepEqual(descC(r2, resolveC(r2, p2)), descC(w2, resolveC(w2, p2)));
+    text = t; c = parseCompact(t);
+  }
+  assert.ok(held >= 3, `held ${held}`);
 });

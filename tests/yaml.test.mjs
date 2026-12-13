@@ -5,7 +5,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadYaml, yamlDocument, yamlDocumentInPieces, yamlEdit, formatYaml, jsonToYaml, looksLikeYaml, isYamlName } from '../js/yaml.js';
 import { parse } from '../js/json-parse.js';
-import { parseCompact, editCompact } from '../js/json-compact.js';
+import { parseCompact, editCompact as editCompact0, settle } from '../js/json-compact.js';
+// (an edited tree may hold its offset shift -- json-compact settle; these
+// tests read its arrays whole, so each edit's tree is settled)
+const editCompact = (...a) => { const r = editCompact0(...a); if (r && typeof r === 'object') settle(r); return r; };
 import { view, atOffsetC, descC, locateC } from '../js/compact-query.js';
 import { fixtures, scalars, generatedDoc } from './sample-docs.mjs';
 

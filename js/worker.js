@@ -15,7 +15,7 @@ import { detectKind } from './preview.js';
 import { jsonPath } from './jsonpath.js';
 import { diff, diffPreview } from './diff.js';
 import { MAX_TEXT, SHARE_HARD_CAP, tooLarge } from './limits.js';
-import { parseCompact, parseLoose, editCompact, lineCol, BAIL, INVALID } from './json-compact.js';
+import { parseCompact, parseLoose, editCompact, lineCol, settle, BAIL, INVALID } from './json-compact.js';
 import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, searchC, csvC, jsonToYamlC, plainC } from './compact-query.js';
 import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
@@ -57,6 +57,21 @@ const resolve = (parts, { all = false } = {}) => {
   return nid < 0 ? null : view(compact, nid);
 };
 
+// An edit's offset shift is held (json-compact settle): applied here when the
+// worker is idle, a slice at a time, so a query that comes meanwhile is not
+// held up behind it (it reads the shift still held)
+const SETTLE_SLICE = 1 << 19;
+let settling = false;
+function settleIdle() {
+  if (settling || !compact || !compact.shift) return;
+  settling = true;
+  const step = () => {
+    if (!compact || settle(compact, SETTLE_SLICE)) { settling = false; return; }
+    setTimeout(step, 0);
+  };
+  setTimeout(step, 0);
+}
+
 // Every reply goes through send: a reply's problems are its first ERR_CAP
 // (300k repeated keys sent whole were ~0.4 s a keystroke), with how many
 // there are (errorsTotal) and whether any is an error (hasError) -- the page
@@ -70,6 +85,7 @@ function send(msg, transfer) {
     if (es.length > ERR_CAP) msg.errors = es.slice(0, ERR_CAP);
   }
   if (transfer) self.postMessage(msg, transfer); else self.postMessage(msg);
+  settleIdle();
 }
 
 // hold a compact tree; what the main thread is told of it

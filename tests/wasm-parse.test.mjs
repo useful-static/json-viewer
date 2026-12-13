@@ -5,7 +5,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { parseCompact, editCompact, BAIL } from '../js/json-compact.js';
+import { parseCompact, editCompact as editCompact0, settle, BAIL } from '../js/json-compact.js';
+// (an edited tree may hold its offset shift -- json-compact settle; these
+// tests read its arrays whole, so each edit's tree is settled)
+const editCompact = (...a) => { const r = editCompact0(...a); if (r && typeof r === 'object') settle(r); return r; };
 import { formatC, formatCompact } from '../js/compact-query.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from '../js/wasm-parse.js';
 import { generatedDoc, fixtures, scalars } from './sample-docs.mjs';

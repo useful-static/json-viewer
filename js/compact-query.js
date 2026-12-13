@@ -5,7 +5,7 @@
 // features (search, schema, CSV, diff...). A view lives for one request: the
 // worker makes a fresh one each time, so browsing never rebuilds the object
 // tree the compact form replaced.
-import { OBJ, ARR, STR, NUM, TRUE, FALSE, NUL, ERR, lineCol } from './json-compact.js';
+import { OBJ, ARR, STR, NUM, TRUE, FALSE, NUL, ERR, lineCol, settle, startC, endC, keyStartC } from './json-compact.js';
 import { partsKey } from './path.js';
 import { fuzzyScore } from './fuzzy.js';
 import { csvCell, COLUMN_SAMPLE } from './csv.js';
@@ -31,11 +31,13 @@ export function strValue(text, s, e) {
 }
 // a tree from parseLoose holds the keys and string values that are not their
 // literal (recovered from bad text) in c.keys / c.vals
-const keyOf = (c, id) => { if (c.keys && c.keys.has(id)) return c.keys.get(id); const ks = c.keyStart[id]; return strValue(c.text, ks, strEnd(c.text, ks)); };
+// (an edited tree may hold its offset shift: json-compact settle -- these point
+// reads add it; a reader of the whole tree settles first)
+const keyOf = (c, id) => { if (c.keys && c.keys.has(id)) return c.keys.get(id); const ks = keyStartC(c, id); return strValue(c.text, ks, strEnd(c.text, ks)); };
 // (a member's key as a part names it: one that recovered to nothing is '')
 const memberKey = (c, k) => ((c.keyStart[k] < 0 && !(c.keys && c.keys.has(k))) ? '' : (keyOf(c, k) ?? ''));
-const valueOf = (c, id) => (c.vals && c.vals.has(id) ? c.vals.get(id) : strValue(c.text, c.start[id], c.end[id]));
-const rawOf = (c, id) => c.text.slice(c.start[id], c.end[id]);
+const valueOf = (c, id) => (c.vals && c.vals.has(id) ? c.vals.get(id) : strValue(c.text, startC(c, id), endC(c, id)));
+const rawOf = (c, id) => c.text.slice(startC(c, id), endC(c, id));
 
 // fuzzy search (fuzzy.js searchTree's result, from the typed arrays): the
 // same walk -- document order, a member's key then its value, the same early
@@ -43,6 +45,7 @@ const rawOf = (c, id) => c.text.slice(c.start[id], c.end[id]);
 // scored only when its source text holds the query's chars in order (case
 // folded): most do not, and that check allocates nothing.
 export function searchC(c, query, opts = {}) {
+  settle(c);
   const cap = opts.cap ?? 500;
   const matches = [];
   const text = c.text;
@@ -108,6 +111,7 @@ export function searchC(c, query, opts = {}) {
 // to its column through a Map (a repeated key: its first member, as toCSV's
 // find has it)
 export function csvC(c, id) {
+  settle(c);
   if (id < 0) return '';
   const items = c.type[id] === ARR ? childIds(c, id) : [id];
   const cols = [], col = new Map();
@@ -188,6 +192,7 @@ function plainLiteral(text, s, e) {
 // the node at id as a plain JS value (tree-query toPlain's answer, without
 // the object view): for JSONPath, validation and diff
 export function plainC(c, id, exact = false) {
+  settle(c);
   switch (c.type[id]) {
     case OBJ: {
       const o = {};
@@ -206,6 +211,7 @@ export function plainC(c, id, exact = false) {
 // YAML of the whole tree (yaml.js jsonToYaml's answer, from the typed
 // arrays); a key's YAML form is computed once per distinct key
 export function jsonToYamlC(c) {
+  settle(c);
   const out = [];
   const keyYaml = new Map();
   const leaf = (id) => {
@@ -302,7 +308,7 @@ class Member {
   get keyEnd() { return this.c.end[this.id]; }
   get node() { const n = new VNode(this.c, this.id); Object.defineProperty(this, 'node', { value: n }); return n; }
 }
-export const view = (c, id) => new VNode(c, id);
+export const view = (c, id) => (settle(c), new VNode(c, id)); // (its getters read the arrays: settled)
 
 // a view copied out into plain objects, field for field as parse() builds
 // them (the tests compare this with parse()'s tree)
@@ -320,7 +326,7 @@ export function descC(c, id) {
   if (id < 0) return null;
   const t = c.type[id];
   // (a YAML document: positions in its YAML text, c.src; yaml.js yamlDocument)
-  const d = c.src ? { type: NAMES[t], start: c.src.start[id], end: c.src.end[id] } : { type: NAMES[t], start: c.start[id], end: c.end[id] };
+  const d = c.src ? { type: NAMES[t], start: c.src.start[id], end: c.src.end[id] } : { type: NAMES[t], start: startC(c, id), end: endC(c, id) };
   if (t === OBJ || t === ARR) {
     d.size = c.count[id];
     if (t === OBJ && d.size) {
@@ -441,6 +447,7 @@ export function locateC(c, parts) {
 }
 
 export function atOffsetC(c, offset) {
+  settle(c);
   // (a YAML document: its YAML positions, c.src; the values an alias expands
   // to all have the alias's range, so the walk stops at the alias)
   const S = c.src ? c.src.start : c.start, E = c.src ? c.src.end : c.end, K = c.src ? c.src.key : c.keyStart;
@@ -475,6 +482,7 @@ export const formatC = (c, opts) => formatCompact(c, opts).text;
 // keys' positions are new; nothing parses the output back.
 const SPECIAL = /[\\\ud800-\udfff]/g;
 export function formatCompact(c, opts = {}) {
+  settle(c);
   const minify = !!opts.minify;
   const unit = minify ? '' : ' '.repeat(opts.indent ?? 2); // spaces only: nl writes 32s
   const text = String(c.text); // (it reads all of it: a PieceText's flat copy)
@@ -583,6 +591,7 @@ export function formatCompact(c, opts = {}) {
 }
 
 export function tableWindowC(c, parts, from, count) {
+  settle(c);
   const id = resolveC(c, parts);
   if (id < 0 || c.type[id] !== ARR) return { columns: [], total: 0, rows: [], isTable: false };
   const ids = childIds(c, id);
