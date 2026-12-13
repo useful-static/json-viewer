@@ -23,16 +23,18 @@ export function relatedValues(root, parts) {
   // (strings counted by their own value -- no JSON copy of each, a long one
   // held twice -- and the others by their text)
   const strings = new Map(), others = new Map();
-  let missing = 0, nulls = 0;
+  let missing = 0, nulls = 0, order = 0;
   for (const el of arr.children) {
     const node = fieldParts.length ? resolvePath(el, fieldParts) : el;
     if (!node) { missing++; continue; }
     if (node.type === 'null') nulls++;
     const [m, key] = node.type === 'string' ? [strings, node.value] : [others, cellKey(node)];
-    m.set(key, (m.get(key) || 0) + 1);
+    const e = m.get(key);
+    if (e) e.count++; else m.set(key, { count: 1, first: order++ });
   }
-  const all = [...[...strings].map(([v, count]) => ({ v, s: true, count })), ...[...others].map(([v, count]) => ({ v, s: false, count }))];
-  all.sort((a, b) => b.count - a.count);
+  // (most first; a tie in the order the values first appear)
+  const all = [...[...strings].map(([v, e]) => ({ v, s: true, ...e })), ...[...others].map(([v, e]) => ({ v, s: false, ...e }))];
+  all.sort((a, b) => b.count - a.count || a.first - b.first);
   // (the first DISTINCT_CAP, each cut as a table cell is)
   const values = all.slice(0, DISTINCT_CAP).map(({ v, s, count }) => ({ value: s ? (v.length > SHOWN ? JSON.stringify(cutText(v, SHOWN)) + '…' : JSON.stringify(v)) : shown(v), count }));
   return {

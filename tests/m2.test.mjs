@@ -157,3 +157,10 @@ test('census: long values shown cut, every distinct one counted', () => {
   const same = relatedValues(parse(JSON.stringify([{ s: 'y'.repeat(300) }, { s: 'y'.repeat(300) }])).root, parsePath('$[0].s'));
   assert.equal(same.distinct, 1); assert.equal(same.values[0].count, 2);
 });
+
+test('dates in years 0-99 preview; census ties keep document order', () => {
+  assert.equal(previewLabel(detectKind('0050-01-01')), '0050-01-01 (Saturday)');
+  assert.equal(detectKind('0099-02-29').kind, 'none');
+  const c = relatedValues(parse('[1, "a", true, "1", null]').root, parsePath('$[0]'));
+  assert.deepEqual(c.values.map((v) => v.value), ['1', '"a"', 'true', '"1"', 'null']);
+});

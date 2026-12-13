@@ -99,3 +99,8 @@ test('CSV round trip keeps null rows, a "" column, and both writers agree past t
   assert.equal(csvC(parseCompact(past), 0), toCSV(parse(past).root));
   assert.match(toCSV(parse(past).root), /\nX\n$/);
 });
+
+test('csvToJson: a quoted "" header is the key ""; a second one is "column N"', () => {
+  assert.deepEqual(JSON.parse(csvToJson('"","a"\n1,2\n').text), [{ '': 1, a: 2 }]);
+  assert.deepEqual(JSON.parse(csvToJson('"",""\n1,2\n').text), [{ '': 1, 'column 2': 2 }]);
+});

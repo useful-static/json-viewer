@@ -14,6 +14,15 @@ export function buildModel(rootDesc, expanded) {
   const childRowStart = new Map();
   let totalRows = 0;
   const push = (seg) => { seg.rowStart = totalRows; totalRows += seg.count; segments.push(seg); };
+  // (each container's expanded children, found once: a scan of every entry
+  // per entry was 1.4 s a rebuild at 16,000 of them)
+  const kidsOf = new Map();
+  for (const e of expanded.values()) {
+    if (e.parentPath == null || e.parentPath === e.path) continue;
+    let l = kidsOf.get(e.parentPath);
+    if (!l) kidsOf.set(e.parentPath, (l = []));
+    l.push(e);
+  }
 
   push({ root: true, path: '', parts: [], depth: 0, from: 0, count: 1 });
   const rootEntry = expanded.get('');
@@ -24,8 +33,7 @@ export function buildModel(rootDesc, expanded) {
 
   function emitChildren(entry, depth) {
     childRowStart.set(entry.path, totalRows);
-    const kids = [];
-    for (const e of expanded.values()) if (e.parentPath === entry.path && e.path !== entry.path) kids.push(e);
+    const kids = kidsOf.get(entry.path) || [];
     kids.sort((a, b) => a.index - b.index);
     let prev = 0;
     for (const e of kids) {

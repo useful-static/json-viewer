@@ -35,7 +35,7 @@ function isoDate(v) {
   const m = ISO_RE.exec(v);
   if (!m) return null;
   const [y, mo, d, h = 0, mi = 0, s = 0] = m.slice(1, 7).map((x) => (x === undefined ? undefined : Number(x)));
-  const day = new Date(Date.UTC(y, mo - 1, d));
+  const day = new Date(0); day.setUTCFullYear(y, mo - 1, d); // (Date.UTC reads years 0-99 as 1900-1999)
   if (day.getUTCFullYear() !== y || day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d || h > 23 || mi > 59 || s > 59) return null;
   const weekday = DAYS[day.getUTCDay()];
   if (m[4] === undefined) return { text: `${v} (${weekday})` };

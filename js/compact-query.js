@@ -610,8 +610,9 @@ export function tableWindowC(c, parts, from, count) {
 function cellC(c, el, col) {
   if (col === 'value' && c.type[el] !== OBJ) return cellText(c, el);
   if (c.type[el] !== OBJ) return '';
-  for (let k = c.first[el]; k >= 0; k = c.next[k]) if ((keyOf(c, k) ?? '') === col) return cellText(c, k);
-  return '';
+  let last = -1; // (a repeated key: its last member, as tree-query's tableCell)
+  for (let k = c.first[el]; k >= 0; k = c.next[k]) if ((keyOf(c, k) ?? '') === col) last = k;
+  return last >= 0 ? cellText(c, last) : '';
 }
 function cellText(c, id) {
   switch (c.type[id]) {

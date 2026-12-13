@@ -761,11 +761,10 @@ async function runJsonPath() {
   await flushEdits(); // (the worker queries its copy)
   if (!state.rootDesc) return;
   let r; try { r = await work('querying…', 'jsonpath', { expr }); } catch (err) { box.append(fineLi(err.message)); return; }
-  box.append(fineLi(`${r.total} match${r.total === 1 ? '' : 'es'}`));
+  box.append(fineLi(r.more ? `more than ${r.total.toLocaleString()} matches (the first ${Math.min(200, r.total)} shown)` : `${r.total.toLocaleString()} match${r.total === 1 ? '' : 'es'}${r.total > 200 ? ' (the first 200 shown)' : ''}`));
   for (const m of r.matches.slice(0, 200)) {
     const li = document.createElement('li');
-    // (a big integer is a BigInt: written as its digits)
-    li.textContent = m.path + ' = ' + JSON.stringify(m.value, (k, v) => (typeof v === 'bigint' ? (JSON.rawJSON ? JSON.rawJSON(String(v)) : String(v)) : v));
+    li.textContent = m.path + ' = ' + m.preview; // (worker: jsonpath.js previewJSON, a big integer as its digits)
     li.addEventListener('click', () => tree.select(m.parts || parsePath(m.path)));
     box.append(li);
   }

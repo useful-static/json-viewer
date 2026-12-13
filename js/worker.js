@@ -12,7 +12,7 @@ import { inferSchema, inferDocumentSchema } from './schema.js';
 import { relatedValues } from './census.js';
 import { toCSV } from './csv.js';
 import { detectKind } from './preview.js';
-import { jsonPath } from './jsonpath.js';
+import { jsonPath, previewJSON } from './jsonpath.js';
 import { diff, diffPreview } from './diff.js';
 import { MAX_TEXT, SHARE_HARD_CAP, tooLarge, firstProblems } from './limits.js';
 import { parseCompact, parseLoose, editCompact, lineCol, settle, BAIL, INVALID } from './json-compact.js';
@@ -481,10 +481,12 @@ const handle = async (e) => {
       const out = jsonrepair(flat());
       send({ id, text: out, ...parseResult(out) });
     } else if (cmd === 'jsonpath') {
-      const matches = jsonPath(plainDoc(true), e.data.expr);
+      // (the first 1000, each a short preview -- not its value: the page shows
+      // a line of each, and $ alone is the whole document)
+      const matches = jsonPath(plainDoc(true), e.data.expr, { cap: 1000 });
       // (parts: the node each names, a repeated key's last -- the value shown)
-      const out = matches.slice(0, 1000).map((m) => ({ ...m, parts: lastOfDoc(parsePath(m.path)) }));
-      send({ id, matches: out, total: matches.length });
+      const out = matches.map((m) => ({ path: m.path, parts: lastOfDoc(m.parts), preview: previewJSON(m.value) }));
+      send({ id, matches: out, total: matches.length, more: !!matches.more });
     } else if (cmd === 'diff') {
       // the second document: YAML (a .yaml/.yml file, or a text that reads as
       // YAML) through its JSON; a valid JSON one through the fast parser and

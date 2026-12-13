@@ -20,7 +20,9 @@ async function tx(mode, fn) {
       const t = db.transaction(STORE, mode);
       const out = fn(t.objectStore(STORE));
       t.oncomplete = () => res(out && out.result !== undefined ? out.result : undefined);
-      t.onerror = () => rej(t.error);
+      // (a failed request: its error -- the transaction's is still null then,
+      // set as it aborts next)
+      t.onerror = (e) => rej((e.target && e.target.error) || t.error || new Error('the shelf could not be read'));
       t.onabort = () => rej(t.error || new Error('not saved: the browser refused it'));
     });
   } finally { db.close(); }

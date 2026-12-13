@@ -1,140 +1,398 @@
-// json.place JSONPath: query/extract over a plain JS value. A practical subset
-// of JSONPath — root $, child .key / ['key'], index [n], wildcard [*] / .*,
-// recursive descent ..key, slice [a:b:c], and filter [?(@.k op v)]. Returns the
-// matched values with their paths. Pure; Node-testable.
+// json.place JSONPath (RFC 9535) over a plain JS value: $ and @, .name and
+// ['name'], [index], [*] and .*, slices [start:end:step] (a negative step
+// walks back), unions [a,b], descendants ..x, and filters [?expr] -- ||, &&,
+// !, ( ), comparisons == != < <= > >= with RFC semantics (different types are
+// never ordered; a missing value equals only a missing one), existence tests,
+// and the functions length, count, match, search, value. Accepted beyond the
+// RFC: a query without its leading $ (".a", "a.b"), a - inside a .name, and
+// the [?(...)] form most JSONPath tools write (it is a parenthesized filter).
+// A number literal is read exactly (tree-query numberOf: a big integer is a
+// BigInt, as the document's values are).
+//
+// Matches stream in document order, depth first: at most cap are kept (then
+// result.more), and a query doing more than LIMIT steps stops with an error,
+// so a query like $..a..a..a on a deep document cannot take the worker down.
+// Each match: { path (as path.js jsonPath shows one), parts, value }.
+// Pure; Node-testable.
 
 import { numberOf } from './tree-query.js';
+import { jsonPath as showPath } from './path.js';
 
-export function jsonPath(value, expr) {
-  const tokens = tokenize(expr);
+const LIMIT = 20e6;
+const NOTHING = Symbol('nothing');
+const STOP = Symbol('stop');
+
+export function jsonPath(value, expr, opts = {}) {
+  const cap = opts.cap ?? Infinity;
+  const q = parse(expr);
   const out = [];
-  walk(value, tokens, 0, '$', out);
+  const ctx = { root: value, steps: 0 };
+  const parts = [];
+  try {
+    run(q.segs, 0, value, parts, ctx, (v) => {
+      if (out.length >= cap) throw STOP;
+      const p = parts.slice();
+      out.push({ path: showPath(p), parts: p, value: v });
+    });
+  } catch (err) {
+    if (err !== STOP) throw err;
+    out.more = true;
+  }
   return out;
 }
 
-// (a .key's characters: any but the syntax's and white space -- "$.名前")
-const KEY_CHAR = /[^.[\]\s()?*@'",=<>!&|]/u;
-// (a matched key in a result path, as path.js formatPath writes one)
-const BARE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
-const step = (path, k) => path + (BARE.test(k) && k !== '$' ? '.' + k : `[${JSON.stringify(k)}]`);
+// -- parsing ---------------------------------------------------------------
+class Syntax extends Error {}
+function parse(expr) {
+  let s = String(expr ?? '').trim();
+  if (!s) throw new Error('JSONPath: empty query');
+  if (s[0] !== '$') s = '$' + (s[0] === '.' || s[0] === '[' ? '' : '.') + s; // (lenient: "a.b", ".a")
+  const p = { s, i: 1 };
+  const segs = segments(p);
+  ws(p);
+  if (p.i < s.length) fail(p, 'unexpected ' + JSON.stringify(s[p.i]));
+  return { segs };
+}
+function fail(p, msg) { throw new Syntax(`JSONPath: ${msg} at character ${p.i + 1}`); }
+function ws(p) { while (p.i < p.s.length && ' \t\n\r'.includes(p.s[p.i])) p.i++; }
+
+function segments(p) {
+  const segs = [];
+  for (;;) {
+    const back = p.i;
+    ws(p);
+    const s = p.s;
+    if (s[p.i] === '.' && s[p.i + 1] === '.') {
+      p.i += 2;
+      if (s[p.i] === '[') segs.push({ desc: true, sels: bracket(p) });
+      else if (s[p.i] === '*') { p.i++; segs.push({ desc: true, sels: [{ t: '*' }] }); }
+      else segs.push({ desc: true, sels: [{ t: 'name', name: shorthand(p) }] });
+    } else if (s[p.i] === '.') {
+      p.i++;
+      if (s[p.i] === '*') { p.i++; segs.push({ desc: false, sels: [{ t: '*' }] }); }
+      else segs.push({ desc: false, sels: [{ t: 'name', name: shorthand(p) }] });
+    } else if (s[p.i] === '[') {
+      segs.push({ desc: false, sels: bracket(p) });
+    } else { p.i = back; return segs; }
+  }
+}
+const nameFirst = (c) => /[A-Za-z_]/.test(c) || c.charCodeAt(0) >= 0x80;
+function shorthand(p) {
+  const s = p.s, at = p.i;
+  if (p.i >= s.length || !nameFirst(s[p.i])) fail(p, 'a name after "."');
+  while (p.i < s.length && (nameFirst(s[p.i]) || /[0-9-]/.test(s[p.i]))) p.i++;
+  return s.slice(at, p.i);
+}
+function bracket(p) {
+  p.i++; // [
+  const sels = [];
+  for (;;) {
+    ws(p);
+    sels.push(selector(p));
+    ws(p);
+    if (p.s[p.i] === ',') { p.i++; continue; }
+    if (p.s[p.i] === ']') { p.i++; return sels; }
+    fail(p, p.i >= p.s.length ? 'a "]"' : 'a "," or "]" instead of ' + JSON.stringify(p.s[p.i]));
+  }
+}
+function selector(p) {
+  const c = p.s[p.i];
+  if (c === "'" || c === '"') return { t: 'name', name: string(p) };
+  if (c === '*') { p.i++; return { t: '*' }; }
+  if (c === '?') { p.i++; ws(p); return { t: '?', test: logicalOr(p) }; }
+  if (c === ':' || c === '-' || (c >= '0' && c <= '9')) {
+    const a = c === ':' ? undefined : int(p);
+    ws(p);
+    if (p.s[p.i] !== ':') { if (a === undefined) fail(p, 'an index'); return { t: 'index', index: a }; }
+    p.i++; ws(p);
+    const b = /[-0-9]/.test(p.s[p.i] || '') ? int(p) : undefined;
+    ws(p);
+    let step;
+    if (p.s[p.i] === ':') { p.i++; ws(p); step = /[-0-9]/.test(p.s[p.i] || '') ? int(p) : undefined; }
+    return { t: 'slice', start: a, end: b, step };
+  }
+  fail(p, p.i >= p.s.length ? 'a selector' : 'a selector instead of ' + JSON.stringify(c));
+}
+// an index or slice bound: a whole number, no leading zero, within +-(2^53 - 1)
+function int(p) {
+  const m = /^-?(?:0|[1-9][0-9]*)/.exec(p.s.slice(p.i, p.i + 40));
+  if (!m || m[0] === '-0') fail(p, 'a whole number');
+  if (/^[.eE]/.test(p.s[p.i + m[0].length] || '')) fail(p, 'a whole number (an index or a slice bound)');
+  const n = Number(m[0]);
+  if (!Number.isSafeInteger(n)) fail(p, 'a number within +-(2^53 - 1)');
+  p.i += m[0].length;
+  return n;
+}
+// a quoted string, its escapes read (\b \f \n \r \t \/ \\ \' \" \uXXXX)
+function string(p) {
+  const s = p.s, q = s[p.i++];
+  let out = '';
+  for (;;) {
+    if (p.i >= s.length) fail(p, 'the closing ' + q);
+    const c = s[p.i];
+    if (c === q) { p.i++; return out; }
+    if (c === '\\') {
+      const e = s[p.i + 1];
+      const simple = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', '/': '/', '\\': '\\' };
+      if (e in simple) { out += simple[e]; p.i += 2; continue; }
+      if (e === q) { out += q; p.i += 2; continue; }
+      if (e === 'u') {
+        const h = s.slice(p.i + 2, p.i + 6);
+        if (!/^[0-9a-fA-F]{4}$/.test(h)) fail(p, 'four hex digits after \\u');
+        out += String.fromCharCode(parseInt(h, 16)); p.i += 6; continue;
+      }
+      fail(p, 'an escape (\\b \\f \\n \\r \\t \\/ \\\\ \\' + q + ' \\uXXXX)');
+    }
+    if (c.charCodeAt(0) < 0x20) fail(p, 'no control character in a string');
+    out += c; p.i++;
+  }
+}
+
+// filters: compiled to functions of (current node value, ctx)
+function logicalOr(p) {
+  const list = [logicalAnd(p)];
+  for (;;) { ws(p); if (p.s.startsWith('||', p.i)) { p.i += 2; ws(p); list.push(logicalAnd(p)); } else break; }
+  return list.length === 1 ? list[0] : (v, ctx) => list.some((f) => f(v, ctx));
+}
+function logicalAnd(p) {
+  const list = [basic(p)];
+  for (;;) { ws(p); if (p.s.startsWith('&&', p.i)) { p.i += 2; ws(p); list.push(basic(p)); } else break; }
+  return list.length === 1 ? list[0] : (v, ctx) => list.every((f) => f(v, ctx));
+}
+const OPS = ['==', '!=', '<=', '>=', '<', '>'];
+function basic(p) {
+  ws(p);
+  if (p.s[p.i] === '!') {
+    p.i++; ws(p);
+    if (p.s[p.i] === '(') { const f = paren(p); return (v, ctx) => !f(v, ctx); }
+    const t = operand(p);
+    const f = asTest(p, t);
+    return (v, ctx) => !f(v, ctx);
+  }
+  if (p.s[p.i] === '(') return paren(p);
+  const a = operand(p);
+  ws(p);
+  const op = OPS.find((o) => p.s.startsWith(o, p.i));
+  if (!op && (p.s[p.i] === '=' || p.s.startsWith('=~', p.i))) fail(p, p.s[p.i + 1] === '~' ? 'match(@.x, \'regex\') or search(...) for a regular expression (no =~)' : '"==" to compare (a single "=" is no operator)');
+  if (!op) return asTest(p, a);
+  p.i += op.length; ws(p);
+  const b = operand(p);
+  const fa = comparable(p, a), fb = comparable(p, b);
+  return (v, ctx) => compare(fa(v, ctx), op, fb(v, ctx));
+}
+function paren(p) {
+  p.i++; ws(p);
+  const f = logicalOr(p);
+  ws(p);
+  if (p.s[p.i] !== ')') fail(p, 'a ")"');
+  p.i++;
+  return f;
+}
+// an operand: { kind: 'literal' | 'query' | 'fn', ... }
+function operand(p) {
+  const s = p.s, c = s[p.i];
+  if (c === '@' || c === '$') {
+    p.i++;
+    const segs = segments(p);
+    const singular = segs.every((g) => !g.desc && g.sels.length === 1 && (g.sels[0].t === 'name' || g.sels[0].t === 'index'));
+    return { kind: 'query', rel: c === '@', segs, singular };
+  }
+  if (c === "'" || c === '"') return { kind: 'literal', value: string(p) };
+  const num = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?/.exec(s.slice(p.i, p.i + 400));
+  if (num && (c === '-' || (c >= '0' && c <= '9'))) { p.i += num[0].length; return { kind: 'literal', value: numberOf(num[0], true) }; }
+  for (const [w, value] of [['true', true], ['false', false], ['null', null]]) {
+    if (s.startsWith(w, p.i) && !/[A-Za-z0-9_]/.test(s[p.i + w.length] || '')) { p.i += w.length; return { kind: 'literal', value }; }
+  }
+  const fn = /^[a-z][a-z0-9_]*(?=\s*\()/.exec(s.slice(p.i, p.i + 40));
+  if (fn) return call(p, fn[0]);
+  fail(p, p.i >= s.length ? 'a value or a query' : 'a value or a query instead of ' + JSON.stringify(c));
+}
+// the standard functions: [argument types, result type]
+const FNS = {
+  length: [['value'], 'value'], count: [['nodes'], 'value'], value: [['nodes'], 'value'],
+  match: [['value', 'value'], 'logical'], search: [['value', 'value'], 'logical'],
+};
+function call(p, name) {
+  const at = p.i;
+  p.i += name.length; ws(p); p.i++; // (
+  const sig = FNS[name];
+  if (!sig) { p.i = at; fail(p, `no function ${name}() (length, count, match, search, value)`); }
+  const args = [];
+  ws(p);
+  if (p.s[p.i] !== ')') {
+    for (;;) {
+      ws(p);
+      args.push(operand(p));
+      ws(p);
+      if (p.s[p.i] === ',') { p.i++; continue; }
+      if (p.s[p.i] === ')') break;
+      fail(p, 'a "," or ")"');
+    }
+  }
+  p.i++;
+  if (args.length !== sig[0].length) { p.i = at; fail(p, `${name}() takes ${sig[0].length} argument${sig[0].length > 1 ? 's' : ''}`); }
+  const fs = args.map((a, k) => (sig[0][k] === 'nodes' ? nodesOf(p, a, name) : comparable(p, a)));
+  const impl = IMPL[name];
+  return { kind: 'fn', name, type: sig[1], run: (v, ctx) => impl(...fs.map((f) => f(v, ctx))) };
+}
+function nodesOf(p, a, name) {
+  if (a.kind !== 'query') fail(p, `${name}() takes a query`);
+  return (v, ctx) => { const got = []; run(a.segs, 0, a.rel ? v : ctx.root, null, ctx, (x) => got.push(x)); return got; };
+}
+// a value to compare: a literal, a singular query (its one value, or NOTHING),
+// or a function giving a value
+function comparable(p, a) {
+  if (a.kind === 'literal') return () => a.value;
+  if (a.kind === 'query') {
+    if (!a.singular) fail(p, 'a query that names one value here (names and indexes only: no *, .., [?], slice or union)');
+    return (v, ctx) => { let got = NOTHING; run(a.segs, 0, a.rel ? v : ctx.root, null, ctx, (x) => { got = x; }); return got; };
+  }
+  if (a.type !== 'value') fail(p, `${a.name}() is true or false, not a value to compare`);
+  return a.run;
+}
+// a test: a query (does it select anything?) or a true/false function
+function asTest(p, a) {
+  if (a.kind === 'query') return (v, ctx) => { let any = false; try { run(a.segs, 0, a.rel ? v : ctx.root, null, ctx, () => { any = true; throw STOP; }); } catch (e) { if (e !== STOP) throw e; } return any; };
+  if (a.kind === 'fn' && a.type === 'logical') return a.run;
+  fail(p, a.kind === 'fn' ? `${a.name}() gives a value: compare it (${a.name}(...) > 0)` : 'a comparison (a value alone is no test)');
+}
+
+// -- evaluation --------------------------------------------------------------
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const own = (v, k) => Object.hasOwn(v, k);
-function tokenize(expr) {
-  const s = String(expr || '').trim().replace(/^\$/, '');
-  const tokens = [];
+// segment k on, from value: emit(v) for each match (parts, when tracked, is its path)
+function run(segs, k, value, parts, ctx, emit) {
+  if (++ctx.steps > LIMIT) throw new Error(`JSONPath: stopped after ${LIMIT.toLocaleString('en')} steps -- the query does too much work on this document`);
+  if (k === segs.length) { emit(value); return; }
+  const seg = segs[k];
+  const next = (v, part) => {
+    if (parts) parts.push(part);
+    run(segs, k + 1, v, parts, ctx, emit);
+    if (parts) parts.pop();
+  };
+  if (!seg.desc) { for (const sel of seg.sels) select(sel, value, ctx, next); return; }
+  // (descendants: the node and each below it, a node before those below it)
+  const visit = (v) => {
+    if (++ctx.steps > LIMIT) throw new Error(`JSONPath: stopped after ${LIMIT.toLocaleString('en')} steps -- the query does too much work on this document`);
+    for (const sel of seg.sels) select(sel, v, ctx, next);
+    if (Array.isArray(v)) for (let i = 0; i < v.length; i++) { if (parts) parts.push({ index: i }); visit(v[i]); if (parts) parts.pop(); }
+    else if (isObj(v)) for (const key of Object.keys(v)) { if (parts) parts.push({ key }); visit(v[key]); if (parts) parts.pop(); }
+  };
+  visit(value);
+}
+function select(sel, v, ctx, next) {
+  switch (sel.t) {
+    case 'name': if (isObj(v) && own(v, sel.name)) next(v[sel.name], { key: sel.name }); return;
+    case '*':
+      if (Array.isArray(v)) for (let i = 0; i < v.length; i++) next(v[i], { index: i });
+      else if (isObj(v)) for (const key of Object.keys(v)) next(v[key], { key });
+      return;
+    case 'index': {
+      if (!Array.isArray(v)) return;
+      const i = sel.index < 0 ? v.length + sel.index : sel.index;
+      if (i >= 0 && i < v.length) next(v[i], { index: i });
+      return;
+    }
+    case 'slice': {
+      if (!Array.isArray(v)) return;
+      const len = v.length, step = sel.step ?? 1;
+      if (step === 0) return;
+      const norm = (i) => (i >= 0 ? i : len + i);
+      if (step > 0) {
+        const lo = Math.min(Math.max(norm(sel.start ?? 0), 0), len), hi = Math.min(Math.max(norm(sel.end ?? len), 0), len);
+        for (let i = lo; i < hi; i += step) next(v[i], { index: i });
+      } else {
+        const hi = Math.min(Math.max(norm(sel.start ?? len - 1), -1), len - 1), lo = Math.min(Math.max(sel.end === undefined ? -1 : norm(sel.end), -1), len - 1);
+        for (let i = hi; i > lo; i += step) next(v[i], { index: i });
+      }
+      return;
+    }
+    case '?':
+      if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) if (sel.test(v[i], ctx)) next(v[i], { index: i }); }
+      else if (isObj(v)) { for (const key of Object.keys(v)) if (sel.test(v[key], ctx)) next(v[key], { key }); }
+  }
+}
+
+// comparisons (RFC 9535 2.3.5.2.2)
+const isNum = (v) => typeof v === 'number' || typeof v === 'bigint';
+function equal(a, b) {
+  if (a === NOTHING || b === NOTHING) return a === b;
+  if (isNum(a) && isNum(b)) return a == b; // eslint-disable-line eqeqeq -- (a BigInt and a Number, by value)
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => equal(x, b[i]));
+  if (isObj(a)) {
+    if (!isObj(b)) return false;
+    const ka = Object.keys(a);
+    return ka.length === Object.keys(b).length && ka.every((k) => own(b, k) && equal(a[k], b[k]));
+  }
+  return a === b;
+}
+function less(a, b) {
+  if (isNum(a) && isNum(b)) return a < b;
+  if (typeof a === 'string' && typeof b === 'string') return codePointLess(a, b);
+  return false;
+}
+// (strings order by code point: UTF-16 units would put U+FF61 after U+1F600)
+function codePointLess(a, b) {
+  const n = Math.min(a.length, b.length);
   let i = 0;
-  while (i < s.length) {
-    if (s[i] === '.') {
-      if (s[i + 1] === '.') { // recursive descent
-        i += 2;
-        let key = '';
-        while (i < s.length && KEY_CHAR.test(s[i])) key += s[i++];
-        tokens.push({ t: 'recurse', key });
-      } else {
-        i++;
-        if (s[i] === '*') { i++; tokens.push({ t: 'wildcard' }); continue; }
-        let key = '';
-        while (i < s.length && KEY_CHAR.test(s[i])) key += s[i++];
-        if (key) tokens.push({ t: 'child', key });
-      }
-    } else if (s[i] === '[') {
-      i++;
-      if (s[i] === '*') { i++; if (s[i] === ']') i++; tokens.push({ t: 'wildcard' }); continue; }
-      if (s[i] === '?') { // filter
-        i++; if (s[i] === '(') i++;
-        let depth = 1, f = '';
-        while (i < s.length && depth > 0) {
-          if (s[i] === '(') depth++;
-          else if (s[i] === ')') { depth--; if (depth === 0) { i++; break; } }
-          f += s[i++];
-        }
-        if (s[i] === ']') i++;
-        tokens.push({ t: 'filter', expr: f.trim() });
-        continue;
-      }
-      if (s[i] === "'" || s[i] === '"') {
-        const q = s[i++]; let key = '';
-        while (i < s.length && s[i] !== q) { if (s[i] === '\\' && i + 1 < s.length) { key += s[i + 1]; i += 2; } else key += s[i++]; }
-        i++; if (s[i] === ']') i++;
-        tokens.push({ t: 'child', key });
-        continue;
-      }
-      let inner = '';
-      while (i < s.length && s[i] !== ']') inner += s[i++];
-      if (s[i] === ']') i++;
-      if (inner.includes(':')) {
-        const [a, b, c] = inner.split(':').map((x) => x.trim() === '' ? undefined : Number(x.trim()));
-        tokens.push({ t: 'slice', start: a, end: b, step: c });
-      } else {
-        const n = Number(inner);
-        tokens.push(Number.isInteger(n) ? { t: 'index', index: n } : { t: 'child', key: inner });
-      }
-    } else { i++; }
-  }
-  return tokens;
+  while (i < n && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+  if (i === n) return a.length < b.length;
+  const low = (c) => c >= 0xdc00 && c <= 0xdfff;
+  if (i > 0 && low(a.charCodeAt(i)) && low(b.charCodeAt(i))) i--;
+  return a.codePointAt(i) < b.codePointAt(i);
 }
-
-function walk(value, tokens, ti, path, out) {
-  if (ti >= tokens.length) { out.push({ path, value }); return; }
-  const tok = tokens[ti];
-  if (tok.t === 'child') {
-    if (value && typeof value === 'object' && !Array.isArray(value) && own(value, tok.key)) {
-      walk(value[tok.key], tokens, ti + 1, step(path, tok.key), out);
-    }
-  } else if (tok.t === 'index') {
-    if (Array.isArray(value)) {
-      const idx = tok.index < 0 ? value.length + tok.index : tok.index;
-      if (idx >= 0 && idx < value.length) walk(value[idx], tokens, ti + 1, path + '[' + idx + ']', out);
-    }
-  } else if (tok.t === 'wildcard') {
-    if (Array.isArray(value)) value.forEach((v, i) => walk(v, tokens, ti + 1, path + '[' + i + ']', out));
-    else if (value && typeof value === 'object') for (const k of Object.keys(value)) walk(value[k], tokens, ti + 1, step(path, k), out);
-  } else if (tok.t === 'slice') {
-    if (Array.isArray(value)) {
-      const len = value.length;
-      const step = tok.step ?? 1;
-      let start = tok.start ?? 0, end = tok.end ?? len;
-      if (start < 0) start += len;
-      if (end < 0) end += len;
-      start = Math.max(0, start); end = Math.min(len, end);
-      if (step > 0) for (let i = start; i < end; i += step) walk(value[i], tokens, ti + 1, path + '[' + i + ']', out);
-    }
-  } else if (tok.t === 'recurse') {
-    recurse(value, tok.key, tokens, ti, path, out);
-  } else if (tok.t === 'filter') {
-    if (Array.isArray(value)) value.forEach((v, i) => { if (filterMatch(v, tok.expr)) walk(v, tokens, ti + 1, path + '[' + i + ']', out); });
-    else if (value && typeof value === 'object') for (const k of Object.keys(value)) { if (filterMatch(value[k], tok.expr)) walk(value[k], tokens, ti + 1, step(path, k), out); }
-  }
-}
-
-function recurse(value, key, tokens, ti, path, out) {
-  if (value && typeof value === 'object') {
-    if (!Array.isArray(value) && own(value, key)) walk(value[key], tokens, ti + 1, step(path, key), out);
-    if (Array.isArray(value)) value.forEach((v, i) => recurse(v, key, tokens, ti, path + '[' + i + ']', out));
-    else for (const k of Object.keys(value)) recurse(value[k], key, tokens, ti, step(path, k), out);
-  }
-}
-
-// filter: @.field op literal  (== != < <= > >=), or @.field (truthy)
-function filterMatch(item, expr) {
-  const m = /^@\.([\w$-]+)\s*(==|!=|<=|>=|<|>)?\s*(.*)$/.exec(expr);
-  if (!m) return false;
-  const [, field, op, rhsRaw] = m;
-  if (!item || typeof item !== 'object') return false;
-  const lhs = Object.hasOwn(item, field) ? item[field] : undefined;
-  if (!op) return !!lhs;
-  let rhs = rhsRaw.trim();
-  if ((rhs.startsWith("'") && rhs.endsWith("'")) || (rhs.startsWith('"') && rhs.endsWith('"'))) rhs = rhs.slice(1, -1);
-  else if (rhs === 'true') rhs = true;
-  else if (rhs === 'false') rhs = false;
-  else if (rhs === 'null') rhs = null;
-  else if (rhs !== '' && !isNaN(Number(rhs))) rhs = numberOf(rhs, true); // (as the values are: one value, one type)
+function compare(a, op, b) {
   switch (op) {
-    case '==': return lhs === rhs;
-    case '!=': return lhs !== rhs;
-    case '<': return lhs < rhs;
-    case '<=': return lhs <= rhs;
-    case '>': return lhs > rhs;
-    case '>=': return lhs >= rhs;
-    default: return false;
+    case '==': return equal(a, b);
+    case '!=': return !equal(a, b);
+    case '<': return less(a, b);
+    case '>': return less(b, a);
+    case '<=': return less(a, b) || equal(a, b);
+    case '>=': return less(b, a) || equal(a, b);
   }
+  return false;
+}
+
+// the functions (RFC 9535 2.4)
+const regexps = new Map();
+// an I-Regexp as a JS one: "." is any character but \n and \r
+function iRegexp(src, whole) {
+  const key = (whole ? '^' : '') + src;
+  if (regexps.has(key)) return regexps.get(key);
+  let out = '', inClass = false;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === '\\') { out += c + (src[i + 1] ?? ''); i++; continue; }
+    if (inClass) { if (c === ']') inClass = false; out += c; continue; }
+    if (c === '[') { inClass = true; out += c; continue; }
+    out += c === '.' ? '[^\\n\\r]' : c;
+  }
+  let re = null;
+  try { re = new RegExp(whole ? `^(?:${out})$` : out, 'u'); } catch { /* not a regular expression: no match */ }
+  if (regexps.size > 100) regexps.clear();
+  regexps.set(key, re);
+  return re;
+}
+const IMPL = {
+  length: (v) => (typeof v === 'string' ? [...v].length : Array.isArray(v) ? v.length : isObj(v) ? Object.keys(v).length : NOTHING),
+  count: (nodes) => nodes.length,
+  value: (nodes) => (nodes.length === 1 ? nodes[0] : NOTHING),
+  match: (s, r) => { if (typeof s !== 'string' || typeof r !== 'string') return false; const re = iRegexp(r, true); return !!re && re.test(s); },
+  search: (s, r) => { if (typeof s !== 'string' || typeof r !== 'string') return false; const re = iRegexp(r, false); return !!re && re.test(s); },
+};
+
+// A match's value as one line of JSON, at most max chars (a big integer as its
+// digits): built only that far, so a whole document matched ($) costs no more
+// than its first max chars.
+export function previewJSON(v, max = 300) {
+  let out = '';
+  const put = (t) => { out += t; if (out.length > max) throw STOP; };
+  const w = (x) => {
+    if (x === null) put('null');
+    else if (typeof x === 'bigint') put(String(x));
+    else if (typeof x !== 'object') put(JSON.stringify(x) ?? 'null');
+    else if (Array.isArray(x)) { put('['); x.forEach((y, i) => { if (i) put(','); w(y); }); put(']'); }
+    else { put('{'); Object.keys(x).forEach((k, i) => { if (i) put(','); put(JSON.stringify(k) + ':'); w(x[k]); }); put('}'); }
+  };
+  try { w(v); return out; } catch (e) { if (e !== STOP) throw e; return out.slice(0, max - 1).replace(/[\ud800-\udbff]$/, '') + '…'; }
 }

@@ -178,7 +178,7 @@ export function tableWindow(root, parts, from, count) {
 function tableCell(el, col) {
   if (col === 'value' && el.type !== 'object') return cellText(el);
   if (el.type !== 'object') return '';
-  const c = el.children.find((c) => (c.key ?? '') === col);
+  const c = el.children.findLast((c) => (c.key ?? '') === col); // (a repeated key: its last member, as JSON.parse, CSV, JSONPath and diff read it)
   return c ? cellText(c.node) : '';
 }
 

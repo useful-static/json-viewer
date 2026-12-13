@@ -219,3 +219,54 @@ test('collectTexts stops at a value that is not JSON', () => {
   assert.deepEqual(collectTexts('1\n2 x'), ['1', '2']);
   assert.deepEqual(collectTexts('[1]\n{"a": tru}'), ['[1]']);
 });
+
+test('JSONPath (RFC 9535): unions, descendants, slices with negative steps', () => {
+  const v = (d, q) => jsonPath(d, q).map((m) => m.value);
+  const arr = [0, 1, 2, 3, 4];
+  assert.deepEqual(v(arr, '$[::-1]'), [4, 3, 2, 1, 0]);
+  assert.deepEqual(v(arr, '$[3:0:-1]'), [3, 2, 1]);
+  assert.deepEqual(v(arr, '$[::0]'), []);
+  assert.deepEqual(v(arr, '$[-2:]'), [3, 4]);
+  assert.deepEqual(v(arr, '$[0,2,-1]'), [0, 2, 4]);
+  assert.deepEqual(v({ a: 1, b: 2 }, "$['a','b']"), [1, 2]);
+  const d = { a: { b: 1 }, c: [{ d: 2 }] };
+  assert.deepEqual(jsonPath(d, '$..*').map((m) => m.path), ['$.a', '$.c', '$.a.b', '$.c[0]', '$.c[0].d']);
+  assert.deepEqual(v(d, '$..[0]'), [{ d: 2 }]);
+  assert.deepEqual(v(d, "$..['b']"), [1]);
+  assert.deepEqual(jsonPath(d, '$.c[0].d')[0].parts, [{ key: 'c' }, { index: 0 }, { key: 'd' }]);
+});
+
+test('JSONPath (RFC 9535): filters -- typed comparisons, logic, functions, strings', () => {
+  const v = (d, q) => jsonPath(d, q).map((m) => m.value);
+  assert.deepEqual(v([{ v: '5' }, { v: 5 }], '$[?@.v < 9]'), [{ v: 5 }]); // (a string is not below a number)
+  assert.deepEqual(v([{ v: null }, { v: true }], '$[?@.v <= 0 || @.v > 0]'), []);
+  assert.deepEqual(v([{ a: { b: 1 } }, { a: { b: 2 } }], '$[?(@.a.b == 1)]'), [{ a: { b: 1 } }]);
+  assert.deepEqual(v([{ n: 'a)b' }], "$[?(@.n == 'a)b')]"), [{ n: 'a)b' }]);
+  assert.deepEqual(v([{ a: 1, b: 2 }, { a: 1 }], '$[?@.a == 1 && !@.b]'), [{ a: 1 }]);
+  assert.deepEqual(v([{ v: 0 }, { v: false }, {}], '$[?@.v]').length, 2); // (existence, not truth)
+  assert.deepEqual(v([{}, { v: 1 }], '$[?@.v != 1]'), [{}]);
+  assert.deepEqual(v([{ s: 'abc' }, { s: 'xyz' }], "$[?match(@.s, 'a.c')]"), [{ s: 'abc' }]);
+  assert.deepEqual(v([{ s: 'abc' }, { s: 'xyz' }], "$[?search(@.s, 'y')]"), [{ s: 'xyz' }]);
+  assert.deepEqual(v([[1, 2], [1]], '$[?length(@) == 2]'), [[1, 2]]);
+  assert.deepEqual(v([{ a: [1, 2, 3] }, { a: [] }], '$[?count(@.a[*]) > 1]'), [{ a: [1, 2, 3] }]);
+  assert.deepEqual(v({ 'a\nb': 1, é: 2 }, '$["a\\nb"]'), [1]);
+  assert.deepEqual(v({ é: 2 }, '$["\\u00e9"]'), [2]);
+  assert.deepEqual(v([{ a: "it's" }], "$[?@.a == 'it\\'s']"), [{ a: "it's" }]);
+  assert.deepEqual(v([{ v: 12345678901234567890n }], '$[?@.v == 12345678901234567890]').length, 1);
+});
+
+test('JSONPath: a bad query says where; a huge one stops', () => {
+  for (const q of ['$[?(@.a = 1)]', '$[0.5:2]', '$[::0.5]', '$[?(@.a =~ /x/)]', '$.a junk', '$[?@.* == 1]', '$[?nope(@)]']) assert.throws(() => jsonPath([{ a: 1 }], q), /JSONPath: .* at character \d+/, q);
+  let deep = { a: 1 };
+  for (let i = 0; i < 1000; i++) deep = { a: deep };
+  const m = jsonPath(deep, '$..a..a..a', { cap: 1000 });
+  assert.equal(m.length, 1000); assert.equal(m.more, true);
+  assert.throws(() => jsonPath(deep, '$..a..a..zz', { cap: 1000 }), /too much work/);
+});
+
+test('previewJSON: one line, cut, a big integer as its digits', async () => {
+  const { previewJSON } = await import('../js/jsonpath.js');
+  assert.equal(previewJSON({ a: [1, 12345678901234567890n, 'x'] }), '{"a":[1,12345678901234567890,"x"]}');
+  const long = previewJSON(Array.from({ length: 1e5 }, (_, i) => i), 50);
+  assert.equal(long.length, 50); assert.ok(long.endsWith('…'));
+});

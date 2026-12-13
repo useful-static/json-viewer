@@ -90,3 +90,12 @@ test('atOffset on a wide array is logarithmic and correct at the far end', () =>
   const hit = atOffset(wide.root, last.children[0].node.start);
   assert.equal(formatPath(hit.parts), '[19999].i');
 });
+test('table cells: a repeated key shows its last member, in both trees', async () => {
+  const { tableWindow } = await import('../js/tree-query.js');
+  const { tableWindowC } = await import('../js/compact-query.js');
+  const { parseCompact } = await import('../js/json-compact.js');
+  const { parse } = await import('../js/json-parse.js');
+  const t = '[{"a": 1, "a": 2}]';
+  assert.deepEqual(tableWindow(parse(t).root, [], 0, 10).rows, [['2']]);
+  assert.deepEqual(tableWindowC(parseCompact(t), [], 0, 10).rows, [['2']]);
+});

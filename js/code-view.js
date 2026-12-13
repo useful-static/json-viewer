@@ -202,8 +202,8 @@ export function createCode(container, opts = {}) {
         code.append(more);
       }
       el.addEventListener('click', (ev) => {
-        const rect = code.getBoundingClientRect();
-        let idx = Math.floor((ev.clientX - rect.left) / charWidth());
+        let idx = caretIndex(code, ev.clientX, ev.clientY);
+        if (idx < 0) { const rect = code.getBoundingClientRect(); idx = Math.floor((ev.clientX - rect.left) / charWidth()); } // (no caret API: by one char's width)
         idx = Math.max(0, Math.min(line.length, LINE_CAP, idx));
         onOffset(lineStarts[i] + idx);
       });
@@ -239,4 +239,16 @@ export function createCode(container, opts = {}) {
     clear() { src = ''; lineStarts = new Int32Array(0); lineCount = 0; errorLines = new Map(); selRange = null; tall.reset(); tall.size(0); layer.replaceChildren(); },
     get lineCount() { return lineCount; },
   };
+}
+// The character a click at (x, y) lands on, in el's text: the browser's own
+// caret (a CJK character, an emoji or a tab is no one char's width), or -1
+function caretIndex(el, x, y) {
+  let node = null, off = 0;
+  if (document.caretPositionFromPoint) { const p = document.caretPositionFromPoint(x, y); if (p) { node = p.offsetNode; off = p.offset; } }
+  else if (document.caretRangeFromPoint) { const r = document.caretRangeFromPoint(x, y); if (r) { node = r.startContainer; off = r.startOffset; } }
+  if (!node || !el.contains(node) || node.nodeType !== 3) return -1;
+  let idx = 0;
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let t = w.nextNode(); t; t = w.nextNode()) { if (t === node) return idx + off; idx += t.length; }
+  return -1;
 }
