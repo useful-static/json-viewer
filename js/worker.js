@@ -14,7 +14,7 @@ import { toCSV } from './csv.js';
 import { detectKind } from './preview.js';
 import { jsonPath, previewJSON } from './jsonpath.js';
 import { diff, diffPreview } from './diff.js';
-import { MAX_TEXT, SHARE_HARD_CAP, tooLarge, firstProblems } from './limits.js';
+import { MAX_TEXT, SHARE_HARD_CAP, tooLarge, firstProblems, cutText } from './limits.js';
 import { parseCompact, parseLoose, editCompact, lineCol, settle, BAIL, INVALID } from './json-compact.js';
 import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, searchC, csvC, jsonToYamlC, plainC, lastPartsC } from './compact-query.js';
 import { commonEnds } from './common-ends.js';
@@ -51,6 +51,13 @@ const R = () => (compact ? (flat(), view(compact, 0)) : root);
 // (a plain value's path as this document's parts: tree-query lastParts)
 const lastOfDoc = (parts) => (compact ? lastPartsC(compact, parts) : root ? lastParts(root, parts) : parts);
 const plainDoc = (exact = false) => (compact ? (flat(), plainC(compact, 0, exact)) : toPlain(root, exact));
+// a node's own text as one line, cut at max chars (a JSON string holds no raw
+// line break: the ones in the text are layout)
+function writtenPreview(node, max = 300) {
+  if (!node || !(node.end > node.start)) return null;
+  const t = flat().slice(node.start, Math.min(node.end, node.start + 4 * max)).replace(/[ \t]*\r?\n\s*/g, '');
+  return t.length > max || node.end - node.start > 4 * max ? cutText(t, max - 1) + '…' : t;
+}
 // { all: true }: the caller reads the whole value (schema, CSV), not a few of its chars
 const resolve = (parts, { all = false } = {}) => {
   if (!compact) return resolvePath(root, parts);
@@ -484,8 +491,13 @@ const handle = async (e) => {
       // (the first 1000, each a short preview -- not its value: the page shows
       // a line of each, and $ alone is the whole document)
       const matches = jsonPath(plainDoc(true), e.data.expr, { cap: 1000 });
-      // (parts: the node each names, a repeated key's last -- the value shown)
-      const out = matches.map((m) => ({ path: m.path, parts: lastOfDoc(m.parts), preview: previewJSON(m.value) }));
+      // (parts: the node each names, a repeated key's last -- the value shown;
+      // a JSON document's preview is its own text -- -0, 1.50 and 1e2000 as
+      // written -- a YAML one's, its value as JSON)
+      const out = matches.map((m) => {
+        const parts = lastOfDoc(m.parts);
+        return { path: m.path, parts, preview: (ysrc === null && writtenPreview(resolve(parts))) || previewJSON(m.value) };
+      });
       send({ id, matches: out, total: matches.length, more: !!matches.more });
     } else if (cmd === 'diff') {
       // the second document: YAML (a .yaml/.yml file, or a text that reads as

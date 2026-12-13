@@ -270,3 +270,24 @@ test('previewJSON: one line, cut, a big integer as its digits', async () => {
   const long = previewJSON(Array.from({ length: 1e5 }, (_, i) => i), 50);
   assert.equal(long.length, 50); assert.ok(long.endsWith('…'));
 });
+
+test('JSONPath: match/search are I-Regexp and share no cache; comparisons count toward the limit', () => {
+  const v = (d, q) => jsonPath(d, q).map((m) => m.value);
+  assert.deepEqual(v(['qq'], "$[?search(@, '^q')]"), []);
+  assert.deepEqual(v(['qq'], "$[?match(@, 'q')]"), []);
+  assert.deepEqual(v(['^ab', 'abc'], "$[?search(@, '^ab')]"), ['^ab']);
+  assert.deepEqual(v(['-'], "$[?match(@, '\\\\-')]"), ['-']);
+  assert.deepEqual(v(['1'], "$[?match(@, '\\\\d')]"), []);
+  const t0 = performance.now();
+  assert.deepEqual(v(['a'.repeat(30) + '!'], "$[?match(@, '(a+)+')]"), []);
+  assert.ok(performance.now() - t0 < 1000);
+  const rows = Array.from({ length: 1000 }, () => Array.from({ length: 1000 }, (_, i) => i));
+  assert.throws(() => jsonPath(rows, '$[?count($[?@ == $[0]]) > 0]'), /too much work/);
+});
+
+test('JSONPath: surrogate escapes in pairs only; no space before the ( of a function; long number literals', () => {
+  assert.deepEqual(jsonPath({ '😀': 1 }, "$['\\uD83D\\uDE00']").map((m) => m.value), [1]);
+  for (const q of ["$['\\uD83D']", "$['\\uDE00']", "$['\\uD83Dx']", "$['\\uD83D\\u0041']", '$[?length (@) == 1]']) assert.throws(() => jsonPath({}, q), /JSONPath:/, q);
+  const big = '1' + '0'.repeat(449);
+  assert.equal(jsonPath([BigInt(big)], `$[?@ == ${big}]`).length, 1);
+});

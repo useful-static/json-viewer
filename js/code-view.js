@@ -247,6 +247,14 @@ function caretIndex(el, x, y) {
   if (document.caretPositionFromPoint) { const p = document.caretPositionFromPoint(x, y); if (p) { node = p.offsetNode; off = p.offset; } }
   else if (document.caretRangeFromPoint) { const r = document.caretRangeFromPoint(x, y); if (r) { node = r.startContainer; off = r.startOffset; } }
   if (!node || !el.contains(node) || node.nodeType !== 3) return -1;
+  // (the caret is the gap nearest the click: past the middle of a character,
+  // the gap after it -- the character is the one left of that gap then)
+  if (off > 0) {
+    const r = document.createRange();
+    r.setStart(node, off - 1); r.setEnd(node, off);
+    const box = r.getBoundingClientRect();
+    if (box.width && x >= box.left && x < box.right) off--;
+  }
   let idx = 0;
   const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   for (let t = w.nextNode(); t; t = w.nextNode()) { if (t === node) return idx + off; idx += t.length; }

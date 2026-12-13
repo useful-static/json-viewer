@@ -3,13 +3,16 @@
 // walks back), unions [a,b], descendants ..x, and filters [?expr] -- ||, &&,
 // !, ( ), comparisons == != < <= > >= with RFC semantics (different types are
 // never ordered; a missing value equals only a missing one), existence tests,
-// and the functions length, count, match, search, value. Accepted beyond the
-// RFC: a query without its leading $ (".a", "a.b"), a - inside a .name, and
-// the [?(...)] form most JSONPath tools write (it is a parenthesized filter).
+// and the functions length, count, match, search, value (I-Regexp, RFC 9485:
+// iregexp.js). Accepted beyond the RFC: white space around the query, one
+// without its leading $ (".a", "a.b"), a - inside a .name, and the [?(...)]
+// form most JSONPath tools write (it is a parenthesized filter).
 // A number literal is read exactly (tree-query numberOf: a big integer is a
 // BigInt, as the document's values are).
 //
-// Matches stream in document order, depth first: at most cap are kept (then
+// Matches stream in order, depth first -- an object's members as a JS object
+// lists them: integer-like keys ("2") first, then the rest as written -- and
+// at most cap are kept (then
 // result.more), and a query doing more than LIMIT steps stops with an error,
 // so a query like $..a..a..a on a deep document cannot take the worker down.
 // Each match: { path (as path.js jsonPath shows one), parts, value }.
@@ -17,6 +20,7 @@
 
 import { numberOf } from './tree-query.js';
 import { jsonPath as showPath } from './path.js';
+import { compileIRegexp } from './iregexp.js';
 
 const LIMIT = 20e6;
 const NOTHING = Symbol('nothing');
@@ -139,7 +143,16 @@ function string(p) {
       if (e === 'u') {
         const h = s.slice(p.i + 2, p.i + 6);
         if (!/^[0-9a-fA-F]{4}$/.test(h)) fail(p, 'four hex digits after \\u');
-        out += String.fromCharCode(parseInt(h, 16)); p.i += 6; continue;
+        const u = parseInt(h, 16);
+        p.i += 6;
+        // (a high surrogate only with a low one after it, as \uXXXX; a low one only so)
+        if (u >= 0xdc00 && u <= 0xdfff) { p.i -= 6; fail(p, 'a low surrogate (\\u' + h + ') only after a high one'); }
+        if (u >= 0xd800 && u <= 0xdbff) {
+          const l = /^\\u([dD][c-fC-F][0-9a-fA-F]{2})/.exec(s.slice(p.i, p.i + 6));
+          if (!l) fail(p, 'a low surrogate (\\uDC00 to \\uDFFF) after \\u' + h);
+          out += String.fromCharCode(u, parseInt(l[1], 16)); p.i += 6; continue;
+        }
+        out += String.fromCharCode(u); continue;
       }
       fail(p, 'an escape (\\b \\f \\n \\r \\t \\/ \\\\ \\' + q + ' \\uXXXX)');
     }
@@ -178,7 +191,7 @@ function basic(p) {
   p.i += op.length; ws(p);
   const b = operand(p);
   const fa = comparable(p, a), fb = comparable(p, b);
-  return (v, ctx) => compare(fa(v, ctx), op, fb(v, ctx));
+  return (v, ctx) => compare(fa(v, ctx), op, fb(v, ctx), ctx);
 }
 function paren(p) {
   p.i++; ws(p);
@@ -188,6 +201,7 @@ function paren(p) {
   p.i++;
   return f;
 }
+const NUM = /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?/y;
 // an operand: { kind: 'literal' | 'query' | 'fn', ... }
 function operand(p) {
   const s = p.s, c = s[p.i];
@@ -198,12 +212,13 @@ function operand(p) {
     return { kind: 'query', rel: c === '@', segs, singular };
   }
   if (c === "'" || c === '"') return { kind: 'literal', value: string(p) };
-  const num = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?/.exec(s.slice(p.i, p.i + 400));
+  NUM.lastIndex = p.i;
+  const num = NUM.exec(s);
   if (num && (c === '-' || (c >= '0' && c <= '9'))) { p.i += num[0].length; return { kind: 'literal', value: numberOf(num[0], true) }; }
   for (const [w, value] of [['true', true], ['false', false], ['null', null]]) {
     if (s.startsWith(w, p.i) && !/[A-Za-z0-9_]/.test(s[p.i + w.length] || '')) { p.i += w.length; return { kind: 'literal', value }; }
   }
-  const fn = /^[a-z][a-z0-9_]*(?=\s*\()/.exec(s.slice(p.i, p.i + 40));
+  const fn = /^[a-z][a-z0-9_]*(?=\()/.exec(s.slice(p.i, p.i + 40));
   if (fn) return call(p, fn[0]);
   fail(p, p.i >= s.length ? 'a value or a query' : 'a value or a query instead of ' + JSON.stringify(c));
 }
@@ -214,7 +229,7 @@ const FNS = {
 };
 function call(p, name) {
   const at = p.i;
-  p.i += name.length; ws(p); p.i++; // (
+  p.i += name.length + 1; // (name(: no space between, RFC 9535 2.4)
   const sig = FNS[name];
   if (!sig) { p.i = at; fail(p, `no function ${name}() (length, count, match, search, value)`); }
   const args = [];
@@ -233,7 +248,7 @@ function call(p, name) {
   if (args.length !== sig[0].length) { p.i = at; fail(p, `${name}() takes ${sig[0].length} argument${sig[0].length > 1 ? 's' : ''}`); }
   const fs = args.map((a, k) => (sig[0][k] === 'nodes' ? nodesOf(p, a, name) : comparable(p, a)));
   const impl = IMPL[name];
-  return { kind: 'fn', name, type: sig[1], run: (v, ctx) => impl(...fs.map((f) => f(v, ctx))) };
+  return { kind: 'fn', name, type: sig[1], run: (v, ctx) => impl(...fs.map((f) => f(v, ctx)), ctx) };
 }
 function nodesOf(p, a, name) {
   if (a.kind !== 'query') fail(p, `${name}() takes a query`);
@@ -313,72 +328,74 @@ function select(sel, v, ctx, next) {
   }
 }
 
-// comparisons (RFC 9535 2.3.5.2.2)
+// comparisons (RFC 9535 2.3.5.2.2); each counts its work toward LIMIT
 const isNum = (v) => typeof v === 'number' || typeof v === 'bigint';
-function equal(a, b) {
+function tick(ctx, n) {
+  if ((ctx.steps += n) > LIMIT) throw new Error(`JSONPath: stopped after ${LIMIT.toLocaleString('en')} steps -- the query does too much work on this document`);
+}
+function equal(a, b, ctx) {
+  tick(ctx, 1);
   if (a === NOTHING || b === NOTHING) return a === b;
   if (isNum(a) && isNum(b)) return a == b; // eslint-disable-line eqeqeq -- (a BigInt and a Number, by value)
-  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => equal(x, b[i]));
+  if (typeof a === 'string') { if (typeof b === 'string') tick(ctx, Math.min(a.length, b.length) >> 4); return a === b; }
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => equal(x, b[i], ctx));
   if (isObj(a)) {
     if (!isObj(b)) return false;
     const ka = Object.keys(a);
-    return ka.length === Object.keys(b).length && ka.every((k) => own(b, k) && equal(a[k], b[k]));
+    return ka.length === Object.keys(b).length && ka.every((k) => own(b, k) && equal(a[k], b[k], ctx));
   }
   return a === b;
 }
-function less(a, b) {
+function less(a, b, ctx) {
+  tick(ctx, 1);
   if (isNum(a) && isNum(b)) return a < b;
-  if (typeof a === 'string' && typeof b === 'string') return codePointLess(a, b);
+  if (typeof a === 'string' && typeof b === 'string') return codePointLess(a, b, ctx);
   return false;
 }
 // (strings order by code point: UTF-16 units would put U+FF61 after U+1F600)
-function codePointLess(a, b) {
+function codePointLess(a, b, ctx) {
   const n = Math.min(a.length, b.length);
   let i = 0;
   while (i < n && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+  tick(ctx, i >> 4);
   if (i === n) return a.length < b.length;
   const low = (c) => c >= 0xdc00 && c <= 0xdfff;
   if (i > 0 && low(a.charCodeAt(i)) && low(b.charCodeAt(i))) i--;
   return a.codePointAt(i) < b.codePointAt(i);
 }
-function compare(a, op, b) {
+function compare(a, op, b, ctx) {
   switch (op) {
-    case '==': return equal(a, b);
-    case '!=': return !equal(a, b);
-    case '<': return less(a, b);
-    case '>': return less(b, a);
-    case '<=': return less(a, b) || equal(a, b);
-    case '>=': return less(b, a) || equal(a, b);
+    case '==': return equal(a, b, ctx);
+    case '!=': return !equal(a, b, ctx);
+    case '<': return less(a, b, ctx);
+    case '>': return less(b, a, ctx);
+    case '<=': return less(a, b, ctx) || equal(a, b, ctx);
+    case '>=': return less(b, a, ctx) || equal(a, b, ctx);
   }
   return false;
 }
 
-// the functions (RFC 9535 2.4)
+// the functions (RFC 9535 2.4); match and search by I-Regexp (iregexp.js:
+// linear time -- a JS RegExp backtracks, and (a+)+ hung the worker)
 const regexps = new Map();
-// an I-Regexp as a JS one: "." is any character but \n and \r
-function iRegexp(src, whole) {
-  const key = (whole ? '^' : '') + src;
-  if (regexps.has(key)) return regexps.get(key);
-  let out = '', inClass = false;
-  for (let i = 0; i < src.length; i++) {
-    const c = src[i];
-    if (c === '\\') { out += c + (src[i + 1] ?? ''); i++; continue; }
-    if (inClass) { if (c === ']') inClass = false; out += c; continue; }
-    if (c === '[') { inClass = true; out += c; continue; }
-    out += c === '.' ? '[^\\n\\r]' : c;
-  }
-  let re = null;
-  try { re = new RegExp(whole ? `^(?:${out})$` : out, 'u'); } catch { /* not a regular expression: no match */ }
+function iRegexp(src) {
+  if (regexps.has(src)) return regexps.get(src);
+  const re = compileIRegexp(src); // (null: not I-Regexp -- no match)
   if (regexps.size > 100) regexps.clear();
-  regexps.set(key, re);
+  regexps.set(src, re);
   return re;
 }
+const regexTest = (s, r, whole, ctx) => {
+  if (typeof s !== 'string' || typeof r !== 'string') return false;
+  const re = iRegexp(r);
+  return !!re && re.test(s, whole, (n) => tick(ctx, n));
+};
 const IMPL = {
   length: (v) => (typeof v === 'string' ? [...v].length : Array.isArray(v) ? v.length : isObj(v) ? Object.keys(v).length : NOTHING),
   count: (nodes) => nodes.length,
   value: (nodes) => (nodes.length === 1 ? nodes[0] : NOTHING),
-  match: (s, r) => { if (typeof s !== 'string' || typeof r !== 'string') return false; const re = iRegexp(r, true); return !!re && re.test(s); },
-  search: (s, r) => { if (typeof s !== 'string' || typeof r !== 'string') return false; const re = iRegexp(r, false); return !!re && re.test(s); },
+  match: (s, r, ctx) => regexTest(s, r, true, ctx),
+  search: (s, r, ctx) => regexTest(s, r, false, ctx),
 };
 
 // A match's value as one line of JSON, at most max chars (a big integer as its

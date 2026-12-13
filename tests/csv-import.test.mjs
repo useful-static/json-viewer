@@ -104,3 +104,8 @@ test('csvToJson: a quoted "" header is the key ""; a second one is "column N"', 
   assert.deepEqual(JSON.parse(csvToJson('"","a"\n1,2\n').text), [{ '': 1, a: 2 }]);
   assert.deepEqual(JSON.parse(csvToJson('"",""\n1,2\n').text), [{ '': 1, 'column 2': 2 }]);
 });
+
+test('csvToJson: a made-up header name never takes one already used', () => {
+  const keys = (t) => Object.keys(JSON.parse(csvToJson(t).text)[0]);
+  for (const t of ['"","column 3",""\n1,2,3\n', '"a (3)",a,a\n1,2,3\n', 'a,a,a\n1,2,3\n']) assert.equal(new Set(keys(t)).size, 3, t);
+});

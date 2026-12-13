@@ -130,7 +130,12 @@ export function csvToJson(text, delim = sniffDelimiter(text)) {
       // (an empty header is "column N" -- unless quoted: "" is the key "")
       const taken = new Set();
       // (a repeated name is "name (N)"; a repeated "" is "column N")
-      keys = row.map((f, i) => { let k = f.v === '' && !f.q ? `column ${i + 1}` : f.v; if (taken.has(k)) k = k === '' ? `column ${i + 1}` : `${k} (${i + 1})`; taken.add(k); return JSON.stringify(k); });
+      // (until free: "column 3" may be a name already, and "a (3)" too)
+      keys = row.map((f, i) => {
+        let k = f.v === '' && !f.q ? `column ${i + 1}` : f.v;
+        if (taken.has(k)) { const base = k === '' ? 'column' : k; k = k === '' ? `column ${i + 1}` : `${k} (${i + 1})`; for (let n = 2; taken.has(k); n++) k = `${base} (${i + 1}.${n})`; }
+        taken.add(k); return JSON.stringify(k);
+      });
       return true;
     }
     emit(row);
