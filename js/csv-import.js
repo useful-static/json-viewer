@@ -152,10 +152,17 @@ export function csvToJson(text, delim = sniffDelimiter(text)) {
 // Does a pasted text read as a table rather than JSON or YAML? Not when it
 // starts like JSON; otherwise its first 20 rows must all have the same number
 // of fields, at least 2, with at least 2 rows.
+// text that opens as JSON does -- after any comments ("// config\n{...}",
+// JSONC): no table, whatever the server called it
+export function startsAsJson(text) {
+  const s = text.replace(/^\ufeff/, '').trimStart();
+  return /^[{[]/.test(s.replace(/^(?:\/\/[^\n]*(?:\n|$)\s*|\/\*[\s\S]*?\*\/\s*)+/, ''));
+}
 export function looksLikeCsv(text) {
   const s = text.replace(/^﻿/, '').trimStart();
   // (nor a comment: "// config\n{...}" -- JSONC -- read as a table of it)
-  if (!s || '{["'.includes(s[0]) || /^\/[/*]/.test(s)) return false;
+  // (comments, then JSON: "// config\n{...}" -- JSONC; "//host/share,1" is a table)
+  if (!s || s[0] === '"' || startsAsJson(s)) return false;
   const delim = sniffDelimiter(s);
   let rows;
   try { rows = readRows(s, delim, 20); } catch { return false; }

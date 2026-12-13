@@ -983,7 +983,7 @@ export function yamlString(s) {
   if (/^[A-Za-z_/][A-Za-z0-9_ ./@-]*$/.test(s) && !/ $/.test(s) && !RESERVED.test(s)) return s;
   // (JSON leaves DEL, C1, U+2028/9 and BOM raw: YAML may not hold them
   // unescaped -- PyYAML refused the file, U+0085 read back as a space)
-  return JSON.stringify(s).replace(/[\x7f-\x9f\u2028\u2029\ufeff]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
+  return JSON.stringify(s).replace(/[\x7f-\x9f\u2028\u2029\ufeff\ufffe\uffff]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
 }
 // a number as YAML: as written, but an exponent form YAML 1.1 reads as a
 // float (a '.' and a signed exponent): "1e5" was the string '1e5' to

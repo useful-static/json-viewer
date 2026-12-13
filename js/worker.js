@@ -21,7 +21,7 @@ import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
 import { loadYaml, yamlDocument, yamlEdit, yamlSplit, yamlLocate, pieceJob, runPieceJob, yamlJoin, formatYamlConverted, jsonToYaml, isYamlName, looksLikeYaml } from './yaml.js';
-import { csvToJson, looksLikeCsv } from './csv-import.js';
+import { csvToJson, looksLikeCsv, startsAsJson } from './csv-import.js';
 import { PIECES_MIN } from './yaml-helpers.js';
 
 // the WebAssembly parser (wasm/parse.wasm, built at deploy): a whole-text
@@ -172,6 +172,7 @@ async function gunzip(bytes) {
   const chunks = []; let total = 0, off = 0;
   while (off < bytes.length) {
     const r = chunked(bytes, off).pipeThrough(new DecompressionStream('gzip')).getReader();
+    const first = chunks.length;
     let size = 0, failed = false;
     try {
       for (;;) {
@@ -183,22 +184,28 @@ async function gunzip(bytes) {
       }
     } catch (err) { if (/too large/.test(err.message)) throw err; failed = true; }
     if (!failed) break;
-    if (off >= bytes.length) break;
-    const next = nextMember(bytes, off, size);
+    // (a member ends where a trailer of its CRC and length is: by the length
+    // alone, a member cut short with 0 bytes out matched a zero fill, and
+    // half a document opened as all of it)
+    let crc = 0xffffffff;
+    for (let c = first; c < chunks.length; c++) { const v = chunks[c]; for (let x = 0; x < v.length; x++) crc = CRC_T[(crc ^ v[x]) & 0xff] ^ (crc >>> 8); }
+    const next = nextMember(bytes, off, size, (crc ^ 0xffffffff) >>> 0);
     if (next < 0) throw new Error('not a gzip file it could unpack');
     off = next;
   }
   return join(chunks, total);
 }
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const u32 = (b, k) => (b[k] | (b[k + 1] << 8) | (b[k + 2] << 16) | (b[k + 3] << 24)) >>> 0;
 // (the next member's start; or the end, when only zeros follow the trailer
-// -- tape-block padding, which zcat skips)
-function nextMember(b, off, size) {
+// of a member that gave bytes -- tape-block padding, which zcat skips)
+function nextMember(b, off, size, crc) {
   const want = size >>> 0;
   let last = b.length - 1;
   while (last >= 0 && b[last] === 0) last--;
   for (let k = off + 18; k <= b.length; k++) {
-    if (((b[k - 4] | (b[k - 3] << 8) | (b[k - 2] << 16) | (b[k - 1] << 24)) >>> 0) !== want) continue;
-    if (k > last) return b.length;
+    if (u32(b, k - 4) !== want || u32(b, k - 8) !== crc) continue;
+    if (k > last) { if (size > 0) return b.length; continue; }
     if (k + 3 <= b.length && b[k] === 0x1f && b[k + 1] === 0x8b && b[k + 2] === 8) return k;
   }
   return -1;
@@ -423,7 +430,7 @@ const handle = async (e) => {
       // a CSV file: its JSON text is the document (no bytes of it to hand the parser)
       // (and a table, by its text, as a paste's)
       // (only for a path that says nothing of its kind: a .json served as text/csv is JSON)
-      const asCsv = !e.data.csv && e.data.sniff && (/^text\/(csv|tab-separated-values)$/.test(fetchType) ? (fetchType.endsWith('values') ? '\t' : true) : looksLikeCsv(t));
+      const asCsv = !e.data.csv && e.data.sniff && (/^text\/(csv|tab-separated-values)$/.test(fetchType) ? (fetchType.endsWith('values') ? '\t' : true) && !startsAsJson(t) : looksLikeCsv(t));
       const y = await convertIn(asCsv ? { ...e.data, csv: asCsv } : e.data, t);
       if (y) { t = y.text; utf8 = null; }
       const runs = wasmParse.runs, t1 = performance.now();

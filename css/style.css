@@ -59,6 +59,9 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .compact > button, .compact .menu-btn { padding-left: 7px; padding-right: 7px; }
 /* a menu's panel: the real controls, one per row, under its button */
 .menu-panel { position: fixed; z-index: 30; display: flex; flex-direction: column; gap: 2px; padding: 6px; min-width: 180px;
+  /* (no taller than the screen below the bar, scrolled inside: on a landscape
+     phone File's Save to shelf and Shelf were under its edge) */
+  max-height: calc(100vh - 60px); max-height: calc(100dvh - 60px); overflow: auto; overscroll-behavior: contain;
   background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
 .menu-panel > button { justify-content: flex-start; background: transparent; border-color: transparent; padding: 6px 10px; }
 .menu-panel > button:hover, .menu-panel > button:focus-visible { background: var(--fill); border-color: var(--line); }
@@ -149,7 +152,9 @@ button.selpath:hover { text-decoration: underline; }
 .panel { position: fixed; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); z-index: 20; }
 .panelhead { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .x { border: none; background: none; font-size: 18px; line-height: 1; padding: 2px 6px; }
-.search { top: 56px; right: 16px; width: 380px; max-width: calc(100vw - 32px); display: flex; flex-direction: column; max-height: 70vh; }
+.search { top: 56px; right: 16px; width: 380px; max-width: calc(100vw - 32px); display: flex; flex-direction: column; max-height: 70vh;
+  /* (and above the keyboard: a landscape phone's jq box was under it, the panel not scrolling) */
+  max-height: min(70vh, calc(100dvh - 72px)); overflow: auto; overscroll-behavior: contain; }
 .search input { margin: 10px 12px; }
 .results { list-style: none; margin: 0; padding: 0 12px 12px; overflow: auto; }
 .results li { padding: 5px 6px; border-radius: 6px; cursor: pointer; font-size: 12px; }
@@ -175,7 +180,10 @@ button.selpath:hover { text-decoration: underline; }
 @media (max-width: 700px) {
   .split { flex-direction: column; }
   .code { border-right: none; border-bottom: 1px solid var(--line); }
-  .search { top: auto; bottom: 16px; right: 16px; left: 16px; width: auto; }
+  /* (at the top, over the code, no taller than it: at the bottom Insight
+     covered the whole tree -- the lower pane -- no other node to pick; and
+     a box up here stays clear of the keyboard) */
+  .search { top: 56px; bottom: auto; right: 16px; left: 16px; width: auto; max-height: 40vh; max-height: 40dvh; }
 }
 
 /* Short viewports (landscape phones): compact the empty state so it fits. */
@@ -190,7 +198,7 @@ button.selpath:hover { text-decoration: underline; }
 /* Touch: larger tap targets for the toolbar buttons. */
 @media (pointer: coarse) {
   button { padding: 8px 12px; }
-  .x { padding: 6px 10px; }
+  .x { padding: 6px 10px; min-width: 40px; min-height: 40px; } /* (a panel's × was 30 px) */
   /* the bar's controls: 40 px, as every family bar control on touch (File and
      More were 34) */
   #tb button, #tb select { min-height: 40px; box-sizing: border-box; }

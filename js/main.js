@@ -822,7 +822,7 @@ function docBase() {
 }
 async function doCopy() {
   if (!haveDoc()) return;
-  try { await navigator.clipboard.writeText(currentText()); tell('copied'); }
+  try { await navigator.clipboard.writeText(asLoaded(currentText())); tell('copied'); }
   catch { tell('clipboard blocked — select the text and copy manually'); }
 }
 // (a lone surrogate -- "\ud800" kept by the tree, the share link -- has no
@@ -855,7 +855,9 @@ function saveAs(text, type, name) {
 }
 // (the file's own line breaks: the editor holds \n only -- a CRLF file came
 // back LF from edit mode, from read mode CRLF)
-const asLoaded = (t) => (state.crlf && code.isEditor ? t.replace(/\r?\n/g, '\r\n') : t);
+// (and after Done: the text held is the editor's, \n only -- one with a \r
+// in it is the file's own)
+const asLoaded = (t) => (state.crlf && !t.includes('\r') ? t.replace(/\n/g, '\r\n') : t);
 function doDownload() { if (!haveDoc()) return; if (state.kind === 'yaml') saveAs(asLoaded(currentText()), 'application/yaml', docBase() + '.yaml'); else saveAs(asLoaded(currentText()), 'application/json', docBase() + '.json'); }
 // the document in the other language: a JSON one as YAML (worker: yaml.js
 // jsonToYaml; numbers as written, an exponent as YAML 1.1 reads it too), a YAML one as the JSON it converts to
@@ -1281,7 +1283,7 @@ function doSaveShelf() {
 async function doShelfSave() {
   if (!state.len) { tell('no document open — open, paste or drop one first'); return; }
   const name = $('shelfname').value.trim() || 'document';
-  try { await shelfSave(name, currentText(), state.kind); tell('saved to shelf'); refreshShelf(); } catch (err) { tell('shelf: ' + err.message); }
+  try { await shelfSave(name, asLoaded(currentText()), state.kind); tell('saved to shelf'); refreshShelf(); } catch (err) { tell('shelf: ' + err.message); }
 }
 
 // -- theme / help / tell ---------------------------------------------------
@@ -1380,6 +1382,15 @@ $('pastego').addEventListener('click', () => loadPasted($('paste').value));
 let dragInside = false;
 window.addEventListener('dragstart', () => { dragInside = true; });
 window.addEventListener('dragend', () => { dragInside = false; });
+// (the on-screen keyboard opening, the page shortened: a focused box in a
+// panel was left under it -- the jq box on a landscape phone -- the panel
+// scrolled to it)
+if (window.visualViewport) window.visualViewport.addEventListener('resize', () => {
+  const el = document.activeElement;
+  if (el && el.closest && el.closest('.panel') && /^(INPUT|TEXTAREA)$/.test(el.tagName)) el.scrollIntoView({ block: 'nearest' });
+});
+// (a drag whose dragend never came: the next press in the page ends it)
+window.addEventListener('pointerdown', () => { dragInside = false; }, true);
 // (a drag with files in it is from outside, whatever was left set: a drag
 // whose source left the page -- the tree rebuilt its rows mid-drag -- sent
 // no dragend, and every file dropped after was ignored)
