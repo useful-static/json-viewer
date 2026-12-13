@@ -7,6 +7,7 @@ function el(tag) {
     tag, style: {}, children: [], hidden: false, scrollTop: 0, scrollLeft: 0, clientHeight: 480, offsetWidth: 800, clientWidth: 800, textContent: '', title: '',
     classList: { add() {}, remove() {}, toggle() {} },
     append(...c) { e.children.push(...c); }, replaceChildren(...c) { e.children = [...c]; },
+    attrs: {}, setAttribute(k, v) { e.attrs[k] = String(v); }, getAttribute(k) { return e.attrs[k] ?? null; }, removeAttribute(k) { delete e.attrs[k]; },
     addEventListener() {}, getContext: () => ({ measureText: (t) => ({ width: String(t).length * 7 }) }),
   };
   return e;

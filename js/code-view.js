@@ -217,7 +217,8 @@ export function createCode(container, opts = {}) {
       el.style.top = i * ROW_H + shift + 'px';
       el.style.height = ROW_H + 'px';
       el.setAttribute('role', 'listitem');
-      el.setAttribute('aria-label', 'line ' + (i + 1));
+      // (no name of its own: "line N" hid the line's text; its gutter says the number)
+      if (i === cursorLine) el.setAttribute('aria-current', 'true');
       const gut = document.createElement('span');
       gut.className = 'code-gutter';
       gut.textContent = i + 1;
@@ -253,7 +254,11 @@ export function createCode(container, opts = {}) {
   }
 
   return {
-    destroy() { ac.abort(); src = ''; lineStarts = new Int32Array(0); lineCount = 0; errorLines = new Map(); layer.replaceChildren(); },
+    destroy() {
+      ac.abort(); src = ''; lineStarts = new Int32Array(0); lineCount = 0; errorLines = new Map(); layer.replaceChildren();
+      // (#code is the editor's next: not a read-only list, nor a Tab stop of its own)
+      container.removeAttribute('role'); container.removeAttribute('aria-label'); container.removeAttribute('tabindex');
+    },
     setSource,
     // 'json' | 'yaml': how lines are highlighted
     setLanguage(lang) {

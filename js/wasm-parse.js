@@ -67,9 +67,6 @@ export function utf8Text(bytes, charset = null) {
     // or Windows-1252
     let named = null;
     if (charset) { try { named = new TextDecoder(charset).encoding; } catch { /* (a label TextDecoder does not know) */ } }
-    const lossy = new TextDecoder('utf-8').decode(bytes);
-    let bad = 0;
-    for (let i = 0; i < lossy.length; i++) if (lossy.charCodeAt(i) === 0xfffd) bad++;
     // (by the high bytes' runs. UTF-8: each char past ASCII is a run of 2-4
     // bytes, a lead and continuations (80-BF); damaged, still that shape --
     // a cut char, a CESU-8 pair, C0 80, a lone surrogate. Windows-1252: a
@@ -82,30 +79,37 @@ export function utf8Text(bytes, charset = null) {
     if (named && named !== 'utf-8') return enc(named);
     // (a run's chars of UTF-8's shape: a lead C0-F7 and as many
     // continuations as it says -- C0 80 and a CESU-8 half included, which
-    // are no valid UTF-8 but are its damage; each counts for UTF-8, and a
-    // run with anything else in it once for Windows-1252: "\xe9\x85",
-    // "é…", is an E9 lead short of a continuation. A char cut by the end of
-    // the file -- a lead and too few continuations -- is UTF-8's damage too)
+    // are no valid UTF-8 but are its damage; each counts for UTF-8; a lone
+    // byte, or a run with a byte of no such shape, once for Windows-1252)
     let u8 = 0, w1252 = 0;
-    for (let i = 0; i < n;) {
+    // (the first 16 MB or 100,000 runs decide: a 100 MB file of high bytes
+    // took seconds more to weigh, for no other answer)
+    const scanEnd = Math.min(n, 16 << 20);
+    for (let i = 0; i < scanEnd && u8 + w1252 < 100000;) {
       if (bytes[i] < 0x80) { i++; continue; }
-      let j = i + 1; while (j < n && bytes[j] >= 0x80) j++;
+      let j = i + 1; while (j < scanEnd && bytes[j] >= 0x80) j++; // (a run, too, weighed only so far)
+      if (j - i === 1) { if (j < n) w1252++; i = j; continue; } // (a lone letter, "Ren\xe9e"; the file's last byte alone says nothing)
       let k = i, odd = false;
       while (k < j) {
         const b0 = bytes[k], need = b0 >= 0xf8 ? -1 : b0 >= 0xf0 ? 3 : b0 >= 0xe0 ? 2 : b0 >= 0xc0 ? 1 : -1;
         let m = 0;
         if (need > 0) while (m < need && k + 1 + m < j && (bytes[k + 1 + m] & 0xc0) === 0x80) m++;
         if (need > 0 && m === need) { u8++; k += 1 + need; }
-        else if (need > 0 && k + 1 + m === n) { u8++; k = j; } // (cut by the end)
         // (a lead and continuations, too few, the run ending: a cut UTF-8 char
-        // and "é…" in Windows-1252 alike -- counted for neither; the rest decides)
-        else if (need > 0 && k + 1 + m === j) k = j;
+        // and "é…" in Windows-1252 alike -- counted for neither)
+        else if (need > 0 && m > 0 && k + 1 + m === j) k = j;
         else { odd = true; k++; }
       }
       if (odd) w1252++;
       i = j;
     }
-    if (bom || named === 'utf-8' || u8 > w1252) return { text: lossy, utf8: null, encoding: 'utf-8', badBytes: bad };
+    if (bom || named === 'utf-8' || u8 > w1252) {
+      // (decoded once, as the answer says: both, for a 100 MB file, were seconds)
+      const lossy = new TextDecoder('utf-8').decode(bytes);
+      let bad = 0;
+      for (let i = 0; i < lossy.length; i++) if (lossy.charCodeAt(i) === 0xfffd) bad++;
+      return { text: lossy, utf8: null, encoding: 'utf-8', badBytes: bad };
+    }
     return enc(named || 'windows-1252');
   }
 }

@@ -74,6 +74,9 @@ export function createMenus(root) {
     });
   }
   document.addEventListener('click', (e) => { if (openMenu && !openMenu.contains(e.target)) close(); });
+  // (the focus Tabbed out of an open menu closes it: it stayed open, under
+  // whatever the focus went to)
+  document.addEventListener('focusin', (e) => { if (openMenu && !openMenu.contains(e.target)) close(); });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && openMenu) { const b = parts(openMenu).btn; close(); b.focus(); }
   });

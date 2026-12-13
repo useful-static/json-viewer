@@ -37,6 +37,13 @@ export function createTable(container, opts = {}) {
   note.hidden = true;
   note.textContent = 'Not an array. Select an array (in the tree or the code) to see it as a table.';
   container.append(head, note, body); // (above the body, which takes the pane's height)
+  // (a table to a screen reader: its header a row of column headers, each row
+  // and cell placed by its index -- only the rows and columns in view are drawn)
+  container.setAttribute('role', 'table');
+  container.setAttribute('aria-label', 'Table');
+  head.setAttribute('role', 'row');
+  head.setAttribute('aria-rowindex', '1');
+  body.setAttribute('role', 'rowgroup'); layer.setAttribute('role', 'presentation'); spacer.setAttribute('role', 'presentation');
   body.addEventListener('scroll', () => { head.scrollLeft = body.scrollLeft; requestAnimationFrame(render); });
   // (the columns drawn are those in view: a wider pane shows more of them --
   // drawn again on a resize, not only on a scroll)
@@ -72,9 +79,10 @@ export function createTable(container, opts = {}) {
   }
 
   function rebuildHead() {
-    head.replaceChildren(...columns.map((c) => {
+    head.replaceChildren(...columns.map((c, j) => {
       const el = document.createElement('span');
       el.className = 'table-th';
+      el.setAttribute('role', 'columnheader'); el.setAttribute('aria-colindex', String(j + 1));
       el.textContent = c;
       return el;
     }));
@@ -100,6 +108,7 @@ export function createTable(container, opts = {}) {
       res.rows.forEach((row, i) => cache.set(from + i, row));
       tall.size(total * ROW_H); // (first: the header's padding reads the body's scrollbar)
       if (fresh) rebuildHead();
+      container.setAttribute('aria-rowcount', String(total + 1)); container.setAttribute('aria-colcount', String(columns.length));
       render();
     }).catch(() => inflight.delete(key));
   }
@@ -126,6 +135,7 @@ export function createTable(container, opts = {}) {
       const row = cache.get(i);
       const el = document.createElement('div');
       el.className = 'table-row';
+      el.setAttribute('role', 'row'); el.setAttribute('aria-rowindex', String(i + 2));
       el.style.top = i * ROW_H + shift + 'px';
       el.style.height = ROW_H + 'px';
       el.style.gridTemplateColumns = template;
@@ -138,6 +148,7 @@ export function createTable(container, opts = {}) {
           const cell = row[j];
           const c = document.createElement('span');
           c.className = 'table-td';
+          c.setAttribute('role', 'cell'); c.setAttribute('aria-colindex', String(j + 1));
           c.style.gridColumnStart = String(j + 1);
           c.style.gridRowStart = '1';
           c.textContent = cell;

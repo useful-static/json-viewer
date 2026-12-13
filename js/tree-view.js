@@ -51,6 +51,7 @@ export function createTree(container, opts = {}) {
   container.append(spacer, layer);
   container.tabIndex = 0;
   container.setAttribute('role', 'tree');
+  const idBase = 'jp-tree-row-';
   container.addEventListener('scroll', () => requestAnimationFrame(render));
 
   const entryFor = (parts, desc, index, parentPath) => ({
@@ -144,6 +145,7 @@ export function createTree(container, opts = {}) {
       el.style.height = ROW_H + 'px';
       el.style.paddingLeft = 8 + depth * 14 + 'px';
       el.setAttribute('role', 'treeitem');
+      el.id = idBase + row;
       el.setAttribute('aria-level', String(depth + 1));
       if (hasChildren) el.setAttribute('aria-expanded', String(isOpen));
       if (path !== null && path === selectedPath) el.setAttribute('aria-selected', 'true');
@@ -161,6 +163,10 @@ export function createTree(container, opts = {}) {
       frag.append(el);
     }
     layer.replaceChildren(frag);
+    // (the row the arrow keys are on, for a screen reader: the focus stays on
+    // the tree, and nothing was said as they moved)
+    if (cursorRow >= first && cursorRow < last && document.getElementById(idBase + cursorRow)) container.setAttribute('aria-activedescendant', idBase + cursorRow);
+    else container.removeAttribute('aria-activedescendant');
     for (const [path, n] of need) {
       const from = Math.floor(n.min / WINDOW) * WINDOW;
       const count = Math.min(WINDOW * 4, Math.ceil((n.max - from + 1) / WINDOW) * WINDOW);

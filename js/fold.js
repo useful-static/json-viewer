@@ -79,7 +79,26 @@ export function createFold({ row, more, btn, panel }) {
   }
 
   btn.addEventListener('click', (e) => { e.stopPropagation(); setOpen(panel.hidden); });
-  panel.addEventListener('click', (e) => { if (e.target.closest('button')) setOpen(false); });
+  panel.addEventListener('click', (e) => {
+    if (!e.target.closest('button')) return;
+    const stranded = () => panel.contains(document.activeElement) || document.activeElement === document.body;
+    setOpen(false);
+    if (stranded()) btn.focus({ preventScroll: true }); // (the focus was in the panel closed: back to More)
+  });
+  // (as File's: the arrows open it and move through it, the first item focused)
+  const shown = () => [...panel.querySelectorAll('button')].filter((b) => !b.hidden && !b.disabled && b.offsetParent !== null);
+  btn.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault(); e.stopPropagation(); setOpen(true);
+    requestAnimationFrame(() => { const l = shown(); if (l[0]) l[0].focus(); });
+  });
+  panel.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const l = shown(), i = l.indexOf(document.activeElement);
+    const n = e.key === 'ArrowDown' ? (i + 1) % l.length : (i - 1 + l.length) % l.length;
+    if (l[n]) l[n].focus();
+  });
   document.addEventListener('click', (e) => { if (!panel.hidden && !more.contains(e.target)) setOpen(false); });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !panel.hidden) { setOpen(false); btn.focus(); }

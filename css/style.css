@@ -8,11 +8,18 @@
   --err: #f87171; --warn: #fbbf24;
   --tk-key: #c084fc; --tk-str: #4ade80; --tk-num: #60a5fa; --tk-lit: #fb923c; --tk-punc: #9aa1ab;
   --shadow: 0 6px 24px rgba(0,0,0,.5);
+  /* (accent as text, and under white text: --accent itself was 3.9-4.4:1
+     both ways, short of 4.5 -- WCAG 1.4.3) */
+  --accent-text: #f47e81; --accent-strong: #c42b30;
+  /* (an input's edge: --line was 1.3:1 on the panel, not told apart; 3:1) */
+  --edge: color-mix(in srgb, var(--ink-dim) 70%, var(--panel));
 }
 /* light: each the shade of its hue that keeps 4.5:1 (WCAG AA, body text) on
    the darkest ground it sits on, a selected row (accent-soft over --ground);
    the brighter 600s were 3.0 (strings) to 4.4 there */
 [data-theme-resolved="light"] {
+  --accent-text: #b42227;
+  --err-on-tint: #a31b1b; /* (the URL card's text on its own tint: --err was 4.2:1 there) */
   --err: #ca2121; --warn: #9d5604;
   --tk-key: #8f2ce9; --tk-str: #107837; --tk-num: #1c5cea; --tk-lit: #b24309; --tk-punc: #626875;
   --shadow: 0 6px 24px rgba(0,0,0,.12);
@@ -23,8 +30,14 @@ html, body { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--fg); font: 15px/1.55 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; display: flex; flex-direction: column; }
 button { font: inherit; color: var(--fg); background: var(--fill); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
 button:hover { border-color: var(--accent); }
-button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
-input, textarea { font: inherit; color: var(--fg); background: var(--pane); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+button.primary { background: var(--accent-strong); color: #fff; border-color: var(--accent-strong); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+button:disabled:hover { border-color: var(--line); }
+/* (a toggle that is on shows it, as Edit does) */
+button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+input, textarea { font: inherit; color: var(--fg); background: var(--pane); border: 1px solid var(--edge); border-radius: 6px; padding: 6px 8px; }
+#code .cm-matchingBracket { background: transparent !important; outline: 1px solid var(--accent); } /* (its tint left the bracket 3.2-4.2:1) */
+::placeholder { color: var(--muted); opacity: 1; } /* (the browser's grey was 3.7:1 in the dark theme) */
 code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 
 /* the bar is the family's (.us-bar, .us-globals in theme.css) */
@@ -42,6 +55,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .menu-btn::after { content: ''; width: 6px; height: 6px; margin: -3px 0 0 1px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); opacity: .7; }
 .menu.open > .menu-btn, #edit[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
 .compact .lbl { display: none; }
+.compact .menu-panel .lbl { display: inline; } /* (a menu's items keep their names: icons alone, the name only in a tooltip touch never shows) */
 .compact > button, .compact .menu-btn { padding-left: 7px; padding-right: 7px; }
 /* a menu's panel: the real controls, one per row, under its button */
 .menu-panel { position: fixed; z-index: 30; display: flex; flex-direction: column; gap: 2px; padding: 6px; min-width: 180px;
@@ -80,7 +94,7 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; position: relative
 .loadbar:not([hidden]) ~ section { opacity: .55; transition: opacity .2s; }
 .empty { margin: auto; max-width: 640px; padding: 24px; text-align: center; }
 .empty h1 { font-size: 28px; margin: 0 0 8px; }
-.urlwarn { text-align: left; color: var(--err); border: 1px solid currentColor; border-radius: 8px;
+.urlwarn { text-align: left; color: var(--err-on-tint, var(--err)); border: 1px solid currentColor; border-radius: 8px;
   padding: 10px 12px; margin: 0 auto 12px; max-width: 640px; overflow-wrap: anywhere;
   background: color-mix(in srgb, currentColor 12%, transparent); }
 .tagline { color: var(--muted); margin: 0 0 16px; }
@@ -112,7 +126,7 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; position: relative
 .tk-com { color: var(--tk-punc); font-style: italic; }
 
 .tree-row { height: 24px; gap: 6px; cursor: pointer; padding-right: 12px; }
-.tree-toggle { flex: 0 0 12px; color: var(--muted); cursor: pointer; }
+.tree-toggle { flex: 0 0 12px; color: var(--muted); cursor: pointer; text-align: center; }
 .tree-toggle.leaf { visibility: hidden; }
 .tree-key { color: var(--tk-key); }
 .tree-hint { margin-left: 8px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
@@ -140,16 +154,20 @@ button.selpath:hover { text-decoration: underline; }
 .results { list-style: none; margin: 0; padding: 0 12px 12px; overflow: auto; }
 .results li { padding: 5px 6px; border-radius: 6px; cursor: pointer; font-size: 12px; }
 .results li:hover, .results li.active { background: var(--sel); }
-.sr-path { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--accent); }
+.sr-path { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--accent-text); }
 .sr-kind { color: var(--muted); } .sr-prev { color: var(--fg); }
 .sr-none { color: var(--muted); cursor: default; }
-.dialog { top: 50%; left: 50%; transform: translate(-50%, -50%); width: 520px; max-width: calc(100vw - 32px); padding-bottom: 12px; }
+.dialog { top: 50%; left: 50%; transform: translate(-50%, -50%); width: 520px; max-width: calc(100vw - 32px); padding-bottom: 12px;
+  /* (no taller than the screen, and scrolled inside: on a phone Help ran off
+     both ends, its × out of reach) */
+  max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow: auto; overscroll-behavior: contain; }
+.dialog > .panelhead { position: sticky; top: 0; background: var(--panel); z-index: 1; }
 .dialog input[type=text] { width: calc(100% - 24px); margin: 10px 12px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
 .dialog .fine, .dialog .warn, .panel > .fine { padding: 0 12px; }
 .warn { color: var(--warn); font-size: 12px; }
 .help { width: 100%; border-collapse: collapse; padding: 8px 12px; }
 .help td { padding: 3px 12px; font-size: 13px; }
-.help td:first-child { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--accent); white-space: nowrap; }
+.help td:first-child { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--accent-text); white-space: nowrap; }
 
 .drop { position: fixed; inset: 0; background: color-mix(in srgb, var(--accent) 12%, transparent); border: 3px dashed var(--accent); display: flex; align-items: center; justify-content: center; font-size: 24px; color: var(--accent); z-index: 50; }
 .tell { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 8px 16px; border-radius: 8px; font-size: 13px; z-index: 60; max-width: calc(100vw - 32px); }
@@ -176,6 +194,15 @@ button.selpath:hover { text-decoration: underline; }
   /* the bar's controls: 40 px, as every family bar control on touch (File and
      More were 34) */
   #tb button, #tb select { min-height: 40px; box-sizing: border-box; }
+  /* (a toggle 12 px wide was under the row's own tap; 24 px -- WCAG 2.5.8) */
+  .tree-toggle { flex-basis: 28px; align-self: stretch; display: flex; align-items: center; justify-content: center; }
+  button.selpath { min-height: 24px; }
+}
+/* forced colours: a selection the system's own, not a background the mode drops */
+@media (forced-colors: active) {
+  .code-row.selected, .tree-row.selected, .results li.active, .results li:hover { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+  .code-row.selected *, .tree-row.selected *, .results li.active * { color: HighlightText; }
+  button[aria-pressed="true"] { outline: 2px solid Highlight; }
 }
 
 /* M2: table view */

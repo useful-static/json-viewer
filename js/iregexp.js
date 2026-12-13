@@ -150,7 +150,9 @@ function build(ast) {
     switch (n.t) {
       case 'char': return state({ test: (x) => x === n.c, next });
       case 'set': return state({ test: n.test, next });
-      case 'alt': return state({ eps: n.list.map((b) => make(b, next)) });
+      // (each target once: 50,000 empty branches, (||||...)*, all lead to
+      // the same state -- a step walked every edge, uncounted, for 35 s)
+      case 'alt': return state({ eps: [...new Set(n.list.map((b) => make(b, next)))] });
       case 'seq': { let s = next; for (let i = n.seq.length - 1; i >= 0; i--) s = make(n.seq[i], s); return s; }
       case 'rep': {
         // (each copy counted, even of an atom with no state: (){1000000000})
@@ -169,7 +171,7 @@ function build(ast) {
   return { start, size: count + copies };
 }
 function run(start, s, whole, tick) {
-  let gen = 0, walked = 0;
+  let gen = 0, walked = 0, pushed = 0;
   // (every state visited counts toward the caller's limit, the empty steps
   // too: ()*()*()*... has few live states and many empty ones, and a pattern
   // taken from the document ran for minutes on one string, uncounted)
@@ -177,6 +179,7 @@ function run(start, s, whole, tick) {
     const stack = [st];
     while (stack.length) {
       const x = stack.pop();
+      pushed++;
       if (x.mark === gen) continue;
       x.mark = gen;
       walked++; // (a state reached again this step is no work: counted once)
@@ -193,7 +196,9 @@ function run(start, s, whole, tick) {
     const next = [];
     for (const x of cur) if (x.test && x.test(c.codePointAt(0))) add(next, x.next);
     if (!whole) add(next, start);
-    if (tick) { tick(walked + 1); walked = 0; } // (the states this step reached, live ones included)
+    // (the states this step reached, live ones included; and the edges
+    // followed, at a sixteenth -- reaching a state again is cheap, not free)
+    if (tick) { tick(walked + (pushed >> 4) + 1); walked = 0; pushed = 0; }
     cur = next;
     if (!cur.length) return false;
   }

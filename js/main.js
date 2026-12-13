@@ -21,6 +21,18 @@ import { looksLikeCsv, csvDelimiterOfName } from './csv-import.js';
 import { busyAfter } from './busy.js';
 import { urlFailText } from './url-fail.js';
 
+// Framed by another site (a host that does not send frame-ancestors): the
+// page is hidden, a link to open it in its own tab shown, and the rest of
+// this module never runs -- no handler, no worker, no service worker (its
+// handlers, on a page cleared, threw; its buttons were under another site's
+// clicks). A frame of this site's own is the page as it is.
+if (framedElsewhere()) {
+  for (const el of document.body.children) el.hidden = true;
+  const a = document.createElement('a'); a.href = location.href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Open json.place in its own tab';
+  document.body.append(a);
+  await new Promise(() => {});
+}
+
 const $ = (id) => document.getElementById(id);
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
 let reqId = 0;
@@ -261,11 +273,31 @@ function syncPressed() {
 function initA11y() {
   for (const p of document.querySelectorAll('.panel')) {
     p.setAttribute('role', 'dialog');
-    p.setAttribute('aria-modal', 'true');
     const h = p.querySelector('.panelhead strong');
     if (h) p.setAttribute('aria-label', h.textContent);
+    const x = p.querySelector('.panelhead .x');
+    if (x && h) x.setAttribute('aria-label', 'Close ' + h.textContent);
+    // (a centred dialog over the page is modal, and Tab stays in it; the
+    // side panels -- Search, Insight, Transform, Shelf -- are not)
+    if (p.classList.contains('dialog')) {
+      p.setAttribute('aria-modal', 'true');
+      p.addEventListener('keydown', (e) => {
+        if (e.key !== 'Tab') return;
+        const f = [...p.querySelectorAll('button, input, textarea, select, a[href], [tabindex]:not([tabindex="-1"])')].filter((el) => !el.disabled && el.offsetParent !== null);
+        if (!f.length) return;
+        const first = f[0], last = f[f.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      });
+    }
   }
   $('searchinput').setAttribute('aria-label', 'Fuzzy search keys and values');
+  $('searchresults').setAttribute('aria-label', 'Search results');
+  $('help').setAttribute('aria-label', 'Help');
+  $('linttoggle').setAttribute('aria-expanded', 'true');
+  // (named by their placeholder alone, which goes as one types)
+  const LABELS = { paste: 'Paste a JSON or YAML document', emptyurl: 'Address of a JSON document to open', validatetext: 'JSON Schema to validate against', jpathinput: 'JSONPath query', jqinput: 'jq filter', difftext: 'Second document to compare with', shareurl: 'Share link', shelfname: 'Name to save the document under' };
+  for (const [id, label] of Object.entries(LABELS)) if ($(id) && !$(id).getAttribute('aria-label')) $(id).setAttribute('aria-label', label);
   syncPressed();
 }
 // (who opened a panel: Escape gives the focus back to it, not to the page)
@@ -372,7 +404,7 @@ function applyParsed(res, text, opts = {}) {
   if (opts.name !== undefined) { state.name = opts.name; state.nameUrl = !!opts.nameUrl; } else if (!opts.keepTree && !opts.fromEdit) state.name = null;
   // (a URL's file name only: the whole ?src= string, its query and fragment
   // included, put a link's own words in the title)
-  document.title = 'json.place' + (state.name ? ` — ${docName()}` : '');
+  document.title = 'json.place' + (state.name ? ` — ${docTitle()}` : '');
   if (!opts.fromEdit) {
     // (a ?path= that does not parse -- [-1] -- selects the root, said; it threw,
     // and the rest of the load was skipped)
@@ -597,11 +629,6 @@ function framedElsewhere() {
   try { return window.top.location.origin !== location.origin; } catch { return true; }
 }
 async function boot() {
-  if (framedElsewhere()) {
-    const a = document.createElement('a'); a.href = location.href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Open json.place in its own tab';
-    document.body.replaceChildren(a);
-    return;
-  }
   await initCode();
   const frag = readShareFragment(location.hash);
   const params = new URLSearchParams(location.search);
@@ -695,6 +722,17 @@ function docName() {
   if (state.nameUrl) { n = n.split(/[?#]/)[0].split('/').pop() || ''; try { n = decodeURIComponent(n); } catch { /* (as written) */ } }
   return n;
 }
+// the title's name: a URL's file name and its host, beside it -- the link's
+// own words are the address's, said as such ("Your session expired" as a
+// file name was the page speaking); controls out, 60 characters at most
+function docTitle() {
+  let n = docName().replace(/[\u0000-\u001f\u007f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
+  if (n.length > 60) n = n.slice(0, 59) + '…';
+  if (!state.nameUrl) return n;
+  let host = '';
+  try { host = new URL(state.name, location.href).host; } catch { /* (not one) */ }
+  return n && host ? `${n} (${host})` : n || host;
+}
 function docBase() {
   let n = docName();
   n = n.replace(/\.(json|jsonc|json5|geojson|ndjson|ya?ml|csv|tsv|txt)(\.gz)?$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
@@ -744,7 +782,9 @@ async function doShare() {
   // was the load's, and a dropped document had none)
   const base = new URL(location.href.split('#')[0]);
   base.searchParams.delete('path');
-  if (state.selectedParts && state.selectedParts.length) base.searchParams.set('path', formatPath(state.selectedParts));
+  // (a path names a repeated key's first member: past it, the node is not
+  // said -- the link would open at another one)
+  if (state.selectedParts && state.selectedParts.length && !state.selectedParts.some((p) => p.nth)) base.searchParams.set('path', formatPath(state.selectedParts));
   const url = shareUrl(base.href, payload, kind);
   let copied = true;
   try { await navigator.clipboard.writeText(url); } catch { copied = false; }
@@ -868,6 +908,8 @@ function listKeys(input, list, { stale = () => false, refresh = null } = {}) {
   });
 }
 function fineLi(t) { const li = document.createElement('li'); li.className = 'sr-none'; li.textContent = t; return li; }
+// (an error in a panel's list: said by a screen reader as it comes)
+function errLi(t) { const li = fineLi(t); li.setAttribute('role', 'alert'); return li; }
 function renderPreview(p, value) {
   const wrap = document.createElement('div'); wrap.className = 'preview';
   if (p.kind === 'color') { const sw = document.createElement('span'); sw.className = 'swatch'; sw.style.background = p.color; const t = document.createElement('span'); t.textContent = p.color; wrap.append(sw, t); }
@@ -913,14 +955,14 @@ async function doValidate() {
   await flushEdits(); // the worker validates its copy: give it the last keystrokes
   let r;
   try { r = await work('validating…', 'validate', { schemaText }); }
-  catch (err) { const li = document.createElement('li'); li.className = 'lint-error'; li.textContent = err.message; box.append(li); return; }
+  catch (err) { const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = err.message; box.append(li); return; }
   if (r.valid) { box.append(fineLi('✓ valid against the schema')); return; }
   box.append(fineLi(`${r.total.toLocaleString()} error${r.total === 1 ? '' : 's'}${r.total > r.errors.length ? ` (the first ${r.errors.length} shown)` : ''}`));
   for (const e of r.errors) {
     const li = document.createElement('li'); li.className = 'lint-error';
     li.textContent = `${jsonPath(e.parts)} ${e.message}`;
     li.title = 'Show in the document';
-    li.addEventListener('click', () => tree.select(e.parts));
+    actionable(li, () => tree.select(e.parts)); // (by keyboard too)
     box.append(li);
   }
 }
@@ -967,7 +1009,7 @@ async function runJsonPath() {
   if (!expr) return;
   await flushEdits(); // (the worker queries its copy)
   if (!state.rootDesc) return;
-  let r; try { r = await work('querying…', 'jsonpath', { expr }); } catch (err) { box.append(fineLi(err.message)); return; }
+  let r; try { r = await work('querying…', 'jsonpath', { expr }); } catch (err) { box.append(errLi(err.message)); return; }
   box.append(fineLi(r.more ? `more than ${r.total.toLocaleString()} matches (the first ${Math.min(200, r.total)} shown)` : `${r.total.toLocaleString()} match${r.total === 1 ? '' : 'es'}${r.total > 200 ? ' (the first 200 shown)' : ''}`));
   for (const m of r.matches.slice(0, 200)) {
     const li = document.createElement('li');
@@ -1010,7 +1052,7 @@ async function runJq() {
   docText.then((t) => { if (jqStop === stop) w.postMessage({ id, text: t, filter }); }, (err) => finish({ error: err.message }));
   const r = await result;
   if (r.stopped) { if (!jqStop) box.append(fineLi('jq: stopped')); return; }
-  if (r.error != null) { box.append(fineLi('jq: ' + r.error)); return; }
+  if (r.error != null) { box.append(errLi('jq: ' + r.error)); return; }
   const text = r.out;
   // (the first JQ_SHOWN chars shown: a 20 MB result laid out in the page
   // froze it for 19 s; Replace document takes all of it)
@@ -1022,6 +1064,7 @@ async function runJq() {
     const vals = collectTexts(text);
     if (!vals.length) { tell('no JSON result to apply'); return; }
     loadText(resultDocument(vals), { name: 'jq result' }); // (numbers as jq wrote them)
+    $('tree').focus(); // (the button goes with the results it replaced)
   });
   box.append(apply);
 }
@@ -1042,7 +1085,7 @@ async function runDiff() {
   const req = diffOther ? (diffOther.file ? { otherFile: diffOther.file } : { otherText: diffOther.text }) : { otherText: $('difftext').value.trim() };
   if ((!req.otherFile && !req.otherText) || !state.rootDesc) { tell('paste a second document to diff against'); return; }
   await flushEdits(); // (the worker compares its copy)
-  let r; try { r = await work('comparing…', 'diff', req); } catch (err) { box.append(fineLi(err.message)); return; }
+  let r; try { r = await work('comparing…', 'diff', req); } catch (err) { box.append(errLi(err.message)); return; }
   if (!r.otherOk) box.append(fineLi('the second document has syntax errors; diffing its parsed structure'));
   box.append(fineLi(r.more ? `more than ${r.changes.length.toLocaleString()} changes (the first ${r.changes.length.toLocaleString()} found)` : `${r.changes.length} change${r.changes.length === 1 ? '' : 's'}`));
   for (const c of r.changes.slice(0, 300)) {
@@ -1053,7 +1096,7 @@ async function runDiff() {
     // to the node (an added one is not in this document: to its parent)
     const at = c.kind === 'added' ? c.parts.slice(0, -1) : c.parts;
     li.title = c.kind === 'added' ? 'Show where it would be added' : 'Show in the document';
-    li.addEventListener('click', () => tree.select(at));
+    actionable(li, () => tree.select(at));
     box.append(li);
   }
 }
@@ -1072,7 +1115,7 @@ async function refreshGraph() {
   graph.setModel(r);
   if (r.truncated) tell('graph truncated to 200 nodes');
 }
-function toggleShelf() { const p = $('shelfpanel'); p.hidden = !p.hidden; if (!p.hidden) refreshShelf(); syncPressed(); }
+function toggleShelf() { const p = $('shelfpanel'); p.hidden = !p.hidden; if (!p.hidden) { refreshShelf(); focusPanel('shelfpanel'); } syncPressed(); }
 async function refreshShelf() {
   const box = $('shelflist'); box.replaceChildren();
   let items; try { items = await shelfList(); } catch (err) { box.append(fineLi('shelf: ' + err.message)); return; }
@@ -1085,10 +1128,10 @@ async function refreshShelf() {
       let rec; try { rec = await shelfLoad(it.id); } catch (err) { tell('shelf: ' + err.message); return; }
       if (gen !== loadGen) return;
       if (!rec) { tell('that document is no longer on the shelf'); refreshShelf(); return; }
-      loadText(rec.text, { name: rec.name, yaml: rec.kind === 'yaml' }); $('shelfpanel').hidden = true;
+      loadText(rec.text, { name: rec.name, yaml: rec.kind === 'yaml' }); $('shelfpanel').hidden = true; syncPressed(); $('tree').focus();
     });
-    const del = document.createElement('button'); del.textContent = '×'; del.className = 'x';
-    del.addEventListener('click', async () => { try { await shelfDelete(it.id); } catch (err) { tell('shelf: ' + err.message); } refreshShelf(); });
+    const del = document.createElement('button'); del.textContent = '×'; del.className = 'x'; del.setAttribute('aria-label', 'Delete ' + it.name);
+    del.addEventListener('click', async () => { try { await shelfDelete(it.id); } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); ($('shelflist').querySelector('button') || $('shelfname')).focus(); }); // (the focus was on the row deleted)
     li.append(load, del); box.append(li);
   }
 }
@@ -1111,7 +1154,15 @@ async function doShelfSave() {
 // (the page theme is the family's shared component, theme.js: Theme.mount below)
 let tellTimer = null;
 // (ms 0: it stays until hideTell(msg) or another message)
-function tell(msg, ms = 4000) { const el = $('tell'); el.textContent = msg; el.hidden = false; clearTimeout(tellTimer); if (ms) tellTimer = setTimeout(() => { el.hidden = true; }, ms); }
+// (a message stays 4 s, one that says what went wrong or what to do 10 s;
+// a pointer over it or the focus in it holds it -- WCAG 2.2.1)
+let tellMs = 0;
+function tell(msg, ms = /^(could not|fix |bad |no |the |not |wait |repair failed|worker|paste |editing needs|that |too |clipboard)/i.test(msg) ? 10000 : 4000) {
+  const el = $('tell'); el.textContent = msg; el.hidden = false; clearTimeout(tellTimer); tellMs = ms;
+  if (ms) tellTimer = setTimeout(() => { el.hidden = true; }, ms);
+}
+$('tell').addEventListener('pointerenter', () => clearTimeout(tellTimer));
+$('tell').addEventListener('pointerleave', () => { if (tellMs && !$('tell').hidden) tellTimer = setTimeout(() => { $('tell').hidden = true; }, 2000); });
 function hideTell(msg) { const el = $('tell'); if (el.textContent === msg) el.hidden = true; }
 function fmtBytes(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
 
@@ -1124,14 +1175,14 @@ $('minify').addEventListener('click', () => doFormat(true));
 $('copy').addEventListener('click', doCopy);
 $('download').addEventListener('click', doDownload);
 $('sharebtn').addEventListener('click', doShare);
-$('shareclose').addEventListener('click', () => { $('share').hidden = true; });
+$('shareclose').addEventListener('click', () => closePanel('share'));
 $('csv').addEventListener('click', doCSV);
 $('yamlout').addEventListener('click', doExportYaml);
 $('table').addEventListener('click', toggleTable);
 $('insight').addEventListener('click', toggleInsight);
-$('insightclose').addEventListener('click', () => { $('insightpanel').hidden = true; });
+$('insightclose').addEventListener('click', () => closePanel('insightpanel'));
 $('schema').addEventListener('click', toggleSchema);
-$('schemaclose').addEventListener('click', () => { $('schemapanel').hidden = true; });
+$('schemaclose').addEventListener('click', () => closePanel('schemapanel'));
 $('schemadl').addEventListener('click', downloadSchema);
 $('validatebtn').addEventListener('click', doValidate);
 $('undo').addEventListener('click', doUndo);
@@ -1139,11 +1190,11 @@ $('edit').addEventListener('click', onEditClick);
 $('redo').addEventListener('click', doRedo);
 $('repair').addEventListener('click', doRepair);
 $('transform').addEventListener('click', toggleTransform);
-$('transformclose').addEventListener('click', () => { $('transformpanel').hidden = true; });
+$('transformclose').addEventListener('click', () => closePanel('transformpanel'));
 $('jpathgo').addEventListener('click', runJsonPath);
 $('jqgo').addEventListener('click', () => { if (jqStop) { jqStop(); return; } runJq(); });
 $('diff').addEventListener('click', toggleDiff);
-$('diffclose').addEventListener('click', () => { $('diffpanel').hidden = true; });
+$('diffclose').addEventListener('click', () => closePanel('diffpanel'));
 $('diffgo').addEventListener('click', runDiff);
 $('difffile').addEventListener('click', () => $('difffilein').click());
 $('difffilein').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) { setDiffOther({ file: f }, `${f.name} · ${fmtBytes(f.size)}`); runDiff(); } });
@@ -1156,14 +1207,14 @@ $('difftext').addEventListener('paste', (e) => {
 $('difftext').addEventListener('input', () => { if (diffOther) setDiffOther(null); });
 $('graph').addEventListener('click', toggleGraph);
 $('shelf').addEventListener('click', toggleShelf);
-$('shelfclose').addEventListener('click', () => { $('shelfpanel').hidden = true; });
+$('shelfclose').addEventListener('click', () => closePanel('shelfpanel'));
 $('saveshelf').addEventListener('click', doSaveShelf);
 $('shelfsave').addEventListener('click', doShelfSave);
 $('shelfname').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doShelfSave(); } });
-$('help').addEventListener('click', () => { $('helpbox').hidden = !$('helpbox').hidden; });
-$('helpclose').addEventListener('click', () => { $('helpbox').hidden = true; });
+$('help').addEventListener('click', () => { $('helpbox').hidden = !$('helpbox').hidden; if (!$('helpbox').hidden) focusPanel('helpbox'); });
+$('helpclose').addEventListener('click', () => closePanel('helpbox'));
 $('searchtoggle').addEventListener('click', () => { const p = $('search'); p.hidden = !p.hidden; if (!p.hidden) { $('searchinput').focus(); const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q); } syncPressed(); });
-$('searchclose').addEventListener('click', () => { $('search').hidden = true; });
+$('searchclose').addEventListener('click', () => closePanel('search'));
 $('selpath').addEventListener('click', () => copyText($('selpath').textContent, 'path'));
 $('tree').addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'c' && String(getSelection()) === '' && copyNode()) e.preventDefault();
@@ -1182,7 +1233,7 @@ listKeys($('jpathinput'), $('transformresults'));
 // (a match picked, then the query typed over: Enter runs the new query)
 $('jpathinput').addEventListener('input', () => { for (const r of $('transformresults').querySelectorAll('li.active')) { r.classList.remove('active'); r.setAttribute('aria-selected', 'false'); } $('jpathinput').removeAttribute('aria-activedescendant'); });
 $('jqinput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runJq(); } });
-$('linttoggle').addEventListener('click', () => { $('lintlist').hidden = !$('lintlist').hidden; });
+$('linttoggle').addEventListener('click', () => { $('lintlist').hidden = !$('lintlist').hidden; $('linttoggle').setAttribute('aria-expanded', String(!$('lintlist').hidden)); });
 $('emptyopen').addEventListener('click', () => $('file').click());
 $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sample.json' }));
 $('emptyurlgo').addEventListener('click', () => loadUrl($('emptyurl').value.trim()));
@@ -1231,6 +1282,14 @@ window.addEventListener('keydown', (e) => {
   }
   // (? presses the ? button: the family's theme.js owns that key on every site)
 });
+// a panel closed by its ×: the focus back to who opened it (it fell to the page)
+function closePanel(id) {
+  const p = $(id), inside = p.contains(document.activeElement);
+  p.hidden = true; syncPressed();
+  if (!inside) return;
+  const back = opener.get(id) || $(PANEL_BUTTON[id]);
+  if (back && back.isConnected && back.offsetParent !== null) back.focus(); else $('tree').focus();
+}
 function closePanels() { $('search').hidden = true; $('helpbox').hidden = true; $('share').hidden = true; $('insightpanel').hidden = true; $('schemapanel').hidden = true; $('transformpanel').hidden = true; $('diffpanel').hidden = true; $('shelfpanel').hidden = true; }
 
 const SAMPLE = JSON.stringify({

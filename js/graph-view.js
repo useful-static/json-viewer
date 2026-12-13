@@ -75,9 +75,20 @@ export function createGraph(container, opts = {}) {
       tip.textContent = n.preview !== undefined ? `${n.label}: ${n.preview}` : label;
       g.append(rect, text, tip);
       g.addEventListener('click', () => onSelect(n.parts));
-      // (by keyboard too: Tab to a node, Enter or Space selects it)
-      g.setAttribute('tabindex', '0'); g.setAttribute('role', 'button'); g.setAttribute('aria-label', tip.textContent);
-      g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(n.parts); } });
+      // (by keyboard too: one Tab stop for the graph -- every node was one,
+      // 200 for a large graph -- and the arrows move between nodes; Enter
+      // or Space selects one)
+      g.setAttribute('tabindex', svg.querySelector('[tabindex="0"]') ? '-1' : '0'); g.setAttribute('role', 'button'); g.setAttribute('aria-label', tip.textContent);
+      g.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(n.parts); return; }
+        const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : e.key === 'Home' ? -Infinity : e.key === 'End' ? Infinity : 0;
+        if (!step) return;
+        e.preventDefault();
+        const all = [...svg.querySelectorAll('g[role="button"]')], i = all.indexOf(g);
+        const to = all[step === -Infinity ? 0 : step === Infinity ? all.length - 1 : Math.max(0, Math.min(all.length - 1, i + step))];
+        if (!to || to === g) return;
+        g.setAttribute('tabindex', '-1'); to.setAttribute('tabindex', '0'); to.focus();
+      });
       svg.append(g);
     }
   }
