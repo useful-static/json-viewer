@@ -247,6 +247,7 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
       out.push(entry); // (explicit twice: both, a duplicate key)
     };
     const seen = new Set(active);
+    const inSeq = new Set();
     const sources = (v) => {
       const pos = v && v.range ? v.range[0] : 0;
       if (Y.isAlias(v)) {
@@ -257,7 +258,13 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
         if (v && active.has(v)) { report('a recursive alias has no JSON form (merged as nothing here)', pos); return []; }
       }
       if (Y.isMap(v)) return [v];
-      if (Y.isSeq(v)) return v.items.flatMap((x) => (Y.isAlias(x) || Y.isMap(x) ? sources(x) : (report('a merge source that is no map (ignored here)', x && x.range ? x.range[0] : pos), [])));
+      if (Y.isSeq(v)) {
+        // ("<<: &a [*a]": a list holding itself -- it recursed to the depth
+        // limit, and the whole document was refused)
+        if (inSeq.has(v)) { report('a recursive alias has no JSON form (merged as nothing here)', pos); return []; }
+        inSeq.add(v);
+        try { return v.items.flatMap((x) => (Y.isAlias(x) || Y.isMap(x) ? sources(x) : (report('a merge source that is no map (ignored here)', x && x.range ? x.range[0] : pos), []))); } finally { inSeq.delete(v); }
+      }
       // ("<<: 5" -- the library refuses it; dropped silently, the document read otherwise)
       if (v != null) report('a merge source that is no map (ignored here)', pos);
       return [];
@@ -973,7 +980,18 @@ export function formatYamlConverted(Y, text, indent = 2, before = null, maxLen =
 const RESERVED = /^(true|false|null|yes|no|on|off|y|n|~)$/i;
 export const LONG_KEY = 1000;
 export function yamlString(s) {
-  return /^[A-Za-z_/][A-Za-z0-9_ ./@-]*$/.test(s) && !/ $/.test(s) && !RESERVED.test(s) ? s : JSON.stringify(s);
+  if (/^[A-Za-z_/][A-Za-z0-9_ ./@-]*$/.test(s) && !/ $/.test(s) && !RESERVED.test(s)) return s;
+  // (JSON leaves DEL, C1, U+2028/9 and BOM raw: YAML may not hold them
+  // unescaped -- PyYAML refused the file, U+0085 read back as a space)
+  return JSON.stringify(s).replace(/[\x7f-\x9f\u2028\u2029\ufeff]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
+}
+// a number as YAML: as written, but an exponent form YAML 1.1 reads as a
+// float (a '.' and a signed exponent): "1e5" was the string '1e5' to
+// PyYAML and every 1.1 reader -- 1.0e+5 is the same number to both
+export function yamlNumber(raw) {
+  const m = /^(-?\d+)(\.\d+)?[eE]([+-]?)(\d+)$/.exec(raw);
+  if (!m || (m[2] && m[3])) return raw;
+  return `${m[1]}${m[2] || '.0'}e${m[3] || '+'}${m[4]}`;
 }
 
 // a JSON tree (parse()'s, or the compact tree's view: type, children, key,
@@ -983,7 +1001,7 @@ export function jsonToYaml(root) {
   const leaf = (n) => {
     switch (n.type) {
       case 'string': return yamlString(n.value);
-      case 'number': return n.raw;
+      case 'number': return yamlNumber(n.raw);
       case 'boolean': return String(n.value);
       case 'null': return 'null';
       case 'object': return '{}';

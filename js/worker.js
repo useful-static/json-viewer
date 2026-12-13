@@ -171,7 +171,7 @@ async function fetchBytes(url) {
 async function gunzip(bytes) {
   const chunks = []; let total = 0, off = 0;
   while (off < bytes.length) {
-    const r = new Blob([bytes.subarray(off)]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+    const r = chunked(bytes, off).pipeThrough(new DecompressionStream('gzip')).getReader();
     let size = 0, failed = false;
     try {
       for (;;) {
@@ -183,19 +183,36 @@ async function gunzip(bytes) {
       }
     } catch (err) { if (/too large/.test(err.message)) throw err; failed = true; }
     if (!failed) break;
-    const next = size ? nextMember(bytes, off, size) : -1;
+    if (off >= bytes.length) break;
+    const next = nextMember(bytes, off, size);
     if (next < 0) throw new Error('not a gzip file it could unpack');
     off = next;
   }
   return join(chunks, total);
 }
+// (the next member's start; or the end, when only zeros follow the trailer
+// -- tape-block padding, which zcat skips)
 function nextMember(b, off, size) {
   const want = size >>> 0;
-  for (let k = off + 18; k + 3 <= b.length; k++) {
-    if (b[k] !== 0x1f || b[k + 1] !== 0x8b || b[k + 2] !== 8) continue;
-    if (((b[k - 4] | (b[k - 3] << 8) | (b[k - 2] << 16) | (b[k - 1] << 24)) >>> 0) === want) return k;
+  let last = b.length - 1;
+  while (last >= 0 && b[last] === 0) last--;
+  for (let k = off + 18; k <= b.length; k++) {
+    if (((b[k - 4] | (b[k - 3] << 8) | (b[k - 2] << 16) | (b[k - 1] << 24)) >>> 0) !== want) continue;
+    if (k > last) return b.length;
+    if (k + 3 <= b.length && b[k] === 0x1f && b[k + 1] === 0x8b && b[k + 2] === 8) return k;
   }
   return -1;
+}
+// bytes from off, as a stream of 64 KiB views: a Blob of the rest copied it
+// whole for each member -- 965 members of a 60 MB file took 16 s
+function chunked(b, off) {
+  return new ReadableStream({
+    pull(ctl) {
+      if (off >= b.length) { ctl.close(); return; }
+      const end = Math.min(b.length, off + 65536);
+      ctl.enqueue(b.slice(off, end)); off = end;
+    },
+  }, { highWaterMark: 0 });
 }
 function join(chunks, total) {
   const buf = new Uint8Array(total); let o = 0;
@@ -405,7 +422,8 @@ const handle = async (e) => {
       if (yaml) { send({ id, text: t, encoding, badBytes, ...(await yamlResult(t)), readMs: Math.round(performance.now() - t0) }); return; }
       // a CSV file: its JSON text is the document (no bytes of it to hand the parser)
       // (and a table, by its text, as a paste's)
-      const asCsv = !e.data.csv && (/^text\/(csv|tab-separated-values)$/.test(fetchType) ? (fetchType.endsWith('values') ? '\t' : true) : e.data.sniff && looksLikeCsv(t));
+      // (only for a path that says nothing of its kind: a .json served as text/csv is JSON)
+      const asCsv = !e.data.csv && e.data.sniff && (/^text\/(csv|tab-separated-values)$/.test(fetchType) ? (fetchType.endsWith('values') ? '\t' : true) : looksLikeCsv(t));
       const y = await convertIn(asCsv ? { ...e.data, csv: asCsv } : e.data, t);
       if (y) { t = y.text; utf8 = null; }
       const runs = wasmParse.runs, t1 = performance.now();

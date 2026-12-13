@@ -154,7 +154,8 @@ export function csvToJson(text, delim = sniffDelimiter(text)) {
 // of fields, at least 2, with at least 2 rows.
 export function looksLikeCsv(text) {
   const s = text.replace(/^﻿/, '').trimStart();
-  if (!s || '{["'.includes(s[0])) return false;
+  // (nor a comment: "// config\n{...}" -- JSONC -- read as a table of it)
+  if (!s || '{["'.includes(s[0]) || /^\/[/*]/.test(s)) return false;
   const delim = sniffDelimiter(s);
   let rows;
   try { rows = readRows(s, delim, 20); } catch { return false; }

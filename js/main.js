@@ -387,6 +387,7 @@ function setKind(kind) {
 // keeps the file's own line endings.)
 const toLF = (t) => t.replace(/\r\n?/g, '\n');
 function applyParsed(res, text, opts = {}) {
+  if (!opts.fromEdit && text != null) state.crlf = text.includes('\r\n');
   if (!opts.fromEdit && code.isEditor && text.includes('\r')) {
     const lf = toLF(text);
     // (a load still, to its end: an edit to the old text meanwhile is dropped,
@@ -620,7 +621,13 @@ function loadUrl(url, selectPath = null) {
   tell('fetching…');
   // (absolute: the worker resolves a relative URL against its own script)
   let abs;
-  try { abs = new URL(url, location.href).href; } catch { tell(`could not fetch ${url}: not a URL`); return; }
+  try { abs = new URL(url, location.href).href; } catch {
+    // (Back's, to an address no URL: the flag left set made the next load
+    // Back's too, and the document shown -- another entry's -- stayed)
+    navLoad = false;
+    if (nav && state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); }
+    tell(`could not fetch ${url}: not a URL`); return;
+  }
   const path = new URL(abs).pathname.replace(/\.gz$/i, ''), yaml = isYamlName(path), csv = !yaml && csvDelimiterOfName(path);
   // (a path that says nothing of its kind: the server's type, else the text)
   return loadBytes({ url: abs, yaml, csv, sniff: !yaml && !csv && !/\.(json|jsonc|json5|geojson)$/i.test(path) }, { name: url, nameUrl: true, path: selectPath }, async (err) => {
@@ -846,9 +853,12 @@ function saveAs(text, type, name) {
   a.href = URL.createObjectURL(blob); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-function doDownload() { if (!haveDoc()) return; if (state.kind === 'yaml') saveAs(currentText(), 'application/yaml', docBase() + '.yaml'); else saveAs(currentText(), 'application/json', docBase() + '.json'); }
+// (the file's own line breaks: the editor holds \n only -- a CRLF file came
+// back LF from edit mode, from read mode CRLF)
+const asLoaded = (t) => (state.crlf && code.isEditor ? t.replace(/\r?\n/g, '\r\n') : t);
+function doDownload() { if (!haveDoc()) return; if (state.kind === 'yaml') saveAs(asLoaded(currentText()), 'application/yaml', docBase() + '.yaml'); else saveAs(asLoaded(currentText()), 'application/json', docBase() + '.json'); }
 // the document in the other language: a JSON one as YAML (worker: yaml.js
-// jsonToYaml; numbers as written), a YAML one as the JSON it converts to
+// jsonToYaml; numbers as written, an exponent as YAML 1.1 reads it too), a YAML one as the JSON it converts to
 async function doExportYaml() {
   if (!haveDoc()) return;
   await flushEdits(); // export the text as typed
@@ -863,6 +873,8 @@ async function doExportYaml() {
   }
   try { res = await work('writing YAML…', 'yaml'); } catch (err) { tell(err.message); return; }
   saveAs(res.text, 'application/yaml', docBase() + '.yaml');
+  // (written as they are: YAML readers refuse a repeated key)
+  if ((state.errors || []).some((e) => /^duplicate key/.test(e.message))) tell('the document repeats keys — the YAML repeats them too, and YAML readers refuse that', 8000);
   document.documentElement.dataset.yamlOut = res.text.length <= 1 << 16 ? res.text : ''; // for the tests (a 100 MB one stayed held on <html>)
 }
 async function doShare() {
@@ -1072,6 +1084,8 @@ async function doCSV() {
   if (state.hasError) { tell('fix the syntax errors before exporting'); return; } // (a recovered tree: keys made up, members lost)
   let r;
   try { r = await work('writing CSV…', 'csv', { parts: nearestArray(state.selectedParts) }); } catch (err) { tell(err.message); return; }
+  // ([{}, {}]: no column -- blank lines, read back as no rows)
+  if (/^\n*$/.test(r.text)) { tell('nothing to export as CSV: the rows have no members'); return; }
   saveAs(r.text, 'text/csv', docBase() + '.csv');
 }
 
@@ -1366,10 +1380,14 @@ $('pastego').addEventListener('click', () => loadPasted($('paste').value));
 let dragInside = false;
 window.addEventListener('dragstart', () => { dragInside = true; });
 window.addEventListener('dragend', () => { dragInside = false; });
-window.addEventListener('dragover', (e) => { if (dragInside) return; e.preventDefault(); $('drop').hidden = false; });
+// (a drag with files in it is from outside, whatever was left set: a drag
+// whose source left the page -- the tree rebuilt its rows mid-drag -- sent
+// no dragend, and every file dropped after was ignored)
+const fromPage = (e) => dragInside && !(e.dataTransfer && [...e.dataTransfer.types].includes('Files'));
+window.addEventListener('dragover', (e) => { if (fromPage(e)) return; dragInside = false; e.preventDefault(); $('drop').hidden = false; });
 window.addEventListener('dragleave', (e) => { if (e.relatedTarget === null) $('drop').hidden = true; });
 window.addEventListener('drop', (e) => {
-  if (dragInside) { dragInside = false; return; }
+  if (fromPage(e)) { dragInside = false; return; }
   e.preventDefault(); $('drop').hidden = true;
   const files = e.dataTransfer.files;
   // (text or a link dragged in: no file -- said, it did nothing; several

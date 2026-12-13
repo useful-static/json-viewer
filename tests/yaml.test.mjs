@@ -467,8 +467,12 @@ test('YAML numbers: -0 and 1e400 as JSON writes them, both paths; JSON -> YAML -
   for (const j of ['{"k": -0}', '{"k": 1e400}', JSON.stringify({ [K]: 1 }), JSON.stringify({ [K]: { a: [1, { [K]: 'v' }] } })]) {
     const back = yamlDocument(Y, jsonToYaml(parse(j).root));
     assert.equal(back.errors.length, 0);
-    assert.equal(back.text.replace(/\s+/g, ''), j.replace(/\s+/g, ''));
+    // (an exponent without a '.' and a sign is written 1.0e+400: YAML 1.1
+    // readers took 1e400 for a string -- the same number either way)
+    assert.equal(back.text.replace(/\s+/g, ''), j.replace(/\s+/g, '').replace('1e400', '1.0e+400'));
   }
+  assert.equal(jsonToYaml(parse('[1e5, 1.5e+3, 2E-3, 10]').root), '- 1.0e+5\n- 1.5e+3\n- 2.0e-3\n- 10\n');
+  assert.equal(jsonToYaml(parse('["\\u007f", "a\\u2028b"]').root), '- "\\u007f"\n- "a\\u2028b"\n');
 });
 
 test('YAML nested past 800 deep is refused before the library (which can abort the process)', () => {

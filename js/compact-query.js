@@ -9,7 +9,7 @@ import { OBJ, ARR, STR, NUM, TRUE, FALSE, NUL, ERR, lineCol, settle, startC, end
 import { partsKey, placeIn } from './path.js';
 import { fuzzyScorer, topMatches, fold, isMark } from './fuzzy.js';
 import { csvCell, csvString, csvHeader } from './csv.js';
-import { yamlString, LONG_KEY } from './yaml.js';
+import { yamlString, yamlNumber, LONG_KEY } from './yaml.js';
 import { setMember, numberOf, graphWalk, descOf } from './tree-query.js';
 import { pickHint, HINT_SCAN } from './hint.js';
 import { cutText, TABLE_MAX_COLS } from './limits.js';
@@ -227,7 +227,7 @@ export function jsonToYamlC(c) {
   const leaf = (id) => {
     switch (c.type[id]) {
       case STR: return yamlString(valueOf(c, id));
-      case NUM: return rawOf(c, id);
+      case NUM: return yamlNumber(rawOf(c, id));
       case TRUE: return 'true';
       case FALSE: return 'false';
       case NUL: return 'null';
