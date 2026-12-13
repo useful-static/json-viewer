@@ -109,3 +109,21 @@ test('csvToJson: a made-up header name never takes one already used', () => {
   const keys = (t) => Object.keys(JSON.parse(csvToJson(t).text)[0]);
   for (const t of ['"","column 3",""\n1,2,3\n', '"a (3)",a,a\n1,2,3\n', 'a,a,a\n1,2,3\n']) assert.equal(new Set(keys(t)).size, 3, t);
 });
+
+test('CSV export: arrays of arrays as rows; every column; formulas defused; ; quoted; the BOM key kept', async () => {
+  const { parseCompact } = await import('../js/json-compact.js');
+  const { csvC } = await import('../js/compact-query.js');
+  const both = (j) => { const a = toCSV(parse(j).root); assert.equal(csvC(parseCompact(j), 0), a, j); return a; };
+  const back = (j) => JSON.parse(csvToJson(both(j)).text);
+  assert.deepEqual(back('[[1,2],[3,4]]'), [{ 'column 1': 1, 'column 2': 2 }, { 'column 1': 3, 'column 2': 4 }]);
+  assert.deepEqual(back('[{"a":1},[5,6]]'), [{ a: 1, value: null }, { a: null, value: [5, 6] }]);
+  assert.equal(both(JSON.stringify([{ n: '=HYPERLINK(1)', m: '+1', at: '@S', neg: '-5', ok: 'a=b' }])).split('\n')[1], "'=HYPERLINK(1),'+1,'@S,\"-5\",a=b");
+  assert.deepEqual(back('[{"a;b;c":1,"d":2}]'), [{ 'a;b;c': 1, d: 2 }]);
+  assert.deepEqual(back('[{"\\ufeffk":1}]'), [{ '\ufeffk': 1 }]);
+  const late = JSON.stringify([...Array(1001).fill({ a: 1 }), { a: 1, late: 'kept' }]);
+  assert.equal(back(late).at(-1).late, 'kept');
+});
+
+test('CSV import: a row longer than the header names its extra columns apart from the header', () => {
+  assert.deepEqual(JSON.parse(csvToJson('column 3,b\n1,2,3\n4,5,6\n').text), [{ 'column 3': 1, b: 2, 'column 3 (2)': 3 }, { 'column 3': 4, b: 5, 'column 3 (2)': 6 }]);
+});

@@ -379,8 +379,13 @@ export function editCompact(c, text, from, to) {
       if (last < 0 || !loose || plainComma(end[last], start[v])) { p = v; prev = last; }
       last = v; v = next[v];
     }
-    let j = v;
-    while (j >= 0 && start[j] < to) j = next[j];
+    let j = v, pj = last;
+    while (j >= 0 && start[j] < to) { pj = j; j = next[j]; }
+    // (in a recovered tree the first element kept after the run must be led
+    // to by a plain ",", as the one before it is: else the error its
+    // predecessor's tail raised -- at j's start, R1 -- is kept for an element
+    // re-read or gone: [[]}] with "[]" deleted listed two errors, not one)
+    while (j >= 0 && loose && pj >= 0 && !plainComma(end[pj], start[j])) { pj = j; j = next[j]; }
     const atOpen = p < 0;
     let oldTop = 0;
     for (let x = atOpen ? first[C] : p; x >= 0 && x !== j; x = next[x]) oldTop++;

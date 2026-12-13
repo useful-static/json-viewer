@@ -17,7 +17,10 @@ A CSV/TSV table comes in too, unadvertised (a `.csv`/`.tsv` file or URL, or a
 pasted table): an array of one object per row, keyed by the header, numbers as
 written, an empty cell null and a quoted cell always text (`js/csv-import.js`);
 the CSV export reads back as the same values (but a string that is itself
-an object's or array's JSON, which reads back as that value).
+an object's or array's JSON, which reads back as that value, and one a
+spreadsheet would run as a formula -- `=`, `+`, `-` or `@` first -- which is
+written with a `'` before it). An array of arrays exports as rows of its
+elements.
 
 The document is parsed in the browser and never uploaded. No account, no ads,
 no tracking. The app works offline (installable PWA).

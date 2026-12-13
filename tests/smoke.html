@@ -58,7 +58,7 @@ ok(wch.total === 1 && wch.items[0].key === 'w' && wch.items[0].desc.preview === 
 const askW = (id, cmd, data) => new Promise((res) => { worker.onmessage = (e) => res(e.data); worker.postMessage({ id, cmd, ...data }); });
 await askW(10, 'parse', { text: '[{"s":"a","n":1},{"s":"b","n":2},{"s":"a","n":3}]' });
 const sch = await askW(11, 'schema', { parts: [] });
-ok(sch.schema && sch.schema.type === 'array', 'worker schema');
+ok(sch.text && JSON.parse(sch.text).type === 'array', 'worker schema');
 const cen = await askW(12, 'census', { parts: [{ index: 0 }, { key: 's' }] });
 ok(cen.census && cen.census.total === 3, 'worker census');
 const csv = await askW(13, 'csv', { parts: [] });

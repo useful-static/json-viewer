@@ -1,45 +1,97 @@
 // json.place schema inference: generate a JSON Schema (draft 2020-12) from the
-// parsed tree. Arrays are sampled (default 50 items) so inference stays
-// bounded on a large document; an object's members are all read (each is a
-// property: a sample would drop some). Mixed types become anyOf (integer and
-// number: number), and required is the keys present in every sampled item.
-// Pure; operates on the parsed tree.
+// parsed tree, every node read once: a value at a place in the document --
+// a property's, an array's items -- adds to that place's accumulator (its
+// types; an object's keys and in how many of its objects each is), and the
+// schema is written from the accumulators. Linear in the document (merging
+// per-item schemas over again was cubic in its depth: 2.4 KB of nested
+// arrays held the worker 15 s). Every member and item is read up to
+// NODE_BUDGET nodes; past it an array's first SAMPLE items, the schema then
+// saying so ($comment). Mixed types become anyOf (integer and number:
+// number); required is the keys present in every object at that place; a
+// string format only if every string there has it. Pure; reads the tree.
 import { detectKind } from './preview.js';
 
 const SAMPLE = 50;
+const NODE_BUDGET = 1000000;
 
 export function inferDocumentSchema(root, opts = {}) {
   return { $schema: 'https://json-schema.org/draft/2020-12/schema', ...inferSchema(root, opts) };
 }
 
 export function inferSchema(node, opts = {}) {
-  const sample = opts.sample ?? SAMPLE;
   if (!node) return {};
+  const run = { left: opts.budget ?? NODE_BUDGET, sample: opts.sample ?? SAMPLE, sampled: false };
+  const acc = newAcc();
+  add(acc, node, run);
+  const s = write(acc);
+  if (run.sampled) s.$comment = `inferred from a sample: past ${(opts.budget ?? NODE_BUDGET).toLocaleString('en')} values, the first ${run.sample} items of each array`;
+  return s;
+}
+
+// an accumulator: per type (first seen first), what was seen of it
+const newAcc = () => ({ types: new Map() });
+function slot(acc, t, make) {
+  let x = acc.types.get(t);
+  if (!x) { x = make(); acc.types.set(t, x); }
+  return x;
+}
+function add(acc, node, run) {
+  run.left--;
   switch (node.type) {
-    case 'null': return { type: 'null' };
-    case 'boolean': return { type: 'boolean' };
-    case 'number': return { type: /^-?\d+$/.test(node.raw) ? 'integer' : 'number' };
-    case 'string': return stringSchema(node.value);
+    case 'null': slot(acc, 'null', () => ({})); return;
+    case 'boolean': slot(acc, 'boolean', () => ({})); return;
+    case 'number': slot(acc, /^-?\d+$/.test(node.raw) ? 'integer' : 'number', () => ({})); return;
+    case 'string': {
+      const f = stringSchema(node.value).format;
+      const x = slot(acc, 'string', () => ({ format: f }));
+      if (x.format !== f) x.format = undefined;
+      return;
+    }
     case 'array': {
-      const items = node.children.slice(0, sample).map((c) => inferSchema(c, opts));
-      return { type: 'array', items: mergeSchemas(items) };
+      const x = slot(acc, 'array', () => ({ items: newAcc() }));
+      let k = 0;
+      for (const c of node.children) {
+        if (run.left <= 0 && k >= run.sample) { run.sampled = true; break; }
+        add(x.items, c, run); k++;
+      }
+      return;
     }
     case 'object': {
       // (no prototype: a key "__proto__" or "constructor" is a key like any;
-      // a repeated key's members merge into its one property)
-      const props = Object.create(null);
+      // a repeated key's members are one property, counted once an object)
+      const x = slot(acc, 'object', () => ({ n: 0, props: new Map() }));
+      x.n++;
+      const here = new Set();
       for (const c of node.children) {
         const key = c.key ?? '';
-        props[key] = mergeSchemas([props[key], inferSchema(c.node, opts)].filter(Boolean));
+        let p = x.props.get(key);
+        if (!p) { p = { acc: newAcc(), count: 0 }; x.props.set(key, p); }
+        if (!here.has(key)) { here.add(key); p.count++; }
+        add(p.acc, c.node, run);
       }
-      // (one object: each of its keys is in it)
-      const required = Object.keys(props).sort();
-      const s = { type: 'object', properties: props };
-      if (required.length) s.required = required;
-      return s;
+      return;
     }
-    default: return {};
+    default: slot(acc, 'other', () => ({}));
   }
+}
+function write(acc) {
+  const out = [];
+  const num = acc.types.has('number');
+  for (const [t, x] of acc.types) {
+    if (t === 'integer' && num) continue; // (integers among numbers: numbers)
+    if (t === 'string') out.push(x.format ? { type: 'string', format: x.format } : { type: 'string' });
+    else if (t === 'array') out.push({ type: 'array', items: write(x.items) });
+    else if (t === 'object') {
+      const properties = Object.create(null);
+      const required = [];
+      for (const [k, p] of x.props) { properties[k] = write(p.acc); if (p.count === x.n) required.push(k); }
+      const s = { type: 'object', properties };
+      if (required.length) s.required = required.sort();
+      out.push(s);
+    } else if (t === 'other') out.push({});
+    else out.push({ type: t });
+  }
+  return out.length === 0 ? {} : out.length === 1 ? out[0] : { anyOf: out };
 }
 
 function stringSchema(v) {
@@ -52,8 +104,8 @@ function stringSchema(v) {
   return s;
 }
 
-// Merge a list of schemas into one: identical types collapse; differing types
-// become anyOf. Objects merge properties (required = intersection); arrays
+// Merge a list of schemas into one (written schemas; inference itself
+// accumulates, above): identical types collapse; differing types become anyOf. Objects merge properties (required = intersection); arrays
 // merge items.
 export function mergeSchemas(schemas) {
   // (an anyOf's members merge as the others do: one already merged is no
@@ -85,9 +137,11 @@ function mergeObjects(group) {
   const props = Object.create(null);
   const counts = Object.create(null);
   for (const o of group) {
+    // (a key counts where it is required: one merged already has optional ones)
+    const req = new Set(o.required || []);
     for (const [k, v] of Object.entries(o.properties || {})) {
       props[k] = mergeSchemas([props[k], v].filter(Boolean));
-      counts[k] = (counts[k] || 0) + 1;
+      if (req.has(k)) counts[k] = (counts[k] || 0) + 1;
     }
   }
   const required = Object.keys(counts).filter((k) => counts[k] === group.length).sort();

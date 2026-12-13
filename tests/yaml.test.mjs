@@ -476,3 +476,10 @@ test('YAML nested past 800 deep is refused before the library (which can abort t
   const ok = yamlDocument(Y, '- '.repeat(700) + '!!str x\n');
   assert.equal(ok.errors.length, 0);
 });
+
+test('yamlEdit: an edit in an entry\'s indent that joins its line to a keep-chomp block above', () => {
+  const t = 'k:\n  a: |+\n    x\n  b: 1\n  c: 2\n', next = t.slice(0, 18) + '\n ' + t.slice(18);
+  const inc = yamlEdit(Y, yamlDocument(Y, t, Infinity, { minSpan: 0 }), t, next, 18, 18);
+  const full = yamlDocument(Y, next, Infinity, { minSpan: 0 });
+  assert.equal((inc || full).text, full.text);
+});

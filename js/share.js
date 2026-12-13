@@ -133,7 +133,12 @@ export async function decodeShare(payload, maxLen = Infinity) {
   const maxBytes = 3 * maxLen;
   if (!payload) throw new Error('empty share payload');
   const marker = payload[0];
-  const bytes = b64urlToBytes(payload.slice(1));
+  // (white space -- a chat app wrapping the link -- dropped; any other
+  // character no link has is a damaged link, refused: "&utm_source=chat"
+  // after it read as data, the text decoded wrong)
+  const body = payload.slice(1).replace(/\s+/g, '');
+  if (/[^A-Za-z0-9\-_]/.test(body) || body.length % 4 === 1) throw new Error('the link is damaged: it has characters a share link does not (something was added to it?)');
+  const bytes = b64urlToBytes(body);
   let out;
   if (marker === 'z' || marker === 'Z') {
     if (typeof DecompressionStream !== 'function') throw new Error('this browser cannot decompress the share link');

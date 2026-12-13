@@ -8,7 +8,7 @@
 import { OBJ, ARR, STR, NUM, TRUE, FALSE, NUL, ERR, lineCol, settle, startC, endC, keyStartC } from './json-compact.js';
 import { partsKey, placeIn } from './path.js';
 import { fuzzyScorer, topMatches } from './fuzzy.js';
-import { csvCell, csvString, csvHeader, COLUMN_SAMPLE } from './csv.js';
+import { csvCell, csvString, csvHeader } from './csv.js';
 import { yamlString, LONG_KEY } from './yaml.js';
 import { setMember, numberOf } from './tree-query.js';
 import { pickHint, HINT_SCAN } from './hint.js';
@@ -109,17 +109,18 @@ export function searchC(c, query, opts = {}) {
 }
 
 // CSV of the node at id (csv.js toCSV's answer, from the typed arrays): columns
-// over the first COLUMN_SAMPLE items; each item's members read once, a key
-// to its column through a Map (a repeated key: its last member, as toCSV's
-// findLast has it)
+// over every item; each item's members read once, a key to its column
+// through a Map (a repeated key: its last member, as toCSV's findLast has it)
 export function csvC(c, id) {
   settle(c);
   if (id < 0) return '';
   const items = c.type[id] === ARR ? childIds(c, id) : [id];
+  // (csv.js: an array of arrays, no object among them -- rows of elements)
+  if (items.length && !items.some((x) => c.type[x] === OBJ) && items.some((x) => c.type[x] === ARR)) return arrayRowsC(c, items);
   const cols = [], col = new Map();
   let objectItems = 0, scalars = 0;
-  for (let i = 0; i < items.length && i < COLUMN_SAMPLE; i++) {
-    if (c.type[items[i]] !== OBJ) { if (c.type[items[i]] !== ARR) scalars++; continue; }
+  for (let i = 0; i < items.length; i++) {
+    if (c.type[items[i]] !== OBJ) { scalars++; continue; } // (an array among objects: "value", as its JSON)
     objectItems++;
     for (let k = c.first[items[i]]; k >= 0; k = c.next[k]) { const key = keyOf(c, k) ?? ''; if (!col.has(key)) { col.set(key, cols.length); cols.push(key); } }
   }
@@ -156,9 +157,23 @@ export function csvC(c, id) {
     } else {
       // an item that is no object fills the "value" column ('' for a container)
       const j = objectItems ? col.get('value') : 0;
-      if (j !== undefined) { const t = c.type[el]; cell[j] = t === OBJ || t === ARR ? '' : scalarCell(el); }
+      if (j !== undefined) { const t = c.type[el]; cell[j] = t === OBJ || t === ARR ? csvCell(nestedJSONC(c, el)) : scalarCell(el); }
     }
     out.push(cell.length === 1 && cell[0] === '' ? 'null' : cell.join(',')); // (csv.js: one column, an empty row)
+  }
+  return out.join('\n') + '\n';
+}
+function arrayRowsC(c, items) {
+  let n = 1;
+  for (const x of items) if (c.type[x] === ARR && c.count[x] > n) n = c.count[x];
+  const out = [Array.from({ length: n }, (_, i) => csvHeader(`column ${i + 1}`)).join(',')];
+  const cellOf = (x) => { const t = c.type[x]; return t === OBJ || t === ARR ? csvCell(nestedJSONC(c, x)) : t === NUM ? rawOf(c, x) : t === TRUE ? 'true' : t === FALSE ? 'false' : t === STR ? csvString(valueOf(c, x)) : ''; };
+  const cell = new Array(n);
+  for (const x of items) {
+    cell.fill('');
+    if (c.type[x] === ARR) { let i = 0; for (let k = c.first[x]; k >= 0; k = c.next[k], i++) cell[i] = cellOf(k); }
+    else cell[0] = cellOf(x);
+    out.push(cell.length === 1 && cell[0] === '' ? 'null' : cell.join(','));
   }
   return out.join('\n') + '\n';
 }

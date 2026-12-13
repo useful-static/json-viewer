@@ -366,8 +366,9 @@ async function loadText(text, opts = {}) {
 // The address names the document open: a URL's (?src=), a shared one's
 // (#data=, left as it is), or none -- a link to a document since replaced,
 // kept, would open that one again on a reload or when copied.
-function pageUrl(src) {
-  const want = location.pathname + (src ? '?src=' + encodeURIComponent(src) : '');
+function pageUrl(src, path = null) {
+  // (?path= kept with ?src=: the link still selects that node -- README)
+  const want = location.pathname + (src ? '?src=' + encodeURIComponent(src) + (path ? '&path=' + encodeURIComponent(path) : '') : '');
   shownEntry = nextEntry();
   history.replaceState({ jp: shownEntry }, '', want);
 }
@@ -461,21 +462,22 @@ function openFile(file) {
   loadBytes({ file, yaml, csv }, { name: file.name }, (err) => (/^(YAML|CSV)/.test(err.message) ? err.message : 'could not read the file'))
     .then((ok) => { if (ok) pageUrl(null); });
 }
-function loadUrl(url) {
+// selectPath: ?path=, the node to select once it is open
+function loadUrl(url, selectPath = null) {
   if (!url) return;
   tell('fetching…');
   // (absolute: the worker resolves a relative URL against its own script)
   let abs;
   try { abs = new URL(url, location.href).href; } catch { tell(`could not fetch ${url}: not a URL`); return; }
   const path = new URL(abs).pathname, yaml = isYamlName(path);
-  return loadBytes({ url: abs, yaml, csv: !yaml && csvDelimiterOfName(path) }, { name: url }, async (err) => {
+  return loadBytes({ url: abs, yaml, csv: !yaml && csvDelimiterOfName(path) }, { name: url, path: selectPath }, async (err) => {
     if (/^(YAML|CSV)/.test(err.message)) return err.message;
     // A blocked read stays on the empty card. The status line hides after 4 s.
     $('empty').hidden = false;
     $('urlwarn').hidden = false;
     $('urlwarn').textContent = await urlFailText(abs, err);
     return '';
-  }).then((ok) => { if (ok) pageUrl(url); return ok; });
+  }).then((ok) => { if (ok) pageUrl(url, selectPath); return ok; });
 }
 // a shared document (#data=...): on opening the page, and when a share link
 // is pasted into this tab's address bar (only its fragment changes: no reload)
@@ -506,7 +508,7 @@ async function onNav() {
     if (await asLoad(() => loadText1(kept.text, { yaml: kept.kind === 'yaml' }))) shownEntry = id;
   } else if (frag) {
     if (await openShare(frag, params.get('path'))) { shownEntry = nextEntry(); history.replaceState({ jp: shownEntry }, ''); }
-  } else if (params.get('src') || params.get('url')) loadUrl(params.get('src') || params.get('url'));
+  } else if (params.get('src') || params.get('url')) loadUrl(params.get('src') || params.get('url'), params.get('path'));
   else if (state.rootDesc) { newDoc(); shownEntry = 0; }
 }
 async function boot() {
@@ -516,7 +518,7 @@ async function boot() {
   if (frag) { if (await openShare(frag, params.get('path'))) { shownEntry = nextEntry(); history.replaceState({ jp: shownEntry }, ''); } return; }
   // src is the name, as on cad.place. url still opens a link already shared.
   const url = params.get('src') || params.get('url');
-  if (url) { loadUrl(url); return; }
+  if (url) { loadUrl(url, params.get('path')); return; }
   $('empty').hidden = false;
 }
 
@@ -682,7 +684,7 @@ async function updateInsight(parts) {
   body.replaceChildren();
   if (!state.rootDesc) return;
   let ins, cen, sch;
-  try { [ins, cen, sch] = await Promise.all([ask('inspect', { parts }), ask('census', { parts }), ask('schema', { parts })]); }
+  try { [ins, cen, sch] = await Promise.all([ask('inspect', { parts }), ask('census', { parts }), ask('schema', { parts }).catch((err) => ({ text: `(${err.message})` }))]); } // (a schema it cannot write: said in its place)
   catch (err) { body.textContent = err.message; return; }
   const pv = document.createElement('div'); pv.className = 'insight-sec';
   const h = document.createElement('h3'); h.textContent = 'Value'; pv.append(h);
@@ -699,7 +701,7 @@ async function updateInsight(parts) {
   }
   const ss = document.createElement('div'); ss.className = 'insight-sec';
   const sh = document.createElement('h3'); sh.textContent = 'Schema (this node)'; ss.append(sh);
-  const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = JSON.stringify(sch.schema, null, 2); ss.append(pre);
+  const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = sch.text; ss.append(pre);
   body.append(ss);
 }
 function fineText(t) { const p = document.createElement('p'); p.className = 'fine'; p.textContent = t; return p; }
@@ -734,7 +736,19 @@ function fineLi(t) { const li = document.createElement('li'); li.className = 'sr
 function renderPreview(p, value) {
   const wrap = document.createElement('div'); wrap.className = 'preview';
   if (p.kind === 'color') { const sw = document.createElement('span'); sw.className = 'swatch'; sw.style.background = p.color; const t = document.createElement('span'); t.textContent = p.color; wrap.append(sw, t); }
-  else if (p.kind === 'image') { const img = document.createElement('img'); img.className = 'preview-img'; img.src = p.src; img.alt = 'image preview'; img.loading = 'lazy'; wrap.append(img); }
+  else if (p.kind === 'image') {
+    const img = document.createElement('img'); img.className = 'preview-img'; img.alt = 'image preview'; img.referrerPolicy = 'no-referrer';
+    // (a data: image is the document's own; one on another host is fetched
+    // only when asked -- loading it tells that host the document was opened)
+    if (/^data:/i.test(p.src)) { img.src = p.src; wrap.append(img); }
+    else {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'preview-load';
+      let host = ''; try { host = new URL(p.src).host; } catch { /* (shown as the link) */ }
+      b.textContent = `load image from ${host || p.src}`;
+      b.addEventListener('click', () => { img.src = p.src; b.replaceWith(img); });
+      wrap.append(b);
+    }
+  }
   else if (p.kind === 'date') { const t = document.createElement('span'); t.textContent = p.text; wrap.append(t); }
   else if (p.kind === 'url') { const a = document.createElement('a'); a.href = p.href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = p.href; wrap.append(a); }
   else if (p.kind === 'jwt') { const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = JSON.stringify({ header: p.header, payload: p.payload }, null, 2); wrap.append(pre); }
@@ -744,7 +758,7 @@ function renderPreview(p, value) {
 function toggleInsight() { const p = $('insightpanel'); p.hidden = !p.hidden; if (!p.hidden) { updateInsight(state.selectedParts); focusPanel('insightpanel'); } syncPressed(); }
 async function toggleSchema() {
   const p = $('schemapanel'); p.hidden = !p.hidden;
-  if (!p.hidden && state.rootDesc) { try { const r = await work('inferring the schema…', 'schema', { parts: [] }); $('schematext').value = JSON.stringify(r.schema, null, 2); } catch (err) { tell(err.message); } }
+  if (!p.hidden && state.rootDesc) { try { const r = await work('inferring the schema…', 'schema', { parts: [] }); $('schematext').value = r.text; } catch (err) { tell(err.message); } }
   if (!p.hidden) focusPanel('schemapanel');
   syncPressed();
 }

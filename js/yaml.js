@@ -405,7 +405,9 @@ function locate(G, textLen, from, to, exact = false) {
   const chain = [];
   for (;;) {
     i = find(C, from); j = find(C, hiOff);
-    if (!exact && i > 0 && from === C.ls[i]) i--;
+    // (an edit up to the entry's column -- its indent -- may join its line to
+    // the entry before: a blank line ends a keep-chomp block scalar "|+")
+    if (!exact && i > 0 && from <= C.ls[i] + C.col) i--;
     const D = i === j ? C.kids[i] : null;
     if (!D || from < D.ls[0] || (!exact && from === D.ls[0])) break;
     chain.push([C, i]);

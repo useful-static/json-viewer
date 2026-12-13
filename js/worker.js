@@ -286,7 +286,7 @@ async function convertIn(data, t) {
 const SHOWN_ERRORS = 200;
 async function validate(schemaText) {
   const Ajv = (await import('../vendor/ajv2020.mjs')).default;
-  const ajv = new Ajv({ allErrors: true, strict: false });
+  const ajv = new Ajv({ allErrors: true, strict: false, ownProperties: true }); // (ownProperties: a document member only -- not an object's inherited "constructor")
   const validateFn = ajv.compile(JSON.parse(schemaText));
   const doc = plainDoc();
   const valid = validateFn(doc);
@@ -481,7 +481,12 @@ const handle = async (e) => {
       send({ id, desc: descOf(node), value, preview: detectKind(value) });
     } else if (cmd === 'schema') {
       const node = resolve(e.data.parts, { all: true });
-      send({ id, schema: e.data.parts.length ? inferSchema(node) : inferDocumentSchema(R()) });
+      const schema = e.data.parts.length ? inferSchema(node) : inferDocumentSchema(R());
+      // (written here: 1000 levels of data are some 3000 of schema, past
+      // JSON.stringify's stack -- an error said, not a RangeError in the page)
+      let text;
+      try { text = JSON.stringify(schema, null, 2); } catch (err) { if (!(err instanceof RangeError)) throw err; send({ id, error: 'the schema nests too deeply to write out' }); return; }
+      send({ id, text });
     } else if (cmd === 'census') {
       send({ id, census: relatedValues(R(), e.data.parts) });
     } else if (cmd === 'json') {

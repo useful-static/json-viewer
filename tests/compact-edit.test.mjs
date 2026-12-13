@@ -320,3 +320,12 @@ test('an edit merge past the error cap re-parses (null), as a fresh parse would 
   const r = editCompact0(c, t2, at, at);
   assert.ok(r === null, 'an edit tree with ' + (r && r.errors && r.errors.length) + ' errors'); // (not the tree: its printout is huge)
 });
+
+test('a recovered array: the element kept after an edited run is led to by a plain comma', () => {
+  for (const [t, from, to, ins] of [['[[]}]', 1, 3, ''], ['[1}]', 1, 2, '3,'], ['[1, -}0]', 4, 5, '']]) {
+    const next = t.slice(0, from) + ins + t.slice(to);
+    const got = editCompact0(parseLoose(t), next, from, to);
+    const want = parseLoose(next);
+    assert.deepEqual(got ? got.errors : want.errors, want.errors, t);
+  }
+});

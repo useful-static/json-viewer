@@ -118,17 +118,20 @@ function cellJSON({ v, q }) {
 export function csvToJson(text, delim = sniffDelimiter(text)) {
   let keys = null, rows = 0;
   const out = [];
+  const taken = new Set();
+  // (a row longer than the header: its extra column's name, made once --
+  // free of the header's: "column 3,b" then 1,2,3 kept every value)
+  const extra = (i) => { let k = `column ${i + 1}`; for (let n = 2; taken.has(k); n++) k = `column ${i + 1} (${n})`; taken.add(k); return (keys[i] = JSON.stringify(k)); };
   const emit = (row) => {
     let line = rows++ ? '},\n  {' : '[\n  {';
     for (let i = 0; i < row.length; i++) {
-      line += (i ? ', ' : '') + (keys[i] ?? JSON.stringify(`column ${i + 1}`)) + ': ' + cellJSON(row[i]);
+      line += (i ? ', ' : '') + (keys[i] ?? extra(i)) + ': ' + cellJSON(row[i]);
     }
     out.push(line);
   };
   eachRow(text, delim, (row) => {
     if (!keys) {
       // (an empty header is "column N" -- unless quoted: "" is the key "")
-      const taken = new Set();
       // (a repeated name is "name (N)"; a repeated "" is "column N")
       // (until free: "column 3" may be a name already, and "a (3)" too)
       keys = row.map((f, i) => {
