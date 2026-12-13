@@ -4,7 +4,7 @@
 // and lint in sync. Nothing is uploaded; inputs are capped.
 import { parsePath, formatPath, jsonPath } from './path.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP } from './share.js';
-import { MAX_TEXT, SHARE_HARD_CAP, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_EDIT_MS, tooLarge, firstProblems, cutText } from './limits.js';
+import { MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_EDIT_MS, tooLarge, firstProblems, cutText } from './limits.js';
 import { createTree } from './tree-view.js';
 import { createCode } from './code-view.js';
 import { createTable } from './table-view.js';
@@ -231,7 +231,7 @@ async function toggleEdit() {
     $('code').replaceChildren();
     let ed;
     try { ed = await createEditor($('code'), { language: state.kind, onChange: scheduleEdit, onUndoPast: () => (preRepair ? (undoRepair(), true) : false) }); } finally { entering = false; }
-    if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); tell('editing needs the vendored CodeMirror — run fetch-deps.sh'); return; }
+    if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); tell('the editor could not be loaded — try Edit again (a copy of the site without vendor/: run fetch-deps.sh)'); return; }
     mark('jp:edit-created');
     code = ed; state.editMode = true;
     const hadCR = state.text.includes('\r'); // its offsets shift with the line breaks
@@ -611,7 +611,7 @@ function openFile(file) {
   const csv = !yaml && (csvDelimiterOfName(nm) || /^text\/(csv|tab-separated-values)$/i.test(file.type));
   // (a name that says nothing of its kind -- no extension, .txt: its text tells, as a paste's)
   const sniff = !yaml && !csv && !/\.(json|jsonc|json5|geojson)$/i.test(nm);
-  loadBytes({ file, yaml, csv, sniff }, { name: file.name }, (err) => (/^(YAML|CSV)|too large|gzip/.test(err.message) ? err.message : 'could not read the file'))
+  loadBytes({ file, yaml, csv, sniff }, { name: file.name }, (err) => (/^(YAML|CSV)|too large|gzip|could not be loaded/.test(err.message) ? err.message : 'could not read the file'))
     .then((ok) => { if (ok) pageUrl(null); });
 }
 // selectPath: ?path=, the node to select once it is open
@@ -805,8 +805,10 @@ function docName() {
 // the title's name: a URL's file name and its host, beside it -- the link's
 // own words are the address's, said as such ("Your session expired" as a
 // file name was the page speaking); controls out, 60 characters at most
+// (controls and direction controls out: "evil\u202Egpj.json" shown reversed)
+const plainName = (n) => String(n).replace(/[\u0000-\u001f\u007f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
 function docTitle() {
-  let n = docName().replace(/[\u0000-\u001f\u007f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
+  let n = plainName(docName());
   if (n.length > 60) n = n.slice(0, /[\ud800-\udbff]/.test(n[58]) ? 58 : 59) + '…'; // (not between a surrogate pair's halves)
   if (!state.nameUrl) return n;
   let host = '';
@@ -895,6 +897,9 @@ async function doShare() {
   // said -- the link would open at another one)
   if (state.selectedParts && state.selectedParts.length && !state.selectedParts.some((p) => p.nth)) base.searchParams.set('path', formatPath(state.selectedParts));
   const url = shareUrl(base.href, payload, kind);
+  // (the whole link counts: Chromium refuses one past 2 MiB chars -- the
+  // fragment at the cap made a link that opened nothing)
+  if (url.length > URL_MAX) { tell('too large to share as a link — download the file and share that instead'); return; }
   let copied = true;
   try { await navigator.clipboard.writeText(url); } catch { copied = false; }
   $('shareurl').value = url; $('share').hidden = false;
@@ -934,7 +939,8 @@ async function runSearch(q) {
   const box = $('searchresults');
   const seq = ++searchSeq;
   if (!q || !state.rootDesc) { box.replaceChildren(); box.dataset.q = q || ''; return; }
-  const res = await work('searching…', 'search', { query: q });
+  let res;
+  try { res = await work('searching…', 'search', { query: q }); } catch (err) { if (seq === searchSeq) { box.replaceChildren(errLi('search: ' + err.message)); box.dataset.q = ''; } return; } // (uncaught, a worker timeout)
   if (seq !== searchSeq) return;
   box.dataset.q = q;
   box.replaceChildren(...res.matches.slice(0, 200).map((m) => {
@@ -1169,7 +1175,7 @@ async function runJq() {
   const end = () => { w.terminate(); if (jqWorker === w) jqWorker = null; };
   const stop = () => { end(); finish({ stopped: true }); };
   jqStop = stop;
-  w.onmessage = (e) => { if (e.data.id === id) finish(e.data); };
+  w.onmessage = (e) => { if (e.data.id !== id) return; if (e.data.loadFailed) end(); finish(e.data); }; // (jq not loaded: a fresh worker next time -- this one keeps the failure)
   w.onerror = (e) => { e.preventDefault(); end(); finish({ error: e.message || 'jq did not load' }); };
   // (jq reads JSON: a YAML document's is the worker's)
   // (after the last keystrokes reach it)
@@ -1258,7 +1264,7 @@ async function refreshShelf() {
   if (!items.length) { box.append(fineLi('no saved documents')); return; }
   for (const it of items) {
     const li = document.createElement('li');
-    const load = document.createElement('button'); load.textContent = it.name; load.title = new Date(it.savedAt).toLocaleString();
+    const load = document.createElement('button'); load.textContent = plainName(it.name) || 'document'; load.title = new Date(it.savedAt).toLocaleString();
     load.addEventListener('click', async () => {
       const gen = loadGen; // (New while it is read: not wanted)
       let rec; try { rec = await shelfLoad(it.id); } catch (err) { tell('shelf: ' + err.message); return; }
@@ -1266,7 +1272,7 @@ async function refreshShelf() {
       if (!rec) { tell('that document is no longer on the shelf'); refreshShelf(); return; }
       loadText(rec.text, { name: rec.name, yaml: rec.kind === 'yaml' }); $('shelfpanel').hidden = true; syncPressed(); $('tree').focus();
     });
-    const del = document.createElement('button'); del.textContent = '×'; del.className = 'x'; del.setAttribute('aria-label', 'Delete ' + it.name);
+    const del = document.createElement('button'); del.textContent = '×'; del.className = 'x'; del.setAttribute('aria-label', 'Delete ' + (plainName(it.name) || 'document'));
     del.addEventListener('click', async () => { try { await shelfDelete(it.id); } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); ($('shelflist').querySelector('button') || $('shelfname')).focus(); }); // (the focus was on the row deleted)
     li.append(load, del); box.append(li);
   }
@@ -1274,16 +1280,22 @@ async function refreshShelf() {
 function doSaveShelf() {
   if (!state.len) return;
   $('shelfpanel').hidden = false;
-  $('shelfname').value = docName().trim() || 'document';
+  $('shelfname').value = plainName(docName()) || 'document';
   refreshShelf();
   syncPressed();
   $('shelfname').focus();
   $('shelfname').select();
 }
+// (the browser's own words, where it has some: a quota error's message is
+// empty -- "shelf: " was all that was said)
+function shelfError(err) {
+  if (err && err.name === 'QuotaExceededError') return 'not saved: the browser’s storage for this site is full';
+  return (err && err.message) || 'the browser refused it';
+}
 async function doShelfSave() {
   if (!state.len) { tell('no document open — open, paste or drop one first'); return; }
   const name = $('shelfname').value.trim() || 'document';
-  try { await shelfSave(name, asLoaded(currentText()), state.kind); tell('saved to shelf'); refreshShelf(); } catch (err) { tell('shelf: ' + err.message); }
+  try { await shelfSave(name, asLoaded(currentText()), state.kind); tell('saved to shelf'); refreshShelf(); } catch (err) { tell('shelf: ' + shelfError(err)); }
 }
 
 // -- theme / help / tell ---------------------------------------------------
@@ -1390,7 +1402,7 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', () =
   if (el && el.closest && el.closest('.panel') && /^(INPUT|TEXTAREA)$/.test(el.tagName)) el.scrollIntoView({ block: 'nearest' });
 });
 // (a drag whose dragend never came: the next press in the page ends it)
-window.addEventListener('pointerdown', () => { dragInside = false; }, true);
+window.addEventListener('pointerdown', (e) => { if (e.isTrusted) dragInside = false; }, true);
 // (a drag with files in it is from outside, whatever was left set: a drag
 // whose source left the page -- the tree rebuilt its rows mid-drag -- sent
 // no dragend, and every file dropped after was ignored)

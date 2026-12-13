@@ -1,13 +1,17 @@
 // Why a URL fetch failed, in the page's words. A readable HTTP status means
 // the host sent CORS, so that failure is not described as a missing header.
+// (an address or message of 100 KB: the card printed all of it, twice)
+const short = (s, n = 200) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 export async function urlFailText(url, err, env = globalThis) {
   const msg = String(err && err.message || err);
   const net = msg === 'Failed to fetch' || /NetworkError|Load failed/i.test(msg);
-  if (!net) return `could not fetch ${url}: ${msg}`;
+  const full = url;
+  url = short(String(url));
+  if (!net) return `could not fetch ${url}: ${short(msg.split(full).join('the address'), 300)}`;
   const loc = env.location;
   let host = null;
   try {
-    const u = new URL(url, loc.href);
+    const u = new URL(full, loc.href);
     // (file:, data:, blob: ... a page cannot fetch a file: URL at all, and the
     // others are this page's own: none is a site that did not answer)
     if (u.protocol !== 'http:' && u.protocol !== 'https:') {

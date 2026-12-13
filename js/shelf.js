@@ -12,6 +12,8 @@ function open() {
   if (blocked) return Promise.reject(blocked);
   let settled = false;
   return new Promise((res, rej) => {
+    // (none: a private window, or storage turned off -- said, not "reading 'open'")
+    if (!globalThis.indexedDB) { rej(new Error('the shelf needs the browser’s storage for this site, which is off here (a private window?)')); return; }
     const r = indexedDB.open(DB, 2);
     r.onupgradeneeded = () => {
       const db = r.result;

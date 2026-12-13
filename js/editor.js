@@ -1,3 +1,4 @@
+import { loadLib } from './lib-load.js';
 import { yamlScalarClass } from './code-view.js';
 // (kept once by name, the last: main.js mark)
 const mark = (name) => { performance.clearMarks(name); performance.mark(name); };
@@ -9,7 +10,7 @@ const mark = (name) => { performance.clearMarks(name); performance.mark(name); }
 export async function createEditor(container, opts = {}) {
   let CM;
   mark('jp:edit-import');
-  try { CM = await import('../vendor/codemirror.mjs'); } catch { return null; }
+  try { CM = await loadLib(new URL('../vendor/codemirror.mjs', import.meta.url), 'the editor'); } catch { return null; } // (asked again at a new URL next time: the failed import is kept)
   mark('jp:edit-imported');
   const { EditorView, EditorState, Text, basicSetup, json, yaml, Compartment, ViewPlugin, Decoration, syntaxTree, lintGutter, setDiagnostics, undo, redo, keymap, HighlightStyle, syntaxHighlighting, tags: t } = CM;
   let suppress = false;

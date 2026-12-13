@@ -6,10 +6,17 @@
 // through as written.
 // in:  { id, text, filter }   out: { id, out } | { id, error }
 let jq = null;
+// (jq.wasm failing to compile rejects inside the library, caught by no one:
+// said as the run's failure, not left uncaught)
+let running = null;
+if (typeof WorkerGlobalScope !== 'undefined') self.onunhandledrejection = (e) => { e.preventDefault(); if (running != null) { self.postMessage({ id: running, error: 'could not be loaded — try again (' + String((e.reason && e.reason.message) || e.reason).split('\n')[0] + ')', loadFailed: true }); running = null; } };
 if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { // (imported elsewhere, for the tests: jqMessage)
   const { id, text, filter } = e.data;
+  running = id;
   try {
-    if (!jq) jq = await (await import('../vendor/jq.mjs')).default;
+    if (!jq) {
+      try { jq = await (await import('../vendor/jq.mjs')).default; } catch (err) { self.postMessage({ id, error: 'could not be loaded — try again (' + String((err && err.message) || err).split('\n')[0] + ')', loadFailed: true }); return; }
+    }
     const out = await jq.raw(text, filter);
     self.postMessage({ id, out: typeof out === 'string' ? out : JSON.stringify(out, null, 2) });
   } catch (err) {

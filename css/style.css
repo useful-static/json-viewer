@@ -156,7 +156,7 @@ button.selpath:hover { text-decoration: underline; }
   /* (and above the keyboard: a landscape phone's jq box was under it, the panel not scrolling) */
   max-height: min(70vh, calc(100dvh - 72px)); overflow: auto; overscroll-behavior: contain; }
 .search input { margin: 10px 12px; }
-.results { list-style: none; margin: 0; padding: 0 12px 12px; overflow: auto; }
+.results { list-style: none; margin: 0; padding: 0 12px 12px; overflow: auto; min-height: 0; flex: 1 1 auto; } /* (it scrolls, the panel's head and box staying: the panel scrolling too was two scrollbars, results 12 px tall) */
 .results li { padding: 5px 6px; border-radius: 6px; cursor: pointer; font-size: 12px; }
 .results li:hover, .results li.active { background: var(--sel); }
 .sr-path { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--accent-text); }
@@ -183,7 +183,7 @@ button.selpath:hover { text-decoration: underline; }
   /* (at the top, over the code, no taller than it: at the bottom Insight
      covered the whole tree -- the lower pane -- no other node to pick; and
      a box up here stays clear of the keyboard) */
-  .search { top: 56px; bottom: auto; right: 16px; left: 16px; width: auto; max-height: 40vh; max-height: 40dvh; }
+  .search { top: 56px; bottom: auto; right: 16px; left: 16px; width: auto; max-height: 58vh; max-height: 58dvh; }
 }
 
 /* Short viewports (landscape phones): compact the empty state so it fits. */
@@ -193,6 +193,8 @@ button.selpath:hover { text-decoration: underline; }
   .tagline { margin-bottom: 8px; font-size: 13px; }
   #paste { height: 72px; }
   .emptyrow { margin: 8px 0; }
+  /* (a panel all the height there is: 58% of 360 px left jq 31 px of results) */
+  .search { max-height: calc(100vh - 64px); max-height: calc(100dvh - 64px); }
 }
 
 /* Touch: larger tap targets for the toolbar buttons. */
@@ -228,7 +230,7 @@ button.selpath:hover { text-decoration: underline; }
 .table-td { padding: 2px 8px; border-right: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* M2: insight panel */
-.insightbody { padding: 10px 12px; overflow: auto; }
+.insightbody { padding: 10px 12px; overflow: auto; min-height: 0; flex: 1 1 auto; }
 .insight-sec { margin-bottom: 14px; }
 .insight-sec h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 6px; }
 .insight-schema { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; background: var(--pane); border: 1px solid var(--line); border-radius: 6px; padding: 8px; overflow: auto; max-height: 240px; white-space: pre; margin: 0; }

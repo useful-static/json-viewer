@@ -12,6 +12,7 @@
 // a JSON number, which is also a YAML 1.2 core-schema number spelled the same
 const JSON_NUM = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/;
 
+import { loadLib } from './lib-load.js';
 import { fastYaml, decimalJson } from './yaml-fast.js';
 
 let lib = null;
@@ -26,7 +27,7 @@ function quiet(f) {
 }
 
 export async function loadYaml() {
-  if (!lib) lib = await import('../vendor/yaml.mjs');
+  if (!lib) lib = await loadLib(new URL('../vendor/yaml.mjs', import.meta.url), 'YAML support (the yaml library)');
   return lib;
 }
 

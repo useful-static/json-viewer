@@ -155,8 +155,14 @@ export function csvToJson(text, delim = sniffDelimiter(text)) {
 // text that opens as JSON does -- after any comments ("// config\n{...}",
 // JSONC): no table, whatever the server called it
 export function startsAsJson(text) {
-  const s = text.replace(/^\ufeff/, '').trimStart();
-  return /^[{[]/.test(s.replace(/^(?:\/\/[^\n]*(?:\n|$)\s*|\/\*[\s\S]*?\*\/\s*)+/, ''));
+  // (a loop, not a regex: two million comment lines overflowed its stack)
+  let i = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  for (;;) {
+    while (i < text.length && /\s/.test(text[i])) i++;
+    if (text.startsWith('//', i)) { const e = text.indexOf('\n', i); if (e < 0) return false; i = e + 1; }
+    else if (text.startsWith('/*', i)) { const e = text.indexOf('*/', i + 2); if (e < 0) return false; i = e + 2; }
+    else return text[i] === '{' || text[i] === '[';
+  }
 }
 export function looksLikeCsv(text) {
   const s = text.replace(/^﻿/, '').trimStart();

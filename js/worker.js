@@ -23,6 +23,7 @@ import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from
 import { loadYaml, yamlDocument, yamlEdit, yamlSplit, yamlLocate, pieceJob, runPieceJob, yamlJoin, formatYamlConverted, jsonToYaml, isYamlName, looksLikeYaml } from './yaml.js';
 import { csvToJson, looksLikeCsv, startsAsJson } from './csv-import.js';
 import { PIECES_MIN } from './yaml-helpers.js';
+import { loadLib } from './lib-load.js';
 
 // the WebAssembly parser (wasm/parse.wasm, built at deploy): a whole-text
 // parse waits for it to compile (a few ms); without it the JS parser runs
@@ -184,12 +185,16 @@ async function gunzip(bytes) {
       }
     } catch (err) { if (/too large/.test(err.message)) throw err; failed = true; }
     if (!failed) break;
-    // (a member ends where a trailer of its CRC and length is: by the length
-    // alone, a member cut short with 0 bytes out matched a zero fill, and
-    // half a document opened as all of it)
-    let crc = 0xffffffff;
-    for (let c = first; c < chunks.length; c++) { const v = chunks[c]; for (let x = 0; x < v.length; x++) crc = CRC_T[(crc ^ v[x]) & 0xff] ^ (crc >>> 8); }
-    const next = nextMember(bytes, off, size, (crc ^ 0xffffffff) >>> 0);
+    // (where only zeros follow, the member's end is where a trailer of its
+    // CRC and length is: by the length alone, a member cut short with 0 bytes
+    // out matched the zero fill, and half a document opened as all of it.
+    // The CRC is reckoned then only -- for every member it doubled the time)
+    let crc = null;
+    const crcOf = () => {
+      if (crc === null) { let c = 0xffffffff; for (let q = first; q < chunks.length; q++) { const v = chunks[q]; for (let x = 0; x < v.length; x++) c = CRC_T[(c ^ v[x]) & 0xff] ^ (c >>> 8); } crc = (c ^ 0xffffffff) >>> 0; }
+      return crc;
+    };
+    const next = nextMember(bytes, off, size, crcOf);
     if (next < 0) throw new Error('not a gzip file it could unpack');
     off = next;
   }
@@ -199,13 +204,13 @@ const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; 
 const u32 = (b, k) => (b[k] | (b[k + 1] << 8) | (b[k + 2] << 16) | (b[k + 3] << 24)) >>> 0;
 // (the next member's start; or the end, when only zeros follow the trailer
 // of a member that gave bytes -- tape-block padding, which zcat skips)
-function nextMember(b, off, size, crc) {
+function nextMember(b, off, size, crcOf) {
   const want = size >>> 0;
   let last = b.length - 1;
   while (last >= 0 && b[last] === 0) last--;
   for (let k = off + 18; k <= b.length; k++) {
-    if (u32(b, k - 4) !== want || u32(b, k - 8) !== crc) continue;
-    if (k > last) { if (size > 0) return b.length; continue; }
+    if (u32(b, k - 4) !== want) continue;
+    if (k > last) { if (size > 0 && u32(b, k - 8) === crcOf()) return b.length; continue; }
     if (k + 3 <= b.length && b[k] === 0x1f && b[k + 1] === 0x8b && b[k + 2] === 8) return k;
   }
   return -1;
@@ -323,10 +328,21 @@ async function yamlInPieces(Y, src) {
   const sub0 = runPieceJob(Y, job0, MAX_TEXT);
   const tc = performance.now();
   let subs;
-  try { subs = [sub0, ...(await Promise.all(asks))]; }
+  // (a helper that died answers nothing -- closed, its port still open: the
+  // conversion waited 40 s, every command behind it. The pieces have the
+  // time this one's took, four times over, then the text converts whole and
+  // the helpers that did not answer are not asked again)
+  let late;
+  const wait = new Promise((_, rej) => { late = setTimeout(() => rej(new Error('late')), Math.max(3000, 4 * (tc - tb))); });
+  try { subs = [sub0, ...(await Promise.race([Promise.all(asks), wait]))]; }
+  catch (err) {
+    clearTimeout(late);
+    if (err.message === 'late') for (const h of ws) if (h.pending.size) { h.failed = true; for (const [, p] of h.pending) p.reject(new Error('YAML piece worker did not answer')); h.pending.clear(); }
+    return null;
+  }
+  clearTimeout(late);
   // (a piece that failed: the whole text converts, here, and says why; a
   // helper that died is marked failed by the page's 'helperFailed')
-  catch { return null; }
   const td = performance.now();
   const y = yamlJoin(Y, src, outerConv, split, loc, subs, MAX_TEXT);
   if (y) { y.pieces = n; y.ms = { helpers: subs.slice(1).map((c) => c.ms).join('/'), split: Math.round(ta - t0), outer: Math.round(tb - ta), piece0: Math.round(tc - tb), helpersAfter: Math.round(td - tc), join: Math.round(performance.now() - td) }; }
@@ -368,7 +384,7 @@ async function convertIn(data, t) {
 
 const SHOWN_ERRORS = 200;
 async function validate(schemaText) {
-  const Ajv = (await import('../vendor/ajv2020.mjs')).default;
+  const Ajv = (await loadLib(new URL('../vendor/ajv2020.mjs', import.meta.url), 'the schema validator')).default;
   const ajv = new Ajv({ allErrors: true, strict: false, ownProperties: true }); // (ownProperties: a document member only -- not an object's inherited "constructor")
   const validateFn = ajv.compile(JSON.parse(schemaText));
   const doc = plainDoc();
@@ -430,7 +446,7 @@ const handle = async (e) => {
       // a CSV file: its JSON text is the document (no bytes of it to hand the parser)
       // (and a table, by its text, as a paste's)
       // (only for a path that says nothing of its kind: a .json served as text/csv is JSON)
-      const asCsv = !e.data.csv && e.data.sniff && (/^text\/(csv|tab-separated-values)$/.test(fetchType) ? (fetchType.endsWith('values') ? '\t' : true) && !startsAsJson(t) : looksLikeCsv(t));
+      const asCsv = !e.data.csv && e.data.sniff && (/^text\/(csv|tab-separated-values)$/.test(fetchType) ? !startsAsJson(t) && (fetchType.endsWith('values') ? '\t' : true) : looksLikeCsv(t)); // (the delimiter last: '\t' && x was x, the tab lost)
       const y = await convertIn(asCsv ? { ...e.data, csv: asCsv } : e.data, t);
       if (y) { t = y.text; utf8 = null; }
       const runs = wasmParse.runs, t1 = performance.now();
@@ -604,7 +620,7 @@ const handle = async (e) => {
       send({ id, ...(await validate(e.data.schemaText)) });
     } else if (cmd === 'repair') {
       if (ysrc !== null) { send({ id, error: 'Repair is for JSON; YAML problems are listed in Problems' }); return; }
-      const { jsonrepair } = await import('../vendor/jsonrepair.mjs');
+      const { jsonrepair } = await loadLib(new URL('../vendor/jsonrepair.mjs', import.meta.url), 'Repair (jsonrepair)');
       const out = jsonrepair(flat());
       send({ id, text: out, ...parseResult(out) });
     } else if (cmd === 'jsonpath') {

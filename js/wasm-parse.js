@@ -19,15 +19,25 @@ let mod = null;
 export const wasmParse = { min: 1 << 16, runs: 0, steps: null, noInstance: 0 };
 
 // compile the module (a URL, or its bytes); false if it cannot be had
+// (no more than WASM_WAIT: a server that never answered held every parse
+// behind it -- the JS parser runs instead)
+const WASM_WAIT = 5000;
 export async function loadWasm(src) {
-  try {
+  let timer;
+  const given = new Promise((res) => { timer = setTimeout(() => res('late'), WASM_WAIT); });
+  const got = (async () => {
     if (typeof src === 'string' || src instanceof URL) {
       const res = await fetch(src);
-      if (!res.ok) return false;
-      mod = await WebAssembly.compile(await res.arrayBuffer());
-    } else mod = await WebAssembly.compile(src);
-    return true;
-  } catch { mod = null; return false; }
+      if (!res.ok) return null;
+      return WebAssembly.compile(await res.arrayBuffer());
+    }
+    return WebAssembly.compile(src);
+  })().catch(() => null);
+  const m = await Promise.race([got, given]);
+  clearTimeout(timer);
+  if (m === 'late') { got.then((late) => { if (late) mod = late; }); return false; } // (it may come yet: later parses take it)
+  mod = m;
+  return !!m;
 }
 export const wasmLoaded = () => !!mod;
 
