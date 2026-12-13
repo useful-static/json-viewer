@@ -204,7 +204,8 @@ test('search returns the best matches of the whole tree, not the first found', a
   for (const m of [searchC(parseCompact(t), 'id', { cap: 10 }), searchTree(parse(t).root, 'id', { cap: 10 })]) {
     assert.equal(m[0].preview, 'id'); assert.equal(m.length, 10);
   }
-  assert.equal(fuzzyScore('ab', 'a_b'), fuzzyScore('ab', 'a_b'));
+  // (a: 1 + 6 at a start; b: 1 + 6 after a separator; less 3 / 8 rounded down)
+  assert.equal(fuzzyScore('ab', 'a_b'), 14); assert.equal(fuzzyScore('ab', 'xaxb'), 2); assert.equal(fuzzyScore('ab', 'b'), null);
 });
 
 test('jqMessage: the stderr of jq as one line', () => {
@@ -212,4 +213,9 @@ test('jqMessage: the stderr of jq as one line', () => {
   assert.equal(jqMessage('Non-zero exit code: 5\njq: parse error: Unfinished JSON term at EOF at line 1, column 5'), 'Unfinished JSON term at EOF at line 1, column 5');
   assert.equal(jqMessage('Non-zero exit code: 5\njq: error (at <stdin>:0): Cannot index number with "a"'), 'Cannot index number with "a"');
   assert.equal(jqMessage('jq did not load'), 'jq did not load');
+});
+
+test('collectTexts stops at a value that is not JSON', () => {
+  assert.deepEqual(collectTexts('1\n2 x'), ['1', '2']);
+  assert.deepEqual(collectTexts('[1]\n{"a": tru}'), ['[1]']);
 });

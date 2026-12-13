@@ -56,12 +56,14 @@ function stringSchema(v) {
 // become anyOf. Objects merge properties (required = intersection); arrays
 // merge items.
 export function mergeSchemas(schemas) {
-  const list = schemas.filter(Boolean);
+  // (an anyOf's members merge as the others do: one already merged is no
+  // final answer -- [[1, "a"], [2.5]] has items number or string)
+  const list = schemas.filter(Boolean).flatMap((s) => (s.anyOf && !s.type ? s.anyOf : [s]));
   if (!list.length) return {};
   if (list.length === 1) return list[0];
   const byType = new Map();
   for (const s of list) {
-    const t = s.type || (s.anyOf ? 'anyOf' : 'other');
+    const t = s.type || 'other';
     if (!byType.has(t)) byType.set(t, []);
     byType.get(t).push(s);
   }
@@ -71,7 +73,6 @@ export function mergeSchemas(schemas) {
   for (const [t, group] of byType) {
     if (t === 'object') merged.push(mergeObjects(group));
     else if (t === 'array') merged.push({ type: 'array', items: mergeSchemas(group.map((g) => g.items)) });
-    else if (t === 'anyOf') merged.push(...group.flatMap((g) => g.anyOf));
     else if (t === 'string') merged.push(group.every((g) => g.format === group[0].format) ? group[0] : { type: 'string' }); // (a format only if every one has it)
     else if (t === 'number') merged.push({ type: 'number' });
     else merged.push(group[0]);

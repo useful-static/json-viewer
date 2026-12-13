@@ -45,3 +45,10 @@ test('a readable HTTP error, offline, and this site are not CORS warnings', asyn
   assert.match(own, /this site did not answer/);
   assert.equal(own.includes('CORS'), false);
 });
+
+test('a file: or data: link is no site that did not answer', async () => {
+  const { urlFailText } = await import('../js/url-fail.js');
+  const env = { location: new URL('https://json.place/'), navigator: { onLine: true } };
+  assert.match(await urlFailText('file:///x.json', new Error('Failed to fetch'), env), /cannot read files by a file: link/);
+  assert.match(await urlFailText('data:application/json,1', new Error('Failed to fetch'), env), /would not read this data: link/);
+});

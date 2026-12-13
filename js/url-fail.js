@@ -8,6 +8,13 @@ export async function urlFailText(url, err, env = globalThis) {
   let host = null;
   try {
     const u = new URL(url, loc.href);
+    // (file:, data:, blob: ... a page cannot fetch a file: URL at all, and the
+    // others are this page's own: none is a site that did not answer)
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+      return u.protocol === 'file:'
+        ? `could not fetch ${url}: a web page cannot read files by a file: link. Open the file from this device instead (Open, or drop it here).`
+        : `could not fetch ${url}: the browser would not read this ${u.protocol} link.`;
+    }
     if (u.origin !== loc.origin) host = u.host;
   } catch {
     return `could not fetch ${url}: not a URL`;

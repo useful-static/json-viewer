@@ -303,7 +303,11 @@ const toLF = (t) => t.replace(/\r\n?/g, '\n');
 function applyParsed(res, text, opts = {}) {
   if (!opts.fromEdit && code.isEditor && text.includes('\r')) {
     const lf = toLF(text);
-    reparse(lf, res.kind).then((r) => applyParsed(r, lf, opts), (err) => tell(err.message));
+    // (a load still, to its end: an edit to the old text meanwhile is dropped,
+    // as during the load -- sent after, it would go whole over this one)
+    loading++;
+    reparse(lf, res.kind).then((r) => applyParsed(r, lf, opts), (err) => tell(err.message))
+      .finally(() => { if (--loading === 0) droppedEdits = false; });
     return;
   }
   // (the editor holds this reply's text from here: an edit taken now is
@@ -355,7 +359,16 @@ async function work(label, cmd, data) {
 // worker converts to JSON (its text comes back, and is the document from then on)
 async function loadText(text, opts = {}) {
   if (text.length > MAX_TEXT) { tell(tooLarge(text.length)); return; }
-  return asLoad(() => loadText1(text, opts));
+  const ok = await asLoad(() => loadText1(text, opts));
+  if (ok) pageUrl(null);
+  return ok;
+}
+// The address names the document open: a URL's (?src=), a shared one's
+// (#data=, left as it is), or none -- a link to a document since replaced,
+// kept, would open that one again on a reload or when copied.
+function pageUrl(src) {
+  const want = location.pathname + (src ? '?src=' + encodeURIComponent(src) : '');
+  if (location.pathname + location.search + location.hash !== want) history.replaceState(null, '', want);
 }
 async function loadText1(text, opts) {
   let res;
@@ -426,7 +439,8 @@ function openFile(file) {
   if (file.size > MAX_TEXT) { tell(tooLarge(file.size)); return; }
   const yaml = isYamlName(file.name) || /yaml/i.test(file.type);
   const csv = !yaml && (csvDelimiterOfName(file.name) || /^text\/(csv|tab-separated-values)$/i.test(file.type));
-  loadBytes({ file, yaml, csv }, { name: file.name }, (err) => (/^(YAML|CSV)/.test(err.message) ? err.message : 'could not read the file'));
+  loadBytes({ file, yaml, csv }, { name: file.name }, (err) => (/^(YAML|CSV)/.test(err.message) ? err.message : 'could not read the file'))
+    .then((ok) => { if (ok) pageUrl(null); });
 }
 function loadUrl(url) {
   if (!url) return;
@@ -442,19 +456,28 @@ function loadUrl(url) {
     $('urlwarn').hidden = false;
     $('urlwarn').textContent = await urlFailText(abs, err);
     return '';
+  }).then((ok) => { if (ok) pageUrl(url); return ok; });
+}
+// a shared document (#data=...): on opening the page, and when a share link
+// is pasted into this tab's address bar (only its fragment changes: no reload)
+function openShare(frag, path) {
+  return asLoad(async () => {
+    try {
+      const res = await work('opening the shared document…', 'parseShare', frag);
+      applyParsed(res, res.text, { path });
+      return true;
+    } catch (err) { tell('bad share link: ' + err.message); return false; }
   });
 }
+addEventListener('hashchange', () => {
+  const frag = readShareFragment(location.hash);
+  if (frag) openShare(frag, new URLSearchParams(location.search).get('path'));
+});
 async function boot() {
   await initCode();
   const frag = readShareFragment(location.hash);
   const params = new URLSearchParams(location.search);
-  if (frag) {
-    try {
-      const res = await work('opening the shared document…', 'parseShare', frag);
-      applyParsed(res, res.text, { path: params.get('path') });
-    } catch (err) { tell('bad share link: ' + err.message); }
-    return;
-  }
+  if (frag) { await openShare(frag, params.get('path')); return; }
   // src is the name, as on cad.place. url still opens a link already shared.
   const url = params.get('src') || params.get('url');
   if (url) { loadUrl(url); return; }
@@ -673,7 +696,7 @@ function renderPreview(p, value) {
   const wrap = document.createElement('div'); wrap.className = 'preview';
   if (p.kind === 'color') { const sw = document.createElement('span'); sw.className = 'swatch'; sw.style.background = p.color; const t = document.createElement('span'); t.textContent = p.color; wrap.append(sw, t); }
   else if (p.kind === 'image') { const img = document.createElement('img'); img.className = 'preview-img'; img.src = p.src; img.alt = 'image preview'; img.loading = 'lazy'; wrap.append(img); }
-  else if (p.kind === 'date') { const t = document.createElement('span'); t.textContent = p.date.toISOString(); wrap.append(t); }
+  else if (p.kind === 'date') { const t = document.createElement('span'); t.textContent = p.text; wrap.append(t); }
   else if (p.kind === 'url') { const a = document.createElement('a'); a.href = p.href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = p.href; wrap.append(a); }
   else if (p.kind === 'jwt') { const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = JSON.stringify({ header: p.header, payload: p.payload }, null, 2); wrap.append(pre); }
   else { const t = document.createElement('span'); t.textContent = String(value ?? ''); wrap.append(t); }
@@ -695,6 +718,7 @@ async function doValidate() {
   const box = $('validateerrors'); box.replaceChildren();
   const schemaText = $('validatetext').value.trim();
   if (!schemaText) { tell('paste a JSON Schema to validate against'); return; }
+  await flushEdits(); // the worker validates its copy: give it the last keystrokes
   let r;
   try { r = await work('validating…', 'validate', { schemaText }); }
   catch (err) { const li = document.createElement('li'); li.className = 'lint-error'; li.textContent = err.message; box.append(li); return; }
@@ -709,6 +733,7 @@ async function doValidate() {
   }
 }
 async function doCSV() {
+  await flushEdits(); // (the worker writes its copy)
   if (!state.rootDesc) return;
   let r;
   try { r = await work('writing CSV…', 'csv', { parts: nearestArray(state.selectedParts) }); } catch (err) { tell(err.message); return; }
@@ -732,7 +757,9 @@ function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden
 async function runJsonPath() {
   const box = $('transformresults'); box.replaceChildren();
   const expr = $('jpathinput').value.trim();
-  if (!expr || !state.rootDesc) return;
+  if (!expr) return;
+  await flushEdits(); // (the worker queries its copy)
+  if (!state.rootDesc) return;
   let r; try { r = await work('querying…', 'jsonpath', { expr }); } catch (err) { box.append(fineLi(err.message)); return; }
   box.append(fineLi(`${r.total} match${r.total === 1 ? '' : 'es'}`));
   for (const m of r.matches.slice(0, 200)) {
@@ -802,6 +829,7 @@ async function runDiff() {
   const box = $('diffresults'); box.replaceChildren();
   const req = diffOther ? (diffOther.file ? { otherFile: diffOther.file } : { otherText: diffOther.text }) : { otherText: $('difftext').value.trim() };
   if ((!req.otherFile && !req.otherText) || !state.rootDesc) { tell('paste a second document to diff against'); return; }
+  await flushEdits(); // (the worker compares its copy)
   let r; try { r = await work('comparing…', 'diff', req); } catch (err) { box.append(fineLi(err.message)); return; }
   if (!r.otherOk) box.append(fineLi('the second document has syntax errors; diffing its parsed structure'));
   box.append(fineLi(r.more ? `more than ${r.changes.length.toLocaleString()} changes (the first ${r.changes.length.toLocaleString()} found)` : `${r.changes.length} change${r.changes.length === 1 ? '' : 's'}`));
@@ -840,9 +868,13 @@ async function refreshShelf() {
   for (const it of items) {
     const li = document.createElement('li');
     const load = document.createElement('button'); load.textContent = it.name; load.title = new Date(it.savedAt).toLocaleString();
-    load.addEventListener('click', async () => { const rec = await shelfLoad(it.id); if (rec) { loadText(rec.text, { name: rec.name, yaml: rec.kind === 'yaml' }); $('shelfpanel').hidden = true; } });
+    load.addEventListener('click', async () => {
+      let rec; try { rec = await shelfLoad(it.id); } catch (err) { tell('shelf: ' + err.message); return; }
+      if (!rec) { tell('that document is no longer on the shelf'); refreshShelf(); return; }
+      loadText(rec.text, { name: rec.name, yaml: rec.kind === 'yaml' }); $('shelfpanel').hidden = true;
+    });
     const del = document.createElement('button'); del.textContent = '×'; del.className = 'x';
-    del.addEventListener('click', async () => { await shelfDelete(it.id); refreshShelf(); });
+    del.addEventListener('click', async () => { try { await shelfDelete(it.id); } catch (err) { tell('shelf: ' + err.message); } refreshShelf(); });
     li.append(load, del); box.append(li);
   }
 }

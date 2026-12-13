@@ -118,17 +118,21 @@ function cellJSON({ v, q }) {
 export function csvToJson(text, delim = sniffDelimiter(text)) {
   let keys = null, rows = 0;
   const out = [];
-  eachRow(text, delim, (row) => {
-    if (!keys) {
-      const taken = new Set();
-      keys = row.map((f, i) => { let k = f.v === '' ? `column ${i + 1}` : f.v; if (taken.has(k)) k = `${k} (${i + 1})`; taken.add(k); return JSON.stringify(k); });
-      return true;
-    }
+  const emit = (row) => {
     let line = rows++ ? '},\n  {' : '[\n  {';
     for (let i = 0; i < row.length; i++) {
       line += (i ? ', ' : '') + (keys[i] ?? JSON.stringify(`column ${i + 1}`)) + ': ' + cellJSON(row[i]);
     }
     out.push(line);
+  };
+  eachRow(text, delim, (row) => {
+    if (!keys) {
+      // (an empty header is "column N" -- unless quoted: "" is the key "")
+      const taken = new Set();
+      keys = row.map((f, i) => { let k = f.v === '' && !f.q ? `column ${i + 1}` : f.v; if (taken.has(k)) k = `${k} (${i + 1})`; taken.add(k); return JSON.stringify(k); });
+      return true;
+    }
+    emit(row);
     return true;
   });
   if (!rows) return { text: '[]\n', rows: 0, columns: keys ? keys.length : 0 };

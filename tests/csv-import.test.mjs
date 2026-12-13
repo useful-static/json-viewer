@@ -80,3 +80,22 @@ test('our CSV export reads back as the same values: strings that read as others,
 test('csvToJson: a header name repeated keeps both columns', () => {
   assert.deepEqual(JSON.parse(csvToJson('a,a,b\n1,2,3\n').text), [{ a: 1, 'a (2)': 2, b: 3 }]);
 });
+
+test('CSV round trip keeps null rows, a "" column, and both writers agree past the column sample', async () => {
+  const { parseCompact } = await import('../js/json-compact.js');
+  const { csvC } = await import('../js/compact-query.js');
+  const cases = [
+    ['[null, 1]', [{ value: null }, { value: 1 }]],
+    ['[{"a": null}]', [{ a: null }]],
+    ['[{"": 1}, {"": 2}]', [{ '': 1 }, { '': 2 }]],
+    ['[{"": 1, "b": 2}]', [{ '': 1, b: 2 }]],
+  ];
+  for (const [d, want] of cases) {
+    const out = toCSV(parse(d).root);
+    assert.equal(csvC(parseCompact(d), 0), out, d);
+    assert.deepEqual(JSON.parse(csvToJson(out).text), want, d);
+  }
+  const past = JSON.stringify([...Array.from({ length: 1000 }, (_, i) => i), { value: 'X' }]);
+  assert.equal(csvC(parseCompact(past), 0), toCSV(parse(past).root));
+  assert.match(toCSV(parse(past).root), /\nX\n$/);
+});

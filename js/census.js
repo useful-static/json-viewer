@@ -3,8 +3,10 @@
 // array's elements — value counts, nulls and missing — to surface edge cases.
 // Pure; operates on the parsed tree. (JSON Hero's "related values".)
 import { resolvePath, formatPath } from './path.js';
+import { cutText } from './limits.js';
 
 const DISTINCT_CAP = 50;
+const SHOWN = 120; // (a value's text, as a table cell's)
 
 export function relatedValues(root, parts) {
   // the last array index in the path identifies the array to census over
@@ -12,28 +14,35 @@ export function relatedValues(root, parts) {
   for (let i = 0; i < parts.length; i++) if (parts[i].index !== undefined) k = i;
   if (k < 0) {
     const node = resolvePath(root, parts);
-    return { arrayPath: null, fieldPath: formatPath(parts), total: node ? 1 : 0, missing: node ? 0 : 1, nulls: 0, values: node ? [{ value: cellKey(node), count: 1 }] : [] };
+    return { arrayPath: null, fieldPath: formatPath(parts), total: node ? 1 : 0, missing: node ? 0 : 1, nulls: 0, values: node ? [{ value: shown(cellKey(node)), count: 1 }] : [] };
   }
   const arrayParts = parts.slice(0, k);
   const fieldParts = parts.slice(k + 1);
   const arr = resolvePath(root, arrayParts);
   if (!arr || arr.type !== 'array') return { arrayPath: formatPath(arrayParts), fieldPath: formatPath(fieldParts), total: 0, missing: 0, nulls: 0, values: [] };
-  const counts = new Map();
+  // (strings counted by their own value -- no JSON copy of each, a long one
+  // held twice -- and the others by their text)
+  const strings = new Map(), others = new Map();
   let missing = 0, nulls = 0;
   for (const el of arr.children) {
     const node = fieldParts.length ? resolvePath(el, fieldParts) : el;
     if (!node) { missing++; continue; }
     if (node.type === 'null') nulls++;
-    const key = cellKey(node);
-    counts.set(key, (counts.get(key) || 0) + 1);
+    const [m, key] = node.type === 'string' ? [strings, node.value] : [others, cellKey(node)];
+    m.set(key, (m.get(key) || 0) + 1);
   }
-  const values = [...counts.entries()].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count);
+  const all = [...[...strings].map(([v, count]) => ({ v, s: true, count })), ...[...others].map(([v, count]) => ({ v, s: false, count }))];
+  all.sort((a, b) => b.count - a.count);
+  // (the first DISTINCT_CAP, each cut as a table cell is)
+  const values = all.slice(0, DISTINCT_CAP).map(({ v, s, count }) => ({ value: s ? (v.length > SHOWN ? JSON.stringify(cutText(v, SHOWN)) + '…' : JSON.stringify(v)) : shown(v), count }));
   return {
     arrayPath: formatPath(arrayParts), fieldPath: formatPath(fieldParts),
     total: arr.size, missing, nulls,
-    values: values.slice(0, DISTINCT_CAP), distinct: values.length,
+    values, distinct: all.length,
   };
 }
+
+function shown(t) { return t.length > SHOWN + 3 ? cutText(t, SHOWN) + '…' : t; }
 
 function cellKey(node) {
   switch (node.type) {

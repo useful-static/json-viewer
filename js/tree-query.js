@@ -236,7 +236,9 @@ export function collectTexts(text) {
   while (rest.trim()) {
     const r = parse(rest);
     if (!r.root || r.root.end <= r.root.start) break;
-    values.push(rest.slice(r.root.start, r.root.end));
+    const t = rest.slice(r.root.start, r.root.end);
+    if (!parse(t).ok) break; // (a value read past an error: no JSON)
+    values.push(t);
     rest = rest.slice(r.root.end);
   }
   return values;

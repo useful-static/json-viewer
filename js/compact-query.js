@@ -8,7 +8,7 @@
 import { OBJ, ARR, STR, NUM, TRUE, FALSE, NUL, ERR, lineCol, settle, startC, endC, keyStartC } from './json-compact.js';
 import { partsKey, placeIn } from './path.js';
 import { fuzzyScorer, topMatches } from './fuzzy.js';
-import { csvCell, csvString, COLUMN_SAMPLE } from './csv.js';
+import { csvCell, csvString, csvHeader, COLUMN_SAMPLE } from './csv.js';
 import { yamlString } from './yaml.js';
 import { setMember, numberOf } from './tree-query.js';
 import { pickHint, HINT_SCAN } from './hint.js';
@@ -110,8 +110,8 @@ export function searchC(c, query, opts = {}) {
 
 // CSV of the node at id (csv.js toCSV's answer, from the typed arrays): columns
 // over the first COLUMN_SAMPLE items; each item's members read once, a key
-// to its column through a Map (a repeated key: its first member, as toCSV's
-// find has it)
+// to its column through a Map (a repeated key: its last member, as toCSV's
+// findLast has it)
 export function csvC(c, id) {
   settle(c);
   if (id < 0) return '';
@@ -125,7 +125,7 @@ export function csvC(c, id) {
   }
   if (objectItems && scalars && !col.has('value')) { col.set('value', cols.length); cols.push('value'); } // (csv.js: items no object, among objects)
   const columns = objectItems ? cols : ['value'];
-  const out = [columns.map(csvCell).join(',')];
+  const out = [columns.map(csvHeader).join(',')];
   const cell = new Array(columns.length);
   const text = c.text;
   // items of one shape: member p's key is usually the previous item's member
@@ -147,7 +147,8 @@ export function csvC(c, id) {
       let p = 0;
       // (a repeated key's cell: its last member's, as JSON.parse keeps)
       for (let k = c.first[el]; k >= 0; k = c.next[k], p++) {
-        const j = objectItems ? columnOf(k, p) : undefined;
+        // (no object in the sample: the one column is "value" -- an object past it fills it with its member "value", as toCSV)
+        const j = objectItems ? columnOf(k, p) : keyOf(c, k) === 'value' ? 0 : undefined;
         if (j === undefined) continue;
         const t = c.type[k];
         cell[j] = t === OBJ || t === ARR ? csvCell(nestedJSONC(c, k)) : scalarCell(k);
@@ -157,7 +158,7 @@ export function csvC(c, id) {
       const j = objectItems ? col.get('value') : 0;
       if (j !== undefined) { const t = c.type[el]; cell[j] = t === OBJ || t === ARR ? '' : scalarCell(el); }
     }
-    out.push(cell.join(','));
+    out.push(cell.length === 1 && cell[0] === '' ? 'null' : cell.join(',')); // (csv.js: one column, an empty row)
   }
   return out.join('\n') + '\n';
 }

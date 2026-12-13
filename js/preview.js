@@ -7,7 +7,7 @@ const URL_RE = /^https?:\/\/[^\s]+$/i;
 const HEX_RE = /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const FUNC_RE = /^(rgb|rgba|hsl|hsla)\(\s*[^)]+\)$/i;
 const NAMED = new Set(['black', 'white', 'red', 'green', 'blue', 'yellow', 'orange', 'purple', 'pink', 'brown', 'gray', 'grey', 'cyan', 'magenta', 'lime', 'navy', 'teal', 'olive', 'maroon', 'silver', 'gold', 'indigo', 'violet', 'transparent']);
-const ISO_RE = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+const ISO_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/i;
 const B64URL = /^[A-Za-z0-9_-]+$/;
 
 export function detectKind(value) {
@@ -19,13 +19,29 @@ export function detectKind(value) {
     return { kind: 'url', href: v };
   }
   if (HEX_RE.test(v) || FUNC_RE.test(v) || NAMED.has(v.toLowerCase())) return { kind: 'color', color: v };
-  if (ISO_RE.test(v)) {
-    const d = new Date(v.length === 10 ? v + 'T00:00:00Z' : v);
-    if (!isNaN(d.getTime())) return { kind: 'date', iso: v, date: d };
-  }
+  const date = isoDate(v);
+  if (date) return { kind: 'date', iso: v, ...date };
   const jwt = tryJwt(v);
   if (jwt) return { kind: 'jwt', ...jwt };
   return { kind: 'none' };
+}
+
+// A date (or date-time) that is a real one: 2024-02-30 is not (Date would
+// roll it to March 1), nor 24:00 or minute 60. text: how it reads --
+// with a zone, the instant in UTC; without one, it names no instant (Date
+// would read it in this browser's zone), so as written.
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+function isoDate(v) {
+  const m = ISO_RE.exec(v);
+  if (!m) return null;
+  const [y, mo, d, h = 0, mi = 0, s = 0] = m.slice(1, 7).map((x) => (x === undefined ? undefined : Number(x)));
+  const day = new Date(Date.UTC(y, mo - 1, d));
+  if (day.getUTCFullYear() !== y || day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d || h > 23 || mi > 59 || s > 59) return null;
+  const weekday = DAYS[day.getUTCDay()];
+  if (m[4] === undefined) return { text: `${v} (${weekday})` };
+  if (!m[7]) return { text: `${v} (${weekday}; no time zone given)` };
+  const at = new Date(v.replace(' ', 'T').replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));
+  return isNaN(at.getTime()) ? null : { text: at.toISOString().replace('T', ' ').replace(/(?:\.000)?Z$/, '') + ' UTC', date: at };
 }
 
 function tryJwt(v) {
@@ -51,9 +67,9 @@ export function previewLabel(p) {
   switch (p.kind) {
     case 'image': return 'image';
     case 'color': return p.color;
-    case 'date': return p.date.toISOString();
+    case 'date': return p.text;
     case 'url': return p.href;
-    case 'jwt': return 'JWT' + (p.header.alg ? ' · ' + p.header.alg : '');
+    case 'jwt': return 'JWT' + (typeof p.header.alg === 'string' && p.header.alg ? ' · ' + p.header.alg : '');
     default: return '';
   }
 }

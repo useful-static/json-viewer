@@ -132,3 +132,28 @@ test('schema: one object requires each of its keys; every member read; a format 
   assert.deepEqual(one('["2020-01-01", "2021-02-03"]').items, { type: 'string', format: 'date' });
   assert.deepEqual(one('[1, 2.5]').items, { type: 'number' });
 });
+
+test('schema: members of an anyOf merge by the same rules', () => {
+  const items = (t) => inferSchema(parse(t).root).items;
+  const want = { anyOf: [{ type: 'string' }, { type: 'number' }] };
+  assert.deepEqual(items('[[1, "2020-01-01"], [2.5, "x"]]').items, want);
+  assert.deepEqual(items('[[1, "a"], [2.5]]').items, want);
+});
+
+test('date previews: only real dates; a time without a zone as written', () => {
+  for (const v of ['2024-02-30', '2023-02-29', '2024-01-01T24:00Z', '2024-13-01']) assert.equal(detectKind(v).kind, 'none', v);
+  assert.equal(previewLabel(detectKind('2024-02-29')), '2024-02-29 (Thursday)');
+  assert.equal(previewLabel(detectKind('2024-01-01T10:00')), '2024-01-01T10:00 (Monday; no time zone given)');
+  assert.equal(previewLabel(detectKind('2024-01-01T10:00:00+0530')), '2024-01-01 04:30:00 UTC');
+  const tok = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  assert.equal(previewLabel(detectKind(`${tok({ alg: { x: 1 } })}.${tok({ a: 1 })}.sig`)), 'JWT');
+});
+
+test('census: long values shown cut, every distinct one counted', () => {
+  const arr = Array.from({ length: 60 }, (_, i) => ({ s: i + 'x'.repeat(5000) }));
+  const c = relatedValues(parse(JSON.stringify(arr)).root, parsePath('$[0].s'));
+  assert.equal(c.distinct, 60); assert.equal(c.values.length, 50);
+  assert.ok(c.values.every((v) => v.value.length < 130), 'cut');
+  const same = relatedValues(parse(JSON.stringify([{ s: 'y'.repeat(300) }, { s: 'y'.repeat(300) }])).root, parsePath('$[0].s'));
+  assert.equal(same.distinct, 1); assert.equal(same.values[0].count, 2);
+});

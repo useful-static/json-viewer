@@ -1,6 +1,8 @@
 // json.place table view (M2): a virtualized table for an array of objects.
 // Columns and row windows come from the worker (tableWindow); only the visible
-// rows are rendered. The main thread holds no tree.
+// rows are rendered. The main thread holds no tree. More rows than a browser
+// lets an element be tall (1.4 M at 24 px in Chromium) scroll by tall-scroll.js.
+import { tallScroll } from './tall-scroll.js';
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 const ROW_H = COARSE ? 44 : 24;
 const WINDOW = 64;
@@ -25,6 +27,7 @@ export function createTable(container, opts = {}) {
   const layer = document.createElement('div');
   layer.className = 'table-layer';
   body.append(spacer, layer);
+  const tall = tallScroll(body, spacer);
   // shown instead of an empty grid when the target is no array
   const note = document.createElement('p');
   note.className = 'table-note';
@@ -68,25 +71,27 @@ export function createTable(container, opts = {}) {
   }
 
   function fetchWindow(from) {
-    const key = from;
+    const gen = generation;
+    const key = gen + ':' + from; // (a window of a target since replaced is not this one's)
     if (inflight.has(key)) return;
     inflight.add(key);
-    const gen = generation;
     query.table(parts, from, WINDOW).then((res) => {
       inflight.delete(key);
       if (gen !== generation) return;
       const fresh = String(res.columns) !== String(columns) || !template;
-      columns = res.columns; total = res.total;
+      // (a short window is the array's end: a total past it would ask for it again, and again)
+      columns = res.columns; total = res.rows.length < WINDOW ? Math.min(res.total, from + res.rows.length) : res.total;
       note.hidden = columns.length > 0;
       res.rows.forEach((row, i) => cache.set(from + i, row));
-      spacer.style.height = total * ROW_H + 'px'; // (first: the header's padding reads the body's scrollbar)
+      tall.size(total * ROW_H); // (first: the header's padding reads the body's scrollbar)
       if (fresh) rebuildHead();
       render();
     }).catch(() => inflight.delete(key));
   }
 
   function render() {
-    const top = body.scrollTop, h = body.clientHeight;
+    if (tall.k !== 1) tall.size(total * ROW_H); // (the view's height is in k)
+    const top = tall.top(), h = body.clientHeight, shift = body.scrollTop - top;
     const first = Math.max(0, Math.floor(top / ROW_H) - 4);
     const last = Math.min(total, Math.ceil((top + h) / ROW_H) + 4);
     const frag = document.createDocumentFragment();
@@ -95,7 +100,7 @@ export function createTable(container, opts = {}) {
       const row = cache.get(i);
       const el = document.createElement('div');
       el.className = 'table-row';
-      el.style.top = i * ROW_H + 'px';
+      el.style.top = i * ROW_H + shift + 'px';
       el.style.height = ROW_H + 'px';
       el.style.gridTemplateColumns = template;
       if (row) {
@@ -119,17 +124,17 @@ export function createTable(container, opts = {}) {
   return {
     setTarget(p) {
       generation++; parts = p; cache.clear(); columns = []; total = 0; template = ''; note.hidden = true;
-      head.replaceChildren(); layer.replaceChildren(); spacer.style.height = '0px'; spacer.style.width = '1px'; layer.style.minWidth = '';
-      body.scrollTop = 0; body.scrollLeft = 0; head.scrollLeft = 0;
+      head.replaceChildren(); layer.replaceChildren(); tall.size(0); spacer.style.width = '1px'; layer.style.minWidth = '';
+      tall.reset(); body.scrollLeft = 0; head.scrollLeft = 0;
       fetchWindow(0);
     },
     // the same target after an edit: its rows read again where the view is
     // (setTarget starts it over at the top)
     refresh(p) {
       if (JSON.stringify(p) !== JSON.stringify(parts)) { this.setTarget(p); return; }
-      generation++; cache.clear(); inflight.clear();
-      fetchWindow(Math.floor(body.scrollTop / ROW_H / WINDOW) * WINDOW);
+      generation++; cache.clear();
+      fetchWindow(Math.floor(tall.top() / ROW_H / WINDOW) * WINDOW);
     },
-    clear() { generation++; parts = []; cache.clear(); columns = []; total = 0; template = ''; note.hidden = true; head.replaceChildren(); layer.replaceChildren(); spacer.style.height = '0px'; },
+    clear() { generation++; parts = []; cache.clear(); columns = []; total = 0; template = ''; note.hidden = true; head.replaceChildren(); layer.replaceChildren(); tall.size(0); },
   };
 }

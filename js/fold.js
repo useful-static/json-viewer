@@ -32,15 +32,37 @@ export function createFold({ row, more, btn, panel }) {
   };
   const overflows = () => row.scrollWidth > row.clientWidth + 1;
 
+  // a separator shows only between two shown items, with no other separator
+  // shown since the last one (hidden Undo/Redo, or items folded out, would
+  // leave two side by side)
+  function separators() {
+    const kept = [...row.children];
+    const shown = (e) => isItem(e) && !e.hidden && !e.classList.contains('folded-out');
+    let prev = null; // the last element shown
+    for (let i = 0; i < kept.length; i++) {
+      const el = kept[i];
+      if (isItem(el)) { if (shown(el)) prev = el; continue; }
+      const show = prev !== null && isItem(prev) && kept.slice(i + 1).some(shown);
+      el.classList.toggle('folded-out', !show);
+      if (show) prev = el;
+    }
+  }
   function refold() {
+    // (moving the focused button drops its focus: given back after)
+    const focused = row.contains(document.activeElement) || panel.contains(document.activeElement) ? document.activeElement : null;
+    try { fold(); } finally {
+      if (focused && document.activeElement !== focused && focused.isConnected) focused.focus({ preventScroll: true });
+    }
+  }
+  function fold() {
     const wasOpen = !panel.hidden;
     for (const el of items) { el.classList.remove('folded-out'); row.appendChild(el); } // all back, in order
     panel.replaceChildren();
     more.hidden = true;
     row.classList.remove('compact');
-    if (!overflows()) { if (wasOpen) setOpen(false); return; }
+    if (!overflows()) { separators(); if (wasOpen) setOpen(false); return; }
     row.classList.add('compact'); // icons only
-    if (!overflows()) { if (wasOpen) setOpen(false); return; }
+    if (!overflows()) { separators(); if (wasOpen) setOpen(false); return; }
     more.hidden = false; // its button takes room too
     const out = new Set();
     for (const el of foldable) {
@@ -52,15 +74,7 @@ export function createFold({ row, more, btn, panel }) {
     // the folded items go into the panel in ROW order; a separator whose
     // neighbours on one side are all gone leaves the row with them
     for (const el of items) if (out.has(el)) { el.classList.remove('folded-out'); panel.appendChild(el); }
-    const kept = [...row.children];
-    for (let i = 0; i < kept.length; i++) {
-      const el = kept[i];
-      if (isItem(el)) continue;
-      const shown = (e) => isItem(e) && !e.hidden;
-      const before = kept.slice(0, i).some(shown);
-      const after = kept.slice(i + 1).some(shown);
-      el.classList.toggle('folded-out', !(before && after));
-    }
+    separators();
     if (wasOpen) place();
   }
 

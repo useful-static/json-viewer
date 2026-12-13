@@ -10,37 +10,32 @@ function open() {
     r.onerror = () => rej(r.error);
   });
 }
-function tx(db, mode, fn) {
-  return new Promise((res, rej) => {
-    const t = db.transaction(STORE, mode);
-    const out = fn(t.objectStore(STORE));
-    t.oncomplete = () => res(out && out.result !== undefined ? out.result : undefined);
-    t.onerror = () => rej(t.error);
-  });
+// one transaction: its request's result once it commits. A transaction that
+// aborts -- the disk full (QuotaExceededError aborts it, firing no error
+// event on it) -- rejects with its error too; the database closes either way.
+async function tx(mode, fn) {
+  const db = await open();
+  try {
+    return await new Promise((res, rej) => {
+      const t = db.transaction(STORE, mode);
+      const out = fn(t.objectStore(STORE));
+      t.oncomplete = () => res(out && out.result !== undefined ? out.result : undefined);
+      t.onerror = () => rej(t.error);
+      t.onabort = () => rej(t.error || new Error('not saved: the browser refused it'));
+    });
+  } finally { db.close(); }
 }
 
 // kind: 'yaml' | 'json' (a record saved before kinds is JSON)
 export async function shelfSave(name, text, kind = 'json') {
-  const db = await open();
   const id = (name || 'document') + '-' + Date.now();
-  await tx(db, 'readwrite', (s) => s.put({ id, name: name || 'document', text, kind, savedAt: Date.now() }));
-  db.close();
+  await tx('readwrite', (s) => s.put({ id, name: name || 'document', text, kind, savedAt: Date.now() }));
   return id;
 }
 export async function shelfList() {
-  const db = await open();
-  const all = await new Promise((res, rej) => { const q = db.transaction(STORE).objectStore(STORE).getAll(); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
-  db.close();
-  return all.sort((a, b) => b.savedAt - a.savedAt);
+  const all = await tx('readonly', (s) => s.getAll());
+  return (all || []).sort((a, b) => b.savedAt - a.savedAt);
 }
-export async function shelfLoad(id) {
-  const db = await open();
-  const rec = await new Promise((res, rej) => { const q = db.transaction(STORE).objectStore(STORE).get(id); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
-  db.close();
-  return rec;
-}
-export async function shelfDelete(id) {
-  const db = await open();
-  await tx(db, 'readwrite', (s) => s.delete(id));
-  db.close();
-}
+// (undefined: no such document -- deleted, in another tab perhaps)
+export function shelfLoad(id) { return tx('readonly', (s) => s.get(id)); }
+export function shelfDelete(id) { return tx('readwrite', (s) => s.delete(id)); }

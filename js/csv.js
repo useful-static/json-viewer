@@ -4,7 +4,7 @@
 // cell as compact JSON AS WRITTEN: numbers verbatim (a big integer or 1.10
 // stays exact), every member kept. It reads back (csv-import.js) as the same
 // rows: a string that would read as another value -- "42", "true", "null",
-// "" -- is quoted, null is an empty cell; a repeated key's cell is its last
+// "" -- is quoted, null is an empty cell (a one-column row of one: null); a repeated key's cell is its last
 // member's (as JSON.parse keeps); items that are no object, among objects,
 // fill a "value" column. (A string that is itself the JSON of an object or
 // array reads back as that value: a nested value's cell is that text.)
@@ -16,10 +16,10 @@ export function toCSV(node, opts = {}) {
   if (!node) return '';
   const items = node.type === 'array' ? node.children : [node];
   const columns = discoverColumns(items, opts.columnSample ?? COLUMN_SAMPLE);
-  const lines = [columns.map(csvCell).join(',')];
+  const lines = [columns.map(csvHeader).join(',')];
   for (const el of items) {
     const row = columns.map((col) => cellOut(el, col));
-    lines.push(row.join(','));
+    lines.push(row.length === 1 && row[0] === '' ? 'null' : row.join(',')); // (one column: an empty row is a blank line, which reads as no row)
   }
   return lines.join('\n') + '\n';
 }
@@ -64,6 +64,8 @@ function scalarCell(n) {
 }
 
 const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/; // (csv-import's)
+// a column's name: "" quoted (unquoted, an empty name reads as "column N")
+export function csvHeader(k) { return k === '' ? '""' : csvCell(k); }
 // a string's cell: quoted when, unquoted, it would read back as another value
 export function csvString(s) {
   if (s === '' || s === 'true' || s === 'false' || s === 'null' || NUMBER.test(s)) return '"' + s + '"';
