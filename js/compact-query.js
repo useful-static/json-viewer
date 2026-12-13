@@ -6,11 +6,11 @@
 // worker makes a fresh one each time, so browsing never rebuilds the object
 // tree the compact form replaced.
 import { OBJ, ARR, STR, NUM, TRUE, FALSE, NUL, ERR, lineCol } from './json-compact.js';
-import { formatPath } from './path.js';
+import { partsKey } from './path.js';
 import { fuzzyScore } from './fuzzy.js';
 import { csvCell, COLUMN_SAMPLE } from './csv.js';
 import { yamlString } from './yaml.js';
-import { setMember } from './tree-query.js';
+import { setMember, numberOf } from './tree-query.js';
 import { pickHint, HINT_SCAN } from './hint.js';
 
 const NAMES = [null, 'object', 'array', 'string', 'number', 'boolean', 'boolean', 'null', 'error'];
@@ -32,6 +32,8 @@ export function strValue(text, s, e) {
 // a tree from parseLoose holds the keys and string values that are not their
 // literal (recovered from bad text) in c.keys / c.vals
 const keyOf = (c, id) => { if (c.keys && c.keys.has(id)) return c.keys.get(id); const ks = c.keyStart[id]; return strValue(c.text, ks, strEnd(c.text, ks)); };
+// (a member's key as a part names it: one that recovered to nothing is '')
+const memberKey = (c, k) => ((c.keyStart[k] < 0 && !(c.keys && c.keys.has(k))) ? '' : (keyOf(c, k) ?? ''));
 const valueOf = (c, id) => (c.vals && c.vals.has(id) ? c.vals.get(id) : strValue(c.text, c.start[id], c.end[id]));
 const rawOf = (c, id) => c.text.slice(c.start[id], c.end[id]);
 
@@ -44,35 +46,41 @@ export function searchC(c, query, opts = {}) {
   const cap = opts.cap ?? 500;
   const matches = [];
   const text = c.text;
-  const q = [...query.toLowerCase()].map((ch) => ch.charCodeAt(0));
-  const fold = (code) => (code >= 65 && code <= 90 ? code + 32 : code < 128 ? code : String.fromCharCode(code).toLowerCase().charCodeAt(0));
-  // [from, to) of the source might hold q as a subsequence (escapes: always maybe)
+  const lq = query.toLowerCase(), q = Array.from({ length: lq.length }, (_, i) => lq.charCodeAt(i)); // (code units, as maybe reads)
+  // [from, to) of the source might hold q as a subsequence (escapes: always
+  // maybe); a char past ASCII is folded whole, as fuzzyScore's toLowerCase
+  // folds it ("İ" is two chars lower case; a pair is one char)
   const maybe = (from, to) => {
     let qi = 0;
     for (let i = from; i < to && qi < q.length; i++) {
       const code = text.charCodeAt(i);
       if (code === 92) return true;
-      if (fold(code) === q[qi]) qi++;
+      if (code < 128) { if ((code >= 65 && code <= 90 ? code + 32 : code) === q[qi]) qi++; continue; }
+      const pair = code >= 0xd800 && code < 0xdc00 && i + 1 < to && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00;
+      const l = text.slice(i, pair ? i + 2 : i + 1).toLowerCase();
+      if (pair) i++;
+      for (let j = 0; j < l.length && qi < q.length; j++) if (l.charCodeAt(j) === q[qi]) qi++;
     }
     return qi === q.length;
   };
   const parts = [];
   const consider = (str, kind) => {
     const sc = fuzzyScore(query, str);
-    if (sc !== null) matches.push({ path: parts.map((x) => (x.member !== undefined ? { key: keyOf(c, x.member) ?? '' } : x)), kind, score: sc, preview: str.length > 120 ? str.slice(0, 120) + '…' : str });
+    if (sc !== null) matches.push({ path: parts.map((x) => (x.pid !== undefined ? keyPartC(c, x.pid, x.pos) : x)), kind, score: sc, preview: str.length > 120 ? str.slice(0, 120) + '…' : str });
   };
   const walk = (id) => {
     if (matches.length > cap * 4) return;
     const t = c.type[id];
     if (t === OBJ) {
-      for (let k = c.first[id]; k >= 0; k = c.next[k]) {
+      for (let k = c.first[id], pos = 0; k >= 0; k = c.next[k], pos++) {
         const recovered = c.keys && c.keys.has(k), ks = c.keyStart[k];
         let key;
         if (recovered) key = c.keys.get(k);
         else if (ks >= 0) { const ke = strEnd(text, ks); if (maybe(ks + 1, ke - 1)) key = strValue(text, ks, ke); else key = null; }
         // (a key's text only when a match needs it; a member with no key at all, in a
         // recovered tree, is '' and never a match -- as searchTree has it)
-        parts.push(key != null ? { key } : !recovered && ks < 0 ? { key: '' } : { member: k });
+        // (its part made for a match: which member of a repeated key -- keyPartC)
+        parts.push({ pid: id, pos });
         if (key != null) consider(key, 'key');
         walk(k);
         parts.pop();
@@ -179,16 +187,16 @@ function plainLiteral(text, s, e) {
 
 // the node at id as a plain JS value (tree-query toPlain's answer, without
 // the object view): for JSONPath, validation and diff
-export function plainC(c, id) {
+export function plainC(c, id, exact = false) {
   switch (c.type[id]) {
     case OBJ: {
       const o = {};
-      for (let k = c.first[id]; k >= 0; k = c.next[k]) setMember(o, (c.keyStart[k] < 0 && !(c.keys && c.keys.has(k))) ? '' : (keyOf(c, k) ?? ''), plainC(c, k));
+      for (let k = c.first[id]; k >= 0; k = c.next[k]) setMember(o, (c.keyStart[k] < 0 && !(c.keys && c.keys.has(k))) ? '' : (keyOf(c, k) ?? ''), plainC(c, k, exact));
       return o;
     }
-    case ARR: { const a = []; for (let k = c.first[id]; k >= 0; k = c.next[k]) a.push(plainC(c, k)); return a; }
+    case ARR: { const a = []; for (let k = c.first[id]; k >= 0; k = c.next[k]) a.push(plainC(c, k, exact)); return a; }
     case STR: return valueOf(c, id);
-    case NUM: return Number(rawOf(c, id));
+    case NUM: return numberOf(rawOf(c, id), exact); // (exact: tree-query numberOf)
     case TRUE: return true;
     case FALSE: return false;
     default: return null;
@@ -330,11 +338,52 @@ export function descC(c, id) {
   return d;
 }
 
-// the child of an object named key (the FIRST, as resolvePath finds), or -1
-function memberIndex(c, id, key) {
+// An object's members by key: key -> its position (an array of them for a
+// repeated key), for an object past SMALL members looked up a second time (a
+// scan per lookup was 52-72 ms on a million keys; the index costs some
+// scans' worth once); per tree (an edit makes a new one), a few objects kept
+const SMALL = 32, KEYPOS = new WeakMap();
+function keyPositions(c, id, build) {
+  let per = KEYPOS.get(c);
+  if (!per) { per = new Map(); KEYPOS.set(c, per); }
+  let m = per.get(id);
+  if (m instanceof Map) return m;
+  if (!build && !m) { per.set(id, 1); return null; } // (the first lookup: a scan)
+  m = new Map();
   const ids = childIds(c, id);
-  for (let i = 0; i < ids.length; i++) if (keyOf(c, ids[i]) === key) return i;
+  for (let i = 0; i < ids.length; i++) {
+    const k = memberKey(c, ids[i]), a = m.get(k);
+    if (a === undefined) m.set(k, i); else if (typeof a === 'number') m.set(k, [a, i]); else a.push(i);
+  }
+  per.set(id, m);
+  if (per.size > 64) per.delete(per.keys().next().value);
+  return m;
+}
+// a tree with a repeated key anywhere (a valid one's warnings, dups; any
+// recovered one): only then can a part need an nth
+const HAS_DUPS = new WeakMap();
+function hasDups(c) {
+  let h = HAS_DUPS.get(c);
+  // (a recovered tree: its members with no key, '', repeat unreported)
+  if (h === undefined) { h = !!(c.dups && c.dups.length) || !!c.errors; HAS_DUPS.set(c, h); }
+  return h;
+}
+// the position of an object's nth member with key (path.js memberAt), or -1
+function memberIndex(c, id, key, nth = 0) {
+  const m = c.count[id] > SMALL ? keyPositions(c, id, false) : null;
+  if (m) { const a = m.get(key); return a === undefined ? -1 : typeof a === 'number' ? (nth ? -1 : a) : nth < a.length ? a[nth] : -1; }
+  const ids = childIds(c, id);
+  for (let i = 0, n = 0; i < ids.length; i++) if (memberKey(c, ids[i]) === key && n++ === nth) return i;
   return -1;
+}
+// the part naming an object's member at position i (path.js keyPart)
+function keyPartC(c, id, i) {
+  const ids = childIds(c, id), key = memberKey(c, ids[i]);
+  let nth = 0;
+  if (!hasDups(c)) return { key };
+  if (c.count[id] > SMALL) { const a = keyPositions(c, id, true).get(key); if (typeof a !== 'number') nth = a.indexOf(i); }
+  else for (let j = 0; j < i; j++) if (memberKey(c, ids[j]) === key) nth++;
+  return nth > 0 ? { key, nth } : { key };
 }
 
 export function resolveC(c, parts) {
@@ -346,7 +395,7 @@ export function resolveC(c, parts) {
       id = childIds(c, id)[p.index];
     } else {
       if (t !== OBJ) return -1;
-      const i = memberIndex(c, id, p.key);
+      const i = memberIndex(c, id, p.key, p.nth || 0);
       if (i < 0) return -1;
       id = childIds(c, id)[i];
     }
@@ -363,7 +412,7 @@ export function childrenWindowC(c, parts, from, count) {
   const ids = childIds(c, id);
   const items = [];
   // (a bare key that recovered to nothing is null: shown as '', as childrenWindow does)
-  if (c.type[id] === OBJ) for (let i = lo; i < hi; i++) items.push({ index: i, key: keyOf(c, ids[i]) ?? '', desc: descC(c, ids[i]) });
+  if (c.type[id] === OBJ) for (let i = lo; i < hi; i++) { const kp = keyPartC(c, id, i); items.push({ index: i, key: kp.key, ...(kp.nth ? { nth: kp.nth } : {}), desc: descC(c, ids[i]) }); }
   else for (let i = lo; i < hi; i++) items.push({ index: i, desc: descC(c, ids[i]) });
   return { total, items };
 }
@@ -381,10 +430,10 @@ export function locateC(c, parts) {
       childIndex = p.index;
     } else {
       if (t !== OBJ) return null;
-      childIndex = memberIndex(c, id, p.key);
+      childIndex = memberIndex(c, id, p.key, p.nth || 0);
       if (childIndex < 0) return null;
     }
-    ancestors.push({ path: formatPath(parts.slice(0, i)), parts: parts.slice(0, i), index: childIndex, size: c.count[id], type: NAMES[t], desc: descC(c, id) });
+    ancestors.push({ path: partsKey(parts.slice(0, i)), parts: parts.slice(0, i), index: childIndex, size: c.count[id], type: NAMES[t], desc: descC(c, id) });
     id = childIds(c, id)[childIndex];
     index = childIndex;
   }
@@ -406,7 +455,7 @@ export function atOffsetC(c, offset) {
     let lo = 0, hi = ids.length - 1, idx = -1;
     while (lo <= hi) { const mid = (lo + hi) >> 1; if (from[ids[mid]] <= offset) { idx = mid; lo = mid + 1; } else hi = mid - 1; }
     if (idx >= 0 && offset < E[ids[idx]] && !(c.src && S[ids[idx]] === S[id] && E[ids[idx]] === E[id])) {
-      parts.push(t === OBJ ? { key: keyOf(c, ids[idx]) ?? '' } : { index: idx });
+      parts.push(t === OBJ ? keyPartC(c, id, idx) : { index: idx });
       id = ids[idx];
       continue;
     }

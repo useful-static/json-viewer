@@ -3,9 +3,9 @@
 // row list is a small set of contiguous SEGMENTS (ranges of a container's
 // children), so a 570k-child array costs one segment, not 570k row objects.
 // Pure functions; the view fetches descriptors for the visible window only.
-import { formatPath } from './path.js';
+import { partsKey } from './path.js';
 
-export function parentPathOf(parts) { return formatPath(parts.slice(0, -1)); }
+export function parentPathOf(parts) { return partsKey(parts.slice(0, -1)); }
 
 // expanded: Map<pathString, {parts, type, size, index, parentPath, desc}>
 // Returns {segments, totalRows, childRowStart: Map<pathString, firstChildRow>}.

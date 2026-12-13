@@ -203,8 +203,8 @@ static u32 value(u32 depth) {
 }
 
 // out[]: pointers to text, type, start, end, first, next, count, keyStart,
-// lines, dups, big; then len, keys, depth, nLines, nDups, nBig
-static u32 out[17];
+// lines, dups, big; then len, keys, depth, nLines, nDups, nBig, cap
+static u32 out[18];
 // room for `bytes` of UTF-8 text; returns out (out[0]: where to write it)
 __attribute__((export_name("setup"))) u32 *setup(u32 bytes) {
   heapTop = (u32)&__heap_base; fail = 0;
@@ -235,6 +235,7 @@ __attribute__((export_name("parse"))) u32 parse(u32 n) {
   out[1] = (u32)type; out[2] = (u32)start; out[3] = (u32)end_; out[4] = (u32)first; out[5] = (u32)next; out[6] = (u32)count;
   out[7] = (u32)keyStart; out[8] = (u32)lines; out[9] = (u32)dups; out[10] = (u32)big;
   out[11] = len; out[12] = keys; out[13] = maxDepth; out[14] = nLines; out[15] = nDups; out[16] = nBig;
+  out[17] = cap; // (the node arrays' room: an edit adding nodes takes it in place -- json-compact.js)
   return fail;
 }
 

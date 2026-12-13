@@ -62,6 +62,37 @@ export function jsonPath(parts) {
 }
 
 // resolvePath returns the node at the path, or null.
+// A repeated key (an error, but a document can have one): a part names the
+// nth member with its key, { key, nth }, nth only past the first -- so a
+// second "a" is itself, not the first one again. Paths as shown (formatPath,
+// jsonPath) cannot say which; partsKey can, for what keys on a node.
+const KEYPOS = new WeakMap();
+function keyPositions(children) {
+  let m = KEYPOS.get(children);
+  if (!m) {
+    m = new Map();
+    children.forEach((c, i) => { const k = c.key ?? ''; const a = m.get(k); if (a) a.push(i); else m.set(k, [i]); });
+    KEYPOS.set(children, m);
+  }
+  return m;
+}
+// the position of an object's nth member with key, or -1
+export function memberAt(children, key, nth = 0) {
+  const a = keyPositions(children).get(key);
+  return a && nth < a.length ? a[nth] : -1;
+}
+// the part naming an object's member at position i
+export function keyPart(children, i) {
+  const key = children[i].key ?? '', a = keyPositions(children).get(key);
+  const nth = a.length > 1 ? a.indexOf(i) : 0;
+  return nth > 0 ? { key, nth } : { key };
+}
+// formatPath, and which member of a repeated key: a node's identity
+export function partsKey(parts) {
+  const f = formatPath(parts);
+  return parts.some((p) => p.nth) ? f + '\u0001' + parts.map((p) => p.nth || 0).join(',') : f;
+}
+
 export function resolvePath(root, parts) {
   let node = root;
   for (const p of parts) {
@@ -71,9 +102,9 @@ export function resolvePath(root, parts) {
       node = node.children[p.index];
     } else {
       if (node.type !== 'object') return null;
-      const c = node.children.find((c) => c.key === p.key);
-      if (!c) return null;
-      node = c.node;
+      const i = memberAt(node.children, p.key, p.nth || 0);
+      if (i < 0) return null;
+      node = node.children[i].node;
     }
   }
   return node ?? null;
@@ -87,9 +118,9 @@ export function pathOf(root, target) {
   function find(node, target, acc) {
     if (node === target) return true;
     if (node.type === 'object') {
-      for (const c of node.children) {
-        acc.push({ key: c.key ?? '' });
-        if (find(c.node, target, acc)) return true;
+      for (let i = 0; i < node.children.length; i++) {
+        acc.push(keyPart(node.children, i));
+        if (find(node.children[i].node, target, acc)) return true;
         acc.pop();
       }
     } else if (node.type === 'array') {

@@ -24,8 +24,9 @@ export function inferSchema(node, opts = {}) {
     }
     case 'object': {
       const sampled = node.children.slice(0, sample);
-      const props = {};
-      const counts = {};
+      // (no prototype: a key "__proto__" or "constructor" is a key like any)
+      const props = Object.create(null);
+      const counts = Object.create(null);
       for (const c of sampled) {
         const key = c.key ?? '';
         props[key] = mergeSchemas([props[key], inferSchema(c.node, opts)].filter(Boolean));
@@ -75,8 +76,8 @@ export function mergeSchemas(schemas) {
 }
 
 function mergeObjects(group) {
-  const props = {};
-  const counts = {};
+  const props = Object.create(null);
+  const counts = Object.create(null);
   for (const o of group) {
     for (const [k, v] of Object.entries(o.properties || {})) {
       props[k] = mergeSchemas([props[k], v].filter(Boolean));

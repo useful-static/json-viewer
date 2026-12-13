@@ -1,6 +1,7 @@
 // json.place fuzzy match: case-insensitive subsequence scoring with bonuses
 // for consecutive runs and word/camelCase starts. Returns null when the query
-// is not a subsequence of the text. No dependencies.
+// is not a subsequence of the text.
+import { keyPart } from './path.js';
 
 export function fuzzyScore(query, text) {
   if (!query) return 0;
@@ -41,9 +42,10 @@ export function searchTree(root, query, opts = {}) {
   function walk(node) {
     if (matches.length > cap * 4) return;
     if (node.type === 'object') {
-      for (const c of node.children) {
-        if (c.key != null) { parts.push({ key: c.key }); consider(c.node, c.key, 'key'); }
-        else parts.push({ key: '' });
+      for (let i = 0; i < node.children.length; i++) {
+        const c = node.children[i];
+        parts.push(keyPart(node.children, i));
+        if (c.key != null) consider(c.node, c.key, 'key');
         walk(c.node);
         parts.pop();
       }

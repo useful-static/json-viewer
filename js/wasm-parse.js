@@ -144,11 +144,14 @@ function run(text, bytes) {
   // it after the parse (which would detach them). It holds the UTF-8 copy of
   // the text too, ~1 byte a char, for as long.
   const b = x.memory.buffer; // (after the parse: the memory may have grown)
-  const o = new Uint32Array(b, optr, 17);
-  const len = o[11], nDups = o[15], nBig = o[16];
-  const end = new Uint32Array(b, o[3], len);
-  const keyStart = new Int32Array(b, o[7], len);
-  const first = new Int32Array(b, o[4], len), next = new Int32Array(b, o[5], len);
+  const o = new Uint32Array(b, optr, 18);
+  // (the node arrays as long as their room, cap: an edit adding nodes then
+  // updates them in place, no copy of the whole tree -- json-compact.js
+  // editCompact; every reader stops at len)
+  const len = o[11], nDups = o[15], nBig = o[16], cap = Math.max(len, o[17]);
+  const end = new Uint32Array(b, o[3], cap);
+  const keyStart = new Int32Array(b, o[7], cap);
+  const first = new Int32Array(b, o[4], cap), next = new Int32Array(b, o[5], cap);
   // repeated keys: those the module found, minus the listed objects', plus
   // the listed objects' (decoded keys, as the JS parser's Set), in the order
   // the JS parser raises them -- each as its member's value ends
@@ -173,8 +176,8 @@ function run(text, bytes) {
   wasmParse.steps = { instance: ms(0), textIn: ms(1), parse: ms(2), keys: ms(3) };
   const tree = {
     text, len,
-    type: new Uint8Array(b, o[1], len), start: new Uint32Array(b, o[2], len), end,
-    first, next, count: new Uint32Array(b, o[6], len), keyStart,
+    type: new Uint8Array(b, o[1], cap), start: new Uint32Array(b, o[2], cap), end,
+    first, next, count: new Uint32Array(b, o[6], cap), keyStart,
     lineStarts: new Uint32Array(b, o[8], o[14]), nodes: len + o[12], depth: o[13], dups,
   };
   utf8.set(tree, new Uint8Array(b, o[0], wrote.written));

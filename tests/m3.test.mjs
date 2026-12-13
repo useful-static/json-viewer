@@ -123,3 +123,12 @@ test('jsonPath: result paths quote keys as paths do; own keys only; any key afte
   assert.deepEqual(jsonPath([{ a: 1 }, {}], '$[?(@.constructor)]'), []);
   assert.deepEqual(jsonPath({ b: { toString: 2 } }, '$..toString').map((m) => m.value), [2]);
 });
+
+test('diff and JSONPath keep integers past 2^53 exact', async () => {
+  const { parseCompact } = await import('../js/json-compact.js');
+  const { plainC } = await import('../js/compact-query.js');
+  const a = plainC(parseCompact('{"id": 9007199254740993, "n": 1.5}'), 0, true), b = plainC(parseCompact('{"id": 9007199254740992, "n": 1.5}'), 0, true);
+  assert.deepEqual(diff(a, b).map((c) => [c.path, diffPreview(c.old), diffPreview(c.new)]), [['$.id', '9007199254740993', '9007199254740992']]);
+  assert.equal(jsonPath([a, b], '$[?(@.id == 9007199254740993)]').length, 1);
+  assert.equal(typeof plainC(parseCompact('[9007199254740993]'), 0)[0], 'number'); // (Ajv's: Numbers)
+});

@@ -125,7 +125,7 @@ function filterMatch(item, expr) {
   else if (rhs === 'true') rhs = true;
   else if (rhs === 'false') rhs = false;
   else if (rhs === 'null') rhs = null;
-  else if (!isNaN(Number(rhs))) rhs = Number(rhs);
+  else if (rhs !== '' && !isNaN(Number(rhs))) rhs = /^-?\d{16,}$/.test(rhs) && !Number.isSafeInteger(Number(rhs)) ? BigInt(rhs) : Number(rhs); // (as the values: tree-query numberOf)
   switch (op) {
     case '==': return lhs === rhs;
     case '!=': return lhs !== rhs;

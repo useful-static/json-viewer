@@ -1,7 +1,7 @@
 // json.place YAML piece worker: one of the helpers js/worker.js converts a
 // large YAML document with, a piece each, side by side (yaml.js yamlSplit,
 // yamlJoin). Started by the page (js/yaml-helpers.js), which sends { port }:
-// the worker's end of a channel. On the port, { id, job } (yaml.js
+// the worker's end of a channel. On the port, { id, job, maxLen } (yaml.js
 // pieceJob) -> { id, conv }: runPieceJob's answer for the piece (a
 // conversion, src's arrays transferred, or its pieces), or { id, error }.
 import { loadYaml, yamlDocument, runPieceJob } from './yaml.js';
@@ -13,10 +13,10 @@ self.onmessage = (e) => {
   const port = e.data.port;
   if (!port) return;
   port.onmessage = async (m) => {
-    const { id, job } = m.data;
+    const { id, job, maxLen = Infinity } = m.data;
     try {
       const Y = await ready, t0 = performance.now();
-      const conv = runPieceJob(Y, job);
+      const conv = runPieceJob(Y, job, maxLen);
       conv.ms = Math.round(performance.now() - t0); // (the perf probe)
       port.postMessage({ id, conv }, conv.src ? [conv.src.start.buffer, conv.src.end.buffer, conv.src.key.buffer] : []);
     } catch (err) {

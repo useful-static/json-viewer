@@ -2,7 +2,7 @@
 // thread asks for windows of child descriptors, a path's location, or the node
 // at a source offset. Descriptors are small (type, range, size, capped preview)
 // so nothing clones the whole tree. Pure functions over the parsed tree.
-import { resolvePath, formatPath } from './path.js';
+import { resolvePath, formatPath, partsKey, keyPart, memberAt } from './path.js';
 import { parse } from './json-parse.js';
 import { pickHint, HINT_SCAN } from './hint.js';
 
@@ -40,8 +40,8 @@ export function childrenWindow(root, parts, from, count) {
   const items = [];
   if (node.type === 'object') {
     for (let i = lo; i < hi; i++) {
-      const c = node.children[i];
-      items.push({ index: i, key: c.key ?? '', desc: descOf(c.node) });
+      const c = node.children[i], kp = keyPart(node.children, i);
+      items.push({ index: i, key: c.key ?? '', ...(kp.nth ? { nth: kp.nth } : {}), desc: descOf(c.node) });
     }
   } else {
     for (let i = lo; i < hi; i++) items.push({ index: i, desc: descOf(node.children[i]) });
@@ -65,12 +65,12 @@ export function locate(root, parts) {
       childIndex = p.index; next = node.children[p.index];
     } else {
       if (node.type !== 'object') return null;
-      childIndex = node.children.findIndex((c) => c.key === p.key);
+      childIndex = memberAt(node.children, p.key, p.nth || 0);
       if (childIndex < 0) return null;
       next = node.children[childIndex].node;
     }
     ancestors.push({
-      path: formatPath(parts.slice(0, i)),
+      path: partsKey(parts.slice(0, i)),
       parts: parts.slice(0, i),
       index: childIndex, size: node.size, type: node.type, desc: descOf(node),
     });
@@ -90,7 +90,7 @@ export function atOffset(root, offset) {
       const cs = node.children;
       let lo = 0, hi = cs.length - 1, idx = -1;
       while (lo <= hi) { const mid = (lo + hi) >> 1; if (cs[mid].keyStart <= offset) { idx = mid; lo = mid + 1; } else hi = mid - 1; }
-      if (idx >= 0 && offset < cs[idx].node.end) { parts.push({ key: cs[idx].key ?? '' }); node = cs[idx].node; continue; }
+      if (idx >= 0 && offset < cs[idx].node.end) { parts.push(keyPart(cs, idx)); node = cs[idx].node; continue; }
       return { parts, desc: descOf(node) };
     }
     if (node.type === 'array') {
@@ -112,13 +112,19 @@ export function setMember(o, key, v) {
   if (key === '__proto__') Object.defineProperty(o, key, { value: v, enumerable: true, writable: true, configurable: true });
   else o[key] = v;
 }
-export function toPlain(node) {
+// A number's raw text as a value: exact, an integer past 2^53 is a BigInt
+// (for diff and JSONPath: 9007199254740993 is not 9007199254740992), else a
+// Number (Ajv validates Numbers)
+export function numberOf(raw, exact) {
+  return exact && /^-?\d{16,}$/.test(raw) && !Number.isSafeInteger(Number(raw)) ? BigInt(raw) : Number(raw);
+}
+export function toPlain(node, exact = false) {
   if (!node) return null;
   switch (node.type) {
-    case 'object': { const o = {}; for (const c of node.children) setMember(o, c.key ?? '', toPlain(c.node)); return o; }
-    case 'array': return node.children.map(toPlain);
+    case 'object': { const o = {}; for (const c of node.children) setMember(o, c.key ?? '', toPlain(c.node, exact)); return o; }
+    case 'array': return node.children.map((n) => toPlain(n, exact));
     case 'string': return node.value;
-    case 'number': return Number(node.raw);
+    case 'number': return numberOf(node.raw, exact);
     case 'boolean': return node.value;
     default: return null;
   }
@@ -181,7 +187,7 @@ export function graphModel(root, parts, maxNodes = 200) {
     if (node.type === 'object') {
       for (let i = node.children.length - 1; i >= 0; i--) {
         const c = node.children[i];
-        stack.push({ node: c.node, parts: [...p, { key: c.key ?? '' }], depth: depth + 1, parentId: myId, label: c.key ?? '' });
+        stack.push({ node: c.node, parts: [...p, keyPart(node.children, i)], depth: depth + 1, parentId: myId, label: c.key ?? '' });
       }
     } else if (node.type === 'array') {
       for (let i = node.children.length - 1; i >= 0; i--) {

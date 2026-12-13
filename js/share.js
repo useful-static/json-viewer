@@ -30,14 +30,27 @@ export function b64urlToBytes(s) {
   return out.subarray(0, o);
 }
 
-async function pipe(bytes, stream) {
+// (maxOut: past it, null -- the text goes in slices, so a text whose link
+// would be too large stops there, not after the whole text is deflated)
+const SLICE = 256 * 1024;
+async function pipe(bytes, stream, maxOut = Infinity) {
   const cs = new CompressionStream(stream);
   const writer = cs.writable.getWriter();
-  writer.write(bytes); writer.close();
   const chunks = [];
-  const reader = cs.readable.getReader();
-  for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); }
-  let len = 0; for (const c of chunks) len += c.length;
+  let len = 0, over = false;
+  const reading = (async () => {
+    const reader = cs.readable.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value); len += value.length;
+      if (len > maxOut) { over = true; reader.cancel().catch(() => {}); break; }
+    }
+  })();
+  for (let i = 0; i < bytes.length && !over; i += SLICE) await writer.write(bytes.subarray(i, i + SLICE)).catch(() => {});
+  if (!over) writer.close().catch(() => {}); else writer.abort().catch(() => {});
+  await reading;
+  if (over) return null;
   const out = new Uint8Array(len); let o = 0;
   for (const c of chunks) { out.set(c, o); o += c.length; }
   return out;
@@ -63,16 +76,52 @@ async function unpipe(bytes, stream, maxBytes = Infinity) {
   return out;
 }
 
-export async function encodeShare(text) {
-  const bytes = new TextEncoder().encode(text);
-  if (typeof CompressionStream === 'function') {
-    try {
-      const z = await pipe(bytes, 'deflate-raw');
-      if (z.length < bytes.length) return 'z' + bytesToB64url(z);
-    } catch { /* fall through to raw */ }
+// A text with a lone surrogate (a pasted one: UTF-8 has no form for it, and
+// TextEncoder writes U+FFFD) goes as WTF-8 -- each lone surrogate its own 3
+// bytes, ED A0-BF xx, which valid UTF-8 never holds -- marked Z / R, not z / r
+const LONE_SRC = '[\\ud800-\\udbff](?![\\udc00-\\udfff])|(?<![\\ud800-\\udbff])[\\udc00-\\udfff]';
+const LONE = new RegExp(LONE_SRC, 'g'), HAS_LONE = new RegExp(LONE_SRC);
+function wtf8(text) {
+  const enc = new TextEncoder(), parts = [];
+  let at = 0, len = 0;
+  for (const m of text.matchAll(LONE)) {
+    const b = enc.encode(text.slice(at, m.index)), u = m[0].charCodeAt(0);
+    parts.push(b, Uint8Array.of(0xe0 | (u >> 12), 0x80 | ((u >> 6) & 0x3f), 0x80 | (u & 0x3f)));
+    len += b.length + 3; at = m.index + 1;
   }
-  return 'r' + bytesToB64url(bytes);
+  const tail = enc.encode(text.slice(at));
+  parts.push(tail); len += tail.length;
+  const out = new Uint8Array(len); let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
 }
+function unwtf8(bytes) {
+  const dec = new TextDecoder();
+  let s = '', at = 0;
+  for (let i = 0; i + 2 < bytes.length; i++) {
+    if (bytes[i] !== 0xed || bytes[i + 1] < 0xa0) continue;
+    s += dec.decode(bytes.subarray(at, i)) + String.fromCharCode(((bytes[i] & 0x0f) << 12) | ((bytes[i + 1] & 0x3f) << 6) | (bytes[i + 2] & 0x3f));
+    at = i + 3; i += 2;
+  }
+  return s + dec.decode(bytes.subarray(at));
+}
+
+// (maxLen: the link's limit, its payload's chars; past it, refused -- found
+// as the text deflates)
+export async function encodeShare(text, maxLen = Infinity) {
+  const lone = HAS_LONE.test(text);
+  const bytes = lone ? wtf8(text) : new TextEncoder().encode(text);
+  const maxBytes = Math.floor((maxLen - 1) * 3 / 4); // (base64: 4 chars per 3 bytes, after the marker)
+  if (typeof CompressionStream === 'function') {
+    let z;
+    try { z = await pipe(bytes, 'deflate-raw', maxBytes); } catch { z = undefined; /* fall through to raw */ }
+    if (z === null) throw new Error(TOO_LARGE);
+    if (z && z.length < bytes.length) return (lone ? 'Z' : 'z') + bytesToB64url(z);
+  }
+  if (bytes.length > maxBytes) throw new Error(TOO_LARGE);
+  return (lone ? 'R' : 'r') + bytesToB64url(bytes);
+}
+export const TOO_LARGE = 'too large to share as a link — download the file and share that instead';
 
 // (maxBytes: the inflated UTF-8's limit -- the text's limit in chars, as UTF-8
 // is never shorter: a link past it is refused as it inflates)
@@ -81,15 +130,15 @@ export async function decodeShare(payload, maxBytes = Infinity) {
   const marker = payload[0];
   const bytes = b64urlToBytes(payload.slice(1));
   let out;
-  if (marker === 'z') {
+  if (marker === 'z' || marker === 'Z') {
     if (typeof DecompressionStream !== 'function') throw new Error('this browser cannot decompress the share link');
     out = await unpipe(bytes, 'deflate-raw', maxBytes);
-  } else if (marker === 'r') {
+  } else if (marker === 'r' || marker === 'R') {
     out = bytes;
   } else {
     throw new Error('unrecognized share payload marker');
   }
-  return new TextDecoder().decode(out);
+  return marker === 'Z' || marker === 'R' ? unwtf8(out) : new TextDecoder().decode(out);
 }
 
 // The fragment a link carries, and the soft cap past which sharing apps may

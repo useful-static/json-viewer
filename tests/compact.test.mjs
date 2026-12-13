@@ -145,3 +145,27 @@ test('parseLoose = parse() on fuzzed documents', () => {
   assert.ok(n > 250, `checked ${n}`);
 });
 test('parseLoose: an empty document has no tree', () => { for (const s of ['', ' \n ']) assert.equal(parseLoose(s), null); });
+
+test('a repeated key: each member is its own path, in both trees', () => {
+  const t = '{"a": {"first": 1}, "b": 0, "a": {"second": 2}}';
+  const c = parseCompact(t), r = parse(t).root;
+  const items = childrenWindowC(c, [], 0, 10).items;
+  assert.deepEqual(items.map((i) => [i.key, i.nth ?? 0]), [['a', 0], ['b', 0], ['a', 1]]);
+  assert.deepEqual(childrenWindowC(c, [{ key: 'a', nth: 1 }], 0, 10).items.map((i) => i.key), ['second']);
+  assert.equal(resolvePath(r, [{ key: 'a', nth: 1 }, { key: 'second' }]).raw, '2');
+  assert.deepEqual(atOffsetC(c, t.indexOf('second')).parts, [{ key: 'a', nth: 1 }, { key: 'second' }]);
+  assert.deepEqual(locateC(c, [{ key: 'a', nth: 1 }]).index, 2);
+  // (a large object: its keys indexed, the same answers)
+  const big = '{' + Array.from({ length: 100 }, (_, i) => `"k${i}": ${i}`).join(', ') + ', "k7": "again"}';
+  const bc = parseCompact(big);
+  for (let n = 0; n < 3; n++) assert.equal(descC(bc, resolveC(bc, [{ key: 'k7', nth: 1 }])).preview, 'again');
+  assert.equal(resolveC(bc, [{ key: 'k7', nth: 2 }]), -1);
+  assert.equal(descC(bc, resolveC(bc, [{ key: 'k99' }])).preview, '99');
+});
+
+test('search folds a char whole: "İst" finds "İstanbul"', () => {
+  const t = '{"city": "İstanbul", "d": "𐐀x"}';
+  assert.equal(searchC(parseCompact(t), 'İst').length, searchTree(parse(t).root, 'İst').length);
+  assert.equal(searchC(parseCompact(t), 'İst').length, 1);
+  assert.equal(searchC(parseCompact(t), '𐐨').length, 1);
+});

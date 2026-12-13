@@ -293,6 +293,8 @@ function applyParsed(res, text, opts = {}) {
   // text is null for an edit re-parse (the editor holds it; opts.len its length)
   setKind(res.kind || 'json');
   state.text = text; state.len = text != null ? text.length : opts.len; state.rootDesc = res.root; state.errors = res.errors; state.stats = res.stats;
+  // (the worker sends the first problems: how many, and whether any is an error)
+  state.errorsTotal = res.errorsTotal ?? res.errors.length; state.hasError = res.hasError ?? res.errors.some((e) => e.severity === 'error');
   if (!opts.fromEdit) state.selectedPath = null;
   $('empty').hidden = true; $('viewer').hidden = false;
   $('urlwarn').hidden = true;
@@ -301,10 +303,20 @@ function applyParsed(res, text, opts = {}) {
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
   renderLint();
   $('status').textContent = (state.kind === 'yaml' ? 'YAML · ' : '') + `${fmtBytes(res.stats.bytes)} · ${res.stats.nodes.toLocaleString()} nodes · depth ${res.stats.depth}` +
-    (res.errors.length ? ` · ${res.errors.length} problem${res.errors.length > 1 ? 's' : ''}` : ' · valid');
+    (state.errorsTotal ? ` · ${state.errorsTotal.toLocaleString()} problem${state.errorsTotal > 1 ? 's' : ''}` : ' · valid');
   document.title = 'json.place' + (opts.name ? ` — ${opts.name}` : '');
   if (!opts.fromEdit) { if (opts.path) tree.select(parsePath(opts.path)); else tree.select([]); }
   if (state.graphView) refreshGraph();
+  // after an edit the selected node moved or changed: its desc read again
+  // (copy-node takes its range from it) and the table it shows read again
+  if (opts.fromEdit && state.selectedDesc) {
+    const parts = state.selectedParts;
+    ask('locate', { parts }).then((r) => {
+      if (state.selectedParts !== parts) return;
+      state.selectedDesc = r.loc ? r.loc.desc : null;
+      if (state.tableView) table.refresh(nearestArray(parts));
+    }, () => {});
+  }
   // (a YAML document whose edits cannot convert where they land: converting
   // the whole of it per edit, the editor only for a small one, or one that
   // converted quickly enough on opening)
@@ -350,11 +362,11 @@ function toldFrom(f) {
 }
 
 function renderLint() {
-  const errs = state.errors;
-  $('lintcount').textContent = errs.length ? `${errs.length}` : '';
+  const errs = state.errors, n = state.errorsTotal ?? errs.length;
+  $('lintcount').textContent = n ? `${n}` : '';
   // the icons-only bar hides the label, so the count is in the name too
-  $('linttoggle').setAttribute('aria-label', errs.length ? `Problems (${errs.length})` : 'Problems');
-  $('lint').hidden = errs.length === 0;
+  $('linttoggle').setAttribute('aria-label', n ? `Problems (${n})` : 'Problems');
+  $('lint').hidden = n === 0;
   $('lintlist').replaceChildren(...errs.slice(0, 200).map((e) => {
     const li = document.createElement('li');
     li.className = 'lint-' + e.severity;
@@ -432,7 +444,7 @@ async function boot() {
 async function doFormat(minify) {
   await flushEdits(); // format the text as typed, and judge its errors, not the last pause's
   if (!state.rootDesc) return;
-  if (state.errors.some((e) => e.severity === 'error')) { tell('fix the syntax errors before formatting'); return; }
+  if (state.hasError) { tell('fix the syntax errors before formatting'); return; }
   const keepPath = state.selectedPath;
   let res;
   performance.mark('jp:edit-format-asked');
@@ -485,7 +497,7 @@ function doDownload() { if (state.kind === 'yaml') saveAs(currentText(), 'applic
 async function doExportYaml() {
   await flushEdits(); // export the text as typed
   if (!state.rootDesc) return;
-  if (state.errors.some((e) => e.severity === 'error')) { tell('fix the syntax errors before exporting'); return; }
+  if (state.hasError) { tell('fix the syntax errors before exporting'); return; }
   let res;
   if (state.kind === 'yaml') {
     try { res = await work('writing JSON…', 'json'); } catch (err) { tell(err.message); return; }
@@ -501,7 +513,7 @@ async function doShare() {
   await flushEdits(); // the worker encodes its copy: give it the last keystrokes
   let payload, kind;
   try { ({ payload, kind } = await work('making the link…', 'share')); } catch (err) { tell(err.message); return; }
-  if (payload.length > SHARE_HARD_CAP) { tell('too large to share as a link — download the file and share that instead'); return; }
+  if (payload.length > SHARE_HARD_CAP) { tell('too large to share as a link — download the file and share that instead'); return; } // (the worker refuses one as it deflates: share.js)
   const url = shareUrl(location.href.split('#')[0], payload, kind);
   try { await navigator.clipboard.writeText(url); } catch { /* show it anyway */ }
   $('shareurl').value = url; $('share').hidden = false;
@@ -511,7 +523,7 @@ function newDoc() {
   if (state.editMode) { if (code.destroy) code.destroy(); $('code').replaceChildren(); code = makeReadOnly(); state.editMode = false; $('edit').setAttribute('aria-pressed', 'false'); setEditLabel(); }
   syncEditButtons();
   setKind('json');
-  state.text = ''; state.len = 0; state.rootDesc = null; state.errors = []; state.selectedPath = null; state.selectedParts = []; state.selectedDesc = null; state.tableView = false; state.graphView = false;
+  state.text = ''; state.len = 0; state.rootDesc = null; state.errors = []; state.errorsTotal = 0; state.hasError = false; state.selectedPath = null; state.selectedParts = []; state.selectedDesc = null; state.tableView = false; state.graphView = false;
   code.clear(); tree.clear(); table.clear(); graph.clear();
   $('tablepane').hidden = true; $('graphpane').hidden = true; $('tree').hidden = false;
   $('insightpanel').hidden = true; $('schemapanel').hidden = true; $('transformpanel').hidden = true; $('diffpanel').hidden = true; $('shelfpanel').hidden = true;
@@ -677,7 +689,8 @@ async function runJsonPath() {
   box.append(fineLi(`${r.total} match${r.total === 1 ? '' : 'es'}`));
   for (const m of r.matches.slice(0, 200)) {
     const li = document.createElement('li');
-    li.textContent = m.path + ' = ' + JSON.stringify(m.value);
+    // (a big integer is a BigInt: written as its digits)
+    li.textContent = m.path + ' = ' + JSON.stringify(m.value, (k, v) => (typeof v === 'bigint' ? (JSON.rawJSON ? JSON.rawJSON(String(v)) : String(v)) : v));
     li.addEventListener('click', () => tree.select(parsePath(m.path)));
     box.append(li);
   }

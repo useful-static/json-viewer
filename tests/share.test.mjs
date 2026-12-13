@@ -45,3 +45,16 @@ test('decode refuses a link inflating past its limit, as it inflates', async () 
   await assert.rejects(() => decodeShare(p, 1048576), /too large/);
   assert.equal((await decodeShare(p)).length, 4 * 1048576 + 2);
 });
+
+test('a lone surrogate survives a link, and an old link still decodes', async () => {
+  for (const t of ['{"a": "\ud800"}', '\udc00x\ud83d\ude00y\ud800', 'x'.repeat(500) + '\udfff']) assert.equal(await decodeShare(await encodeShare(t)), t);
+  assert.match(await encodeShare('plain é 😀'), /^[zr]/); // (no lone surrogate: the old markers)
+});
+
+test('encodeShare refuses a text whose link would pass its limit, as it deflates', async () => {
+  let x = 1;
+  const noisy = Array.from({ length: 300000 }, () => { x = (Math.imul(x, 48271) + 11) >>> 0; return String.fromCharCode(33 + (x >>> 24) % 90); }).join('');
+  await assert.rejects(() => encodeShare(noisy, 50000), /too large to share/);
+  const p = await encodeShare('{"a": 1}', 50000);
+  assert.equal(await decodeShare(p), '{"a": 1}');
+});

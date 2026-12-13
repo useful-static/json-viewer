@@ -15,7 +15,11 @@ assert.ok(existsSync(WASM), 'wasm/parse.wasm is missing: run ./build-wasm.sh');
 assert.ok(await loadWasm(readFileSync(WASM)), 'wasm/parse.wasm does not compile');
 wasmParse.min = 0; // every text through the module (the app keeps small ones in JS)
 
-const outcome = (f) => { try { return f(); } catch (e) { if (e === BAIL) return 'BAIL'; throw e; } };
+// (a tree's node arrays as far as len: the module's run on into their room,
+// which every reader stops short of -- wasm-parse.js)
+const NODE_ARRAYS = ['type', 'start', 'end', 'first', 'next', 'count', 'keyStart'];
+const upToLen = (t) => (t && typeof t === 'object' && t.len !== undefined ? { ...t, ...Object.fromEntries(NODE_ARRAYS.map((k) => [k, t[k].subarray(0, t.len)])) } : t);
+const outcome = (f) => { try { return upToLen(f()); } catch (e) { if (e === BAIL) return 'BAIL'; throw e; } };
 function same(src, what) {
   const runs = wasmParse.runs;
   const got = outcome(() => parseFast(src)), want = outcome(() => parseCompact(src));
@@ -132,7 +136,7 @@ test("a load's bytes: decoded as TextDecoder does, parsed from the bytes themsel
     assert.equal(utf8, null);
     assert.equal(text, new TextDecoder().decode(bad));
     assert.ok(text.includes('�'));
-    assert.deepEqual(parseFast(text, utf8), parseCompact(text));
+    assert.deepEqual(upToLen(parseFast(text, utf8)), upToLen(parseCompact(text)));
   }
 });
 

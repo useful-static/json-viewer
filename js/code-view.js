@@ -119,15 +119,27 @@ export function createCode(container, opts = {}) {
   container.setAttribute('aria-label', (opts.language === 'yaml' ? 'YAML' : 'JSON') + ' source, read-only');
   container.tabIndex = 0;
   container.addEventListener('scroll', () => requestAnimationFrame(render));
+  // Browsers cap an element's height (Chromium 33.5 M px): past MAX_PX the
+  // spacer is MAX_PX tall and a scroll position maps to the lines' own offset
+  // by their ratio k (tree-view.js does the same); k = 1 below it
+  const MAX_PX = 15e6;
+  let k = 1;
+  function sizeSpacer() {
+    const total = lineCount * ROW_H, h = container.clientHeight;
+    if (total <= MAX_PX) { k = 1; spacer.style.height = total + 'px'; } else { spacer.style.height = MAX_PX + 'px'; k = (total - h) / (MAX_PX - h); }
+  }
+  const viewTop = () => (k === 1 ? container.scrollTop : container.scrollTop * k);
+  // (the scroll position showing the lines' offset y at the top)
+  const scrollToY = (y) => { container.scrollTop = Math.max(0, y) / k; };
   let cursorLine = 0;
   container.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       cursorLine = Math.min(lineCount - 1, Math.max(0, cursorLine + (e.key === 'ArrowDown' ? 1 : -1)));
       selRange = { startLine: cursorLine, endLine: cursorLine };
-      const y = cursorLine * ROW_H;
-      if (y < container.scrollTop) container.scrollTop = y;
-      else if (y + ROW_H > container.scrollTop + container.clientHeight) container.scrollTop = y + ROW_H - container.clientHeight;
+      const y = cursorLine * ROW_H, top = viewTop();
+      if (y < top) scrollToY(y);
+      else if (y + ROW_H > top + container.clientHeight) scrollToY(y + ROW_H - container.clientHeight);
       render();
     } else if (e.key === 'Enter' && lineCount) {
       e.preventDefault();
@@ -146,7 +158,7 @@ export function createCode(container, opts = {}) {
       errorLines.get(li).push(`${e.severity === 'warning' ? 'warning' : 'error'}: ${e.message} (col ${e.col})`);
     }
     selRange = null;
-    spacer.style.height = lineCount * ROW_H + 'px';
+    sizeSpacer();
     container.scrollTop = 0;
     render();
   }
@@ -165,7 +177,8 @@ export function createCode(container, opts = {}) {
   }
 
   function render() {
-    const top = container.scrollTop;
+    if (k !== 1) sizeSpacer(); // (the view's height is in k)
+    const top = viewTop(), shift = container.scrollTop - top;
     const h = container.clientHeight;
     const first = Math.max(0, Math.floor(top / ROW_H) - 4);
     const last = Math.min(lineCount, Math.ceil((top + h) / ROW_H) + 4);
@@ -176,7 +189,7 @@ export function createCode(container, opts = {}) {
       el.className = 'code-row';
       if (errorLines.has(i)) el.classList.add('has-error');
       if (selRange && i >= selRange.startLine && i <= selRange.endLine) el.classList.add('selected');
-      el.style.top = i * ROW_H + 'px';
+      el.style.top = i * ROW_H + shift + 'px';
       el.style.height = ROW_H + 'px';
       el.setAttribute('role', 'listitem');
       el.setAttribute('aria-label', 'line ' + (i + 1));
@@ -221,7 +234,7 @@ export function createCode(container, opts = {}) {
     },
     scrollToOffset(offset) {
       const li = lineOfOffset(offset);
-      container.scrollTop = Math.max(0, li * ROW_H - container.clientHeight / 3);
+      scrollToY(li * ROW_H - container.clientHeight / 3);
       render();
     },
     selectRange(start, end) {
@@ -229,7 +242,7 @@ export function createCode(container, opts = {}) {
       render();
     },
     clearSelection() { selRange = null; render(); },
-    clear() { src = ''; lineStarts = new Int32Array(0); lineCount = 0; errorLines = new Map(); selRange = null; spacer.style.height = '0px'; layer.replaceChildren(); },
+    clear() { src = ''; lineStarts = new Int32Array(0); lineCount = 0; errorLines = new Map(); selRange = null; k = 1; spacer.style.height = '0px'; layer.replaceChildren(); },
     get lineCount() { return lineCount; },
   };
 }

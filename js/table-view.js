@@ -123,6 +123,13 @@ export function createTable(container, opts = {}) {
       body.scrollTop = 0; body.scrollLeft = 0; head.scrollLeft = 0;
       fetchWindow(0);
     },
+    // the same target after an edit: its rows read again where the view is
+    // (setTarget starts it over at the top)
+    refresh(p) {
+      if (JSON.stringify(p) !== JSON.stringify(parts)) { this.setTarget(p); return; }
+      generation++; cache.clear(); inflight.clear();
+      fetchWindow(Math.floor(body.scrollTop / ROW_H / WINDOW) * WINDOW);
+    },
     clear() { generation++; parts = []; cache.clear(); columns = []; total = 0; template = ''; note.hidden = true; head.replaceChildren(); layer.replaceChildren(); spacer.style.height = '0px'; },
   };
 }
