@@ -195,7 +195,10 @@ button.selpath:hover { text-decoration: underline; }
   .emptyrow { margin: 8px 0; }
   /* (a panel all the height there is: 58% of 360 px left jq 31 px of results) */
   .search { max-height: calc(100vh - 64px); max-height: calc(100dvh - 64px); }
-  /* (Insight is read beside the tree: all the height covered its rows) */
+}
+/* (Insight is read beside the tree: all the height covered its rows -- on a
+   phone; a short desktop window lost the height and uncovered no row) */
+@media (max-height: 520px) and (pointer: coarse) {
   #insightpanel { max-height: 45vh; max-height: 45dvh; }
 }
 

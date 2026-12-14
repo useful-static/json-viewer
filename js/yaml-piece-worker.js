@@ -6,8 +6,12 @@
 // conversion, src's arrays transferred, or its pieces), or { id, error }.
 import { loadYaml, yamlDocument, runPieceJob } from './yaml.js';
 
-// (the library loaded and run once, before a piece comes)
-const ready = loadYaml().then((Y) => { yamlDocument(Y, '- a: 1\n  b: [x, 2]\n'); return Y; });
+// (the library loaded and run once, before a piece comes -- asked again by
+// the next piece if it failed or was given up on: set once, a helper whose
+// load was slow never converted a piece all session)
+let ready = null;
+const warm = () => (ready ||= loadYaml().then((Y) => { yamlDocument(Y, '- a: 1\n  b: [x, 2]\n'); return Y; }, (err) => { ready = null; throw err; }));
+warm().catch(() => {}); // (a failure here is the first piece's answer, not an uncaught rejection)
 
 self.onmessage = (e) => {
   const port = e.data.port;
@@ -15,7 +19,7 @@ self.onmessage = (e) => {
   port.onmessage = async (m) => {
     const { id, job, maxLen = Infinity } = m.data;
     try {
-      const Y = await ready, t0 = performance.now();
+      const Y = await warm(), t0 = performance.now();
       const conv = runPieceJob(Y, job, maxLen);
       conv.ms = Math.round(performance.now() - t0); // (the perf probe)
       port.postMessage({ id, conv }, conv.src ? [conv.src.start.buffer, conv.src.end.buffer, conv.src.key.buffer] : []);

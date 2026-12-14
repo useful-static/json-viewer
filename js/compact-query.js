@@ -630,11 +630,13 @@ export function tableWindowC(c, parts, from, count) {
       for (let k = c.first[el]; k >= 0; k = c.next[k]) { const key = keyOf(c, k) ?? ''; if (!seen.has(key)) { seen.add(key); cols.push(key); } }
     }
     if (objCount && objCount < ids.length && !seen.has('value')) cols.push('value'); // (tree-query's)
-    tc = { cols, objCount };
+    tc = { cols, objCount, mixed: objCount > 0 && objCount < ids.length };
     per.set(id, tc);
   }
   const objCount = tc.objCount, allColumns = objCount ? tc.cols : ['value'];
-  const columns = allColumns.length > TABLE_MAX_COLS ? allColumns.slice(0, TABLE_MAX_COLS) : allColumns;
+  // (past the cap the "value" column keeps its place, the last: cut off, the
+  // items that are no object were blank again)
+  const columns = allColumns.length <= TABLE_MAX_COLS ? allColumns : tc.mixed ? [...allColumns.slice(0, TABLE_MAX_COLS - 1), 'value'] : allColumns.slice(0, TABLE_MAX_COLS);
   const total = c.count[id];
   const lo = Math.max(0, from), hi = Math.min(total, lo + Math.max(0, count));
   const rows = [];

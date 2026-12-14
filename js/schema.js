@@ -101,10 +101,53 @@ const RFC_DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const RFC_DATE_TIME = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])[Tt]([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?([Zz]|[+-]([01]\d|2[0-3]):[0-5]\d)$/;
 // (the day within its month: 2024-02-30 is no date)
 const dayOk = (v) => { const y = +v.slice(0, 4), m = +v.slice(5, 7), d = +v.slice(8, 10); return d <= [31, (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1]; };
-// RFC 3986's characters: unreserved, reserved, %XX, and [ ] only around an
-// IP literal ("https://ex.com/a{b}" is no URI: a format-aware validator
-// failed the very document the schema came from)
-const URI = /^[A-Za-z][A-Za-z0-9+.-]*:(?:[A-Za-z0-9\-._~:/?#@!$&'()*+,;=]|%[0-9A-Fa-f]{2}|\[[0-9A-Fa-f:.vV]+\])*$/;
+// RFC 3986's URI, part by part ("https://ex.com/a{b}" is no URI: a
+// format-aware validator failed the very document the schema came from; a
+// character check let "a[1]", "a#b#c" and "ex.com:80:90/" by)
+const PCT = '%[0-9A-Fa-f]{2}', UNRES = "A-Za-z0-9\\-._~", SUB = "!$&'()*+,;=";
+const PCHAR = `(?:[${UNRES}${SUB}:@]|${PCT})`;
+const RE_PATH = new RegExp(`^(?:${PCHAR}|/)*$`), RE_QF = new RegExp(`^(?:${PCHAR}|[/?])*$`);
+const RE_USER = new RegExp(`^(?:[${UNRES}${SUB}:]|${PCT})*$`), RE_REG = new RegExp(`^(?:[${UNRES}${SUB}]|${PCT})*$`);
+const RE_FUTURE = new RegExp(`^[vV][0-9A-Fa-f]+\\.[${UNRES}${SUB}:]+$`);
+const V4 = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/, H16 = /^[0-9A-Fa-f]{1,4}$/;
+function ipv6(s) {
+  const halves = s.split('::');
+  if (halves.length > 2) return false;
+  const groups = (h) => (h === '' ? [] : h.split(':'));
+  const a = groups(halves[0]), b = halves.length === 2 ? groups(halves[1]) : [];
+  const all = [...a, ...b];
+  let n = all.length;
+  if (n && V4.test(all[n - 1])) { all.pop(); n++; } // (a v4 tail is two groups)
+  if (!all.every((g) => H16.test(g))) return false;
+  return halves.length === 2 ? n <= 7 : n === 8;
+}
+export function validUri(v) {
+  const m = /^[A-Za-z][A-Za-z0-9+.-]*:([^#?]*)(?:\?([^#]*))?(?:#(.*))?$/.exec(v);
+  if (!m) return false;
+  let [, hier, query, frag] = m;
+  if (query != null && !RE_QF.test(query)) return false;
+  if (frag != null && !RE_QF.test(frag)) return false;
+  if (hier.startsWith('//')) {
+    const slash = hier.indexOf('/', 2);
+    const auth = slash < 0 ? hier.slice(2) : hier.slice(2, slash);
+    hier = slash < 0 ? '' : hier.slice(slash);
+    const at = auth.lastIndexOf('@');
+    if (at >= 0 && !RE_USER.test(auth.slice(0, at))) return false;
+    let hp = at >= 0 ? auth.slice(at + 1) : auth, port = '';
+    if (hp.startsWith('[')) {
+      const close = hp.indexOf(']');
+      if (close < 0) return false;
+      const lit = hp.slice(1, close), rest = hp.slice(close + 1);
+      if (!(ipv6(lit) || RE_FUTURE.test(lit))) return false;
+      if (rest && !/^:\d*$/.test(rest)) return false;
+    } else {
+      const c = hp.lastIndexOf(':');
+      if (c >= 0) { port = hp.slice(c + 1); hp = hp.slice(0, c); }
+      if (!/^\d*$/.test(port) || !RE_REG.test(hp)) return false;
+    }
+  }
+  return RE_PATH.test(hier);
+}
 function stringSchema(v) {
   const s = { type: 'string' };
   // (a format the schema will be held to, so only as its RFC says: the
@@ -112,7 +155,7 @@ function stringSchema(v) {
   // schema that failed the very document it came from)
   if (RFC_DATE.test(v) && dayOk(v)) s.format = 'date';
   else if (RFC_DATE_TIME.test(v) && dayOk(v)) s.format = 'date-time';
-  else if (detectKind(v).kind === 'url' && URI.test(v)) s.format = 'uri'; // (a URI is ASCII: http://é.com is an IRI)
+  else if (detectKind(v).kind === 'url' && validUri(v)) s.format = 'uri'; // (a URI is ASCII: http://é.com is an IRI)
   else if (v.length <= 254 && EMAIL.test(v) && v.indexOf('@') <= 64 && v.slice(v.indexOf('@') + 1).split('.').every((l) => l.length <= 63)) s.format = 'email'; // (RFC 5321's lengths: a local part 64, a label 63, the whole 254)
   else if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)) s.format = 'uuid';
   return s;

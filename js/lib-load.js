@@ -4,8 +4,10 @@
 // does not answer in LIB_WAIT is said, and the command that waited fails
 // (the commands behind it in the worker's queue run); the import goes on,
 // and a later try takes it when it comes -- a library 25 s away was thrown
-// away each time, fetched again, never loaded. One still not answered after
-// 3 x LIB_WAIT is asked for again beside it, the first of the two taken.
+// away each time, fetched again, never loaded. A try after one given up asks
+// again beside it (a server back from a hang answered it at once; waiting on
+// the stalled request alone took 60 s), the first answer taken; the new
+// request failing is the try's failure (a 404 read as "no answer").
 export const LIB_WAIT = 20000;
 const libs = new Map(); // href -> { n: failures, pending, started }
 function start(href, st) {
@@ -21,17 +23,18 @@ export function loadLib(url, what, ms = LIB_WAIT) {
     st.started = now;
     const p = start(href, st).catch((err) => { if (st.pending === p) { st.pending = null; st.n++; } throw err; });
     st.pending = p;
-  } else if (now - st.started > 3 * ms && !st.done) {
-    // (hung: a new request beside the old one)
-    st.n++; st.started = now;
+  } else if (st.gaveUp && !st.done) {
+    // (given up on before: a new request beside the old one)
+    st.gaveUp = false; st.n++; st.started = now;
     const old = st.pending, again = start(href, st);
-    const p = Promise.any([old, again]).catch((agg) => { if (st.pending === p) { st.pending = null; st.n++; } throw (agg.errors && agg.errors[agg.errors.length - 1]) || agg; });
+    const p = new Promise((res, rej) => { old.then(res, () => {}); again.then(res, rej); });
+    p.catch(() => { if (st.pending === p) { st.pending = null; st.n++; } });
     st.pending = p;
   }
   const p = st.pending;
   p.then(() => { st.done = true; }, () => {});
   return new Promise((res, rej) => {
-    const t = setTimeout(() => rej(new Error(`${what} could not be loaded (no answer in ${Math.round(ms / 1000)} s) — try again`)), ms);
+    const t = setTimeout(() => { if (st.pending === p) st.gaveUp = true; rej(new Error(`${what} could not be loaded (no answer in ${Math.round(ms / 1000)} s) — try again`)); }, ms);
     p.then((m) => { clearTimeout(t); res(m); }, (err) => { clearTimeout(t); rej(new Error(`${what} could not be loaded (${err && err.message ? err.message.split('\n')[0] : 'failed'}) — try again`)); });
   });
 }
