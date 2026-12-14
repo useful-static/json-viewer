@@ -287,7 +287,7 @@ function setHelpers(ports) {
   helpers = ports.map((port) => {
     const h = { port, failed: false, pending: new Map() };
     port.onmessage = (e) => {
-      h.failed = h.failed && h.dead; // (a late answer: alive, asked again -- marked failed for being slow, it stayed so all session)
+      if (!e.data.error) h.failed = h.failed && h.dead; // (a late answer: alive, asked again -- marked failed for being slow, it stayed so all session; a late error is no sign of health)
       const p = h.pending.get(e.data.id);
       if (!p) return;
       h.pending.delete(e.data.id);

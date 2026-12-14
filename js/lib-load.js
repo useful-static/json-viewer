@@ -12,7 +12,10 @@ export const LIB_WAIT = 20000;
 const libs = new Map(); // href -> { n: failures, pending, started }
 function start(href, st) {
   const at = st.n ? `${href}${href.includes('?') ? '&' : '?'}r=${st.n}` : href;
-  return import(at);
+  st.out = (st.out || 0) + 1;
+  const p = import(at);
+  p.then(() => { st.out--; }, () => { st.out--; });
+  return p;
 }
 export function loadLib(url, what, ms = LIB_WAIT) {
   const href = String(url);
@@ -23,8 +26,10 @@ export function loadLib(url, what, ms = LIB_WAIT) {
     st.started = now;
     const p = start(href, st).catch((err) => { if (st.pending === p) { st.pending = null; st.n++; } throw err; });
     st.pending = p;
-  } else if (st.gaveUp && !st.done) {
-    // (given up on before: a new request beside the old one)
+  } else if (st.gaveUp && !st.done && st.out < 2) {
+    // (given up on before: a new request beside the old one -- one at most: each
+    // try's stalled request held one of the 6 a browser keeps per host, and
+    // after 6 tries nothing from the site loaded)
     st.gaveUp = false; st.n++; st.started = now;
     const old = st.pending, again = start(href, st);
     const p = new Promise((res, rej) => { old.then(res, () => {}); again.then(res, rej); });
@@ -34,7 +39,7 @@ export function loadLib(url, what, ms = LIB_WAIT) {
   const p = st.pending;
   p.then(() => { st.done = true; }, () => {});
   return new Promise((res, rej) => {
-    const t = setTimeout(() => { if (st.pending === p) st.gaveUp = true; rej(new Error(`${what} could not be loaded (no answer in ${Math.round(ms / 1000)} s) — try again`)); }, ms);
+    const t = ms === Infinity ? 0 : setTimeout(() => { if (st.pending === p) st.gaveUp = true; rej(new Error(`${what} could not be loaded (no answer in ${Math.round(ms / 1000)} s) — try again`)); }, ms);
     p.then((m) => { clearTimeout(t); res(m); }, (err) => { clearTimeout(t); rej(new Error(`${what} could not be loaded (${err && err.message ? err.message.split('\n')[0] : 'failed'}) — try again`)); });
   });
 }

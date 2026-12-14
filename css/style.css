@@ -202,9 +202,9 @@ button.selpath:hover { text-decoration: underline; }
   /* (a panel all the height there is: 58% of 360 px left jq 31 px of results) */
   .search { max-height: calc(100vh - 64px); max-height: calc(100dvh - 64px); }
 }
-/* (Insight is read beside the tree: all the height covered its rows -- on a
-   phone; a short desktop window lost the height and uncovered no row) */
-@media (max-height: 520px) and (pointer: coarse) {
+/* (Insight is read beside the tree: all the height covered its rows in a
+   short, narrow window; a wide one has it beside the tree, the height kept) */
+@media (max-height: 520px) and (max-width: 950px) {
   #insightpanel { max-height: 45vh; max-height: 45dvh; }
 }
 

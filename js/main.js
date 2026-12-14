@@ -697,7 +697,7 @@ async function onNav1() {
     if (await asLoad(() => loadText1(kept.text, { yaml: kept.kind === 'yaml', name: kept.name ?? undefined, nameUrl: kept.nameUrl, parts: kept.parts }))) shownEntry = id;
   } else if (frag) {
     navLoad = true;
-    if (await openShare(frag, frag.path ?? params.get('path'))) { shownEntry = nextEntry(); history.replaceState({ jp: shownEntry }, ''); }
+    if (await openShare(frag, frag.path ?? params.get('path'))) { shownEntry = nextEntry(); history.replaceState({ jp: shownEntry }, '', fragOnly(frag, params)); }
   } else if (params.get('src') || params.get('url')) { navLoad = true; await loadUrl(params.get('src') || params.get('url'), params.get('path')); }
   else if (state.rootDesc || loading) { newDoc(); shownEntry = 0; }
   else $('urlwarn').hidden = true; // (an entry's failure card: not this one's) // (a load still going is cancelled: it landed on this entry)
@@ -709,11 +709,18 @@ function framedElsewhere() {
   if (window.top === window.self) return false;
   try { return window.top.location.origin !== location.origin; } catch { return true; }
 }
+// (an old link's ?path= into the fragment: left in the address, a reload, a
+// bookmark, a copy of it sent the document's keys to the server again)
+function fragOnly(frag, params) {
+  if (!params.get('path')) return undefined;
+  if (frag.path != null) { const u = new URL(location.href); u.searchParams.delete('path'); return u.href; } // (both: the fragment's is the one opened)
+  return shareUrl(location.href, frag.payload, frag.kind);
+}
 async function boot() {
   await initCode();
   const frag = readShareFragment(location.hash);
   const params = new URLSearchParams(location.search);
-  if (frag) { if (await openShare(frag, frag.path ?? params.get('path'))) { shownEntry = nextEntry(); history.replaceState({ jp: shownEntry }, ''); } return; }
+  if (frag) { if (await openShare(frag, frag.path ?? params.get('path'))) { shownEntry = nextEntry(); history.replaceState({ jp: shownEntry }, '', fragOnly(frag, params)); } return; }
   // src is the name, as on cad.place. url still opens a link already shared.
   const url = params.get('src') || params.get('url');
   if (url) { loadUrl(url, params.get('path')); return; }
@@ -1467,7 +1474,7 @@ window.addEventListener('keydown', (e) => {
     const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q);
   }
   else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); doDownload(); }
-  else if (mod && !e.shiftKey && e.key.toLowerCase() === 'z' && code && preRepair && (code.isEditor ? $('code').contains(document.activeElement) : !isTextControl(document.activeElement))) { e.preventDefault(); undoRepair(); } // (a box's own Ctrl+Z is its typing's; the editor's, past its own history -- it undid nothing, and let the key by)
+  else if (mod && !e.shiftKey && e.key.toLowerCase() === 'z' && code && preRepair && (code.isEditor ? $('code').contains(document.activeElement) || !isTextControl(document.activeElement) : !isTextControl(document.activeElement))) { e.preventDefault(); undoRepair(); } // (a box's own Ctrl+Z is its typing's; the editor's, past its own history -- it undid nothing, and let the key by)
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); doFormat(true); }
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); doCopy(); }
   else if (e.key === 'Escape') {

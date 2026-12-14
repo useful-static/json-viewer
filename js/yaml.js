@@ -26,8 +26,8 @@ function quiet(f) {
   try { return f(); } finally { Error.stackTraceLimit = was; }
 }
 
-export async function loadYaml() {
-  if (!lib) lib = await loadLib(new URL('../vendor/yaml.mjs', import.meta.url), 'YAML support (the yaml library)');
+export async function loadYaml(ms) {
+  if (!lib) lib = await loadLib(new URL('../vendor/yaml.mjs', import.meta.url), 'YAML support (the yaml library)', ms);
   return lib;
 }
 

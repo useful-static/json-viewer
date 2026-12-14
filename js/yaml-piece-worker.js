@@ -10,7 +10,10 @@ import { loadYaml, yamlDocument, runPieceJob } from './yaml.js';
 // the next piece if it failed or was given up on: set once, a helper whose
 // load was slow never converted a piece all session)
 let ready = null;
-const warm = () => (ready ||= loadYaml().then((Y) => { yamlDocument(Y, '- a: 1\n  b: [x, 2]\n'); return Y; }, (err) => { ready = null; throw err; }));
+// (no give-up of its own: the worker's deadline says a helper is slow, and a
+// retry per piece stalled one more request each -- a failure, as a 404, is
+// asked again)
+const warm = () => (ready ||= loadYaml(Infinity).then((Y) => { yamlDocument(Y, '- a: 1\n  b: [x, 2]\n'); return Y; }, (err) => { ready = null; throw err; }));
 warm().catch(() => {}); // (a failure here is the first piece's answer, not an uncaught rejection)
 
 self.onmessage = (e) => {

@@ -117,7 +117,9 @@ function ipv6(s) {
   const a = groups(halves[0]), b = halves.length === 2 ? groups(halves[1]) : [];
   const all = [...a, ...b];
   let n = all.length;
-  if (n && V4.test(all[n - 1])) { all.pop(); n++; } // (a v4 tail is two groups)
+  // (a v4 part ends the address: "1.2.3.4::" is none)
+  const tail = halves.length === 2 ? b : a;
+  if (tail.length && V4.test(tail[tail.length - 1])) { all.pop(); n++; } // (a v4 tail is two groups)
   if (!all.every((g) => H16.test(g))) return false;
   return halves.length === 2 ? n <= 7 : n === 8;
 }

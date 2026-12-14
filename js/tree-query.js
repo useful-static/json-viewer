@@ -226,7 +226,7 @@ export function tableWindow(root, parts, from, count) {
   const objCount = tc.objCount, allColumns = objCount ? tc.cols : ['value'];
   // (past the cap the "value" column keeps its place, the last: cut off, the
   // items that are no object were blank again)
-  const columns = allColumns.length <= TABLE_MAX_COLS ? allColumns : tc.mixed ? [...allColumns.slice(0, TABLE_MAX_COLS - 1), 'value'] : allColumns.slice(0, TABLE_MAX_COLS);
+  const columns = allColumns.length <= TABLE_MAX_COLS ? allColumns : tc.mixed && allColumns.indexOf('value') >= TABLE_MAX_COLS - 1 ? [...allColumns.slice(0, TABLE_MAX_COLS - 1), 'value'] : allColumns.slice(0, TABLE_MAX_COLS); // ("value" once: an object's own, in the first 999, stays where it is)
   const total = node.size;
   const lo = Math.max(0, from), hi = Math.min(total, lo + Math.max(0, count));
   const rows = [];
