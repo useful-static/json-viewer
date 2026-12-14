@@ -642,7 +642,9 @@ function loadUrl(url, selectPath = null) {
     // Back's too, and the document shown -- another entry's -- stayed)
     navLoad = false;
     if (nav && state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); }
-    tell(`could not fetch ${url}: not a URL`); return;
+    // (the link's words, not the page's: no controls, 80 chars at most -- a
+    // whole sentence after the address read as this page telling you something)
+    { const u = plainName(url).replace(/\s+/g, ' '); tell(`could not fetch “${u.length > 80 ? cutText(u, 79) + '…' : u}”: not a URL`); } return;
   }
   const path = new URL(abs).pathname.replace(/\.gz$/i, ''), yaml = isYamlName(path), csv = !yaml && csvDelimiterOfName(path);
   // (a path that says nothing of its kind: the server's type, else the text)
@@ -831,6 +833,14 @@ function docName() {
 // file name was the page speaking); controls out, 60 characters at most
 // (controls and direction controls out: "evil\u202Egpj.json" shown reversed)
 const plainName = (n) => String(n).replace(/[\u0000-\u001f\u007f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
+// an Insight link's words: the address as the browser reads it -- the host
+// in punycode (a Cyrillic о in gооgle.com shown as xn--...), direction
+// controls out (U+202E showed it reversed)
+function linkText(href) {
+  let t = href;
+  try { t = new URL(href).href; } catch { /* (as written) */ }
+  return plainName(t);
+}
 function docTitle() {
   let n = plainName(docName());
   if (n.length > 60) n = n.slice(0, /[\ud800-\udbff]/.test(n[58]) ? 58 : 59) + '…'; // (not between a surrogate pair's halves)
@@ -919,7 +929,7 @@ async function doExportYaml() {
   try { res = await work('writing YAML…', 'yaml'); } catch (err) { tell(err.message); return; }
   saveAs(res.text, 'application/yaml', docBase() + '.yaml');
   // (written as they are: YAML readers refuse a repeated key)
-  if ((state.errors || []).some((e) => /^duplicate key/.test(e.message))) tell('the document repeats keys — the YAML repeats them too, and YAML readers refuse that', 8000);
+  if ((state.errors || []).some((e) => /^duplicate key/.test(e.message))) tell('the document repeats keys — the YAML keeps each key’s last member, as JSON reads it; the earlier ones are left out', 8000);
   document.documentElement.dataset.yamlOut = res.text.length <= 1 << 16 ? res.text : ''; // for the tests (a 100 MB one stayed held on <html>)
 }
 async function doShare() {
@@ -1108,7 +1118,7 @@ function renderPreview(p, value) {
     }
   }
   else if (p.kind === 'date') { const t = document.createElement('span'); t.textContent = p.text; wrap.append(t); }
-  else if (p.kind === 'url') { const a = document.createElement('a'); a.href = p.href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = p.href; wrap.append(a); }
+  else if (p.kind === 'url') { const a = document.createElement('a'); a.href = p.href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = linkText(p.href); wrap.append(a); }
   else if (p.kind === 'jwt') { const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = JSON.stringify({ header: p.header, payload: p.payload }, null, 2); wrap.append(pre); }
   else { const t = document.createElement('span'); t.textContent = String(value ?? ''); wrap.append(t); }
   return wrap;

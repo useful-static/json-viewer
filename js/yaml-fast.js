@@ -38,6 +38,9 @@ export function numberKey(s, v) {
   const ex = typeof s === 'string' ? decimalJson(s) : null;
   if (!ex) return String(v);
   if (!Number.isFinite(v)) return ex;
+  // (1e-400 was the key "0", 2.5e-324 "5e-324": a subnormal or zero double
+  // of a decimal with digits -- the decimal)
+  if (Math.abs(v) < 2.2250738585072014e-308 && /[1-9]/.test(ex.replace(/[eE].*$/, ''))) return ex;
   const digits = ex.replace(/^-/, '').replace(/[eE].*$/, '').replace('.', '').replace(/^0+/, '').replace(/0+$/, '');
   // (exact, its fraction's trailing zeros gone: 1.50 is the key "1.5", as a double writes it)
   return digits.length > 15 ? ex.replace(/^(-?\d+)\.(\d*?)0+(?=[eE]|$)/, (_, i, f) => (f ? `${i}.${f}` : i)) : String(v);

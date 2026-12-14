@@ -250,10 +250,13 @@ export function jsonToYamlC(c) {
     const line = (s) => { out.push(lead + s); lead = pad; };
     if (c.type[id] === OBJ) {
       // (yaml.js jsonToYaml: a repeated key, its last member only)
-      const lastOf = new Map(); for (let k = c.first[id]; k >= 0; k = c.next[k]) lastOf.set(keyOfMember(k), k);
-      for (let k = c.first[id]; k >= 0; k = c.next[k]) {
-        const y = keyOfMember(k);
-        if (lastOf.get(y) !== k) continue;
+      // (where the key first comes, its last value: JSON.parse's object)
+      const lastOf = new Map(), done = new Set(); for (let k = c.first[id]; k >= 0; k = c.next[k]) lastOf.set(keyOfMember(k), k);
+      for (let f = c.first[id]; f >= 0; f = c.next[f]) {
+        const y = keyOfMember(f);
+        if (done.has(y)) continue;
+        done.add(y);
+        const k = lastOf.get(y);
         // (yaml.js jsonToYaml: a long key explicit, "? key" then ": value")
         if (y.length > LONG_KEY) { line(`? ${y}\n`); if (open(k)) { line(':\n'); block(k, pad + '  ', pad + '  '); } else line(`: ${leaf(k)}\n`); }
         else if (open(k)) { line(y + ':\n'); block(k, pad + '  ', pad + '  '); }

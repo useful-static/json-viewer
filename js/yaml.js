@@ -110,7 +110,7 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
   // pass per key, quadratic: a small text only; a larger keeps the offsets
   // found in one pass, its problems in another order)
   if (dups.includes(null) && text.length <= EXACT_DUPS_MAX) {
-    docs = quiet(() => [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: true, keepSourceTokens: true, prettyErrors: false })]);
+    docs = quiet(() => [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: sameKey, keepSourceTokens: true, prettyErrors: false })]);
     dups = docs.map(() => []);
   } else if (dups.includes(null)) dups = docs.map((d) => duplicateKeys(Y, d, true));
   // (a problem's line and column: counted in the text -- the library's
@@ -909,6 +909,18 @@ export function yamlDocumentInPieces(Y, text, parts, opts = {}) {
 // where only the library's check gives its answer: a repeated empty key in a
 // flow map, or repeated keys in a document with other errors (it puts them
 // in compose order among those).
+// A key as the converter writes it, for "is it the same key": a number by
+// its JSON text (12345678901234567890123.5 and .6 are one double, two keys),
+// anything else by its value (1 and "1" stay two, as the library has them)
+const NUM_KEY = new Map();
+function keyId(k) {
+  if (typeof k.value !== 'number') return k.value;
+  const t = numberKey(k.source, k.value);
+  let id = NUM_KEY.get(t);
+  if (!id) { if (NUM_KEY.size > 10000) NUM_KEY.clear(); id = { t }; NUM_KEY.set(t, id); }
+  return id;
+}
+const sameKey = (a, b) => a === b || (a && b && 'value' in a && 'value' in b && keyId(a) === keyId(b));
 function duplicateKeys(Y, d, loose = false) {
   const out = [];
   let exact = true;
@@ -918,7 +930,8 @@ function duplicateKeys(Y, d, loose = false) {
     m.items.forEach((it, x) => {
       const k = it.key;
       if (!Y.isScalar(k) || k.value !== k.value) return;
-      if (!seen.has(k.value)) { seen.add(k.value); return; }
+      const id = keyId(k);
+      if (!seen.has(id)) { seen.add(id); return; }
       if (m.flow) { out.push(k.range[0]); if (k.range[0] === k.range[1]) exact = false; return; }
       const st = it.srcToken && it.srcToken.start, last = st && st[st.length - 1];
       if (!st) { exact = false; return; }
@@ -1019,9 +1032,12 @@ export function jsonToYaml(root) {
     if (n.type === 'object') {
       // (a repeated key: the last, as JSON reads it -- both, the YAML would not
       // open: "Map keys must be unique")
-      const lastOf = new Map(); n.children.forEach((m, i) => lastOf.set(m.key ?? '', i));
-      for (const [i, m] of n.children.entries()) {
-        if (lastOf.get(m.key ?? '') !== i) continue;
+      // (where the key first comes, its last value: JSON.parse's object)
+      const lastOf = new Map(), done = new Set(); n.children.forEach((m, i) => lastOf.set(m.key ?? '', i));
+      for (const first of n.children) {
+        if (done.has(first.key ?? '')) continue;
+        done.add(first.key ?? '');
+        const m = n.children[lastOf.get(first.key ?? '')];
         const k = yamlString(m.key ?? '');
         // (a key past LONG_KEY chars: "? key" and ": value" -- an implicit
         // key's ":" must come within 1024 chars of it)
