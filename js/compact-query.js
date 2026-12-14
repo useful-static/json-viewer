@@ -272,6 +272,8 @@ export function jsonToYamlC(c) {
 // child ids of a container as an array, for random access; the last few are
 // cached, so scrolling one big array does not re-walk its sibling list
 const cache = new Map();
+// (New: the cache let go too -- it held the last tree, 300 MB, until another came)
+export function dropCaches() { cache.clear(); }
 export function childIds(c, id) {
   const hit = cache.get(id);
   if (hit && hit.c === c) return hit.ids;

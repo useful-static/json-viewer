@@ -162,7 +162,7 @@ async function flushOnce() {
   } catch (err) { tell(err.message); return; }
   mark('jp:reparse-parsed');
   if (gen !== newGen) return; // (New since: the empty page stays empty -- the old document came back on it)
-  if (res.editMs) { const d = document.documentElement.dataset; d.editMs = (d.editMs ? d.editMs + ';' : '') + JSON.stringify({ ...res.editMs, ...(res.yamlMs ? { yaml: res.yamlMs, spliced: res.yamlSpliced } : null) }); } // (the perf probe)
+  if (res.editMs) { const d = document.documentElement.dataset; d.editMs = (d.editMs ? d.editMs.split(';').slice(-19).join(';') + ';' : '') + JSON.stringify({ ...res.editMs, ...(res.yamlMs ? { yaml: res.yamlMs, spliced: res.yamlSpliced } : null) }); } // (the perf probe)
   applyParsed(res, null, { fromEdit: true, keepTree: true, len: delta.len });
   mark('jp:reparse-applied');
 }
@@ -955,6 +955,7 @@ function newDoc() {
   const push = !navigating && !!state.rootDesc;
   if (push) keepShown(); // (Back brings it back)
   worker.postMessage({ cmd: 'abortFetch' }); // (a fetch still going: its bar and its bytes stopped)
+  worker.postMessage({ cmd: 'drop' });
   loadGen++; newGen++; dropEdits(); if (jqStop) jqStop(); state.name = null; preRepair = null; ranOn = null; state.orig = null; // (a 20 MB text was held past New)
   $('schematext').value = ''; $('validateerrors').replaceChildren(); $('transformresults').replaceChildren();
   if (state.editMode) { if (code.destroy) code.destroy(); $('code').replaceChildren(); code = makeReadOnly(); state.editMode = false; $('edit').setAttribute('aria-pressed', 'false'); setEditLabel(); }
@@ -1202,7 +1203,7 @@ async function runJsonPath() {
   announce(box.lastChild.textContent);
   for (const m of r.matches.slice(0, 200)) {
     const li = document.createElement('li');
-    li.textContent = m.path + ' = ' + m.preview; // (worker: jsonpath.js previewJSON, a big integer as its digits)
+    li.textContent = (m.path.length > 1000 ? m.path.slice(0, 1000) + '…' : m.path) + ' = ' + m.preview; // (worker: jsonpath.js previewJSON, a big integer as its digits; a path of 1 MiB keys froze the list)
     actionable(li, () => tree.select(m.parts || parsePath(m.path)));
     box.append(li);
   }

@@ -89,13 +89,13 @@ python3 -m http.server 8080
 The parsed tree stays in the worker as flat typed arrays; the main thread
 fetches only small descriptors (a window of children, a path's location, the
 node at an offset). An edit re-parses only the elements or object around it.
-Headless Chromium, `./tests/perf-probe.sh` (`EDIT=1` adds the editing arm),
-2026-12-11:
+Headless Chromium, `tests/perf.html` (`EDIT=1`), 3 runs, 2026-12-14 (boot and
+the WebAssembly parse with `wasm/parse.wasm`, the JS parse without it):
 
 | size | boot | worker parse (WebAssembly / JS) | worker round trip per edit |
 |---|---|---|---|
-| 10 MB | 215–250 ms | 39–46 / 54–65 ms | 4–23 ms |
-| 50 MB | 439–503 ms | 169–206 / 221–252 ms | 17–67 ms |
+| 10 MB | 392–411 ms | 45–49 / 148–150 ms | 1–50 ms |
+| 50 MB | 883–920 ms | 241–250 / 659–672 ms | 1–50 ms |
 
 ## Layout
 

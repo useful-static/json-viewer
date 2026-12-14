@@ -50,7 +50,14 @@ export async function createEditor(container, opts = {}) {
       return Decoration.set(marks, true);
     }
   }, { decorations: (v) => v.decorations });
-  const langExt = () => (language === 'yaml' ? [yaml(), yamlScalars] : json());
+// (a text with a line past LONG_LINE: no language -- its parser read the
+// whole huge line again on every key, 180-360 ms a keystroke, and parsed in
+// the background for seconds after a load; it is the read-only view's
+// highlighting that a reader sees past 10,000 chars anyway)
+  const LONG_LINE = 50000;
+  let plain = false;
+  const hasLongLine = (t) => { for (let i = 0; i < t.length;) { const j = t.indexOf('\n', i); const e = j < 0 ? t.length : j; if (e - i > LONG_LINE) return true; i = e + 1; } return false; };
+  const langExt = () => (plain ? [] : language === 'yaml' ? [yaml(), yamlScalars] : json());
   const label = () => EditorView.contentAttributes.of({ 'aria-label': (language === 'yaml' ? 'YAML' : 'JSON') + ' source editor', spellcheck: 'false' });
   const labelC = new Compartment();
   // read-only while a text goes in over the current one (Format's undoable
@@ -122,6 +129,7 @@ export async function createEditor(container, opts = {}) {
     // once the text is in, false if a newer setText overtook it.
     async setText(text, { undoable = false } = {}) {
       const my = ++gen;
+      { const p = text.length > LONG_LINE && hasLongLine(text); if (p !== plain) { plain = p; view.dispatch({ effects: lang.reconfigure(langExt()) }); } }
       suppress = true; filling = true; pending = null; // edits to the replaced text are void
       mark('jp:edit-fill-start');
       // a large new document shows its first lines at once, read-only (no

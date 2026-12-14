@@ -111,6 +111,9 @@ export function createTable(container, opts = {}) {
       columns = more > 0 ? res.columns.concat(`+${more.toLocaleString()} more columns — Export CSV has all`) : res.columns; total = res.rows.length < WINDOW ? Math.min(res.total, from + res.rows.length) : res.total;
       note.hidden = columns.length > 0;
       res.rows.forEach((row, i) => cache.set(from + i, row));
+      // (the rows far from here dropped: scrolled to the end of 100k rows x 1000
+      // columns, it held 395 MB, and 84 MB after the table closed)
+      if (cache.size > 6 * WINDOW) for (const k of cache.keys()) if (k < from - 2 * WINDOW || k > from + 3 * WINDOW) cache.delete(k);
       tall.size(total * ROW_H); // (first: the header's padding reads the body's scrollbar)
       if (fresh) rebuildHead();
       container.setAttribute('aria-rowcount', String(total + 1)); container.setAttribute('aria-colcount', String(allCols));

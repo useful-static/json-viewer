@@ -3,6 +3,9 @@
 // survive a chat app or the URL bar.
 export const MAX_TEXT = 100 * 1048576;        // 100 MiB of text
 export const SHARE_HARD_CAP = 2 * 1048576;    // 2 MiB encoded fragment
+// an inferred schema shown (a textarea, Insight's <pre>): 1M keys made 62M
+// chars, and the page froze past 300 s laying them out
+export const SCHEMA_MAX = 4 * 1048576;
 export const URL_MAX = 2 * 1048576;           // Chromium's longest URL, in chars
 export const SHARE_SOFT_CAP = 32 * 1024;      // warn past this (chat apps truncate)
 // the table's columns: the first this many (a row of a million columns

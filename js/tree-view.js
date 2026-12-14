@@ -12,6 +12,8 @@ const ROW_H = COARSE ? 44 : 24;
 const WINDOW = 64;
 const MAX_CACHED_CONTAINERS = 200;
 
+const LABEL_MAX = 1000;
+const capLabel = (t) => (t.length > LABEL_MAX ? t.slice(0, LABEL_MAX) + '…' : t);
 export function createTree(container, opts = {}) {
   const query = opts.query;
   const onSelect = opts.onSelect || (() => {});
@@ -156,7 +158,7 @@ export function createTree(container, opts = {}) {
       toggle.className = 'tree-toggle' + (hasChildren ? '' : ' leaf');
       toggle.setAttribute('aria-hidden', 'true'); // (aria-expanded says it; "▸" was read in every name)
       toggle.textContent = hasChildren ? (isOpen ? '▾' : '▸') : '';
-      const key = document.createElement('span'); key.className = 'tree-key'; key.textContent = String(label).replace(/\r\n|[\n\r\u2028\u2029]/g, '⏎'); // (one line, as a value's)
+      const key = document.createElement('span'); key.className = 'tree-key'; key.textContent = capLabel(String(label)).replace(/\r\n|[\n\r\u2028\u2029]/g, '⏎'); // (one line, as a value's; cut as a value is -- 8 keys of 1 MiB froze the page 4 s)
       const val = document.createElement('span'); val.className = 'tree-val t-' + (desc ? desc.type : 'pending'); val.textContent = summary(desc);
       el.append(toggle, key, val);
       // a collapsed object says which one it is (its name, id...: hint.js)

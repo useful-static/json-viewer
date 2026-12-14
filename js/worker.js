@@ -14,9 +14,9 @@ import { toCSV } from './csv.js';
 import { detectKind } from './preview.js';
 import { jsonPath, previewJSON } from './jsonpath.js';
 import { diff, diffPreview } from './diff.js';
-import { MAX_TEXT, SHARE_HARD_CAP, tooLarge, firstProblems, cutText } from './limits.js';
+import { MAX_TEXT, SHARE_HARD_CAP, SCHEMA_MAX, tooLarge, firstProblems, cutText } from './limits.js';
 import { parseCompact, parseLoose, editCompact, lineCol, settle, BAIL, INVALID } from './json-compact.js';
-import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, searchC, csvC, jsonToYamlC, plainC, lastPartsC, graphModelC } from './compact-query.js';
+import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, searchC, csvC, jsonToYamlC, plainC, lastPartsC, graphModelC, dropCaches } from './compact-query.js';
 import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
@@ -416,6 +416,8 @@ self.onmessage = (e) => {
   // that this worker is alive, and a new load cancelling a fetch)
   if (e.data.cmd === 'ping') { send({ id: e.data.id, pong: true }); return; }
   if (e.data.cmd === 'abortFetch') { if (fetching) fetching.abort(); return; }
+  // (New: the document let go -- a 100 MB one stayed held, 300 MB, until the next load)
+  if (e.data.cmd === 'drop') { compact = null; root = null; text = ''; ysrc = null; ylast = null; dropCaches(); return; }
   queue = queue.then(() => handle(e));
 };
 const handle = async (e) => {
@@ -612,6 +614,7 @@ const handle = async (e) => {
       // JSON.stringify's stack -- an error said, not a RangeError in the page)
       let text;
       try { text = JSON.stringify(schema, null, 2); } catch (err) { if (!(err instanceof RangeError)) throw err; send({ id, error: 'the schema nests too deeply to write out' }); return; }
+      if (text.length > SCHEMA_MAX) { send({ id, error: `the schema is ${(text.length / 1048576).toFixed(1)} MB — too large to show (it lists every member: a document of many keys)` }); return; }
       send({ id, text });
     } else if (cmd === 'census') {
       send({ id, census: relatedValues(R(), e.data.parts) });
