@@ -15,7 +15,7 @@ import { detectKind } from './preview.js';
 import { jsonPath, previewJSON } from './jsonpath.js';
 import { diff, diffPreview } from './diff.js';
 import { MAX_TEXT, SHARE_HARD_CAP, SCHEMA_MAX, tooLarge, firstProblems, cutText } from './limits.js';
-import { parseCompact, parseLoose, editCompact, lineCol, settle, BAIL, INVALID } from './json-compact.js';
+import { parseCompact, parseLoose, editCompact, lineCol, settle, BAIL, INVALID, startC, endC } from './json-compact.js';
 import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, searchC, csvC, jsonToYamlC, plainC, lastPartsC, graphModelC, dropCaches } from './compact-query.js';
 import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
@@ -620,6 +620,12 @@ const handle = async (e) => {
       send({ id, text });
     } else if (cmd === 'census') {
       send({ id, census: relatedValues(R(), e.data.parts) });
+    } else if (cmd === 'nodeJson') {
+      // one value as JSON (a YAML document's under an alias: its YAML range is
+      // the alias's "*b", what Copy gave)
+      let t = null;
+      if (compact) { const s = flat(); const nid = resolveC(compact, e.data.parts); if (nid >= 0) t = s.slice(startC(compact, nid), endC(compact, nid)); }
+      send({ id, text: t });
     } else if (cmd === 'json') {
       // the document as JSON text (a YAML document: what it converts to)
       send({ id, text: flat() });

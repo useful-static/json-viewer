@@ -32,6 +32,43 @@ export async function createEditor(container, opts = {}) {
   // kind reconfigures it, and a new state (setText) starts in the current one
   let language = opts.language === 'yaml' ? 'yaml' : 'json';
   const lang = new Compartment();
+  // (each quoted string, and a YAML key and value, its own left-to-right
+  // isolate on a line with right-to-left text -- told to CodeMirror, so the
+  // caret, selection and matches follow what is drawn: an Arabic key and
+  // value were drawn value first; isolated in CSS alone the caret ran
+  // backwards and a match split the word)
+  const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]|\ud802[\udc00-\udfff]|\ud83a[\udc00-\udfff]/;
+  const ISO = Decoration.mark({ attributes: { dir: 'ltr' }, bidiIsolate: 0 /* Direction.LTR */ });
+  const STR = /"(?:[^"\\]|\\.)*"?|'(?:[^']|'')*'?/g;
+  const bidiIso = ViewPlugin.fromClass(class {
+    constructor(view) { this.decorations = this.build(view); }
+    update(u) { if (u.docChanged || u.viewportChanged) this.decorations = this.build(u.view); }
+    build(view) {
+      const marks = [], doc = view.state.doc;
+      for (const { from, to } of view.visibleRanges) {
+        for (let pos = from; pos <= to;) {
+          const line = doc.lineAt(pos); pos = line.to + 1;
+          const t = line.text;
+          if (t.length > 10000 || !RTL.test(t)) continue;
+          const spans = [];
+          STR.lastIndex = 0; let m;
+          while ((m = STR.exec(t))) { if (m[0].length) spans.push([m.index, m.index + m[0].length]); else STR.lastIndex++; }
+          if (language === 'yaml' && !spans.length) {
+            // a plain key: value -- each side isolated
+            const k = /^(\s*(?:-\s+)*)([^#:\s][^#]*?)(\s*:)(?:\s+([^#]*?))?\s*(?:#.*)?$/.exec(t);
+            if (k) { const ks = k[1].length; spans.push([ks, ks + k[2].length]); if (k[4]) { const vs = t.indexOf(k[4], ks + k[2].length + k[3].length); spans.push([vs, vs + k[4].length]); } }
+            else { const v = /^(\s*(?:-\s+)*)([^#]*?)\s*(?:#.*)?$/.exec(t); if (v && v[2]) spans.push([v[1].length, v[1].length + v[2].length]); }
+          }
+          for (const [a, b] of spans) if (b > a) marks.push(ISO.range(line.from + a, line.from + b));
+        }
+      }
+      return Decoration.set(marks, true);
+    }
+  }, {
+    // (outer: around a search match or a selection match, never split by one --
+    // inside them the word was split and its letters reordered)
+    provide: (pl) => { const get = (view) => { const v = view.plugin(pl); return v ? v.decorations : Decoration.none; }; return [EditorView.outerDecorations.of(get), EditorView.bidiIsolatedRanges.of(get)]; },
+  });
   // YAML's grammar tags every plain scalar alike (content): a number, a
   // true/false/null/~ and text are told apart here, as the read-only view does
   const yamlScalars = ViewPlugin.fromClass(class {
@@ -85,6 +122,7 @@ export async function createEditor(container, opts = {}) {
     labelC.of(label()),
     lockC.of([]),
     lintGutter(),
+    bidiIso,
     EditorView.updateListener.of((u) => {
       // (plain, and edited: the long line may be gone -- an undo of a Minify --
       // asked again after a pause; it stayed plain until the next load)
@@ -117,10 +155,10 @@ export async function createEditor(container, opts = {}) {
       '&.cm-focused': { outline: '2px solid var(--accent)', outlineOffset: '-2px' }, // (none: the focus showed as a caret alone)
       '&.cm-focused .cm-activeLine': { boxShadow: 'inset 3px 0 0 var(--accent)' },
       '.cm-gutters': { backgroundColor: 'var(--bg)', color: 'var(--muted)', borderRight: '1px solid var(--line)' },
-      '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'var(--sel)' },
+      '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'var(--cm-active)' },
       '.cm-content': { caretColor: 'var(--fg)' },
       '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--fg)' },
-      '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground': { backgroundColor: 'color-mix(in srgb, var(--accent) 10%, transparent)' }, // (28%: selected text 3.6:1 in the light theme, 16% 4.2:1)
+      '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground': { backgroundColor: 'var(--cm-sel)' }, // (css/style.css: by theme)
       '.cm-panels': { backgroundColor: 'var(--pane)', color: 'var(--fg)' },
       '.cm-tooltip': { backgroundColor: 'var(--pane)', color: 'var(--fg)', border: '1px solid var(--line)' },
       '.cm-foldPlaceholder': { backgroundColor: 'var(--fill)', color: 'var(--muted)', border: '1px solid var(--line)' },

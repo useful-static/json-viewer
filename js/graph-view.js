@@ -3,7 +3,7 @@
 // Clicking a node selects its path. The pane scrolls for a large graph.
 import { cutText } from './limits.js';
 const X_GAP = 190, Y_GAP = 34, NODE_W = 150, NODE_H = 26, PAD = 24;
-const MAX_CHARS = 21; // 11px monospace: ~6.6px a char, in NODE_W less 8px each side
+const MAX_CHARS = 18; // 12px monospace: ~7.2px a char, in NODE_W less 8px each side (21 at 12px: 152 px in a 150 px box)
 
 export function createGraph(container, opts = {}) {
   const onSelect = opts.onSelect || (() => {});

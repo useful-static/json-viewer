@@ -46,7 +46,9 @@ larger ones read-only (Edit edits them; a YAML one past 1 MiB, as an edit
 that makes a parse error converts all of it -- 28 s at 10 MiB); past 2 MiB the
 editor does not highlight (it cost each key 100 ms at 10 MB); the table shows
 the first 1,000
-columns (CSV export has all). Back and Forward return to earlier
+columns (CSV export has all); nesting up to 1,000 levels (deeper is a parse
+error). YAML is read as YAML 1.2: a `<<` merge key merges only under a
+`%YAML 1.1` line, otherwise it is an ordinary key. Back and Forward return to earlier
 documents, a dropped or pasted one included, with their edits (the last 8, up
 to 8 MiB each, kept in the page).
 

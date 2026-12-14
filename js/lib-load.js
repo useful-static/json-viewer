@@ -17,6 +17,8 @@ function start(href, st) {
   p.then(() => { st.out--; }, () => { st.out--; });
   return p;
 }
+// (every type a browser runs as a script: text/jscript imported fine, said as "not a script")
+const JS_TYPE = /^(?:(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/javascript1\.[0-5]|text\/(?:jscript|livescript))$/i;
 export function loadLib(url, what, ms = LIB_WAIT) {
   const href = String(url);
   let st = libs.get(href);
@@ -58,6 +60,7 @@ export function loadLib(url, what, ms = LIB_WAIT) {
   const p = st.pending;
   p.then(() => { st.done = true; }, () => {});
   return new Promise((res, rej) => {
+    const t0 = Date.now();
     const t = ms === Infinity ? 0 : setTimeout(() => { if (st.pending === p) st.gaveUp = true; rej(new Error(`${what} could not be loaded (no answer in ${Math.round(ms / 1000)} s) — try again`)); }, ms);
     p.then((m) => { clearTimeout(t); res(m); }, (err) => { clearTimeout(t); {
       // (a fetch that failed -- offline, or the site not answering -- said as
@@ -73,9 +76,12 @@ export function loadLib(url, what, ms = LIB_WAIT) {
       // bounded: no answer at all is the offline wording, an answer its status)
       if (net || !/fetch|import/i.test(m) || typeof fetch !== 'function') { say(net, m); return; }
       const ac2 = typeof AbortController === 'function' ? new AbortController() : null;
-      const t2 = setTimeout(() => { if (ac2) ac2.abort(); }, 3000);
+      // (within the caller's own wait: past it the answer came 3 s after a 2 s wait)
+      const left = ms === Infinity ? 3000 : Math.min(3000, ms - (Date.now() - t0));
+      if (left <= 0) { say(false, m); return; }
+      const t2 = setTimeout(() => { if (ac2) ac2.abort(); }, left);
       fetch(href, { cache: 'no-store', ...(ac2 ? { signal: ac2.signal } : {}) })
-        .then((r) => { if (r.body && r.body.cancel) r.body.cancel().catch(() => {}); const ct = (r.headers.get('content-type') || '').split(';')[0].trim(); say(false, !r.ok ? `HTTP ${r.status}` : ct && !/javascript|ecmascript/i.test(ct) ? `served as ${ct}, not a script` : m); }, (e) => say(!(e && e.name === 'AbortError'), m))
+        .then((r) => { if (r.body && r.body.cancel) r.body.cancel().catch(() => {}); const ct = (r.headers.get('content-type') || '').split(';')[0].trim(); say(false, !r.ok ? `HTTP ${r.status}` : ct && !JS_TYPE.test(ct) ? `served as ${ct}, not a script` : m); }, (e) => say(!(e && e.name === 'AbortError'), m))
         .finally(() => clearTimeout(t2));
     } });
   });

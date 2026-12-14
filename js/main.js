@@ -235,6 +235,14 @@ async function toggleEdit(ev) {
     try { ed = await createEditor($('code'), { language: state.kind, onChange: scheduleEdit, onUndoPast: () => (preRepair ? (undoRepair(), true) : false), onMinify: () => doFormat(true) }); } finally { entering = false; }
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); tell(navigator.onLine === false ? 'the editor is not available offline — it was not kept from an online visit; read-only here' : 'the editor could not be loaded — try Edit again'); return; } // (fetch-deps.sh: the developer's words, not a visitor's)
     mark('jp:edit-created');
+    // (a YAML past the limit opened while the editor loaded -- not asked for
+    // by Edit: it stays read-only, said; it opened in the editor unsaid)
+    if (!ev && state.kind === 'yaml' && state.len > YAML_EDIT_DEFAULT_MAX) {
+      if (ed.destroy) ed.destroy();
+      $('code').replaceChildren(); code = makeReadOnly(); code.setSource(state.text, state.errors);
+      tell(yamlSlowText(), 8000);
+      return;
+    }
     code = ed; state.editMode = true;
     const hadCR = state.text.includes('\r'); // its offsets shift with the line breaks
     if (hadCR) {
@@ -816,10 +824,18 @@ async function copyText(text, what) {
   try { await navigator.clipboard.writeText(text); tell(`copied ${what}`); }
   catch { tell('clipboard blocked — select the text and copy manually'); }
 }
+const isNodeSelection = (sel) => sel === '' || (!!state.selectedDesc && sel === currentText().slice(state.selectedDesc.start, state.selectedDesc.end));
 function copyNode() {
   const d = state.selectedDesc;
   if (!d) return false;
-  copyText(currentText().slice(d.start, d.end), 'value');
+  const t = currentText().slice(d.start, d.end);
+  // (a YAML value written as an alias, or under one: its JSON -- "*b" was copied)
+  if (state.kind === 'yaml' && /^\*[^\s,[\]{}]+$/.test(t.trim())) {
+    const parts = state.selectedParts, gen = loadGen;
+    ask('nodeJson', { parts }).then((r) => { if (gen === loadGen) copyText(r && r.text != null ? r.text : t, 'value'); }, () => copyText(t, 'value'));
+    return true;
+  }
+  copyText(t, 'value');
   return true;
 }
 // an action on the open document: none, and it says so (it downloaded an
@@ -842,10 +858,10 @@ function docName() {
 // letter of a script joined with them, its marks between: 👩🏽‍💻, Persian,
 // Devanagari's virama; after a Latin letter, its marks or CGJ between, or
 // alone they are unseen: "pay‍pal.json", "pay\u034F\u200Dpal" read paypal)
-const joinsHere = (base, marks) => !!base && (/[\ufe0f\u20e3]/u.test(marks) || /[\p{Extended_Pictographic}\p{Emoji_Modifier}]/u.test(base)
+const joinsHere = (base, marks) => !!base && ((/[\ufe0f\u20e3]/u.test(marks) && /[0-9#*]/.test(base)) || /[\p{Extended_Pictographic}\p{Emoji_Modifier}]/u.test(base) /* (FE0F after a Latin letter: not an emoji -- "a\uFE0F\u200Db" kept its ZWJ) */
   || !/[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Armenian}\p{Script=Common}\p{Script=Inherited}]/u.test(base));
 const stripJoiners = (n) => n.replace(/(^|[^\p{M}])(\p{M}*)([\u200c\u200d]+)/gsu, (m, base, marks) => (joinsHere(base, marks) ? m : base + marks));
-const plainName = (n) => String(n).replace(/[\t\n\r\u0085\u2028\u2029]+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u115f\u1160\u3164\uffa0]/g, '') // (Hangul fillers: unseen letters)
+const plainName = (n) => String(n).replace(/[\t\n\r\u0085\u2028\u2029]+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u115f\u1160\u3164\uffa0\u034f]/g, '') // (Hangul fillers: unseen letters; CGJ, as the download name)
   .replace(/[^]*/su, stripJoiners).trim(); // (a line break a space: words ran together)
 // an Insight link's words: the address as the browser reads it -- the host
 // in punycode (a Cyrillic о in gооgle.com shown as xn--...), direction
@@ -864,7 +880,7 @@ const shownInLink = (ch) => {
   if (c < 0x80 || c > 0xffff || (c >= 0x590 && c <= 0x8ff) || (c >= 0xfb1d && c <= 0xfdff) || (c >= 0xfe70 && c <= 0xfeff)) return false;
   return /[\p{L}\p{M}\p{N}]/u.test(ch);
 };
-const readableEscapes = (t) => t.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+const readableEscapes = (t) => t.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run, at) => {
   let dec; try { dec = decodeURIComponent(run); } catch { return run; }
   const cs = [...dec];
   // (a ZWJ between two emoji shown: 👨‍👩 was 👨%E2%80%8D👩)
@@ -873,8 +889,10 @@ const readableEscapes = (t) => t.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
   // letter it drew over the % sign; FE0F alone is unseen)
   const shown = [];
   for (let i = 0; i < cs.length; i++) {
-    const ch = cs[i], c = ch.codePointAt(0), prev = i > 0 && shown[i - 1];
-    if (c === 0xfe0f || c === 0x20e3) shown.push(!!prev && /[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f0-9#*]/u.test(cs[i - 1]) && (c === 0xfe0f || cs[i - 1] === '\ufe0f'));
+    // (the base before the run, as written: cafe%CC%81, 1%EF%B8%8F%E2%83%A3)
+    const before = i > 0 ? cs[i - 1] : at > 0 ? t[at - 1] : '';
+    const ch = cs[i], c = ch.codePointAt(0), prev = i > 0 ? shown[i - 1] : /[\p{L}\p{N}]/u.test(before);
+    if (c === 0xfe0f || c === 0x20e3) shown.push(!!prev && /[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f0-9#*]/u.test(before) && (c === 0xfe0f || before === '\ufe0f'));
     else if (/\p{M}/u.test(ch)) shown.push(!!prev && shownInLink(ch));
     else shown.push(shownInLink(ch) || (ch === '\u200d' && zwjOk(i)));
   }
@@ -1510,7 +1528,9 @@ $('searchtoggle').addEventListener('click', () => { const p = $('search'); p.hid
 $('searchclose').addEventListener('click', () => closePanel('search'));
 $('selpath').addEventListener('click', () => copyText($('selpath').textContent, 'path'));
 $('tree').addEventListener('keydown', (e) => {
-  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'c' && String(getSelection()) === '' && copyNode()) e.preventDefault();
+  // (a selection that is the selected node's own text -- the code view selects
+  // it -- copies as the node: under a YAML alias that is its value, not "*b")
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'c' && isNodeSelection(String(getSelection())) && copyNode()) e.preventDefault();
 });
 $('searchinput').addEventListener('input', (e) => { clearTimeout(searchTimer); searchTimer = setTimeout(() => runSearch(e.target.value.trim()), 120); });
 listKeys($('searchinput'), $('searchresults'), {

@@ -36,7 +36,8 @@ async function shutdown(code) {
   try { rmSync(PROFILE, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
   process.exit(code);
 }
-process.on('SIGTERM', () => { cleanup(); process.exit(1); });
+// (every stop: SIGINT and SIGHUP left Chromium running and its profile)
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { shutdown(1); });
 
 async function getJSON(path) { const res = await fetch(`http://127.0.0.1:${PORT}${path}`); return res.json(); }
 

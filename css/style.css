@@ -13,11 +13,16 @@
   --accent-text: #f47e81; --accent-strong: #c42b30;
   /* (an input's edge: --line was 1.3:1 on the panel, not told apart; 3:1) */
   --edge: color-mix(in srgb, var(--ink-dim) 70%, var(--panel));
+  /* the editor's selection and its line's tint: 20% read 1.08:1 at 10% here */
+  --cm-sel: color-mix(in srgb, var(--accent) 20%, transparent); --cm-active: var(--sel);
 }
 /* light: each the shade of its hue that keeps 4.5:1 (WCAG AA, body text) on
    the darkest ground it sits on, a selected row (accent-soft over --ground);
    the brighter 600s were 3.0 (strings) to 4.4 there */
 [data-theme-resolved="light"] {
+  /* (10%: past it selected text fell under 4.5:1 -- 28% 3.6:1; the line's tint
+     off, its accent bar kept: a selection on it was the same colour) */
+  --cm-sel: color-mix(in srgb, var(--accent) 10%, transparent); --cm-active: transparent;
   --accent-text: #b42227;
   --err-on-tint: #a31b1b; /* (the URL card's text on its own tint: --err was 4.2:1 there) */
   --err: #ca2121; --warn: #9d5604;
@@ -129,7 +134,7 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; position: relative
 .code-text { padding-right: 16px; }
 .tk-key { color: var(--tk-key); } .tk-str { color: var(--tk-str); } .tk-num { color: var(--tk-num); }
 /* (each token its own direction: an Arabic key and value were drawn value first) */
-.code-text > span, .code .cm-line > span { unicode-bidi: isolate; }
+.code-text > span { unicode-bidi: isolate; } /* (the editor: CodeMirror's own isolates, editor.js bidiIso -- in CSS its caret ran backwards) */
 .tk-lit { color: var(--tk-lit); } .tk-punc { color: var(--tk-punc); }
 .tk-com { color: var(--tk-punc); font-style: italic; }
 
@@ -149,8 +154,9 @@ button.selpath { background: none; border: 0; padding: 0; text-align: left; curs
 button.selpath:hover { text-decoration: underline; }
 .selpath { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }
 .status { margin-left: auto; white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* (narrow: the path first -- 99 px of a 621 px path beside 181 px of status) */
-@media (max-width: 480px) { .selpath { flex: 1 0 55%; } }
+/* (narrow: path and status each a line of their own -- side by side the path
+   had 99 px, then the status was cut, "6 problems" unseen) */
+@media (max-width: 480px) { .statusbar { flex-wrap: wrap; row-gap: 2px; } .selpath { flex: 1 1 100%; } .status { margin-left: 0; } }
 
 .lint { border-bottom: 1px solid var(--line); background: var(--pane); max-height: 160px; overflow: auto; }
 .lint ul { margin: 0; padding: 6px 12px; list-style: none; }
