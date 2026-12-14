@@ -220,6 +220,9 @@ export function createCode(container, opts = {}) {
     const last = Math.min(lineCount, Math.ceil((top + h) / ROW_H) + 4);
     const frag = document.createDocumentFragment();
     const kept = new Map();
+    // (the cursor's line scrolled out: no active descendant -- it named a row
+    // that was gone)
+    if (cursorLine < first || cursorLine >= last) container.removeAttribute('aria-activedescendant');
     for (let i = first; i < last; i++) {
       const old = rows.get(i);
       if (old) {
@@ -280,7 +283,7 @@ export function createCode(container, opts = {}) {
     destroy() {
       ac.abort(); src = ''; lineStarts = new Int32Array(0); lineCount = 0; errorLines = new Map(); rows = new Map(); layer.replaceChildren();
       // (#code is the editor's next: not a read-only list, nor a Tab stop of its own)
-      container.removeAttribute('role'); container.removeAttribute('aria-label'); container.removeAttribute('tabindex');
+      container.removeAttribute('role'); container.removeAttribute('aria-label'); container.removeAttribute('tabindex'); container.removeAttribute('aria-activedescendant');
     },
     setSource,
     // 'json' | 'yaml': how lines are highlighted

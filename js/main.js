@@ -387,13 +387,17 @@ function setKind(kind) {
 // keeps the file's own line endings.)
 const toLF = (t) => t.replace(/\r\n?/g, '\n');
 function applyParsed(res, text, opts = {}) {
-  if (!opts.fromEdit && text != null) state.crlf = text.includes('\r\n');
+  // (the text as it came, its line ends -- CRLF, mixed, a lone CR -- and a
+  // BOM: while it is unedited it is written back as it came; the editor holds
+  // its \n copy, and one yes/no for CRLF rewrote mixed ones, dropped CRs, and
+  // a document opened over another lost them)
+  if (!opts.fromEdit && !opts.lfCopy && text != null) { state.crlf = text.includes('\r\n'); state.orig = text; state.origLF = null; state.bom = !!res.bom; }
   if (!opts.fromEdit && code.isEditor && text.includes('\r')) {
     const lf = toLF(text);
     // (a load still, to its end: an edit to the old text meanwhile is dropped,
     // as during the load -- sent after, it would go whole over this one)
     loading++;
-    reparse(lf, res.kind).then((r) => applyParsed(r, lf, opts), (err) => tell(err.message))
+    reparse(lf, res.kind).then((r) => applyParsed(r, lf, { ...opts, lfCopy: true }), (err) => tell(err.message))
       .finally(() => { if (--loading === 0) droppedEdits = false; });
     return;
   }
@@ -446,6 +450,9 @@ function applyParsed(res, text, opts = {}) {
   // (the Transform list is the last document's: a load drops it -- its
   // matches selected nodes of this one; a jq result replaced this one)
   if (!opts.fromEdit) $('transformresults').replaceChildren();
+  // (an edit: the list is the text before it, said -- shown as current, a
+  // match clicked selected what was gone)
+  else { const tb = $('transformresults'); if (tb.children.length && !tb.querySelector('.stale')) { const li = fineLi('the document changed since — run it again'); li.classList.add('stale'); tb.prepend(li); announce(li.textContent); } }
   // after an edit the selected node moved or changed: its desc read again
   // (copy-node takes its range from it) and the table it shows read again --
   // after every edit: one that took the selected node away leaves the table
@@ -520,7 +527,7 @@ const nextEntry = () => `${ENTRY_RUN}:${++entrySeq}`;
 const ENTRY_KEEP = 8, ENTRY_MAX = 8 * 1048576;
 function keepShown() {
   if (!shownEntry || !state.rootDesc) return;
-  const text = String(currentText() ?? '');
+  const text = String(asLoaded(currentText() ?? '')); // (its line ends as it came: Back gave its \n copy)
   entryDocs.delete(shownEntry);
   if (text && text.length <= ENTRY_MAX) entryDocs.set(shownEntry, { text, kind: state.kind, name: state.name, nameUrl: state.nameUrl, parts: state.selectedParts ? [...state.selectedParts] : [] }); // (and the node selected)
   while (entryDocs.size > ENTRY_KEEP) entryDocs.delete(entryDocs.keys().next().value);
@@ -869,8 +876,13 @@ function saveAs(text, type, name) {
 // back LF from edit mode, from read mode CRLF)
 // (and after Done: the text held is the editor's, \n only -- one with a \r
 // in it is the file's own)
-const asLoaded = (t) => (state.crlf && !t.includes('\r') ? t.replace(/\n/g, '\r\n') : t);
-function doDownload() { if (!haveDoc()) return; if (state.kind === 'yaml') saveAs(asLoaded(currentText()), 'application/yaml', docBase() + '.yaml'); else saveAs(asLoaded(currentText()), 'application/json', docBase() + '.json'); }
+function asLoaded(t, { bom = false } = {}) {
+  let out;
+  if (state.orig != null && (t === state.orig || t === (state.origLF ??= toLF(state.orig)))) out = state.orig; // (unedited: as it came)
+  else out = state.crlf && !t.includes('\r') ? t.replace(/\n/g, '\r\n') : t;
+  return bom && state.bom ? '\uFEFF' + out : out;
+}
+function doDownload() { if (!haveDoc()) return; if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + '.yaml'); else saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.json'); }
 // the document in the other language: a JSON one as YAML (worker: yaml.js
 // jsonToYaml; numbers as written, an exponent as YAML 1.1 reads it too), a YAML one as the JSON it converts to
 async function doExportYaml() {
@@ -896,7 +908,9 @@ async function doShare() {
   const gen = loadGen;
   await flushEdits(); // the worker encodes its copy: give it the last keystrokes
   let payload, kind;
-  try { ({ payload, kind } = await work('making the link…', 'share')); } catch (err) { tell(err.message); return; }
+  // (the file's own line ends when it is unedited: the worker holds the \n copy)
+  const asCame = asLoaded(currentText()), held = currentText();
+  try { ({ payload, kind } = await work('making the link…', 'share', asCame !== held ? { text: asCame } : {})); } catch (err) { tell(err.message); return; }
   if (payload.length > SHARE_HARD_CAP) { tell('too large to share as a link — download the file and share that instead'); return; } // (the worker refuses one as it deflates: share.js)
   if (gen !== loadGen) return; // (New, or another document, since)
   // (the node selected now goes with the link, as ?path= -- the address's
@@ -965,7 +979,7 @@ async function runSearch(q) {
   if (!res.matches.length) box.innerHTML = '<li class="sr-none">no match</li>';
   // (cut, said -- as JSONPath's list says it)
   else if (res.matches.length > 200) box.append(fineLi(`the best 200 matches shown${res.matches.length >= 500 ? ' (of 500 or more)' : ` of ${res.matches.length}`} — a longer query narrows them`));
-  announce(res.matches.length ? `${Math.min(200, res.matches.length)} match${res.matches.length === 1 ? '' : 'es'}` : 'no match');
+  announce(res.matches.length > 200 ? box.lastChild.textContent : res.matches.length ? `${res.matches.length} match${res.matches.length === 1 ? '' : 'es'}` : 'no match', { key: 'search', ms: 900 }); // (the list's own words when it is cut)
 }
 
 // -- M2 insight / table / schema / export ----------------------------------
@@ -1043,7 +1057,16 @@ function fineLi(t) { const li = document.createElement('li'); li.className = 'sr
 // said to a screen reader (the focus stays on the button: a result's count,
 // a message, was not heard) -- cleared first, so the same words again are said
 let announceTimer = null;
-function announce(t) { const el = $('announce'); el.textContent = ''; clearTimeout(announceTimer); announceTimer = setTimeout(() => { el.textContent = t; }, 60); }
+// (several at once are said together -- the search count cancelled a "replaced"
+// before it was heard; a keyed one, a count while typing, waits for a pause,
+// the latest of its key kept: each keystroke's count was said)
+const announcing = new Map();
+function announce(t, { key = null, ms = 60 } = {}) {
+  const el = $('announce');
+  announcing.set(key ?? Symbol(), t);
+  clearTimeout(announceTimer);
+  announceTimer = setTimeout(() => { el.textContent = ''; const all = [...announcing.values()]; announcing.clear(); setTimeout(() => { el.textContent = all.join(' — '); }, 30); }, Math.max(ms, key ? ms : 60));
+}
 // (an error in a panel's list: said by a screen reader as it comes)
 function errLi(t) { const li = fineLi(t); li.setAttribute('role', 'alert'); return li; }
 function renderPreview(p, value) {
@@ -1126,7 +1149,7 @@ async function doRepair() {
   if (!haveDoc()) return;
   const gen = loadGen;
   await flushEdits(); // the worker repairs its copy: give it the last keystrokes
-  const before = code.isEditor ? null : { text: currentText(), name: state.name, nameUrl: state.nameUrl, kind: state.kind };
+  const before = code.isEditor ? null : { text: asLoaded(currentText()), name: state.name, nameUrl: state.nameUrl, kind: state.kind }; // (its line ends as it came)
   const sent0 = editsSent;
   let res;
   try { res = await work('repairing…', 'repair'); } catch (err) { tell('repair failed: ' + err.message); return; }
@@ -1141,7 +1164,7 @@ async function doRepair() {
     return;
   }
   applyParsed(res, res.text, { keepTree: true, undoable: true });
-  preRepair = before;
+  preRepair = before; if (before) before.after = currentText();
   tell(before ? 'repaired — Ctrl+Z puts the original back' : 'repaired');
 }
 const isTextControl = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
@@ -1174,6 +1197,7 @@ async function runJsonPath() {
 // starts clean; the ended run then writes nothing.
 let jqWorker = null, jqSeq = 0, jqStop = null;
 const JQ_SHOWN = 1 << 18; const JQ_LINES = 5000;
+let ranOn = null; // (the text jq ran on)
 async function runJq() {
   if (jqStop) jqStop(); // (a new run replaces one still going)
   const box = $('transformresults'); box.replaceChildren();
@@ -1197,6 +1221,7 @@ async function runJq() {
   w.onerror = (e) => { e.preventDefault(); end(); finish({ error: e.message || 'jq did not load' }); };
   // (jq reads JSON: a YAML document's is the worker's)
   // (after the last keystrokes reach it)
+  ranOn = currentText();
   const docText = state.kind === 'yaml' ? flushEdits().then(() => ask('json')).then((r) => r.text) : Promise.resolve(currentText());
   docText.then((t) => { if (jqStop === stop) w.postMessage({ id, text: t, filter }); }, (err) => finish({ error: err.message }));
   const r = await result;
@@ -1222,8 +1247,11 @@ async function runJq() {
     // (undoable as a document -- its text, name and kind back -- in the
     // editor or read-only: a large one shown read-only had its result in the
     // editor, and a YAML one came back as JSON)
-    const before = { text: currentText(), name: state.name, nameUrl: state.nameUrl, kind: state.kind };
-    loadText(resultDocument(vals), { name: 'jq result' }).then((ok) => { if (ok) { preRepair = before; tell('replaced — Ctrl+Z puts the document back'); } }); // (numbers as jq wrote them)
+    // (typed into since jq ran: the result is the old text's -- applied, the
+    // typing went, silently)
+    if (currentText() !== ranOn) { tell('the document changed since jq ran — run it again'); return; }
+    const before = { text: asLoaded(currentText()), name: state.name, nameUrl: state.nameUrl, kind: state.kind };
+    loadText(resultDocument(vals), { name: 'jq result' }).then((ok) => { if (ok) { preRepair = before; preRepair.after = currentText(); tell('replaced — Ctrl+Z puts the document back'); } }); // (numbers as jq wrote them)
     $('tree').focus(); // (the button goes with the results it replaced)
   });
   box.append(apply);
@@ -1474,7 +1502,7 @@ window.addEventListener('keydown', (e) => {
     const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q);
   }
   else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); doDownload(); }
-  else if (mod && !e.shiftKey && e.key.toLowerCase() === 'z' && code && preRepair && (code.isEditor ? $('code').contains(document.activeElement) || !isTextControl(document.activeElement) : !isTextControl(document.activeElement))) { e.preventDefault(); undoRepair(); } // (a box's own Ctrl+Z is its typing's; the editor's, past its own history -- it undid nothing, and let the key by)
+  else if (mod && !e.shiftKey && e.key.toLowerCase() === 'z' && code && preRepair && (code.isEditor ? $('code').contains(document.activeElement) || (!isTextControl(document.activeElement) && currentText() === preRepair.after) : !isTextControl(document.activeElement))) { e.preventDefault(); undoRepair(); } // (a box's own Ctrl+Z is its typing's; the editor's, past its own history -- it undid nothing, and let the key by)
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); doFormat(true); }
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); doCopy(); }
   else if (e.key === 'Escape') {

@@ -71,7 +71,7 @@ export function utf8Text(bytes, charset = null) {
   if (n >= 4 && bytes[0] === 0 && bytes[1] !== 0 && bytes[2] === 0 && bytes[3] !== 0) return enc('utf-16be');
   const bom = n >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
   try {
-    return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), utf8: bom ? bytes.subarray(3) : bytes, encoding: null };
+    return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), utf8: bom ? bytes.subarray(3) : bytes, encoding: null, bom }; // (the decoder drops it: said, so Download writes it back)
   } catch {
     // UTF-8 with a few bad bytes -- it has a UTF-8 BOM, the server said
     // UTF-8, or it spells any char past ASCII as UTF-8 -- stays UTF-8, each

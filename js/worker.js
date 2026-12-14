@@ -287,7 +287,7 @@ function setHelpers(ports) {
   helpers = ports.map((port) => {
     const h = { port, failed: false, pending: new Map() };
     port.onmessage = (e) => {
-      if (!e.data.error) h.failed = h.failed && h.dead; // (a late answer: alive, asked again -- marked failed for being slow, it stayed so all session; a late error is no sign of health)
+      h.failed = h.failed && h.dead; // (a late answer, an error too: alive, asked again -- its import has no give-up of its own, so an error is a real one, which its next piece asks again; marked failed, it stayed so all session)
       const p = h.pending.get(e.data.id);
       if (!p) return;
       h.pending.delete(e.data.id);
@@ -439,13 +439,13 @@ const handle = async (e) => {
       // its bytes it was Windows-1252 noise; a Content-Encoding gzip the
       // browser already undid)
       if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = await gunzip(bytes);
-      let { text: t, utf8, encoding, badBytes } = utf8Text(bytes, fetchCharset);
+      let { text: t, utf8, encoding, badBytes, bom } = utf8Text(bytes, fetchCharset);
       if (t.length > MAX_TEXT) { send({ id, error: tooLarge(t.length) }); return; }
       // (YAML by the type a server gave -- a path with no extension -- or, for
       // a name that says nothing, by its text, as a paste is)
       // (+yaml: application/vnd.foo+yaml, RFC 9512's suffix)
       const yaml = e.data.yaml || (!e.data.csv && (/^(application|text)\/((x-)?yaml|[\w.-]+\+yaml)$/.test(fetchType) || (e.data.sniff && looksLikeYaml(t))));
-      if (yaml) { send({ id, text: t, encoding, badBytes, ...(await yamlResult(t)), readMs: Math.round(performance.now() - t0) }); return; }
+      if (yaml) { send({ id, text: t, encoding, badBytes, bom, ...(await yamlResult(t)), readMs: Math.round(performance.now() - t0) }); return; }
       // a CSV file: its JSON text is the document (no bytes of it to hand the parser)
       // (and a table, by its text, as a paste's)
       // (only for a path that says nothing of its kind: a .json served as text/csv is JSON)
@@ -455,7 +455,7 @@ const handle = async (e) => {
       const runs = wasmParse.runs, t1 = performance.now();
       const res = parseResult(t, { utf8 });
       const wasm = wasmParse.runs > runs;
-      send({ id, text: t, encoding, badBytes, ...(y ? { from: y.from } : null), ...res, parser: wasm ? 'wasm' : 'js', readMs: Math.round(t1 - t0), parseMs: Math.round(performance.now() - t1), parseSteps: wasm ? wasmParse.steps : null });
+      send({ id, text: t, encoding, badBytes, bom, ...(y ? { from: y.from } : null), ...res, parser: wasm ? 'wasm' : 'js', readMs: Math.round(t1 - t0), parseMs: Math.round(performance.now() - t1), parseSteps: wasm ? wasmParse.steps : null });
     } else if (cmd === 'edit') {
       // the editor's changes against the text held here: applied back to front
       // (positions are in the base text), then parsed. A base or result length
@@ -594,7 +594,8 @@ const handle = async (e) => {
       root = fp.root; text = fp.text;
       reply(fp.text, { ok: fp.ok, errors: fp.errors, stats: fp.stats, root: descOf(fp.root) });
     } else if (cmd === 'share') {
-      send({ id, payload: await encodeShare(ysrc ?? flat(), SHARE_HARD_CAP), kind: ysrc !== null ? 'yaml' : 'json' });
+      // (the page's text when it is not the one held: the file's own line ends)
+      send({ id, payload: await encodeShare(e.data.text ?? ysrc ?? flat(), SHARE_HARD_CAP), kind: ysrc !== null ? 'yaml' : 'json' });
     } else if (cmd === 'inspect') {
       const node = resolve(e.data.parts);
       const value = primitiveValue(node);
