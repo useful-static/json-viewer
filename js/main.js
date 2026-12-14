@@ -568,6 +568,9 @@ function renderLint() {
     actionable(li, () => { code.scrollToOffset(e.offset); code.selectRange(e.offset, e.offset + 1); });
     return li;
   }));
+  // (one Tab stop, arrows within: each of 200 problems was a stop between the
+  // bar and the document)
+  [...$('lintlist').children].forEach((li, i) => { li.tabIndex = i ? -1 : 0; });
   // (the count is every problem; the list, the first 200: said)
   if (n > Math.min(200, errs.length) && errs.length) { const li = document.createElement('li'); li.className = 'lint-note'; li.textContent = `the first ${Math.min(200, errs.length).toLocaleString()} of ${n.toLocaleString()} problems listed`; $('lintlist').append(li); }
 }
@@ -955,6 +958,7 @@ async function runSearch(q) {
   if (!res.matches.length) box.innerHTML = '<li class="sr-none">no match</li>';
   // (cut, said -- as JSONPath's list says it)
   else if (res.matches.length > 200) box.append(fineLi(`the best 200 matches shown${res.matches.length >= 500 ? ' (of 500 or more)' : ` of ${res.matches.length}`} — a longer query narrows them`));
+  announce(res.matches.length ? `${Math.min(200, res.matches.length)} match${res.matches.length === 1 ? '' : 'es'}` : 'no match');
 }
 
 // -- M2 insight / table / schema / export ----------------------------------
@@ -1015,7 +1019,7 @@ function listKeys(input, list, { stale = () => false, refresh = null } = {}) {
     if (li) { if (!li.id) li.id = 'opt-' + (++listSeq); input.setAttribute('aria-activedescendant', li.id); li.scrollIntoView({ block: 'nearest' }); }
     else input.removeAttribute('aria-activedescendant');
   };
-  new MutationObserver(() => { const all = rows(); for (const r of all) r.setAttribute('role', 'option'); input.setAttribute('aria-expanded', String(all.length > 0)); mark(null); }).observe(list, { childList: true });
+  new MutationObserver(() => { const all = rows(); for (const r of all) { r.setAttribute('role', 'option'); r.tabIndex = -1; } /* (arrows from the box move here: 200 Tab stops) */ input.setAttribute('aria-expanded', String(all.length > 0)); mark(null); }).observe(list, { childList: true });
   input.addEventListener('keydown', async (e) => {
     if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) return;
     if (e.key === 'Enter' && refresh && stale()) { e.preventDefault(); await refresh(); const first = rows()[0]; if (first) first.click(); return; }
@@ -1028,7 +1032,11 @@ function listKeys(input, list, { stale = () => false, refresh = null } = {}) {
     mark(all[next]);
   });
 }
-function fineLi(t) { const li = document.createElement('li'); li.className = 'sr-none'; li.textContent = t; return li; }
+function fineLi(t) { const li = document.createElement('li'); li.className = 'sr-none'; li.setAttribute('role', 'none'); li.textContent = t; return li; } // (in a listbox: no option)
+// said to a screen reader (the focus stays on the button: a result's count,
+// a message, was not heard) -- cleared first, so the same words again are said
+let announceTimer = null;
+function announce(t) { const el = $('announce'); el.textContent = ''; clearTimeout(announceTimer); announceTimer = setTimeout(() => { el.textContent = t; }, 60); }
 // (an error in a panel's list: said by a screen reader as it comes)
 function errLi(t) { const li = fineLi(t); li.setAttribute('role', 'alert'); return li; }
 function renderPreview(p, value) {
@@ -1077,8 +1085,8 @@ async function doValidate() {
   let r;
   try { r = await work('validating…', 'validate', { schemaText }); }
   catch (err) { const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = err.message; box.append(li); return; }
-  if (r.valid) { box.append(fineLi('✓ valid against the schema')); return; }
-  box.append(fineLi(`${r.total.toLocaleString()} error${r.total === 1 ? '' : 's'}${r.total > r.errors.length ? ` (the first ${r.errors.length} shown)` : ''}`));
+  if (r.valid) { box.append(fineLi('✓ valid against the schema')); announce('valid against the schema'); return; }
+  box.append(fineLi(`${r.total.toLocaleString()} error${r.total === 1 ? '' : 's'}${r.total > r.errors.length ? ` (the first ${r.errors.length} shown)` : ''}`)); announce(box.lastChild.textContent);
   for (const e of r.errors) {
     const li = document.createElement('li'); li.className = 'lint-error';
     li.textContent = `${jsonPath(e.parts)} ${e.message}`;
@@ -1144,6 +1152,7 @@ async function runJsonPath() {
   if (!state.rootDesc) return;
   let r; try { r = await work('querying…', 'jsonpath', { expr }); } catch (err) { box.append(errLi(err.message)); return; }
   box.append(fineLi(r.more ? `more than ${r.total.toLocaleString()} matches (the first ${Math.min(200, r.total)} shown)` : `${r.total.toLocaleString()} match${r.total === 1 ? '' : 'es'}${r.total > 200 ? ' (the first 200 shown)' : ''}`));
+  announce(box.lastChild.textContent);
   for (const m of r.matches.slice(0, 200)) {
     const li = document.createElement('li');
     li.textContent = m.path + ' = ' + m.preview; // (worker: jsonpath.js previewJSON, a big integer as its digits)
@@ -1232,6 +1241,7 @@ async function runDiff() {
   let r; try { r = await work('comparing…', 'diff', req); } catch (err) { box.append(errLi(err.message)); return; }
   if (!r.otherOk) box.append(fineLi('the second document has syntax errors; diffing its parsed structure'));
   box.append(fineLi(r.more ? `more than ${r.changes.length.toLocaleString()} changes (the first ${r.changes.length.toLocaleString()} found)` : `${r.changes.length} change${r.changes.length === 1 ? '' : 's'}`));
+  announce(box.lastChild.textContent);
   for (const c of r.changes.slice(0, 300)) {
     const li = document.createElement('li');
     li.className = 'diff-' + c.kind;
@@ -1308,7 +1318,7 @@ let tellTimer = null;
 // a pointer over it or the focus in it holds it -- WCAG 2.2.1)
 let tellMs = 0, tellHeld = false;
 function tell(msg, ms = /^(could not|fix |bad |no |the |not |wait |repair failed|worker|paste |editing needs|that |too |clipboard)|^\w+: |\b(refused|failed|too large|could not)\b/i.test(msg) ? 10000 : 4000) {
-  const el = $('tell'); el.textContent = msg; el.hidden = false; clearTimeout(tellTimer); tellMs = ms;
+  const el = $('tell'); el.textContent = msg; el.hidden = false; clearTimeout(tellTimer); tellMs = ms; announce(msg);
   if (ms && !tellHeld) tellTimer = setTimeout(() => { el.hidden = true; }, ms); // (one coming while the pointer is over it: held too)
 }
 $('tell').addEventListener('pointerenter', () => { tellHeld = true; clearTimeout(tellTimer); });
@@ -1383,6 +1393,17 @@ listKeys($('jpathinput'), $('transformresults'));
 // (a match picked, then the query typed over: Enter runs the new query)
 $('jpathinput').addEventListener('input', () => { for (const r of $('transformresults').querySelectorAll('li.active')) { r.classList.remove('active'); r.setAttribute('aria-selected', 'false'); } $('jpathinput').removeAttribute('aria-activedescendant'); });
 $('jqinput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runJq(); } });
+// (the problems list: Up/Down/Home/End move among its items, one Tab stop)
+$('linttoggle').setAttribute('aria-controls', 'lintlist');
+$('lintlist').addEventListener('keydown', (e) => {
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+  const l = [...$('lintlist').children].filter((li) => li.getAttribute('role') === 'button'), i = l.indexOf(document.activeElement);
+  if (!l.length) return;
+  e.preventDefault();
+  const n = e.key === 'Home' ? 0 : e.key === 'End' ? l.length - 1 : Math.max(0, Math.min(l.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)));
+  for (const li of l) li.tabIndex = li === l[n] ? 0 : -1;
+  l[n].focus();
+});
 $('linttoggle').addEventListener('click', () => { $('lintlist').hidden = !$('lintlist').hidden; $('linttoggle').setAttribute('aria-expanded', String(!$('lintlist').hidden)); });
 $('emptyopen').addEventListener('click', () => $('file').click());
 $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sample.json' }));

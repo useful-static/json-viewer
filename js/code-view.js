@@ -19,6 +19,7 @@ const TOKEN = /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)
 
 function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
 
+let codeViews = 0; // (row ids unique across views)
 export function highlightLine(line) {
   // A pathological single line (a whole compact document on one line) must not
   // run the token regex over megabytes: highlight a prefix, escape the rest.
@@ -146,6 +147,7 @@ export function createCode(container, opts = {}) {
   container.setAttribute('role', 'list');
   container.setAttribute('aria-label', (opts.language === 'yaml' ? 'YAML' : 'JSON') + ' source, read-only');
   container.tabIndex = 0;
+  const idBase = 'cl' + (++codeViews) + '-';
   // (the container outlives the view -- #code, reused by the next one: its
   // listeners go with destroy(), or each old view, its text and its scroll
   // redraw stayed, one per New or Done)
@@ -223,7 +225,7 @@ export function createCode(container, opts = {}) {
       if (old) {
         old.classList.toggle('selected', !!(selRange && i >= selRange.startLine && i <= selRange.endLine));
         old.style.top = i * ROW_H + shift + 'px';
-        if (i === cursorLine) old.setAttribute('aria-current', 'true'); else old.removeAttribute('aria-current');
+        if (i === cursorLine) { old.setAttribute('aria-current', 'true'); container.setAttribute('aria-activedescendant', old.id); } else old.removeAttribute('aria-current');
         kept.set(i, old); frag.append(old);
         continue;
       }
@@ -235,8 +237,9 @@ export function createCode(container, opts = {}) {
       el.style.top = i * ROW_H + shift + 'px';
       el.style.height = ROW_H + 'px';
       el.setAttribute('role', 'listitem');
+      el.id = idBase + i; // (the focus is the list's: aria-activedescendant names the cursor's line)
       // (no name of its own: "line N" hid the line's text; its gutter says the number)
-      if (i === cursorLine) el.setAttribute('aria-current', 'true');
+      if (i === cursorLine) { el.setAttribute('aria-current', 'true'); container.setAttribute('aria-activedescendant', el.id); }
       const gut = document.createElement('span');
       gut.className = 'code-gutter';
       gut.textContent = i + 1;

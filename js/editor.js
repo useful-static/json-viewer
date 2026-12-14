@@ -92,7 +92,8 @@ export async function createEditor(container, opts = {}) {
     EditorView.theme({
       '&': { fontSize: '13px', height: '100%', color: 'var(--fg)', backgroundColor: 'var(--bg)' },
       '.cm-scroller': { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', overflow: 'auto' },
-      '&.cm-focused': { outline: 'none' },
+      '&.cm-focused': { outline: '2px solid var(--accent)', outlineOffset: '-2px' }, // (none: the focus showed as a caret alone)
+      '&.cm-focused .cm-activeLine': { boxShadow: 'inset 3px 0 0 var(--accent)' },
       '.cm-gutters': { backgroundColor: 'var(--bg)', color: 'var(--muted)', borderRight: '1px solid var(--line)' },
       '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'var(--sel)' },
       '.cm-content': { caretColor: 'var(--fg)' },

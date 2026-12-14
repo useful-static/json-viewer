@@ -102,6 +102,8 @@ export function createFold({ row, more, btn, panel }) {
     if (l[n]) l[n].focus();
   });
   document.addEventListener('click', (e) => { if (!panel.hidden && !more.contains(e.target)) setOpen(false); });
+  // (as the menus: Tabbed out of, it closes -- it stayed open over the editor)
+  document.addEventListener('focusin', (e) => { if (!panel.hidden && !more.contains(e.target)) setOpen(false); });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !panel.hidden) { setOpen(false); btn.focus(); }
   });

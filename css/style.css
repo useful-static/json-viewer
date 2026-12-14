@@ -120,6 +120,9 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; position: relative
 .code-row, .tree-row { position: absolute; left: 0; right: 0; display: flex; align-items: center; white-space: pre; }
 .code-row { height: 20px; }
 .code-row.selected, .tree-row.selected { background: var(--sel); }
+/* (the keyboard's row: the tint alone was 1.14-1.18:1 against the pane) */
+.tree-row.selected, .code-row[aria-current="true"] { box-shadow: inset 3px 0 0 var(--accent); }
+.code:focus-visible .code-row[aria-current="true"], .tree:focus-visible .tree-row.selected { box-shadow: inset 3px 0 0 var(--accent), inset 0 0 0 1px var(--accent); }
 .code-row.has-error .code-gutter { color: var(--err); font-weight: 700; }
 .code-gutter { flex: 0 0 52px; text-align: right; padding-right: 10px; color: var(--muted); user-select: none; }
 .code-gutter.err { cursor: help; }
@@ -159,6 +162,7 @@ button.selpath:hover { text-decoration: underline; }
 .results { list-style: none; margin: 0; padding: 0 12px 12px; overflow: auto; min-height: 0; flex: 1 1 auto; } /* (it scrolls, the panel's head and box staying: the panel scrolling too was two scrollbars, results 12 px tall) */
 .results li { padding: 5px 6px; border-radius: 6px; cursor: pointer; font-size: 12px; }
 .results li:hover, .results li.active { background: var(--sel); }
+.results li.active { box-shadow: inset 3px 0 0 var(--accent); }
 .sr-path { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--accent-text); }
 .sr-kind { color: var(--muted); } .sr-prev { color: var(--fg); }
 .sr-none { color: var(--muted); cursor: default; }
@@ -173,6 +177,8 @@ button.selpath:hover { text-decoration: underline; }
 .help { width: 100%; border-collapse: collapse; padding: 8px 12px; }
 .help td { padding: 3px 12px; font-size: 13px; }
 .help td:first-child { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--accent-text); white-space: nowrap; }
+@media (max-width: 400px) { .help td:first-child { white-space: normal; } } /* (320 px: the dialog scrolled sideways) */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
 .drop { position: fixed; inset: 0; background: color-mix(in srgb, var(--accent) 12%, transparent); border: 3px dashed var(--accent); display: flex; align-items: center; justify-content: center; font-size: 24px; color: var(--accent); z-index: 50; }
 .tell { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 8px 16px; border-radius: 8px; font-size: 13px; z-index: 60; max-width: calc(100vw - 32px); }
@@ -242,7 +248,7 @@ button.selpath:hover { text-decoration: underline; }
 .preview { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .swatch { width: 24px; height: 24px; border-radius: 4px; border: 1px solid var(--line); display: inline-block; }
 .preview-img { max-width: 100%; max-height: 160px; border-radius: 6px; border: 1px solid var(--line); }
-.preview a { color: var(--accent); word-break: break-all; }
+.preview a { color: var(--accent-text); word-break: break-all; } /* (--accent: 3.9-4.4:1) */
 
 /* M2: schema panel */
 .schemata { width: calc(100% - 24px); margin: 6px 12px; height: 140px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; resize: vertical; }
@@ -255,8 +261,9 @@ button.selpath:hover { text-decoration: underline; }
 /* M3: graph view */
 .graph { overflow: auto; }
 .graph-svg { display: block; }
-.graph-link { fill: none; stroke: var(--line); stroke-width: 1.5; }
-.graph-node rect { fill: var(--pane); stroke: var(--line); stroke-width: 1; }
+/* (--muted: the structure is read from these; --line was 1.26:1) */
+.graph-link { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.graph-node rect { fill: var(--pane); stroke: var(--muted); stroke-width: 1; }
 .graph-node text { font: 11px ui-monospace, Menlo, Consolas, monospace; fill: var(--fg); }
 .graph-node { cursor: pointer; }
 .graph-node:hover rect { stroke: var(--accent); }

@@ -147,10 +147,14 @@ export function createTree(container, opts = {}) {
       el.setAttribute('role', 'treeitem');
       el.id = idBase + row;
       el.setAttribute('aria-level', String(depth + 1));
+      // (the row's place among its siblings: of the rows in the DOM only, a reader
+      // said "9 of 33" in an array of 10,000)
+      { const pe = seg.root ? null : expanded.get(seg.path); if (seg.root) { el.setAttribute('aria-setsize', '1'); el.setAttribute('aria-posinset', '1'); } else if (pe) { el.setAttribute('aria-setsize', String(pe.size)); el.setAttribute('aria-posinset', String(childIndex + 1)); } }
       if (hasChildren) el.setAttribute('aria-expanded', String(isOpen));
       if (path !== null && path === selectedPath) el.setAttribute('aria-selected', 'true');
       const toggle = document.createElement('span');
       toggle.className = 'tree-toggle' + (hasChildren ? '' : ' leaf');
+      toggle.setAttribute('aria-hidden', 'true'); // (aria-expanded says it; "▸" was read in every name)
       toggle.textContent = hasChildren ? (isOpen ? '▾' : '▸') : '';
       const key = document.createElement('span'); key.className = 'tree-key'; key.textContent = String(label).replace(/\r\n|[\n\r\u2028\u2029]/g, '⏎'); // (one line, as a value's)
       const val = document.createElement('span'); val.className = 'tree-val t-' + (desc ? desc.type : 'pending'); val.textContent = summary(desc);

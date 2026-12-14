@@ -227,7 +227,9 @@
 </div>
 
 <div id="drop" class="drop" hidden>Drop to open</div>
-<div id="tell" class="tell" role="status" aria-live="polite" hidden></div>
+<div id="tell" class="tell" hidden></div>
+<!-- (always rendered: a live region made in the same step as its text was not heard; tell() and the result counts speak here) -->
+<div id="announce" class="sr-only" role="status" aria-live="polite"></div>
 <input id="file" type="file" accept=".json,.geojson,.gz,.yaml,.yml,.csv,.tsv,application/json,application/geo+json,application/gzip,application/yaml,text/yaml,text/csv,text/tab-separated-values,text/plain" hidden>
 
 <script type="module" src="js/main.js"></script>
