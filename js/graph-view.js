@@ -5,11 +5,19 @@ const X_GAP = 190, Y_GAP = 34, NODE_W = 150, NODE_H = 26, PAD = 24;
 // (in cells: a wide character -- CJK, Hangul, fullwidth, an emoji -- two;
 // counted as one, a CJK label ran 154-197 px in the 150 px box)
 const WIDE = /[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]|[\u{1f300}-\u{1faff}\u{20000}-\u{3fffd}]/u;
-const cellsOf = (s) => { let w = 0; for (const ch of s) w += WIDE.test(ch) ? 2 : 1; return w; };
+// (by grapheme: a flag cut in half left a lone regional indicator; any
+// emoji -- 🀄 past the U+1F300 block too -- two cells)
+const SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+const graphemes = (s) => (SEG ? Array.from(SEG.segment(s), (g) => g.segment) : Array.from(s));
+const cellW = (g) => (WIDE.test(g) || /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(g) ? 2 : 1);
+const cellsOf = (s) => { let w = 0; for (const g of graphemes(s)) w += cellW(g); return w; };
 function cutCells(s, max) {
-  if (cellsOf(s) <= max) return s;
-  let w = 0, out = '';
-  for (const ch of s) { const cw = WIDE.test(ch) ? 2 : 1; if (w + cw > max - 1) break; w += cw; out += ch; }
+  if (s.length <= max / 2) return s;
+  const gs = graphemes(s);
+  let w = 0; for (const g of gs) w += cellW(g);
+  if (w <= max) return s;
+  let out = ''; w = 0;
+  for (const g of gs) { const cw = cellW(g); if (w + cw > max - 1) break; w += cw; out += g; }
   return out + '…';
 }
 const MAX_CHARS = 18; // 12px monospace: ~7.2px a char, in NODE_W less 8px each side (21 at 12px: 152 px in a 150 px box)

@@ -26,6 +26,11 @@ self.addEventListener('install', (e) => {
     // the page a 404 -- had already written the new modules over the kept
     // ones, the old page beside them: the same name when only sw.js changed)
     await caches.delete(CACHE + '~');
+    // (not tried with no room for it -- ~10.5 MB: a failed install's caches,
+    // deleted, were still counted 85 s after, and the shelf refused 7 bytes)
+    const est = self.navigator && navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate().catch(() => null) : null;
+    if (est && est.quota - est.usage < 16 * 1048576) throw new Error('no room to keep the app offline');
+    const had = await caches.has(CACHE);
     const c = await caches.open(CACHE + '~');
     try {
     // (the page kept as index.html, from './': a host may answer index.html
@@ -34,10 +39,19 @@ self.addEventListener('install', (e) => {
     const page = await fetch('./', { cache: 'no-cache' });
     if (!keepable(page)) throw new Error('the page did not load');
     await c.put(PAGE, await plain(page));
-    await Promise.all(OPTIONAL.map(async (f) => { try { const res = await fetch(f); if (keepable(res)) await c.put(keyOf(new URL(f, self.location.href)), await plain(res)); } catch { /* (not staged: left out) */ } }));
+    // (one not staged -- a 404 -- is left out; the network failing fails the
+    // install, tried again next visit: it activated with 49 of 62 files, the
+    // editor, jq and help missing offline for good)
+    await Promise.all(OPTIONAL.map(async (f) => { const res = await fetch(f); if (keepable(res)) await c.put(keyOf(new URL(f, self.location.href)), await plain(res)); else if (res.status !== 404 && res.status !== 410) throw new Error(`${f}: HTTP ${res.status}`); }));
       const live = await caches.open(CACHE);
       for (const k of await c.keys()) await live.put(k, await c.match(k));
-    } catch (err) { await caches.delete(CACHE + '~'); throw err; } // (a failed install -- the quota reached in the copy too -- leaves no staging copy)
+    } catch (err) {
+      // (a failed install -- the quota reached in the copy too -- leaves no
+      // staging copy, nor a live one it began: a first install's two files
+      // left in it filled a small quota, the shelf refused after)
+      await caches.delete(CACHE + '~'); if (!had) await caches.delete(CACHE);
+      throw err;
+    }
     await caches.delete(CACHE + '~');
     await self.skipWaiting();
   })());
@@ -82,7 +96,14 @@ self.addEventListener('message', (e) => {
         return [u, new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers: res.headers })]; // (read whole now: a body cut off midway failed its put, the ones before it put)
       }));
     } catch { return; } // (offline, or a file failing: the cache as it was)
-    for (const [u, r] of fresh) { if (r) await c.put(u, r); else await c.delete(u); }
+    // (a put failing -- the quota -- puts back the ones before it: 51 new
+    // beside an old one, and every refresh after failing at the same file)
+    const done = [];
+    try {
+      for (const [u, r] of fresh) { const old = await c.match(u); done.push([u, old ? new Response(await old.blob(), { status: old.status, statusText: old.statusText, headers: old.headers }) : null]); if (r) await c.put(u, r); else await c.delete(u); }
+    } catch {
+      for (const [u, old] of done.reverse()) { try { if (old) await c.put(u, old); else await c.delete(u); } catch { /* (as far as it goes) */ } }
+    }
   })());
 });
 function isApp(url) {

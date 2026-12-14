@@ -67,8 +67,18 @@ export async function createEditor(container, opts = {}) {
     return out;
   };
   const bidiIso = ViewPlugin.fromClass(class {
-    constructor(view) { this.decorations = this.build(view); }
-    update(u) { if (u.docChanged || u.viewportChanged) this.decorations = this.build(u.view); }
+    constructor(view) { this.decorations = this.build(view); this.timer = 0; this.view = view; }
+    // (an edit on a long line -- 200,000 characters: 33 ms a key, 1.9 before --
+    // mapped at once, built again after a pause)
+    update(u) {
+      if (u.docChanged) {
+        let long = false;
+        u.changes.iterChangedRanges((a, b, c, d) => { if (!long && u.state.doc.lineAt(c).length > 5000) long = true; });
+        if (long) { this.decorations = this.decorations.map(u.changes); clearTimeout(this.timer); this.timer = setTimeout(() => { this.decorations = this.build(this.view); this.view.dispatch({}); }, 300); return; }
+      }
+      if (u.docChanged || u.viewportChanged) this.decorations = this.build(u.view);
+    }
+    destroy() { clearTimeout(this.timer); }
     build(view) {
       const marks = [], doc = view.state.doc;
       for (const { from, to } of view.visibleRanges) {
@@ -119,7 +129,7 @@ export async function createEditor(container, opts = {}) {
   // grew the heap to 2.9 GB -- but this one slot: the text before the last,
   // which Undo puts back once the editor's own steps are used up)
   const BIG_STEP = 1048576;
-  let bigUndo = null;
+  let bigUndo = null, bigRedo = null;
   const hasLongLine = (t) => { for (let i = 0; i < t.length;) { const j = t.indexOf('\n', i); const e = j < 0 ? t.length : j; if (e - i > LONG_LINE) return true; i = e + 1; } return false; };
   const langExt = () => (plain ? [] : language === 'yaml' ? [yaml(), yamlScalars] : json());
   const label = () => EditorView.contentAttributes.of({ 'aria-label': (language === 'yaml' ? 'YAML' : 'JSON') + ' source editor', spellcheck: 'false' });
@@ -140,7 +150,7 @@ export async function createEditor(container, opts = {}) {
     // (the page's keys, before basicSetup's: Ctrl+Shift+M opened its lint
     // panel, not Minify; Ctrl+Shift+Z redid on Linux and Mac only -- Windows
     // had Ctrl+Y alone, the help saying Ctrl+Shift+Z)
-    ...(keymap ? [keymap.of([{ key: 'Mod-Shift-z', run: (v) => redo(v) }, ...(opts.onMinify ? [{ key: 'Mod-Shift-m', run: () => (opts.onMinify(), true) }] : [])])] : []),
+    ...(keymap ? [keymap.of([{ key: 'Mod-Shift-z', run: (v) => redo(v) || redoBig() }, { key: 'Mod-y', run: (v) => redo(v) || redoBig() }, ...(opts.onMinify ? [{ key: 'Mod-Shift-m', run: () => (opts.onMinify(), true) }] : [])])] : []),
     basicSetup,
     lang.of(langExt()),
     labelC.of(label()),
@@ -157,6 +167,7 @@ export async function createEditor(container, opts = {}) {
       if (u.docChanged && !plain && u.state.doc.length > HIGHLIGHT_MAX) { clearTimeout(plainTimer); plainTimer = setTimeout(recheck, 0); }
       else if (u.docChanged && (plain || u.state.doc.length > LONG_LINE)) { clearTimeout(plainTimer); plainTimer = setTimeout(recheck, 500); }
       if (!u.docChanged || suppress) return;
+      bigRedo = null; // (an edit after an Undo: no Redo, as the editor's own)
       pending = pending ? pending.compose(u.changes) : u.changes;
       if (opts.onChange) opts.onChange();
     }),
@@ -190,23 +201,46 @@ export async function createEditor(container, opts = {}) {
   ];
   const view = new EditorView({ parent: container, state: EditorState.create({ doc: '', extensions: extensions() }) });
   // a whole-text step kept out of the history (BIG_STEP): a fresh state, the
-  // text before it in the one slot; the caret kept where it can be
-  function bigStep(doc) {
-    const prev = view.state.doc, head = Math.min(view.state.selection.main.head, doc.length);
-    view.setState(EditorState.create({ doc, selection: { anchor: head }, extensions: extensions() }));
-    bigUndo = prev;
+  // text before it in the one slot (and Undo's in a redo slot), with what a
+  // fresh state loses put back: the caret's line (or the selection the slot
+  // kept) and the scroll, highlighting re-checked, the focus, an open find box
+  // and its query (it closed, the focus on the page: typing went nowhere)
+  const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '');
+  function fresh(doc, keep) {
+    const st = view.state, head = st.selection.main.head;
+    const was = { doc: st.doc, anchor: st.selection.main.anchor, head, scrollTop: view.scrollDOM.scrollTop };
+    const panel = view.dom.querySelector('.cm-search');
+    const query = panel ? (panel.querySelector('input[name=search]') || {}).value : null;
+    const act = document.activeElement;
+    const inPanel = panel && act && panel.contains(act) ? act.getAttribute('name') : null;
+    const hadFocus = view.hasFocus || (act && view.dom.contains(act));
+    let sel;
+    if (keep) sel = { anchor: Math.min(keep.anchor, doc.length), head: Math.min(keep.head, doc.length) };
+    else { const ln = Math.min(st.doc.lineAt(head).number, doc.lines); const at = doc.line(ln).from; sel = { anchor: at, head: at }; }
+    const p = isPlain(doc.toString()); plain = p;
+    view.setState(EditorState.create({ doc, selection: sel, extensions: extensions() }));
+    view.scrollDOM.scrollTop = keep ? keep.scrollTop : was.scrollTop;
+    if (query !== null && query !== undefined) {
+      view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', keyCode: 70, ctrlKey: !IS_MAC, metaKey: IS_MAC, bubbles: true, cancelable: true }));
+      const np = view.dom.querySelector('.cm-search');
+      const qi = np && np.querySelector('input[name=search]');
+      if (qi) { qi.value = query; qi.dispatchEvent(new Event('input', { bubbles: true })); qi.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true })); }
+      const f = np && inPanel ? np.querySelector(`[name="${inPanel}"]`) : null;
+      if (f) f.focus(); else if (hadFocus && !inPanel) view.focus();
+    } else if (hadFocus) view.focus();
+    return was;
   }
-  // that slot put back -- an edit as any other: the page re-parses it
-  function undoBig() {
-    if (!bigUndo) return false;
-    const back = bigUndo; bigUndo = null;
-    const cs = view.state.changes({ from: 0, to: view.state.doc.length, insert: back });
-    const head = Math.min(view.state.selection.main.head, back.length);
-    view.setState(EditorState.create({ doc: back, selection: { anchor: head }, extensions: extensions() }));
+  function bigStep(doc) { bigUndo = fresh(doc, null); bigRedo = null; }
+  // the slot put back -- an edit as any other: the page re-parses it
+  function swapBig(slot) {
+    const cs = view.state.changes({ from: 0, to: view.state.doc.length, insert: slot.doc });
+    const was = fresh(slot.doc, slot);
     pending = pending ? pending.compose(cs) : cs;
     if (opts.onChange) opts.onChange();
-    return true;
+    return was;
   }
+  function undoBig() { if (!bigUndo) return false; const s0 = bigUndo; bigUndo = null; bigRedo = swapBig(s0); return true; }
+  function redoBig() { if (!bigRedo) return false; const s0 = bigRedo; bigRedo = null; bigUndo = swapBig(s0); return true; }
   const clamp = (n) => Math.max(0, Math.min(n, view.state.doc.length));
   const applyDiags = (errors) => {
     const diags = (errors || []).filter((e) => e.severity !== 'warning').map((e) => {
@@ -244,7 +278,7 @@ export async function createEditor(container, opts = {}) {
       try {
         if (undoable && (doc.length > BIG_STEP || view.state.doc.length > BIG_STEP)) bigStep(doc);
         else if (undoable) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc }, userEvent: 'format' });
-        else { bigUndo = null; view.setState(EditorState.create({ doc, extensions: extensions() })); }
+        else { bigUndo = null; bigRedo = null; view.setState(EditorState.create({ doc, extensions: extensions() })); }
       } finally { suppress = false; filling = false; pending = null; if (undoable) lock(false); }
       mark('jp:edit-fill-view');
       if (wantDiags) { applyDiags(wantDiags); wantDiags = null; }
@@ -296,7 +330,7 @@ export async function createEditor(container, opts = {}) {
     scrollToOffset(off) { if (!filling) view.dispatch({ effects: EditorView.scrollIntoView(clamp(off), { y: 'center' }) }); },
     cursorOffset() { return view.state.selection.main.head; },
     undo() { return undo(view) || undoBig(); }, // (false: nothing to undo)
-    redo() { redo(view); },
+    redo() { return redo(view) || redoBig(); },
     focus() { view.focus(); },
     clear() { this.setText(''); },
     destroy() { gen++; view.destroy(); },

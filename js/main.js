@@ -739,9 +739,9 @@ async function onNav1() {
     newDoc(); shownEntry = 0;
     // (an entry that had a document no longer kept -- past the last 8: said,
     // not an empty page unexplained)
-    if (id) notKept();
+    if (id) notKept(id);
   }
-  else if (id) notKept();
+  else if (id) notKept(id);
   else $('urlwarn').hidden = true; // (an entry's failure card: not this one's) // (a load still going is cancelled: it landed on this entry)
 }
 // (framed by another site: shown as a link only -- frame-ancestors is a
@@ -760,7 +760,14 @@ function fragOnly(frag, params) {
 }
 // (said on the empty page's card, as a failed load is: a toast was gone by the
 // time it was read)
-function notKept() { $('urlwarn').hidden = false; $('urlwarn').textContent = `that document is no longer kept — the last ${ENTRY_KEEP} opened are, up to ${fmtBytes(ENTRY_MAX)} each. Open it again to see it.`; }
+// (an entry of an earlier load of the page: forgotten by the reload, not by
+// the cap -- "the last 8 are kept" after a reload with 2 open was wrong)
+function notKept(id) {
+  $('urlwarn').hidden = false;
+  $('urlwarn').textContent = String(id).startsWith(ENTRY_RUN + ':')
+    ? `that document is no longer kept — the last ${ENTRY_KEEP} opened are, up to ${fmtBytes(ENTRY_MAX)} each. Open it again to see it.`
+    : 'that document was opened before the page was reloaded — documents are kept only until then. Open it again to see it.';
+}
 async function boot() {
   await initCode();
   const frag = readShareFragment(location.hash);
@@ -970,7 +977,18 @@ function wellFormed(text, type) {
   tell(`${n.toLocaleString()} unpaired surrogate${n === 1 ? '' : 's'} written as U+FFFD — ${type === 'application/json' ? 'each follows a backslash, a broken escape' : 'this format has no escape for them'}`, 10000);
   return text;
 }
+// Edits not downloaded nor on the shelf: the browser asks before the page
+// goes -- a reload to take an update dropped them without a word
+let keptText = null;
+function unsaved() {
+  const t = currentText();
+  if (!t || t === keptText) return false;
+  const base = state.orig ?? '';
+  return !(t === base || sameButCR(t, base));
+}
+addEventListener('beforeunload', (e) => { if (unsaved()) { e.preventDefault(); e.returnValue = ''; } });
 function saveAs(text, type, name) {
+  keptText = currentText();
   const blob = new Blob([wellFormed(text, type)], { type });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name; a.click();
@@ -1354,7 +1372,9 @@ async function runJq() {
   // the session -- a large run's worker ended, the next starts afresh)
   // (and a run that aborted -- out of memory: [range(1e8)] held 1.7 GB after
   // -- or gave a large result)
-  const aborted = r.error != null && /Aborted\(|out of memory|Invalid array length|allocation failed/i.test(r.error);
+  // (the engine's own words only: "Aborted(by user)" in a value jq quoted in
+  // its error read as out of memory, the worker ended)
+  const aborted = r.error != null && (/^Aborted\(\)(?:\. Build with -sASSERTIONS[^]*)?$|^Aborted\([^)]*\)\. Build with -sASSERTIONS/.test(r.error.trim()) || /^(?:RangeError: )?(?:Invalid array length|Array buffer allocation failed|Out of memory)$/i.test(r.error.trim()));
   if (aborted) r.error = 'ran out of memory — the result is too large (try a filter that keeps less)';
   if (!r.stopped && (state.len > 8 << 20 || aborted || (r.out && r.out.length > 8 << 20))) end();
   if (r.stopped) { if (!jqStop) box.append(fineLi('jq: stopped')); return; }
@@ -1485,7 +1505,7 @@ function shelfError(err) {
 async function doShelfSave() {
   if (!state.len) { tell('no document open — open, paste or drop one first'); return; }
   const name = $('shelfname').value.trim() || 'document';
-  try { await shelfSave(name, asLoaded(currentText()), state.kind, { bom: !!state.bom }); tell('saved to shelf'); refreshShelf(); } catch (err) { tell('shelf: ' + shelfError(err)); }
+  try { const kept = currentText(); await shelfSave(name, asLoaded(kept), state.kind, { bom: !!state.bom }); keptText = kept; tell('saved to shelf'); refreshShelf(); } catch (err) { tell('shelf: ' + shelfError(err)); }
 }
 
 // -- theme / help / tell ---------------------------------------------------
@@ -1503,7 +1523,7 @@ function tell(msg, ms0 = /^(could not|fix |bad |no |the |not |wait |repair faile
   if (ms && !tellHeld) tellTimer = setTimeout(() => { if (workerDead && msg !== WORKER_DEAD) tell(WORKER_DEAD, 0); else el.hidden = true; }, ms); // (one coming while the pointer is over it: held too)
 }
 $('tell').addEventListener('pointerenter', () => { tellHeld = true; clearTimeout(tellTimer); });
-$('tell').addEventListener('pointerleave', () => { tellHeld = false; if (tellMs && !$('tell').hidden) tellTimer = setTimeout(() => { $('tell').hidden = true; }, 2000); });
+$('tell').addEventListener('pointerleave', () => { tellHeld = false; if (tellMs && !$('tell').hidden) tellTimer = setTimeout(() => { if (workerDead && $('tell').textContent !== WORKER_DEAD) tell(WORKER_DEAD, 0); else $('tell').hidden = true; }, 2000); }); // (the worker failed: that comes back)
 function hideTell(msg) { const el = $('tell'); if (el.textContent === msg) el.hidden = true; }
 function fmtBytes(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
 

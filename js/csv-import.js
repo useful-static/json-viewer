@@ -117,7 +117,7 @@ function cellJSON({ v, q }) {
 // table text -> { text: JSON text, rows, columns }
 // (Excel's first line "sep=;": the delimiter, not the header -- it was read
 // as {"sep=": "a"}, the real header a row)
-const SEP_LINE = /^\uFEFF?sep=(.)\r?\n/i;
+const SEP_LINE = /^\uFEFF?sep=([^\p{L}\p{N}\s"]|\t)\r?\n/iu; // (a delimiter: "sep=x" over "xylophone" is a one-column table's header)
 export function csvToJson(text, delim) {
   const sep = SEP_LINE.exec(text);
   if (sep) { text = text.slice(sep[0].length); if (delim === undefined) delim = sep[1]; }
@@ -172,6 +172,8 @@ export function startsAsJson(text) {
   }
 }
 export function looksLikeCsv(text) {
+  // (an Excel sep= line: a table, read past it -- a 3-column one was not one)
+  if (SEP_LINE.test(text)) return true;
   const s = text.replace(/^﻿/, '').trimStart();
   // (nor a comment: "// config\n{...}" -- JSONC -- read as a table of it)
   // (comments, then JSON: "// config\n{...}" -- JSONC; "//host/share,1" is a table)

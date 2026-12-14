@@ -139,7 +139,7 @@ async function fetchBytes(url) {
     // (the origin alone as the Referer -- some hosts refuse a fetch with
     // none, and the page's own policy is no-referrer; the worker's address
     // has no ?src= in it either way)
-    const res = await fetch(url, { signal: ac.signal, referrerPolicy: 'strict-origin-when-cross-origin' });
+    const res = await fetch(url, { signal: ac.signal, referrerPolicy: 'strict-origin-when-cross-origin', cache: 'no-store' }); // (not kept on the device: a ?src= document opened offline after a restart, from the browser's HTTP cache)
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const ct = /charset\s*=\s*"?([^";\s]+)/i.exec(res.headers.get('Content-Type') || '');
     fetchCharset = ct ? ct[1] : null; fetchType = (res.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
@@ -153,12 +153,15 @@ async function fetchBytes(url) {
     const reader = res.body.getReader();
     const chunks = []; let total = 0;
     // (a byte now and then reset the stall timer for ever: 1 byte each 10 s
-    // was still "fetching" at 90 s -- past a minute, under 1 KB/s is given up)
-    const t0 = Date.now();
+    // was still "fetching" at 90 s -- given up when the last minute brought
+    // under 4 KB; the whole time's average cut a slow start then 4 KB/s)
+    const t0 = Date.now(), marks = [[t0, 0]];
     for (;;) {
       arm();
-      const secs = (Date.now() - t0) / 1000;
-      if (secs > 60 && total / secs < 1024) { slow = `the server is sending too slowly (${total.toLocaleString()} bytes in ${Math.round(secs)} s)`; reader.cancel().catch(() => {}); ac.abort(); throw new Error(slow); }
+      const now = Date.now();
+      while (marks.length > 1 && now - marks[1][0] >= 60000) marks.shift();
+      if (now - t0 > 60000 && now - marks[0][0] >= 60000 && total - marks[0][1] < 4096) { slow = `the server is sending too slowly (${(total - marks[0][1]).toLocaleString()} bytes in the last minute)`; reader.cancel().catch(() => {}); ac.abort(); throw new Error(slow); }
+      marks.push([now, total]);
       const { done, value } = await reader.read();
       if (done) break;
       total += value.length;

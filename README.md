@@ -44,7 +44,9 @@ Limits: a document up to 100 MiB; a share link up to 2 MiB (a warning past
 32 KiB, which chat apps may cut); documents up to 10 MiB open in the editor,
 larger ones read-only (Edit edits them; a YAML one past 1 MiB, as an edit
 that makes a parse error converts all of it -- 28 s at 10 MiB); past 2 MiB the
-editor does not highlight (it cost each key 100 ms at 10 MB); the table shows
+editor does not highlight (it cost each key 100 ms at 10 MB); past 1 MiB a
+Format, Minify or Repair is undone on its own, the edits before it no longer
+(each kept the whole text: 2.9 GB after 100); the table shows
 the first 1,000
 columns (CSV export has all); nesting up to 1,000 levels (deeper is a parse
 error). YAML is read as YAML 1.2: a `<<` merge key merges only under a

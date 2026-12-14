@@ -5,6 +5,7 @@
 // jq 1.7 (vendor/jq.mjs: deps/jq-entry.mjs) keeps the numbers it passes
 // through as written.
 // in:  { id, text, filter }   out: { id, out } | { id, error }
+import { loadLib } from './lib-load.js';
 let jq = null;
 // (jq.wasm failing to compile rejects inside the library, caught by no one:
 // said as the run's failure, not left uncaught)
@@ -15,7 +16,8 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { //
   running = id;
   try {
     if (!jq) {
-      try { jq = await (await import('../vendor/jq.mjs')).default; } catch (err) { self.postMessage({ id, error: 'could not be loaded — try again (' + String((err && err.message) || err).split('\n')[0] + ')', loadFailed: true }); return; }
+      // (loadLib: offline, said as offline -- "try again" never helps there)
+      try { jq = await (await loadLib(new URL('../vendor/jq.mjs', import.meta.url), 'jq', Infinity)).default; } catch (err) { self.postMessage({ id, error: String((err && err.message) || err).split('\n')[0].replace(/^jq /, '') }); return; }
     }
     const out = await jq.raw(text, filter);
     self.postMessage({ id, out: out === undefined ? '' : typeof out === 'string' ? out : JSON.stringify(out, null, 2) }); // (undefined: no output -- `empty` -- which threw on the page)

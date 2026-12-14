@@ -40,20 +40,28 @@ export async function urlFailText(url, err, env = globalThis) {
       return r.type === 'opaqueredirect' || (r.status >= 300 && r.status < 400);
     } catch { return false; }
   };
-  const loop = `could not fetch ${url}: ${host || 'the site'} answered with redirects that did not end (a redirect loop, or too many) — check the address`;
-  if (!host) return (await redirected()) ? loop : `could not fetch ${url}: this site did not answer. Check the connection, then try again.`;
+  // (only when followed they lead nowhere -- a loop, or to an address the
+  // browser does not fetch: a redirect to a site without CORS is that site's
+  // refusal, said as such; asked only then, no request more when it answered)
+  const loop = `could not fetch ${url}: ${host || 'the site'} answered with redirects that do not lead to the file (a redirect loop, too many, or to an address the browser does not fetch) — check the address`;
+  const followed = async () => {
+    try {
+      const timeout = typeof env.AbortSignal?.timeout === 'function' ? { signal: env.AbortSignal.timeout(8000) } : {};
+      await env.fetch(full, { method: 'HEAD', mode: 'no-cors', cache: 'no-store', ...timeout });
+      return true;
+    } catch { return false; }
+  };
+  if (!host) {
+    if (!(await redirected())) return `could not fetch ${url}: this site did not answer. Check the connection, then try again.`;
+    return (await followed()) ? `Warning: this site redirected to another that would not let this page read the file (no CORS: the address it redirected to must send Access-Control-Allow-Origin). Download the file and drop it here.` : loop;
+  }
   const drop = 'Download the file and drop it here.';
   if (env.crossOriginIsolated) {
     return `Warning: this page could not read the file from ${host}. The file is not there, the site does not let other web pages load it `
       + `(no CORS: ${host} must send Access-Control-Allow-Origin), or it did not answer. The browser does not say which. ${drop}`;
   }
-  let answered = false;
-  try {
-    const timeout = typeof env.AbortSignal?.timeout === 'function' ? { signal: env.AbortSignal.timeout(8000) } : {};
-    await env.fetch(full, { method: 'HEAD', mode: 'no-cors', cache: 'no-store', ...timeout });
-    answered = true;
-  } catch { /* the host did not answer */ }
-  if (await redirected()) return loop; // (answered or not: a loop fails the probe above too)
+  const answered = await followed();
+  if (!answered && (await redirected())) return loop;
   return answered
     ? `Warning: ${host} answered but would not let this page read the file (no CORS: it — or an address it redirected to — must send Access-Control-Allow-Origin). The file may also not be there. ${drop}`
     : `could not fetch ${url}: ${host} did not answer (it may be down, or the address is wrong).`;
