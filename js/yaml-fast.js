@@ -35,15 +35,35 @@ export function decimalJson(s) {
 // (12345678901234567890123.5 was "1.2345678901234568e+22", 1e400
 // "Infinity"): then the exact decimal
 export function numberKey(s, v) {
+  // (15 characters at most, a normal double: 15 digits at most, which a double
+  // keeps -- its own text, without the decimal's work)
+  if (typeof s === 'string' && s.length <= 15 && Math.abs(v) >= 2.2250738585072014e-308 && Math.abs(v) < Infinity && !s.includes('_')) return String(v);
   const ex = typeof s === 'string' ? decimalJson(s) : null;
   if (!ex) return String(v);
-  if (!Number.isFinite(v)) return ex;
+  const c = canonDecimal(ex);
+  if (!Number.isFinite(v)) return c;
   // (1e-400 was the key "0", 2.5e-324 "5e-324": a subnormal or zero double
   // of a decimal with digits -- the decimal)
-  if (Math.abs(v) < 2.2250738585072014e-308 && /[1-9]/.test(ex.replace(/[eE].*$/, ''))) return ex;
-  const digits = ex.replace(/^-/, '').replace(/[eE].*$/, '').replace('.', '').replace(/^0+/, '').replace(/0+$/, '');
-  // (exact, its fraction's trailing zeros gone: 1.50 is the key "1.5", as a double writes it)
-  return digits.length > 15 ? ex.replace(/^(-?\d+)\.(\d*?)0+(?=[eE]|$)/, (_, i, f) => (f ? `${i}.${f}` : i)) : String(v);
+  if (Math.abs(v) < 2.2250738585072014e-308 && c !== '0') return c;
+  return c.replace(/^-/, '').replace(/e.*$/, '').replace('.', '').replace(/^0+/, '').length > 15 ? c : String(v);
+}
+// An exact decimal ("-0012.3400e5" as decimalJson writes it) as JavaScript
+// writes a number -- its digits, no zeros before or after, a plain form from
+// 1e-7 to 1e21, else d.ddde+N: one text for one number (1.5e-310 and
+// 1.50e-310 were two keys; 12345678901234567890123.5 and .50 one)
+export function canonDecimal(ex) {
+  const m = /^(-?)(\d*)(?:\.(\d*))?(?:e([-+]?\d+))?$/i.exec(ex);
+  if (!m) return ex;
+  let d = (m[2] || '') + (m[3] || ''), n = (m[2] || '').length + Number(m[4] || 0);
+  const lead = /^0*/.exec(d)[0].length; d = d.slice(lead); n -= lead;
+  d = d.replace(/0+$/, '');
+  if (!d) return '0';
+  const k = d.length, sign = m[1];
+  if (k <= n && n <= 21) return sign + d + '0'.repeat(n - k);
+  if (0 < n && n <= 21) return sign + d.slice(0, n) + '.' + d.slice(n);
+  if (-6 < n && n <= 0) return sign + '0.' + '0'.repeat(-n) + d;
+  const e = n - 1;
+  return sign + d[0] + (k > 1 ? '.' + d.slice(1) : '') + 'e' + (e >= 0 ? '+' : '-') + Math.abs(e);
 }
 const CORE_NUM = /^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+|[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
 const NULLS = new Set(['~', 'null', 'Null', 'NULL']);

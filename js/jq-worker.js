@@ -18,7 +18,7 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { //
       try { jq = await (await import('../vendor/jq.mjs')).default; } catch (err) { self.postMessage({ id, error: 'could not be loaded — try again (' + String((err && err.message) || err).split('\n')[0] + ')', loadFailed: true }); return; }
     }
     const out = await jq.raw(text, filter);
-    self.postMessage({ id, out: typeof out === 'string' ? out : JSON.stringify(out, null, 2) });
+    self.postMessage({ id, out: out === undefined ? '' : typeof out === 'string' ? out : JSON.stringify(out, null, 2) }); // (undefined: no output -- `empty` -- which threw on the page)
   } catch (err) {
     self.postMessage({ id, error: jqMessage(String((err && err.message) || err)) });
   } finally { if (running === id) running = null; } // (a rejection after the run is not its)

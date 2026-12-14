@@ -22,7 +22,8 @@ of its kind that reads as one): an array of one object per row, keyed by the
 header, numbers as written, an empty cell null and a quoted cell text -- but
 one holding an object's or array's JSON, which reads as that value
 (`js/csv-import.js`);
-the CSV export reads back as the same values (but a string that is itself
+the CSV export reads back as the same values (but a member a row lacks,
+which reads back as null, a string that is itself
 an object's or array's JSON, which reads back as that value, and one a
 spreadsheet would run as a formula -- `=`, `+`, `-`, `@`, a tab or a carriage
 return first, unless it is a number -- which is written with a `'` before it). An array of arrays exports as rows of its
@@ -117,7 +118,7 @@ the WebAssembly parse with `wasm/parse.wasm`, the JS parse without it):
 - `js/yaml.js` — a YAML document: its JSON text and each value's YAML range (yamlDocument), an edit converted where it landed (yamlEdit: only the block-collection entries it touches), a large document converted in pieces side by side (yamlSplit / yamlJoin, the pieces in `js/yaml-piece-worker.js` helpers, which the page starts: `js/yaml-helpers.js`), Format (formatYaml) and JSON-to-YAML export (jsonToYaml), via vendor/yaml.mjs.
 - `js/jsonpath.js`, `js/iregexp.js`, `js/diff.js`, `js/shelf.js` — workbench: JSONPath query (RFC 9535; its match/search by I-Regexp, RFC 9485, in linear time), structural diff, IndexedDB local shelf.
 - `js/csv-import.js` — a CSV/TSV table read as an array of objects (and the sniffing of a text that names no kind).
-- `js/jq-worker.js` — jq (jq-web, WebAssembly) in its own worker, ended past a time or a memory bound.
+- `js/jq-worker.js` — jq (jq-web, WebAssembly) in its own worker: Stop ends a run by ending the worker, and one that ran on a document over 8 MB is ended after it (its memory only grows).
 - `js/lib-load.js`, `js/url-fail.js` — vendored libraries imported with retries; a failed fetch said plainly.
 - `js/fold.js`, `js/menus.js`, `js/tall-scroll.js`, `js/common-ends.js` — the bar's fold into More, its menus, scrolling past the browser's element height, an edit's unchanged ends.
 - `js/main.js` — app orchestration.

@@ -912,15 +912,22 @@ export function yamlDocumentInPieces(Y, text, parts, opts = {}) {
 // A key as the converter writes it, for "is it the same key": a number by
 // its JSON text (12345678901234567890123.5 and .6 are one double, two keys),
 // anything else by its value (1 and "1" stay two, as the library has them)
-const NUM_KEY = new Map();
+// (one pass: an id a key at a time; the library's check, pairwise, compares
+// doubles first -- two doubles apart are two keys, and NaN is never one --
+// and only equal ones by their text: the text of every pair took 30 s on
+// 6,600 keys, and a cache of them cleared at 10,000 lost a repeat)
 function keyId(k) {
-  if (typeof k.value !== 'number') return k.value;
-  const t = numberKey(k.source, k.value);
-  let id = NUM_KEY.get(t);
-  if (!id) { if (NUM_KEY.size > 10000) NUM_KEY.clear(); id = { t }; NUM_KEY.set(t, id); }
-  return id;
+  const v = k.value;
+  if (typeof v !== 'number') return v;
+  if (v !== v) return {}; // (NaN: no key repeats it, as the library has it)
+  return '\u0000n' + numberKey(k.source, v);
 }
-const sameKey = (a, b) => a === b || (a && b && 'value' in a && 'value' in b && keyId(a) === keyId(b));
+const sameKey = (a, b) => {
+  if (a === b) return true;
+  if (!a || !b || !('value' in a) || !('value' in b)) return false;
+  if (typeof a.value === 'number' && typeof b.value === 'number') return a.value === b.value && numberKey(a.source, a.value) === numberKey(b.source, b.value);
+  return a.value === b.value;
+};
 function duplicateKeys(Y, d, loose = false) {
   const out = [];
   let exact = true;

@@ -26,15 +26,28 @@ export function loadLib(url, what, ms = LIB_WAIT) {
     st.started = now;
     const p = start(href, st).catch((err) => { if (st.pending === p) { st.pending = null; st.n++; } throw err; });
     st.pending = p;
-  } else if (st.gaveUp && !st.done && (st.out < 2 || (st.out < 3 && now - st.started > 3 * ms) || (st.out < 8 && now - st.started > 15 * ms * 2 ** Math.max(0, st.out - 3)))) { // (stalled ones: 3, then one more after 15x the wait, doubling, 8 at most -- one a minute had no end; none more, and a server back later was never asked)
-    // (given up on before: a new request beside the old one -- one at most: each
-    // try's stalled request held one of the 6 a browser keeps per host, and
-    // after 6 tries nothing from the site loaded; both stalled, one more each
-    // 3 x LIB_WAIT, or the library waited on sockets that never settled)
+  } else if (st.gaveUp && !st.done && !st.probing) {
+    // (given up on before: the file asked for again beside the stalled import
+    // -- by a fetch, ended at the wait: a stalled one ends and lets go its
+    // connection (each stalled import held one of the 6 a browser keeps per
+    // host: after 6, nothing from the site loaded), and the try after asks
+    // again (a cap on imports left a server back later never asked). Answered,
+    // the file is imported -- from the cache the fetch filled)
     st.gaveUp = false; st.n++; st.started = now;
-    const old = st.pending, again = start(href, st);
+    const at = `${href}${href.includes('?') ? '&' : '?'}r=${st.n}`;
+    const ac = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ms === Infinity || !ac ? 0 : setTimeout(() => ac.abort(), ms);
+    st.probing = true;
+    const again = fetch(at, ac ? { signal: ac.signal } : {}).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.arrayBuffer(); })
+      .finally(() => { clearTimeout(timer); st.probing = false; })
+      .then(() => { st.out = (st.out || 0) + 1; const q = import(at); q.then(() => { st.out--; }, () => { st.out--; }); return q; });
+    const old = st.pending;
+    let oldDone = false;
+    old.then(() => { oldDone = true; }, () => { oldDone = true; });
     const p = new Promise((res, rej) => { old.then(res, () => {}); again.then(res, rej); });
-    p.catch(() => { if (st.pending === p) { st.pending = null; st.n++; } });
+    // (the check failed, the first import still out: it stays the one waited
+    // on, and the next try checks again -- not a new import beside it)
+    p.catch(() => { if (st.pending !== p) return; if (!oldDone) { st.pending = old; st.gaveUp = true; } else { st.pending = null; st.n++; } });
     st.pending = p;
   }
   const p = st.pending;

@@ -642,9 +642,10 @@ function loadUrl(url, selectPath = null) {
     // Back's too, and the document shown -- another entry's -- stayed)
     navLoad = false;
     if (nav && state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); }
-    // (the link's words, not the page's: no controls, 80 chars at most -- a
-    // whole sentence after the address read as this page telling you something)
-    { const u = plainName(url).replace(/\s+/g, ' '); tell(`could not fetch “${u.length > 80 ? cutText(u, 79) + '…' : u}”: not a URL`); } return;
+    // (none of the link's words: a sentence after the address, quoted and cut
+    // to 80, still read as this page telling you something -- a quote in it
+    // closed ours)
+    tell('the link’s ?src= is not a web address — nothing was fetched'); return;
   }
   const path = new URL(abs).pathname.replace(/\.gz$/i, ''), yaml = isYamlName(path), csv = !yaml && csvDelimiterOfName(path);
   // (a path that says nothing of its kind: the server's type, else the text)
@@ -832,13 +833,13 @@ function docName() {
 // own words are the address's, said as such ("Your session expired" as a
 // file name was the page speaking); controls out, 60 characters at most
 // (controls and direction controls out: "evil\u202Egpj.json" shown reversed)
-const plainName = (n) => String(n).replace(/[\u0000-\u001f\u007f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
+const plainName = (n) => String(n).replace(/[\t\n\r\u0085\u2028\u2029]+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '').trim(); // (a line break a space: words ran together)
 // an Insight link's words: the address as the browser reads it -- the host
 // in punycode (a Cyrillic о in gооgle.com shown as xn--...), direction
 // controls out (U+202E showed it reversed)
 function linkText(href) {
   let t = href;
-  try { t = new URL(href).href; } catch { /* (as written) */ }
+  try { t = new URL(href).href; try { t = decodeURI(t); } catch { /* (a bad escape: as the browser has it) */ } } catch { /* (as written) */ } // (the path read, as the address bar shows it: 東京, not %E6%9D%B1...; the host stays punycode)
   return plainName(t);
 }
 function docTitle() {
@@ -1263,7 +1264,8 @@ async function runJq() {
   if (!r.stopped && state.len > 8 << 20) end();
   if (r.stopped) { if (!jqStop) box.append(fineLi('jq: stopped')); return; }
   if (r.error != null) { box.append(errLi('jq: ' + r.error)); return; }
-  const text = r.out;
+  const text = r.out ?? '';
+  if (!text.trim()) { box.append(fineLi('jq: no output')); return; } // (`empty`, `select(false)`)
   // (typed into while it ran: its result is of the text before -- said, as an
   // edit after it says)
   // (ranOn null: a Format meanwhile reset it)
@@ -1314,6 +1316,8 @@ async function runDiff() {
   if (!r.otherOk) box.append(fineLi('the second document has syntax errors; diffing its parsed structure'));
   box.append(fineLi(r.more ? `more than ${r.changes.length.toLocaleString()} changes (the first ${r.changes.length.toLocaleString()} found)` : `${r.changes.length} change${r.changes.length === 1 ? '' : 's'}`));
   announce(box.lastChild.textContent);
+  // (300 listed: say so -- 1,200 changes read as all of them listed)
+  if (r.changes.length > 300) box.append(fineLi(`the first 300 listed`));
   for (const c of r.changes.slice(0, 300)) {
     const li = document.createElement('li');
     li.className = 'diff-' + c.kind;
