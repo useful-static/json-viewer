@@ -154,11 +154,12 @@ export function csvToJson(text, delim = sniffDelimiter(text)) {
 // of fields, at least 2, with at least 2 rows.
 // text that opens as JSON does -- after any comments ("// config\n{...}",
 // JSONC): no table, whatever the server called it
+const WS = /\s*/y;
 export function startsAsJson(text) {
   // (a loop, not a regex: two million comment lines overflowed its stack)
   let i = text.charCodeAt(0) === 0xfeff ? 1 : 0;
   for (;;) {
-    while (i < text.length && /\s/.test(text[i])) i++;
+    WS.lastIndex = i; WS.exec(text); i = WS.lastIndex; // (a char at a time: 50 MB of spaces took 1.4 s)
     if (text.startsWith('//', i)) { const e = text.indexOf('\n', i); if (e < 0) return false; i = e + 1; }
     else if (text.startsWith('/*', i)) { const e = text.indexOf('*/', i + 2); if (e < 0) return false; i = e + 2; }
     else return text[i] === '{' || text[i] === '[';

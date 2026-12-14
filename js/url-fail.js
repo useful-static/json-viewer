@@ -40,7 +40,7 @@ export async function urlFailText(url, err, env = globalThis) {
   let answered = false;
   try {
     const timeout = typeof env.AbortSignal?.timeout === 'function' ? { signal: env.AbortSignal.timeout(8000) } : {};
-    await env.fetch(url, { method: 'HEAD', mode: 'no-cors', cache: 'no-store', ...timeout });
+    await env.fetch(full, { method: 'HEAD', mode: 'no-cors', cache: 'no-store', ...timeout });
     answered = true;
   } catch { /* the host did not answer */ }
   return answered

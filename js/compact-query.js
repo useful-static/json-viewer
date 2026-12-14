@@ -103,6 +103,8 @@ export function searchC(c, query, opts = {}) {
       if ((c.vals && c.vals.has(id)) || maybe(c.start[id] + 1, c.end[id] - 1)) consider(valueOf(c, id), 'value');
     } else if (t === NUM) {
       if (maybe(c.start[id], c.end[id])) consider(rawOf(c, id), 'value');
+    } else if (t === TRUE || t === FALSE || t === NUL) {
+      if (maybe(c.start[id], c.end[id])) consider(t === TRUE ? 'true' : t === FALSE ? 'false' : 'null', 'value'); // (fuzzy.js's)
     }
   };
   walk(0);
@@ -627,6 +629,7 @@ export function tableWindowC(c, parts, from, count) {
       objCount++;
       for (let k = c.first[el]; k >= 0; k = c.next[k]) { const key = keyOf(c, k) ?? ''; if (!seen.has(key)) { seen.add(key); cols.push(key); } }
     }
+    if (objCount && objCount < ids.length && !seen.has('value')) cols.push('value'); // (tree-query's)
     tc = { cols, objCount };
     per.set(id, tc);
   }

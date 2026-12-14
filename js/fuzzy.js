@@ -77,6 +77,9 @@ export function searchTree(root, query, opts = {}) {
       }
     } else if (node.type === 'string') consider(node, node.value, 'value');
     else if (node.type === 'number') consider(node, node.raw, 'value');
+    // (true, false and null too: "true" found no match in {"t": true})
+    else if (node.type === 'boolean') consider(node, String(node.value), 'value');
+    else if (node.type === 'null') consider(node, 'null', 'value');
   }
 }
 // The cap best matches seen: past 2 x cap they are sorted and cut to cap, and

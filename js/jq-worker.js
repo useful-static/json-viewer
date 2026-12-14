@@ -21,7 +21,7 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { //
     self.postMessage({ id, out: typeof out === 'string' ? out : JSON.stringify(out, null, 2) });
   } catch (err) {
     self.postMessage({ id, error: jqMessage(String((err && err.message) || err)) });
-  }
+  } finally { if (running === id) running = null; } // (a rejection after the run is not its)
 };
 
 // jq's stderr as one line: "Non-zero exit code: 3\njq: error: syntax error,

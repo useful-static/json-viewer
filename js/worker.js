@@ -287,6 +287,7 @@ function setHelpers(ports) {
   helpers = ports.map((port) => {
     const h = { port, failed: false, pending: new Map() };
     port.onmessage = (e) => {
+      h.failed = h.failed && h.dead; // (a late answer: alive, asked again -- marked failed for being slow, it stayed so all session)
       const p = h.pending.get(e.data.id);
       if (!p) return;
       h.pending.delete(e.data.id);
@@ -298,7 +299,7 @@ function setHelpers(ports) {
 function helperFailed(i) {
   const h = helpers[i];
   if (!h) return;
-  h.failed = true;
+  h.failed = true; h.dead = true; // (the page saw it fail: not asked again)
   for (const [, p] of h.pending) p.reject(new Error('YAML piece worker failed'));
   h.pending.clear();
 }
@@ -333,7 +334,7 @@ async function yamlInPieces(Y, src) {
   // time this one's took, four times over, then the text converts whole and
   // the helpers that did not answer are not asked again)
   let late;
-  const wait = new Promise((_, rej) => { late = setTimeout(() => rej(new Error('late')), Math.max(3000, 4 * (tc - tb))); });
+  const wait = new Promise((_, rej) => { late = setTimeout(() => rej(new Error('late')), Math.max(10000, 8 * (tc - tb))); });
   try { subs = [sub0, ...(await Promise.race([Promise.all(asks), wait]))]; }
   catch (err) {
     clearTimeout(late);
@@ -392,7 +393,9 @@ async function validate(schemaText) {
   // the first SHOWN_ERRORS, each with its node's parts; the rest only counted
   // (a schema every row of a big array fails has hundreds of thousands)
   const all = validateFn.errors || [];
-  const errors = all.slice(0, SHOWN_ERRORS).map((e) => ({ message: e.message, parts: pointerParts(doc, e.instancePath) }));
+  // (a repeated key: the member the value has -- the last -- as JSONPath and
+  // Diff say it; the first was selected, the error about the other)
+  const errors = all.slice(0, SHOWN_ERRORS).map((e) => ({ message: e.message, parts: lastOfDoc(pointerParts(doc, e.instancePath)) }));
   return { valid, errors, total: all.length };
 }
 

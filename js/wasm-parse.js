@@ -22,7 +22,9 @@ export const wasmParse = { min: 1 << 16, runs: 0, steps: null, noInstance: 0 };
 // (no more than WASM_WAIT: a server that never answered held every parse
 // behind it -- the JS parser runs instead)
 const WASM_WAIT = 5000;
+let loads = 0;
 export async function loadWasm(src) {
+  const mine = ++loads;
   let timer;
   const given = new Promise((res) => { timer = setTimeout(() => res('late'), WASM_WAIT); });
   const got = (async () => {
@@ -35,7 +37,8 @@ export async function loadWasm(src) {
   })().catch(() => null);
   const m = await Promise.race([got, given]);
   clearTimeout(timer);
-  if (m === 'late') { got.then((late) => { if (late) mod = late; }); return false; } // (it may come yet: later parses take it)
+  // (it may come yet: later parses take it -- unless a later load answered)
+  if (m === 'late') { got.then((late) => { if (late && mine === loads) mod = late; }); return false; }
   mod = m;
   return !!m;
 }

@@ -953,6 +953,8 @@ async function runSearch(q) {
     return li;
   }));
   if (!res.matches.length) box.innerHTML = '<li class="sr-none">no match</li>';
+  // (cut, said -- as JSONPath's list says it)
+  else if (res.matches.length > 200) box.append(fineLi(`the best 200 matches shown${res.matches.length >= 500 ? ' (of 500 or more)' : ` of ${res.matches.length}`} — a longer query narrows them`));
 }
 
 // -- M2 insight / table / schema / export ----------------------------------

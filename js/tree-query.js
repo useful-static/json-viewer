@@ -217,6 +217,9 @@ export function tableWindow(root, parts, from, count) {
     for (const el of node.children) {
       if (el.type === 'object') { objCount++; for (const c of el.children) { const k = c.key ?? ''; if (!seen.has(k)) { seen.add(k); cols.push(k); } } }
     }
+    // (an item that is no object: in the "value" column, as CSV has it -- its
+    // row was blank)
+    if (objCount && objCount < node.children.length && !seen.has('value')) cols.push('value');
     tc = { cols, objCount };
     tableCols.set(node, tc);
   }
@@ -228,7 +231,7 @@ export function tableWindow(root, parts, from, count) {
   // (a row's members by key, once: per column, every key walked again)
   for (let i = lo; i < hi; i++) {
     const el = node.children[i];
-    if (el.type !== 'object') { rows.push(columns.map((col) => tableCell(el, col))); continue; }
+    if (el.type !== 'object') { rows.push(columns.map((col) => (col === 'value' ? cellText(el) : ''))); continue; }
     const at = new Map(); for (const m of el.children) at.set(m.key ?? '', m); // (a repeated key: its last member)
     rows.push(columns.map((col) => { const m = at.get(col); return m ? cellText(m.node) : ''; }));
   }

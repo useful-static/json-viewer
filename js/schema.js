@@ -101,6 +101,10 @@ const RFC_DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const RFC_DATE_TIME = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])[Tt]([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?([Zz]|[+-]([01]\d|2[0-3]):[0-5]\d)$/;
 // (the day within its month: 2024-02-30 is no date)
 const dayOk = (v) => { const y = +v.slice(0, 4), m = +v.slice(5, 7), d = +v.slice(8, 10); return d <= [31, (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1]; };
+// RFC 3986's characters: unreserved, reserved, %XX, and [ ] only around an
+// IP literal ("https://ex.com/a{b}" is no URI: a format-aware validator
+// failed the very document the schema came from)
+const URI = /^[A-Za-z][A-Za-z0-9+.-]*:(?:[A-Za-z0-9\-._~:/?#@!$&'()*+,;=]|%[0-9A-Fa-f]{2}|\[[0-9A-Fa-f:.vV]+\])*$/;
 function stringSchema(v) {
   const s = { type: 'string' };
   // (a format the schema will be held to, so only as its RFC says: the
@@ -108,7 +112,7 @@ function stringSchema(v) {
   // schema that failed the very document it came from)
   if (RFC_DATE.test(v) && dayOk(v)) s.format = 'date';
   else if (RFC_DATE_TIME.test(v) && dayOk(v)) s.format = 'date-time';
-  else if (detectKind(v).kind === 'url' && /^[\x21-\x7e]+$/.test(v)) s.format = 'uri'; // (a URI is ASCII: http://é.com is an IRI)
+  else if (detectKind(v).kind === 'url' && URI.test(v)) s.format = 'uri'; // (a URI is ASCII: http://é.com is an IRI)
   else if (v.length <= 254 && EMAIL.test(v) && v.indexOf('@') <= 64 && v.slice(v.indexOf('@') + 1).split('.').every((l) => l.length <= 63)) s.format = 'email'; // (RFC 5321's lengths: a local part 64, a label 63, the whole 254)
   else if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)) s.format = 'uuid';
   return s;
