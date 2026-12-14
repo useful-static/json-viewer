@@ -147,7 +147,10 @@ export async function decodeShare(payload, maxLen = Infinity) {
   // after it read as data, the text decoded wrong)
   // (%20 too: location.hash is not decoded -- a space pasted in reads as it)
   const body = payload.slice(1).replace(/%(?:20|0[9AaDd])|\s+/g, '');
-  if (/[^A-Za-z0-9\-_]/.test(body) || body.length % 4 === 1) throw new Error('the link is damaged: it has characters a share link does not (something was added to it?)');
+  if (/[^A-Za-z0-9\-_]/.test(body)) throw new Error('the link is damaged: it has characters a share link does not (something was added to it?)');
+  // (a length no link has: cut short -- a chat app's limit -- said as such,
+  // not as "added to")
+  if (body.length % 4 === 1) throw new Error('the link is damaged: it was cut short (copy the whole link)');
   const bytes = b64urlToBytes(body);
   let out;
   if (marker === 'z' || marker === 'Z') {

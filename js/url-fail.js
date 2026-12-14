@@ -31,7 +31,17 @@ export async function urlFailText(url, err, env = globalThis) {
   if (env.navigator && env.navigator.onLine === false) {
     return `could not fetch ${url}: this device is offline. Open a file from this device, or try again when online.`;
   }
-  if (!host) return `could not fetch ${url}: this site did not answer. Check the connection, then try again.`;
+  // (an answer that is a redirect, the address not followed to its end: a
+  // loop said as "did not answer" though the server answered 21 times)
+  const redirected = async () => {
+    try {
+      const timeout = typeof env.AbortSignal?.timeout === 'function' ? { signal: env.AbortSignal.timeout(8000) } : {};
+      const r = await env.fetch(full, { redirect: 'manual', cache: 'no-store', credentials: 'omit', ...timeout }); // (cors: no-cors takes no manual redirect)
+      return r.type === 'opaqueredirect' || (r.status >= 300 && r.status < 400);
+    } catch { return false; }
+  };
+  const loop = `could not fetch ${url}: ${host || 'the site'} answered with redirects that did not end (a redirect loop, or too many) — check the address`;
+  if (!host) return (await redirected()) ? loop : `could not fetch ${url}: this site did not answer. Check the connection, then try again.`;
   const drop = 'Download the file and drop it here.';
   if (env.crossOriginIsolated) {
     return `Warning: this page could not read the file from ${host}. The file is not there, the site does not let other web pages load it `
@@ -43,6 +53,7 @@ export async function urlFailText(url, err, env = globalThis) {
     await env.fetch(full, { method: 'HEAD', mode: 'no-cors', cache: 'no-store', ...timeout });
     answered = true;
   } catch { /* the host did not answer */ }
+  if (await redirected()) return loop; // (answered or not: a loop fails the probe above too)
   return answered
     ? `Warning: ${host} answered but would not let this page read the file (no CORS: it — or an address it redirected to — must send Access-Control-Allow-Origin). The file may also not be there. ${drop}`
     : `could not fetch ${url}: ${host} did not answer (it may be down, or the address is wrong).`;

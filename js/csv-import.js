@@ -115,7 +115,13 @@ function cellJSON({ v, q }) {
 }
 
 // table text -> { text: JSON text, rows, columns }
-export function csvToJson(text, delim = sniffDelimiter(text)) {
+// (Excel's first line "sep=;": the delimiter, not the header -- it was read
+// as {"sep=": "a"}, the real header a row)
+const SEP_LINE = /^\uFEFF?sep=(.)\r?\n/i;
+export function csvToJson(text, delim) {
+  const sep = SEP_LINE.exec(text);
+  if (sep) { text = text.slice(sep[0].length); if (delim === undefined) delim = sep[1]; }
+  if (delim === undefined) delim = sniffDelimiter(text);
   let keys = null, rows = 0;
   const out = [];
   const taken = new Set();

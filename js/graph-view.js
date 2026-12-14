@@ -1,8 +1,17 @@
 // json.place graph view (M3): a horizontal node-link tree rendered as SVG from
 // the worker's bounded graph model. x is depth, y is a tidy leaf-order layout.
 // Clicking a node selects its path. The pane scrolls for a large graph.
-import { cutText } from './limits.js';
 const X_GAP = 190, Y_GAP = 34, NODE_W = 150, NODE_H = 26, PAD = 24;
+// (in cells: a wide character -- CJK, Hangul, fullwidth, an emoji -- two;
+// counted as one, a CJK label ran 154-197 px in the 150 px box)
+const WIDE = /[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]|[\u{1f300}-\u{1faff}\u{20000}-\u{3fffd}]/u;
+const cellsOf = (s) => { let w = 0; for (const ch of s) w += WIDE.test(ch) ? 2 : 1; return w; };
+function cutCells(s, max) {
+  if (cellsOf(s) <= max) return s;
+  let w = 0, out = '';
+  for (const ch of s) { const cw = WIDE.test(ch) ? 2 : 1; if (w + cw > max - 1) break; w += cw; out += ch; }
+  return out + '…';
+}
 const MAX_CHARS = 18; // 12px monospace: ~7.2px a char, in NODE_W less 8px each side (21 at 12px: 152 px in a 150 px box)
 
 export function createGraph(container, opts = {}) {
@@ -62,13 +71,12 @@ export function createGraph(container, opts = {}) {
       // a container: its label and size; a scalar: its label, then its value
       // in the value's colour -- MAX_CHARS fit the box, the rest is an ellipsis
       const label = n.label + (n.type === 'object' ? ` {${n.size}}` : n.type === 'array' ? ` [${n.size}]` : '');
-      const cut = (s, max) => (s.length > max ? cutText(s, Math.max(0, max - 1)) + '…' : s);
-      const head = cut(label, MAX_CHARS);
+      const head = cutCells(label, MAX_CHARS);
       const k = document.createElementNS('http://www.w3.org/2000/svg', 'tspan'); k.setAttribute('class', 'graph-key'); k.textContent = head; text.append(k); // (a span of its own: isolated from the value)
-      if (n.preview !== undefined && head.length < MAX_CHARS - 2) {
+      if (n.preview !== undefined && cellsOf(head) < MAX_CHARS - 2) {
         const v = document.createElementNS('http://www.w3.org/2000/svg', 'tspan');
         v.setAttribute('class', 'graph-val');
-        v.textContent = ' ' + cut(n.type === 'string' ? JSON.stringify(n.preview) : n.preview, MAX_CHARS - head.length - 1);
+        v.textContent = ' ' + cutCells(String(n.type === 'string' ? JSON.stringify(n.preview) : n.preview), MAX_CHARS - cellsOf(head) - 1);
         text.append(v);
       }
       const tip = document.createElementNS('http://www.w3.org/2000/svg', 'title');

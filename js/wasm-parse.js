@@ -65,6 +65,21 @@ export function parseFast(text, bytes = null) {
 export function utf8Text(bytes, charset = null) {
   const n = bytes.length;
   const enc = (label) => ({ text: new TextDecoder(label).decode(bytes), utf8: null, encoding: label === 'utf-16le' ? 'UTF-16LE' : label === 'utf-16be' ? 'UTF-16BE' : label });
+  // (UTF-32 by its BOM -- FF FE 00 00 read as UTF-16LE, NULs throughout; the
+  // browser has no UTF-32 decoder: decoded here, a bad unit as U+FFFD)
+  const be32 = n >= 4 && bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 0xfe && bytes[3] === 0xff;
+  if (be32 || (n >= 4 && bytes[0] === 0xff && bytes[1] === 0xfe && bytes[2] === 0 && bytes[3] === 0)) {
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), parts = [];
+    let cps = [];
+    for (let i = 4; i + 3 < n; i += 4) {
+      const c = dv.getUint32(i, !be32);
+      cps.push(c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff) ? 0xfffd : c);
+      if (cps.length === 8192) { parts.push(String.fromCodePoint(...cps)); cps = []; }
+    }
+    if (cps.length) parts.push(String.fromCodePoint(...cps));
+    if (n % 4) parts.push('\ufffd');
+    return { text: parts.join(''), utf8: null, encoding: be32 ? 'UTF-32BE' : 'UTF-32LE' };
+  }
   if (n >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) return enc('utf-16le');
   if (n >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) return enc('utf-16be');
   if (n >= 4 && bytes[0] !== 0 && bytes[1] === 0 && bytes[2] !== 0 && bytes[3] === 0) return enc('utf-16le');

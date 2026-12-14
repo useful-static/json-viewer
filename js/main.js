@@ -45,7 +45,11 @@ worker.onmessage = (e) => {
   pending.delete(e.data.id); clearTimeout(p.timer);
   if (e.data.error) p.reject(new Error(e.data.error)); else p.resolve(e.data);
 };
-worker.onerror = (e) => { rejectAll(new Error('worker error: ' + (e.message || 'unknown'))); tell('the page’s document worker failed — reload the page (Download first to keep your edits)', 0); };
+// (failed, it answers nothing more: every request after refused at once --
+// they waited 120 s, the reload toast replaced by "still working")
+const WORKER_DEAD = 'the page’s document worker failed — reload the page (Download first to keep your edits)';
+let workerDead = false;
+worker.onerror = (e) => { workerDead = true; rejectAll(new Error(WORKER_DEAD)); tell(WORKER_DEAD, 0); };
 // While a command waits, the worker is asked every PING_MS whether it is
 // alive (a ping is answered out of its queue, between tasks). No answer in
 // PING_WAIT is said -- it may have stopped (ended, out of memory), or be in
@@ -60,7 +64,7 @@ function watchWorker() {
   pingTimer = setInterval(() => {
     if (![...pending.values()].some((p) => !p.ping)) { clearInterval(pingTimer); pingTimer = null; return; }
     if (pingOut && ![...pending.values()].some((p) => p.ping)) { pingOut = 0; warned = false; } // (its entry dropped -- a timeout's rejectAll: ask again, warn again)
-    if (pingOut) { if (!warned && performance.now() - pingOut > PING_WAIT) { warned = true; tell(WORKER_SLOW, 0); } return; } // (one ping out at a time)
+    if (pingOut) { if (!warned && !workerDead && performance.now() - pingOut > PING_WAIT) { warned = true; tell(WORKER_SLOW, 0); } return; } // (one ping out at a time)
     const id = ++reqId;
     pingOut = performance.now();
     pending.set(id, { resolve() { pingOut = 0; if (warned) { warned = false; hideTell(WORKER_SLOW); } }, reject() { pingOut = 0; }, timer: null, ping: true });
@@ -70,6 +74,7 @@ function watchWorker() {
 worker.onmessageerror = () => rejectAll(new Error('worker message error'));
 function ask(cmd, data = {}) {
   const id = ++reqId;
+  if (workerDead) return Promise.reject(new Error(WORKER_DEAD));
   return new Promise((resolve, reject) => {
     // (a load includes a download, which takes as long as the network does)
     const timer = cmd === 'load' ? null : setTimeout(() => { pending.delete(id); warned = false; reject(new Error('worker timeout on ' + cmd)); }, REQ_TIMEOUT); // (warned again: its message replaced the warning)
@@ -227,6 +232,7 @@ async function toggleEdit(ev) {
   preRepair = null; // (edits since: Ctrl+Z would drop them)
   if (!state.editMode) {
     if (entering) return;
+    const gen0 = loadGen;
     if (ev && state.kind === 'yaml' && state.len > YAML_EDIT_DEFAULT_MAX) tell('editing a large YAML document: an edit that makes a parse error converts all of it again — seconds per key', 8000);
     entering = true;
     if (code && code.destroy) code.destroy(); // (the read-only view: its listeners on #code)
@@ -237,7 +243,8 @@ async function toggleEdit(ev) {
     mark('jp:edit-created');
     // (a YAML past the limit opened while the editor loaded -- not asked for
     // by Edit: it stays read-only, said; it opened in the editor unsaid)
-    if (!ev && state.kind === 'yaml' && state.len > YAML_EDIT_DEFAULT_MAX) {
+    // (Edit pressed on another document, this one opened since: the same)
+    if ((!ev || gen0 !== loadGen) && state.kind === 'yaml' && state.len > YAML_EDIT_DEFAULT_MAX) {
       if (ed.destroy) ed.destroy();
       $('code').replaceChildren(); code = makeReadOnly(); code.setSource(state.text, state.errors);
       tell(yamlSlowText(), 8000);
@@ -728,7 +735,13 @@ async function onNav1() {
     navLoad = true;
     if (await openShare(frag, frag.path ?? params.get('path'))) { shownEntry = nextEntry(); history.replaceState({ jp: shownEntry }, '', fragOnly(frag, params)); }
   } else if (params.get('src') || params.get('url')) { navLoad = true; await loadUrl(params.get('src') || params.get('url'), params.get('path')); }
-  else if (state.rootDesc || loading) { newDoc(); shownEntry = 0; }
+  else if (state.rootDesc || loading) {
+    newDoc(); shownEntry = 0;
+    // (an entry that had a document no longer kept -- past the last 8: said,
+    // not an empty page unexplained)
+    if (id) notKept();
+  }
+  else if (id) notKept();
   else $('urlwarn').hidden = true; // (an entry's failure card: not this one's) // (a load still going is cancelled: it landed on this entry)
 }
 // (framed by another site: shown as a link only -- frame-ancestors is a
@@ -745,6 +758,9 @@ function fragOnly(frag, params) {
   if (frag.path != null) { const u = new URL(location.href); u.searchParams.delete('path'); return u.href; } // (both: the fragment's is the one opened)
   return shareUrl(location.href, frag.payload, frag.kind);
 }
+// (said on the empty page's card, as a failed load is: a toast was gone by the
+// time it was read)
+function notKept() { $('urlwarn').hidden = false; $('urlwarn').textContent = `that document is no longer kept — the last ${ENTRY_KEEP} opened are, up to ${fmtBytes(ENTRY_MAX)} each. Open it again to see it.`; }
 async function boot() {
   await initCode();
   const frag = readShareFragment(location.hash);
@@ -824,7 +840,14 @@ async function copyText(text, what) {
   try { await navigator.clipboard.writeText(text); tell(`copied ${what}`); }
   catch { tell('clipboard blocked — select the text and copy manually'); }
 }
-const isNodeSelection = (sel) => sel === '' || (!!state.selectedDesc && sel === currentText().slice(state.selectedDesc.start, state.selectedDesc.end));
+// (or the tree has the focus, the selection not in it: a row reached by the
+// arrow keys left the page's selection on the row before -- "5" -- and the
+// editor's own copy ran, "*b")
+const isNodeSelection = (sel) => {
+  const s = getSelection(), tree = $('tree');
+  if (tree.contains(document.activeElement) && !(sel && s.anchorNode && tree.contains(s.anchorNode))) return true;
+  return sel === '' || (!!state.selectedDesc && sel === currentText().slice(state.selectedDesc.start, state.selectedDesc.end));
+};
 function copyNode() {
   const d = state.selectedDesc;
   if (!d) return false;
@@ -891,7 +914,7 @@ const readableEscapes = (t) => t.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run, at) => {
   for (let i = 0; i < cs.length; i++) {
     // (the base before the run, as written: cafe%CC%81, 1%EF%B8%8F%E2%83%A3)
     const before = i > 0 ? cs[i - 1] : at > 0 ? t[at - 1] : '';
-    const ch = cs[i], c = ch.codePointAt(0), prev = i > 0 ? shown[i - 1] : /[\p{L}\p{N}]/u.test(before);
+    const ch = cs[i], c = ch.codePointAt(0), prev = i > 0 ? shown[i - 1] : /[\p{L}\p{N}#*]/u.test(before);
     if (c === 0xfe0f || c === 0x20e3) shown.push(!!prev && /[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f0-9#*]/u.test(before) && (c === 0xfe0f || before === '\ufe0f'));
     else if (/\p{M}/u.test(ch)) shown.push(!!prev && shownInLink(ch));
     else shown.push(shownInLink(ch) || (ch === '\u200d' && zwjOk(i)));
@@ -1329,7 +1352,11 @@ async function runJq() {
   const r = await result;
   // (jq's wasm memory only grows: after a 100 MB document it held 1.1 GB for
   // the session -- a large run's worker ended, the next starts afresh)
-  if (!r.stopped && state.len > 8 << 20) end();
+  // (and a run that aborted -- out of memory: [range(1e8)] held 1.7 GB after
+  // -- or gave a large result)
+  const aborted = r.error != null && /Aborted\(|out of memory|Invalid array length|allocation failed/i.test(r.error);
+  if (aborted) r.error = 'ran out of memory — the result is too large (try a filter that keeps less)';
+  if (!r.stopped && (state.len > 8 << 20 || aborted || (r.out && r.out.length > 8 << 20))) end();
   if (r.stopped) { if (!jqStop) box.append(fineLi('jq: stopped')); return; }
   if (r.error != null) {
     // (the outputs before a runtime error, as jq prints them -- no Replace:
@@ -1468,9 +1495,12 @@ let tellTimer = null;
 // (a message stays 4 s, one that says what went wrong or what to do 10 s;
 // a pointer over it or the focus in it holds it -- WCAG 2.2.1)
 let tellMs = 0, tellHeld = false;
-function tell(msg, ms = /^(could not|fix |bad |no |the |not |wait |repair failed|worker|paste |editing needs|that |too |clipboard)|^\w+: |\b(refused|failed|too large|could not)\b/i.test(msg) ? 10000 : 4000) {
+function tell(msg, ms0 = /^(could not|fix |bad |no |the |not |wait |repair failed|worker|paste |editing needs|that |too |clipboard)|^\w+: |\b(refused|failed|too large|could not)\b/i.test(msg) ? 10000 : 4000) {
+  // (the worker failed: that stays said -- a later message, timed, gave way to
+  // nothing, the page then silent)
+  const ms = workerDead && msg === WORKER_DEAD ? 0 : ms0;
   const el = $('tell'); el.textContent = msg; el.hidden = false; clearTimeout(tellTimer); tellMs = ms; announce(msg);
-  if (ms && !tellHeld) tellTimer = setTimeout(() => { el.hidden = true; }, ms); // (one coming while the pointer is over it: held too)
+  if (ms && !tellHeld) tellTimer = setTimeout(() => { if (workerDead && msg !== WORKER_DEAD) tell(WORKER_DEAD, 0); else el.hidden = true; }, ms); // (one coming while the pointer is over it: held too)
 }
 $('tell').addEventListener('pointerenter', () => { tellHeld = true; clearTimeout(tellTimer); });
 $('tell').addEventListener('pointerleave', () => { tellHeld = false; if (tellMs && !$('tell').hidden) tellTimer = setTimeout(() => { $('tell').hidden = true; }, 2000); });

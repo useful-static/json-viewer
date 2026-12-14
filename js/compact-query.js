@@ -364,7 +364,7 @@ export function descC(c, id) {
       if (h !== undefined) d.hint = h;
     }
   } else if (t === STR) { const v = valueOf(c, id); d.preview = v.length > PREVIEW ? cutText(v, PREVIEW) + '…' : v; d.len = v.length; }
-  else if (t === NUM) d.preview = rawOf(c, id);
+  else if (t === NUM) { const r = rawOf(c, id); d.preview = r.length > PREVIEW ? r.slice(0, PREVIEW) + '…' : r; if (r.length > PREVIEW) d.len = r.length; } // (cut as a string is: a 90-million-digit number drawn whole froze the page for 60 s at 8 GB)
   else d.preview = t === TRUE ? 'true' : t === FALSE ? 'false' : t === ERR ? 'invalid' : 'null';
   return d;
 }

@@ -131,9 +131,9 @@ let fetchCharset = null, fetchType = ''; // the last response's charset, if it n
 async function fetchBytes(url) {
   const ac = new AbortController();
   fetching = ac;
-  let timer = null, stalled = false;
+  let timer = null, stalled = false, slow = null;
   const arm = () => { clearTimeout(timer); timer = setTimeout(() => { stalled = true; ac.abort(); }, STALL_MS); };
-  const why = (err) => (stalled ? new Error(`the server stopped answering (nothing for ${STALL_MS / 1000} s)`) : ac.signal.aborted ? new Error('cancelled: another document was opened') : err);
+  const why = (err) => (slow ? new Error(slow) : stalled ? new Error(`the server stopped answering (nothing for ${STALL_MS / 1000} s)`) : ac.signal.aborted ? new Error('cancelled: another document was opened') : err);
   try {
     arm();
     // (the origin alone as the Referer -- some hosts refuse a fetch with
@@ -152,8 +152,13 @@ async function fetchBytes(url) {
     }
     const reader = res.body.getReader();
     const chunks = []; let total = 0;
+    // (a byte now and then reset the stall timer for ever: 1 byte each 10 s
+    // was still "fetching" at 90 s -- past a minute, under 1 KB/s is given up)
+    const t0 = Date.now();
     for (;;) {
       arm();
+      const secs = (Date.now() - t0) / 1000;
+      if (secs > 60 && total / secs < 1024) { slow = `the server is sending too slowly (${total.toLocaleString()} bytes in ${Math.round(secs)} s)`; reader.cancel().catch(() => {}); ac.abort(); throw new Error(slow); }
       const { done, value } = await reader.read();
       if (done) break;
       total += value.length;
@@ -329,6 +334,9 @@ async function yamlInPieces(Y, src) {
   const n = split.cuts.length - 1;
   const asks = [];
   for (let q = 1; q < n; q++) asks.push(askHelper(ws[(q - 1) % ws.length], pieceJob(src, split, loc, q)));
+  // (handled even when this piece throws -- too large -- before they are awaited:
+  // 4 uncaught rejections in the console)
+  for (const a of asks) a.catch(() => {});
   const job0 = pieceJob(src, split, loc, 0);
   const tb = performance.now();
   const sub0 = runPieceJob(Y, job0, MAX_TEXT);
@@ -373,7 +381,11 @@ async function yamlResult(src, converted, res) {
   res ??= parseResult(y.text);
   const t2 = performance.now();
   compact.src = y.src; ysrc = src; ylast = y;
-  return { ...res, kind: 'yaml', ok: !y.errors.some((e) => e.severity === 'error'), errors: y.errors, errorsTotal: undefined, hasError: undefined, // (the YAML's problems: send counts them)
+  // (its JSON's own errors -- nested past 1,000 levels -- the YAML's too: a
+  // YAML 1,001 deep showed valid at depth 1000, its export then refused)
+  const jsonErr = (res.errors || []).find((e) => e.severity === 'error');
+  const errors = jsonErr ? [{ message: `YAML: as JSON, ${jsonErr.message}`, line: 1, col: 1, offset: 0, severity: 'error' }, ...y.errors] : y.errors;
+  return { ...res, kind: 'yaml', ok: !errors.some((e) => e.severity === 'error'), errors, errorsTotal: undefined, hasError: undefined, // (the YAML's problems: send counts them)
     stats: { ...res.stats, bytes: src.length }, root: descC(compact, 0), documents: y.documents, yamlEditsInPlace: !!y.segs, ...(y.pieces ? { yamlPieces: y.pieces } : {}), yamlMs: { convert: Math.round(t1 - t0), tree: Math.round(t2 - t1), ...(y.ms || {}) } }; // (yamlMs: the perf probe)
 }
 
@@ -624,7 +636,14 @@ const handle = async (e) => {
       // one value as JSON (a YAML document's under an alias: its YAML range is
       // the alias's "*b", what Copy gave)
       let t = null;
-      if (compact) { const s = flat(); const nid = resolveC(compact, e.data.parts); if (nid >= 0) t = s.slice(startC(compact, nid), endC(compact, nid)); }
+      if (compact) { const s = flat(); const nid = resolveC(compact, e.data.parts); if (nid >= 0) {
+        const a = startC(compact, nid);
+        t = s.slice(a, endC(compact, nid));
+        // (its lines out-dented by its line's indent: it kept its place in the
+        // whole, "{\n    \"x\": 1\n  }")
+        const ls = s.lastIndexOf('\n', a - 1) + 1, ind = /^[ \t]*/.exec(s.slice(ls, a))[0];
+        if (ind && t.includes('\n')) t = t.split('\n' + ind).join('\n');
+      } }
       send({ id, text: t });
     } else if (cmd === 'json') {
       // the document as JSON text (a YAML document: what it converts to)

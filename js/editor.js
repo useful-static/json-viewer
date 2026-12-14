@@ -39,7 +39,33 @@ export async function createEditor(container, opts = {}) {
   // backwards and a match split the word)
   const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]|\ud802[\udc00-\udfff]|\ud83a[\udc00-\udfff]/;
   const ISO = Decoration.mark({ attributes: { dir: 'ltr' }, bidiIsolate: 0 /* Direction.LTR */ });
-  const STR = /"(?:[^"\\]|\\.)*"?|'(?:[^']|'')*'?/g;
+  // a line's atoms, [from, to) each: a quoted string (a quote opening an atom
+  // only -- צ'ארלי is one word), a plain run between the structure (": ",
+  // ",", brackets, a "- " item) trimmed, a comment's text; each its own
+  // isolate (a quote anywhere on a YAML line skipped its key and value rule:
+  // "مفتاح: \"قيمة\" # تعليق" drew reversed)
+  const atoms = (t) => {
+    const out = [], n = t.length;
+    let i = 0, start = -1;
+    const close = (e) => { if (start >= 0) { let a = start, b = e; while (b > a && (t[b - 1] === ' ' || t[b - 1] === '\t')) b--; if (b > a) out.push([a, b]); start = -1; } };
+    while (i < n) {
+      const c = t[i];
+      if (start < 0 && (c === '"' || c === "'")) {
+        let j = i + 1;
+        if (c === '"') { while (j < n && t[j] !== '"') j += t[j] === '\\' ? 2 : 1; }
+        else { while (j < n) { if (t[j] === "'") { if (t[j + 1] === "'") { j += 2; continue; } break; } j++; } }
+        j = Math.min(n, j + 1); out.push([i, j]); i = j; continue;
+      }
+      if (c === '#' && (i === 0 || t[i - 1] === ' ' || t[i - 1] === '\t') && language === 'yaml') { close(i); let a = i + 1; while (a < n && t[a] === ' ') a++; if (a < n) out.push([a, n]); break; }
+      const colon = c === ':' && (i + 1 === n || t[i + 1] === ' ' || t[i + 1] === '\t' || language !== 'yaml');
+      if (colon || c === ',' || c === '[' || c === ']' || c === '{' || c === '}') { close(i); i++; continue; }
+      if (c === ' ' || c === '\t') { if (start < 0) { i++; continue; } }
+      else if (start < 0) { if (c === '-' && (t[i + 1] === ' ' || i + 1 === n) && language === 'yaml') { i++; continue; } start = i; }
+      i++;
+    }
+    close(n);
+    return out;
+  };
   const bidiIso = ViewPlugin.fromClass(class {
     constructor(view) { this.decorations = this.build(view); }
     update(u) { if (u.docChanged || u.viewportChanged) this.decorations = this.build(u.view); }
@@ -49,16 +75,8 @@ export async function createEditor(container, opts = {}) {
         for (let pos = from; pos <= to;) {
           const line = doc.lineAt(pos); pos = line.to + 1;
           const t = line.text;
-          if (t.length > 10000 || !RTL.test(t)) continue;
-          const spans = [];
-          STR.lastIndex = 0; let m;
-          while ((m = STR.exec(t))) { if (m[0].length) spans.push([m.index, m.index + m[0].length]); else STR.lastIndex++; }
-          if (language === 'yaml' && !spans.length) {
-            // a plain key: value -- each side isolated
-            const k = /^(\s*(?:-\s+)*)([^#:\s][^#]*?)(\s*:)(?:\s+([^#]*?))?\s*(?:#.*)?$/.exec(t);
-            if (k) { const ks = k[1].length; spans.push([ks, ks + k[2].length]); if (k[4]) { const vs = t.indexOf(k[4], ks + k[2].length + k[3].length); spans.push([vs, vs + k[4].length]); } }
-            else { const v = /^(\s*(?:-\s+)*)([^#]*?)\s*(?:#.*)?$/.exec(t); if (v && v[2]) spans.push([v[1].length, v[1].length + v[2].length]); }
-          }
+          if (t.length > 200000 || !RTL.test(t)) continue; // (a 12,000-char line was left unisolated, value drawn first)
+          const spans = atoms(t);
           for (const [a, b] of spans) if (b > a) marks.push(ISO.range(line.from + a, line.from + b));
         }
       }
@@ -96,6 +114,12 @@ export async function createEditor(container, opts = {}) {
   const HIGHLIGHT_MAX = 2 * 1048576;
   const isPlain = (t) => t.length > HIGHLIGHT_MAX || (t.length > LONG_LINE && hasLongLine(t));
   let plain = false, plainTimer = 0;
+  // (a Format or Minify of a document past BIG_STEP: not an undo step of the
+  // editor's -- each held the whole text twice, 9.5 MB formatted 100 times
+  // grew the heap to 2.9 GB -- but this one slot: the text before the last,
+  // which Undo puts back once the editor's own steps are used up)
+  const BIG_STEP = 1048576;
+  let bigUndo = null;
   const hasLongLine = (t) => { for (let i = 0; i < t.length;) { const j = t.indexOf('\n', i); const e = j < 0 ? t.length : j; if (e - i > LONG_LINE) return true; i = e + 1; } return false; };
   const langExt = () => (plain ? [] : language === 'yaml' ? [yaml(), yamlScalars] : json());
   const label = () => EditorView.contentAttributes.of({ 'aria-label': (language === 'yaml' ? 'YAML' : 'JSON') + ' source editor', spellcheck: 'false' });
@@ -112,7 +136,7 @@ export async function createEditor(container, opts = {}) {
     // (Ctrl+Z past the editor's own history: the page's -- a document a jq
     // Replace put in place of another comes back; the editor's binding took
     // the key whether it undid anything or not)
-    ...(keymap && opts.onUndoPast ? [keymap.of([{ key: 'Mod-z', run: (v) => undo(v) || opts.onUndoPast() }])] : []),
+    ...(keymap ? [keymap.of([{ key: 'Mod-z', run: (v) => undo(v) || undoBig() || (opts.onUndoPast ? opts.onUndoPast() : false) }])] : []),
     // (the page's keys, before basicSetup's: Ctrl+Shift+M opened its lint
     // panel, not Minify; Ctrl+Shift+Z redid on Linux and Mac only -- Windows
     // had Ctrl+Y alone, the help saying Ctrl+Shift+Z)
@@ -165,6 +189,24 @@ export async function createEditor(container, opts = {}) {
     }),
   ];
   const view = new EditorView({ parent: container, state: EditorState.create({ doc: '', extensions: extensions() }) });
+  // a whole-text step kept out of the history (BIG_STEP): a fresh state, the
+  // text before it in the one slot; the caret kept where it can be
+  function bigStep(doc) {
+    const prev = view.state.doc, head = Math.min(view.state.selection.main.head, doc.length);
+    view.setState(EditorState.create({ doc, selection: { anchor: head }, extensions: extensions() }));
+    bigUndo = prev;
+  }
+  // that slot put back -- an edit as any other: the page re-parses it
+  function undoBig() {
+    if (!bigUndo) return false;
+    const back = bigUndo; bigUndo = null;
+    const cs = view.state.changes({ from: 0, to: view.state.doc.length, insert: back });
+    const head = Math.min(view.state.selection.main.head, back.length);
+    view.setState(EditorState.create({ doc: back, selection: { anchor: head }, extensions: extensions() }));
+    pending = pending ? pending.compose(cs) : cs;
+    if (opts.onChange) opts.onChange();
+    return true;
+  }
   const clamp = (n) => Math.max(0, Math.min(n, view.state.doc.length));
   const applyDiags = (errors) => {
     const diags = (errors || []).filter((e) => e.severity !== 'warning').map((e) => {
@@ -200,8 +242,9 @@ export async function createEditor(container, opts = {}) {
       if (my !== gen) return false;
       mark('jp:edit-fill-split');
       try {
-        if (undoable) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc }, userEvent: 'format' });
-        else view.setState(EditorState.create({ doc, extensions: extensions() }));
+        if (undoable && (doc.length > BIG_STEP || view.state.doc.length > BIG_STEP)) bigStep(doc);
+        else if (undoable) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc }, userEvent: 'format' });
+        else { bigUndo = null; view.setState(EditorState.create({ doc, extensions: extensions() })); }
       } finally { suppress = false; filling = false; pending = null; if (undoable) lock(false); }
       mark('jp:edit-fill-view');
       if (wantDiags) { applyDiags(wantDiags); wantDiags = null; }
@@ -217,7 +260,7 @@ export async function createEditor(container, opts = {}) {
       const doc = await toText(insert, () => my === gen);
       if (my !== gen) return false;
       // its own Undo step: a change with no user event joins the typing before it
-      try { view.dispatch({ changes: { from, to, insert: doc }, userEvent: 'format' }); }
+      try { if (view.state.doc.length > BIG_STEP || doc.length > BIG_STEP) { const st = view.state; bigStep(st.doc.replace(from, to, doc)); } else view.dispatch({ changes: { from, to, insert: doc }, userEvent: 'format' }); }
       finally { suppress = false; filling = false; pending = null; lock(false); }
       mark('jp:edit-fill-view');
       if (wantDiags) { applyDiags(wantDiags); wantDiags = null; }
@@ -252,7 +295,7 @@ export async function createEditor(container, opts = {}) {
     selectRange(start, end) { if (filling) wantSel = [start, end]; else applySel([start, end]); },
     scrollToOffset(off) { if (!filling) view.dispatch({ effects: EditorView.scrollIntoView(clamp(off), { y: 'center' }) }); },
     cursorOffset() { return view.state.selection.main.head; },
-    undo() { return undo(view); }, // (false: nothing to undo)
+    undo() { return undo(view) || undoBig(); }, // (false: nothing to undo)
     redo() { redo(view); },
     focus() { view.focus(); },
     clear() { this.setText(''); },

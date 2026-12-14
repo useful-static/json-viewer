@@ -156,7 +156,7 @@ button.selpath:hover { text-decoration: underline; }
 .status { margin-left: auto; white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* (narrow: path and status each a line of their own -- side by side the path
    had 99 px, then the status was cut, "6 problems" unseen) */
-@media (max-width: 480px) { .statusbar { flex-wrap: wrap; row-gap: 2px; } .selpath { flex: 1 1 100%; } .status { margin-left: 0; } }
+@media (max-width: 600px) { .statusbar { flex-wrap: wrap; row-gap: 2px; } .selpath { flex: 1 1 100%; } .status { margin-left: 0; } }
 
 .lint { border-bottom: 1px solid var(--line); background: var(--pane); max-height: 160px; overflow: auto; }
 .lint ul { margin: 0; padding: 6px 12px; list-style: none; }
@@ -237,6 +237,9 @@ button.selpath:hover { text-decoration: underline; }
 }
 /* forced colours: a selection the system's own, not a background the mode drops */
 @media (forced-colors: active) {
+  /* (the editor's selection: an accent tint the mode paints black on black) */
+  .cm-editor .cm-selectionBackground, .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: Highlight !important; forced-color-adjust: none; }
+  .cm-editor .cm-content ::selection { background: Highlight; color: HighlightText; }
   .code-row.selected, .tree-row.selected, .results li.active, .results li:hover { background: Highlight; color: HighlightText; forced-color-adjust: none; }
   .code-row.selected *, .tree-row.selected *, .results li.active * { color: HighlightText; }
   button[aria-pressed="true"] { outline: 2px solid Highlight; }
