@@ -22,7 +22,12 @@ const CACHE = 'jp-app-' + [...APP.join('\n')].reduce((h, c) => (Math.imul(h, 31)
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
-    const c = await caches.open(CACHE);
+    // (staged apart, then put in all at once: an install failing midway --
+    // the page a 404 -- had already written the new modules over the kept
+    // ones, the old page beside them: the same name when only sw.js changed)
+    await caches.delete(CACHE + '~');
+    const c = await caches.open(CACHE + '~');
+    try {
     // (the page kept as index.html, from './': a host may answer index.html
     // with a redirect to '/', and a redirect is no page offline)
     await c.addAll(APP.filter((f) => f !== './' && f !== 'index.html'));
@@ -30,6 +35,10 @@ self.addEventListener('install', (e) => {
     if (!keepable(page)) throw new Error('the page did not load');
     await c.put(PAGE, await plain(page));
     await Promise.all(OPTIONAL.map(async (f) => { try { const res = await fetch(f); if (keepable(res)) await c.put(keyOf(new URL(f, self.location.href)), await plain(res)); } catch { /* (not staged: left out) */ } }));
+    } catch (err) { await caches.delete(CACHE + '~'); throw err; } // (a failed install leaves no half copy)
+    const live = await caches.open(CACHE);
+    for (const k of await c.keys()) await live.put(k, await c.match(k));
+    await caches.delete(CACHE + '~');
     await self.skipWaiting();
   })());
 });
@@ -97,9 +106,13 @@ self.addEventListener('fetch', (e) => {
       // it left the offline copy of two versions -- the refresh replaces them,
       // all or none)
       if (keepable(res)) { const copy = res.clone(); e.waitUntil(caches.open(CACHE).then(async (c) => { if (!(await c.match(key))) await c.put(key, await plain(copy)); })); }
+      // (an error answer -- a 5xx, a captive portal, a deploy missing a
+      // module: the kept copy, as with no network; the server's "down" was
+      // the page, and one module's 404 left the app dead online)
+      else if (res.status >= 500 || res.status === 404) { const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); /* (the live copy only, never an install's staging) */ if (hit) return hit; }
       return res;
     } catch (err) {
-      const hit = await caches.match(key, { ignoreSearch: true });
+      const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); /* (the live copy only, never an install's staging) */
       if (hit) return hit;
       throw err;
     }

@@ -916,16 +916,18 @@ export function yamlDocumentInPieces(Y, text, parts, opts = {}) {
 // doubles first -- two doubles apart are two keys, and NaN is never one --
 // and only equal ones by their text: the text of every pair took 30 s on
 // 6,600 keys, and a cache of them cleared at 10,000 lost a repeat)
+const KEY_TEXT = new WeakMap(); // (a number key's text, made once: a pair at a time it was made again for every pair)
+const keyText0 = (k) => { let t = KEY_TEXT.get(k); if (t === undefined) { t = numberKey(k.source, k.value); KEY_TEXT.set(k, t); } return t; };
 function keyId(k) {
   const v = k.value;
   if (typeof v !== 'number') return v;
   if (v !== v) return {}; // (NaN: no key repeats it, as the library has it)
-  return '\u0000n' + numberKey(k.source, v);
+  return '\u0000n' + keyText0(k);
 }
 const sameKey = (a, b) => {
   if (a === b) return true;
   if (!a || !b || !('value' in a) || !('value' in b)) return false;
-  if (typeof a.value === 'number' && typeof b.value === 'number') return a.value === b.value && numberKey(a.source, a.value) === numberKey(b.source, b.value);
+  if (typeof a.value === 'number' && typeof b.value === 'number') return a.value === b.value && keyText0(a) === keyText0(b);
   return a.value === b.value;
 };
 function duplicateKeys(Y, d, loose = false) {

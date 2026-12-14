@@ -231,7 +231,7 @@ async function toggleEdit() {
     $('code').replaceChildren();
     let ed;
     try { ed = await createEditor($('code'), { language: state.kind, onChange: scheduleEdit, onUndoPast: () => (preRepair ? (undoRepair(), true) : false) }); } finally { entering = false; }
-    if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); tell('the editor could not be loaded — try Edit again (a copy of the site without vendor/: run fetch-deps.sh)'); return; }
+    if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); tell(navigator.onLine === false ? 'the editor is not available offline — it was not kept from an online visit; read-only here' : 'the editor could not be loaded — try Edit again'); return; } // (fetch-deps.sh: the developer's words, not a visitor's)
     mark('jp:edit-created');
     code = ed; state.editMode = true;
     const hadCR = state.text.includes('\r'); // its offsets shift with the line breaks
@@ -618,7 +618,7 @@ async function loadBytes1(src, opts, failed) {
   return true;
 }
 // (the installed app, opened on a file: manifest file_handlers)
-if ('launchQueue' in window) window.launchQueue.setConsumer(async (p) => { if (p.files && p.files.length) openFile(await p.files[0].getFile()); });
+if ('launchQueue' in window) window.launchQueue.setConsumer(async (p) => { if (!p.files || !p.files.length) return; const f = await p.files[0].getFile(); if (p.files.length > 1) tell(`${p.files.length} files opened: ${f.name} shown (one at a time)`, 8000); openFile(f); }); // (the rest went unsaid)
 function openFile(file) {
   if (!file) return;
   if (file.size > MAX_TEXT) { tell(tooLarge(file.size)); return; }
@@ -645,7 +645,7 @@ function loadUrl(url, selectPath = null) {
     // (none of the link's words: a sentence after the address, quoted and cut
     // to 80, still read as this page telling you something -- a quote in it
     // closed ours)
-    tell('the link’s ?src= is not a web address — nothing was fetched'); return;
+    tell('that is not a web address — nothing was fetched'); return;
   }
   const path = new URL(abs).pathname.replace(/\.gz$/i, ''), yaml = isYamlName(path), csv = !yaml && csvDelimiterOfName(path);
   // (a path that says nothing of its kind: the server's type, else the text)
@@ -833,13 +833,20 @@ function docName() {
 // own words are the address's, said as such ("Your session expired" as a
 // file name was the page speaking); controls out, 60 characters at most
 // (controls and direction controls out: "evil\u202Egpj.json" shown reversed)
-const plainName = (n) => String(n).replace(/[\t\n\r\u0085\u2028\u2029]+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '').trim(); // (a line break a space: words ran together)
+const plainName = (n) => String(n).replace(/[\t\n\r\u0085\u2028\u2029]+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '') /* (ZWJ, ZWNJ kept: 👨‍👩‍👧 and Persian names need them) */.trim(); // (a line break a space: words ran together)
 // an Insight link's words: the address as the browser reads it -- the host
 // in punycode (a Cyrillic о in gооgle.com shown as xn--...), direction
 // controls out (U+202E showed it reversed)
+// (a run of %XX escapes decoded only to letters, marks and digits past ASCII --
+// %25, %2F, a direction control, a look-alike ∕ stay escaped: decodeURI made
+// %2525 read %25, and dropped U+202E unseen)
+const readableEscapes = (t) => t.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+  let dec; try { dec = decodeURIComponent(run); } catch { return run; }
+  return [...dec].map((ch) => (ch.codePointAt(0) >= 0x80 && /[\p{L}\p{M}\p{N}]/u.test(ch) && !/[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}\p{Script=Samaritan}\p{Script=Mandaic}]/u.test(ch) ? ch /* (right-to-left letters escaped: they reorder the address around them) */ : encodeURIComponent(ch).replace(/[!'()*~]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase()))).join('');
+});
 function linkText(href) {
   let t = href;
-  try { t = new URL(href).href; try { t = decodeURI(t); } catch { /* (a bad escape: as the browser has it) */ } } catch { /* (as written) */ } // (the path read, as the address bar shows it: 東京, not %E6%9D%B1...; the host stays punycode)
+  try { t = readableEscapes(new URL(href).href); } catch { /* (as written) */ } // (the path read: 東京, not %E6%9D%B1...; the host stays punycode)
   return plainName(t);
 }
 function docTitle() {
@@ -1134,8 +1141,13 @@ async function toggleSchema() {
   if (!p.hidden) focusPanel('schemapanel');
   syncPressed();
 }
-function downloadSchema() {
-  const blob = new Blob([$('schematext').value], { type: 'application/schema+json' });
+async function downloadSchema() {
+  // (the box empty -- the schema too large to show: the whole of it, from the
+  // worker, not an empty file)
+  let text = $('schematext').value;
+  if (!text && state.rootDesc && !state.hasError) { try { text = (await work('inferring the schema…', 'schema', { parts: [], whole: true })).text; } catch (err) { tell(err.message); return; } }
+  if (!text) { tell('no schema to download'); return; }
+  const blob = new Blob([text], { type: 'application/schema+json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'schema.json'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
@@ -1263,7 +1275,12 @@ async function runJq() {
   // the session -- a large run's worker ended, the next starts afresh)
   if (!r.stopped && state.len > 8 << 20) end();
   if (r.stopped) { if (!jqStop) box.append(fineLi('jq: stopped')); return; }
-  if (r.error != null) { box.append(errLi('jq: ' + r.error)); return; }
+  if (r.error != null) {
+    // (the outputs before a runtime error, as jq prints them -- no Replace:
+    // the run did not finish)
+    if (r.out) { const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = r.out.length > JQ_SHOWN ? cutText(r.out, JQ_SHOWN) + '\n…' : r.out; box.append(pre); }
+    box.append(errLi('jq: ' + r.error)); return;
+  }
   const text = r.out ?? '';
   if (!text.trim()) { box.append(fineLi('jq: no output')); return; } // (`empty`, `select(false)`)
   // (typed into while it ran: its result is of the text before -- said, as an
@@ -1358,7 +1375,7 @@ async function refreshShelf() {
       let rec; try { rec = await shelfLoad(it.id); } catch (err) { tell('shelf: ' + err.message); return; }
       if (gen !== loadGen) return;
       if (!rec) { tell('that document is no longer on the shelf'); refreshShelf(); return; }
-      loadText(rec.text, { name: rec.name, yaml: rec.kind === 'yaml' }); $('shelfpanel').hidden = true; syncPressed(); $('tree').focus();
+      loadText(rec.text, { name: rec.name, yaml: rec.kind === 'yaml', bom: !!rec.bom }); $('shelfpanel').hidden = true; syncPressed(); $('tree').focus();
     });
     const del = document.createElement('button'); del.textContent = '×'; del.className = 'x'; del.setAttribute('aria-label', 'Delete ' + (plainName(it.name) || 'document'));
     del.addEventListener('click', async () => { try { await shelfDelete(it.id); } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); ($('shelflist').querySelector('button') || $('shelfname')).focus(); }); // (the focus was on the row deleted)
@@ -1383,7 +1400,7 @@ function shelfError(err) {
 async function doShelfSave() {
   if (!state.len) { tell('no document open — open, paste or drop one first'); return; }
   const name = $('shelfname').value.trim() || 'document';
-  try { await shelfSave(name, asLoaded(currentText()), state.kind); tell('saved to shelf'); refreshShelf(); } catch (err) { tell('shelf: ' + shelfError(err)); }
+  try { await shelfSave(name, asLoaded(currentText()), state.kind, { bom: !!state.bom }); tell('saved to shelf'); refreshShelf(); } catch (err) { tell('shelf: ' + shelfError(err)); }
 }
 
 // -- theme / help / tell ---------------------------------------------------
@@ -1486,6 +1503,9 @@ $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sampl
 $('emptyurlgo').addEventListener('click', () => loadUrl($('emptyurl').value.trim()));
 $('paste').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); loadPasted($('paste').value); } });
 $('pastego').addEventListener('click', () => loadPasted($('paste').value));
+// (a large paste: opened, not put in the box -- 60 MB set in it and read back
+// took 22 s, the page frozen 16 s; the Diff box does the same)
+$('paste').addEventListener('paste', (e) => { const t = e.clipboardData.getData('text'); if (t.length <= BIG_PASTE) return; e.preventDefault(); e.stopPropagation(); loadPasted(t); });
 
 // (a drag that started in this page -- text moved within the editor, a
 // tree label -- is the editor's or nothing: the overlay took it, and the
@@ -1515,8 +1535,13 @@ window.addEventListener('drop', (e) => {
   // (text or a link dragged in: no file -- said, it did nothing; several
   // files: the first opened, and said)
   if (!files.length) { const t = e.dataTransfer.getData('text/plain'); if (t && t.trim()) loadPasted(t); else tell('nothing to open — drop a file'); return; }
-  if (files.length > 1) tell(`${files.length} files dropped: ${files[0].name} opened (one at a time)`, 8000);
-  openFile(files[0]);
+  // (a folder is no file to read: the first file is -- a folder first gave
+  // "could not read the file", and nothing opened)
+  const items = e.dataTransfer.items ? [...e.dataTransfer.items] : [];
+  let at = 0;
+  if (items.length === files.length) { const i = items.findIndex((it) => { const en = it.webkitGetAsEntry && it.webkitGetAsEntry(); return !en || en.isFile; }); if (i < 0) { tell('a folder cannot be opened — drop a file'); return; } at = i; }
+  if (files.length > 1) tell(`${files.length} items dropped: ${files[at].name} opened (one at a time)`, 8000);
+  openFile(files[at]);
 });
 window.addEventListener('paste', (e) => {
   // (a paste into any text control is its own -- the editor's is a

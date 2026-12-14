@@ -26,7 +26,7 @@ export function loadLib(url, what, ms = LIB_WAIT) {
     st.started = now;
     const p = start(href, st).catch((err) => { if (st.pending === p) { st.pending = null; st.n++; } throw err; });
     st.pending = p;
-  } else if (st.gaveUp && !st.done && !st.probing) {
+  } else if (st.gaveUp && !st.done && !st.probing && st.out < 3) { // (an import after a check answered can stall too: 3 out at most)
     // (given up on before: the file asked for again beside the stalled import
     // -- by a fetch, ended at the wait: a stalled one ends and lets go its
     // connection (each stalled import held one of the 6 a browser keeps per
@@ -35,10 +35,15 @@ export function loadLib(url, what, ms = LIB_WAIT) {
     // the file is imported -- from the cache the fetch filled)
     st.gaveUp = false; st.n++; st.started = now;
     const at = `${href}${href.includes('?') ? '&' : '?'}r=${st.n}`;
+    // (its own bound, past the try's -- the try says "no answer", not the
+    // abort's words; with no wait, LIB_WAIT; with no AbortController the check
+    // is let go, not waited on: a stalled one left every later try unasked)
     const ac = typeof AbortController === 'function' ? new AbortController() : null;
-    const timer = ms === Infinity || !ac ? 0 : setTimeout(() => ac.abort(), ms);
+    let fail = null;
+    const gone = new Promise((_, rej) => { fail = rej; });
+    const timer = setTimeout(() => { if (ac) ac.abort(); st.probing = false; fail(new Error('no answer')); }, (ms === Infinity ? LIB_WAIT : ms) + 1000);
     st.probing = true;
-    const again = fetch(at, ac ? { signal: ac.signal } : {}).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.arrayBuffer(); })
+    const again = Promise.race([gone, fetch(at, ac ? { signal: ac.signal } : {}).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.arrayBuffer(); })])
       .finally(() => { clearTimeout(timer); st.probing = false; })
       .then(() => { st.out = (st.out || 0) + 1; const q = import(at); q.then(() => { st.out--; }, () => { st.out--; }); return q; });
     const old = st.pending;
@@ -54,6 +59,12 @@ export function loadLib(url, what, ms = LIB_WAIT) {
   p.then(() => { st.done = true; }, () => {});
   return new Promise((res, rej) => {
     const t = ms === Infinity ? 0 : setTimeout(() => { if (st.pending === p) st.gaveUp = true; rej(new Error(`${what} could not be loaded (no answer in ${Math.round(ms / 1000)} s) — try again`)); }, ms);
-    p.then((m) => { clearTimeout(t); res(m); }, (err) => { clearTimeout(t); rej(new Error(`${what} could not be loaded (${err && err.message ? err.message.split('\n')[0] : 'failed'}) — try again`)); });
+    p.then((m) => { clearTimeout(t); res(m); }, (err) => { clearTimeout(t); {
+      // (a fetch that failed -- offline, or the site not answering -- said as
+      // such, not as the browser's "Failed to fetch dynamically imported module")
+      const m = err && err.message ? err.message.split('\n')[0] : 'failed';
+      const net = (typeof navigator !== 'undefined' && navigator.onLine === false) || /Failed to fetch|NetworkError|error loading dynamically imported/i.test(m);
+      rej(new Error(net ? `${what} could not be fetched — offline, or the site is not answering, and it was not kept from an earlier visit — try again once online` : `${what} could not be loaded (${m}) — try again`));
+    } });
   });
 }

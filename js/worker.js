@@ -180,7 +180,7 @@ async function gunzip(bytes) {
         const { done, value } = await r.read();
         if (done) break;
         total += value.length; size += value.length;
-        if (total > MAX_TEXT) { r.cancel().catch(() => {}); throw new Error(tooLarge(total) + ' (unpacked)'); }
+        if (total > MAX_TEXT) { r.cancel().catch(() => {}); throw new Error(`document is too large (over ${MAX_TEXT / 1048576} MB unpacked); the limit is ${MAX_TEXT / 1048576} MB`); } // ("100.1 MB": where it stopped reading, not its size)
         chunks.push(value);
       }
     } catch (err) { if (/too large/.test(err.message)) throw err; failed = true; }
@@ -616,7 +616,7 @@ const handle = async (e) => {
       // JSON.stringify's stack -- an error said, not a RangeError in the page)
       let text;
       try { text = JSON.stringify(schema, null, 2); } catch (err) { if (!(err instanceof RangeError)) throw err; send({ id, error: 'the schema nests too deeply to write out' }); return; }
-      if (text.length > SCHEMA_MAX) { send({ id, error: `the schema is ${(text.length / 1048576).toFixed(1)} MB — too large to show (it lists every member: a document of many keys)` }); return; }
+      if (text.length > (e.data.whole ? MAX_TEXT : SCHEMA_MAX)) { send({ id, error: `the schema is ${(text.length / 1048576).toFixed(1)} MB — too large to show (it lists every member: a document of many keys)` }); return; }
       send({ id, text });
     } else if (cmd === 'census') {
       send({ id, census: relatedValues(R(), e.data.parts) });

@@ -54,16 +54,20 @@ export function numberKey(s, v) {
 export function canonDecimal(ex) {
   const m = /^(-?)(\d*)(?:\.(\d*))?(?:e([-+]?\d+))?$/i.exec(ex);
   if (!m) return ex;
-  let d = (m[2] || '') + (m[3] || ''), n = (m[2] || '').length + Number(m[4] || 0);
-  const lead = /^0*/.exec(d)[0].length; d = d.slice(lead); n -= lead;
+  // (the exponent exact: 1e9999999999999999999999 through Number() was "1e+1e+22")
+  let d = (m[2] || '') + (m[3] || ''), n = BigInt((m[2] || '').length) + BigInt(m[4] || 0);
+  const lead = /^0*/.exec(d)[0].length; d = d.slice(lead); n -= BigInt(lead);
   d = d.replace(/0+$/, '');
   if (!d) return '0';
   const k = d.length, sign = m[1];
-  if (k <= n && n <= 21) return sign + d + '0'.repeat(n - k);
-  if (0 < n && n <= 21) return sign + d.slice(0, n) + '.' + d.slice(n);
-  if (-6 < n && n <= 0) return sign + '0.' + '0'.repeat(-n) + d;
-  const e = n - 1;
-  return sign + d[0] + (k > 1 ? '.' + d.slice(1) : '') + 'e' + (e >= 0 ? '+' : '-') + Math.abs(e);
+  if (-6n < n && n <= 21n) {
+    const i = Number(n);
+    if (k <= i) return sign + d + '0'.repeat(i - k);
+    if (i > 0) return sign + d.slice(0, i) + '.' + d.slice(i);
+    return sign + '0.' + '0'.repeat(-i) + d;
+  }
+  const e = n - 1n;
+  return sign + d[0] + (k > 1 ? '.' + d.slice(1) : '') + 'e' + (e >= 0n ? '+' : '-') + (e < 0n ? -e : e);
 }
 const CORE_NUM = /^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+|[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
 const NULLS = new Set(['~', 'null', 'Null', 'NULL']);

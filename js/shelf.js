@@ -60,9 +60,9 @@ async function tx(mode, fn, stores = STORE) {
 
 // kind: 'yaml' | 'json' (a record saved before kinds is JSON). (The id: two
 // saves of one name in one millisecond are two documents, not one.)
-export async function shelfSave(name, text, kind = 'json') {
+export async function shelfSave(name, text, kind = 'json', { bom = false } = {}) {
   const id = (name || 'document') + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
-  const doc = { id, name: name || 'document', text, kind, savedAt: Date.now() };
+  const doc = { id, name: name || 'document', text, kind, savedAt: Date.now(), ...(bom ? { bom: true } : {}) }; // (a BOM file's mark kept: reopened, Download wrote it without)
   await tx('readwrite', ([d, m]) => { m.put(metaOf(doc)); return d.put(doc); }, [STORE, META]);
   return id;
 }

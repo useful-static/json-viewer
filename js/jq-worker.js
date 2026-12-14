@@ -20,9 +20,26 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { //
     const out = await jq.raw(text, filter);
     self.postMessage({ id, out: out === undefined ? '' : typeof out === 'string' ? out : JSON.stringify(out, null, 2) }); // (undefined: no output -- `empty` -- which threw on the page)
   } catch (err) {
-    self.postMessage({ id, error: jqMessage(String((err && err.message) || err)) });
+    const msg = String((err && err.message) || err);
+    self.postMessage({ id, error: jqMessage(msg), ...(await partialOut(text, filter, msg)) });
   } finally { if (running === id) running = null; } // (a rejection after the run is not its)
 };
+
+// A run that failed partway (exit 5, a runtime error): its outputs before
+// the error, as jq writes them before it -- the library keeps no output of a
+// failed run, so the filter runs again under try, which gives them and then
+// the marker in place of the error. (A filter try cannot wrap -- an import
+// first -- compiles to an error: none, as before.)
+const MARK = '\u0000json.place: the error';
+async function partialOut(text, filter, msg) {
+  if (!/^Non-zero exit code: 5\b/.test(msg)) return {};
+  try {
+    const out = await jq.raw(text, `try (\n${filter}\n) catch ${JSON.stringify(MARK)}`);
+    const s = typeof out === 'string' ? out : '';
+    const at = s.lastIndexOf(JSON.stringify(MARK));
+    return at > 0 ? { out: s.slice(0, at).replace(/\n$/, '') } : {};
+  } catch { return {}; }
+}
 
 // jq's stderr as one line: "Non-zero exit code: 3\njq: error: syntax error,
 // unexpected end of file (Unix shell quoting issues?) at <top-level>, line 1:
