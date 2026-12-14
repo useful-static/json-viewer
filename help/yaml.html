@@ -23,9 +23,9 @@
 <h1>How do I view and edit YAML, or convert it to JSON?</h1>
 <p class="lead"><strong>Drop a <code>.yaml</code> or <code>.yml</code> file on <a href="/">json.place</a>, or paste YAML.</strong> It opens as YAML, in your browser. Nothing is uploaded.</p>
 <p>Edit it with YAML highlighting, and Format writes it again with its comments kept. The tree, table, graph, search, JSONPath, jq, schema and diff all work on its values, and a diff can compare against a second YAML or JSON document. Click a tree row to find its line, or, read-only (Done), click a line to find its value. Problems are listed by line, and the rest of the document still shows.</p>
-<p>Share links, the shelf and Download keep it as YAML. A URL ending in <code>.yaml</code> or <code>.yml</code> opens the same way.</p>
+<p>Share links, the shelf and Download keep it as YAML. A URL ending in <code>.yaml</code> or <code>.yml</code> opens the same way, and so does one served as YAML, or a file or URL whose name says nothing of its kind and whose text reads as YAML.</p>
 <p><strong>Convert:</strong> File → Export JSON downloads a YAML document as JSON. For a JSON document, File → Export YAML downloads it as YAML.</p>
-<p>Numbers stay exact both ways, including big integers and <code>1.10</code>. Several YAML documents in one file are one array of values. An alias shows the value it points to. A value JSON cannot hold, such as <code>.inf</code>, is listed as a problem and reads as null.</p>
+<p>Numbers stay exact both ways, including big integers and <code>1.10</code> (Export YAML writes an exponent so YAML 1.1 readers read it as a number: <code>1E5</code> as <code>1.0e+5</code>). Several YAML documents in one file are one array of values. An alias shows the value it points to. A value JSON cannot hold, such as <code>.inf</code>, is listed as a problem and reads as null; Format and Export JSON wait until it is fixed.</p>
 </main>
 </body>
 </html>

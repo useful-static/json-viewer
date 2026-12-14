@@ -172,15 +172,21 @@ export function shareUrl(base, payload, kind = 'json') {
   const u = new URL(base);
   // (the document travels in the fragment; the page's query -- a ?src=
   // address, a token in it -- is not the recipient's, nor the server's)
-  const path = u.searchParams.get('path'); // (the node to show: kept)
+  // (the node to show goes in the fragment too: as ?path= its keys -- a
+  // document's own words, "customers["alice@corp"].ssn" -- went to the
+  // server with every open of the link)
+  const path = u.searchParams.get('path');
   u.search = '';
-  if (path) u.searchParams.set('path', path);
-  u.hash = (kind === 'yaml' ? 'yaml=' : 'data=') + payload;
+  u.hash = (path ? 'path=' + encodeURIComponent(path) + '&' : '') + (kind === 'yaml' ? 'yaml=' : 'data=') + payload;
   return u.toString();
 }
 
 // -> { payload, kind } or null
+// (and path: the fragment's path=, before the data -- or null)
 export function readShareFragment(hash) {
-  const m = /^#?(data|yaml)=(.+)$/.exec(hash || '');
-  return m ? { payload: m[2], kind: m[1] === 'yaml' ? 'yaml' : 'json' } : null;
+  const m = /^#?(?:path=([^&]*)&)?(data|yaml)=(.+)$/.exec(hash || '');
+  if (!m) return null;
+  let path = null;
+  if (m[1] != null) { try { path = decodeURIComponent(m[1]); } catch { path = m[1]; } }
+  return { payload: m[3], kind: m[2] === 'yaml' ? 'yaml' : 'json', path };
 }

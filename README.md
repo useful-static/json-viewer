@@ -10,18 +10,25 @@ URL, JWT), an inferred JSON Schema with validation, a per-field related-values
 census, and CSV/JSON export. Workbench: edit with undo/redo, repair malformed
 JSON, transform with JSONPath or jq, diff two documents, and keep a local shelf
 of saved documents. YAML is a document of its own (a `.yaml`/`.yml` file or
-URL, a pasted text that reads as YAML, a `#yaml=` link): shown, edited,
+URL, one served as `application/yaml`, a pasted text -- or a file or URL whose
+name says nothing of its kind -- that reads as YAML, a `#yaml=` link): shown, edited,
 formatted, saved and shared as YAML, while its values -- converted to JSON in
 the worker, each keeping its place in the YAML -- feed the tree and every
-query. Export converts between the two, numbers exact both ways (`js/yaml.js`).
-A CSV/TSV table comes in too, unadvertised (a `.csv`/`.tsv` file or URL, or a
-pasted table): an array of one object per row, keyed by the header, numbers as
-written, an empty cell null and a quoted cell always text (`js/csv-import.js`);
+query. Export converts between the two, numbers exact both ways (`js/yaml.js`;
+Export YAML writes an exponent as YAML 1.1 reads it too: `1E5` as `1.0e+5`).
+A CSV/TSV table comes in too, unadvertised (a `.csv`/`.tsv` file or URL, one
+served as `text/csv`, a pasted table, or a file or URL whose name says nothing
+of its kind that reads as one): an array of one object per row, keyed by the
+header, numbers as written, an empty cell null and a quoted cell text -- but
+one holding an object's or array's JSON, which reads as that value
+(`js/csv-import.js`);
 the CSV export reads back as the same values (but a string that is itself
 an object's or array's JSON, which reads back as that value, and one a
 spreadsheet would run as a formula -- `=`, `+`, `-`, `@`, a tab or a carriage
 return first, unless it is a number -- which is written with a `'` before it). An array of arrays exports as rows of its
-elements.
+elements; in an array of objects, an item that is no object fills a `value`
+column, in the table as in the CSV. A gzip file (`.json.gz`, or a URL served as
+gzip; several members too) is unpacked as it opens.
 
 The document is parsed in the browser and never uploaded. No account, no ads,
 no tracking. A `?src=` address is part of the page's own address, so
@@ -34,7 +41,9 @@ works offline after one online visit (installable PWA; an installed app opens
 
 Limits: a document up to 100 MiB; a share link up to 2 MiB (a warning past
 32 KiB, which chat apps may cut); documents up to 10 MiB open in the editor,
-larger ones read-only (Edit edits them); the table shows the first 1,000
+larger ones read-only (Edit edits them; a YAML one whose edits cannot convert
+where they land -- a parse error, several documents -- and that is slow to
+convert, past 1 MiB); the table shows the first 1,000
 columns (CSV export has all). Back and Forward return to earlier
 documents, a dropped or pasted one included, with their edits (the last 8, up
 to 8 MiB each, kept in the page).
@@ -44,7 +53,9 @@ to 8 MiB each, kept in the page).
 - `?src=<json-url>` — fetch and open a document (the host must send CORS). A link that still says `?url=` opens too.
 - `?path=a.b[0].c` — select and scroll to a node after load.
 - `#data=…` — a share link carrying the document in the URL fragment, which
-  browsers never send to a server. Copy it with the Share button.
+  browsers never send to a server. Copy it with the Share button. The node
+  selected goes with it in the fragment too (`#path=…&data=…`): its keys are
+  the document's.
 - `#yaml=…` — the same, for a YAML document (shared as YAML).
 
 ## Develop
@@ -105,8 +116,12 @@ Headless Chromium, `./tests/perf-probe.sh` (`EDIT=1` adds the editing arm),
 - `js/yaml-fast.js` — the common YAML (block maps and lists, plain scalars over several lines, one-line quoted ones, flows over several lines, `|` and `>` block scalars, comments, one document or several between `---` lines, a `%YAML 1.1` or `1.2` directive, a closing `...`, anchors and aliases, a value on the line below its key, a flow collection as the root) converted directly, the yaml library's answer exactly in ~10-18% of its time (5 MB: 0.47-0.79 s against 4.1-4.9 s; 5 MB of `---` documents with block scalars: 0.26-0.32 s against 2.5-2.6 s; a 0.5 MB CI file with an anchor and aliases in every job: 0.09 s against 267 s); anything else is the library's (`tests/yaml-fast.test.mjs` compares the two on generated and mutated documents).
 - `js/yaml.js` — a YAML document: its JSON text and each value's YAML range (yamlDocument), an edit converted where it landed (yamlEdit: only the block-collection entries it touches), a large document converted in pieces side by side (yamlSplit / yamlJoin, the pieces in `js/yaml-piece-worker.js` helpers, which the page starts: `js/yaml-helpers.js`), Format (formatYaml) and JSON-to-YAML export (jsonToYaml), via vendor/yaml.mjs.
 - `js/jsonpath.js`, `js/iregexp.js`, `js/diff.js`, `js/shelf.js` — workbench: JSONPath query (RFC 9535; its match/search by I-Regexp, RFC 9485, in linear time), structural diff, IndexedDB local shelf.
+- `js/csv-import.js` — a CSV/TSV table read as an array of objects (and the sniffing of a text that names no kind).
+- `js/jq-worker.js` — jq (jq-web, WebAssembly) in its own worker, ended past a time or a memory bound.
+- `js/lib-load.js`, `js/url-fail.js` — vendored libraries imported with retries; a failed fetch said plainly.
+- `js/fold.js`, `js/menus.js`, `js/tall-scroll.js`, `js/common-ends.js` — the bar's fold into More, its menus, scrolling past the browser's element height, an edit's unchanged ends.
 - `js/main.js` — app orchestration.
-- `deps/cm-entry.mjs` — CodeMirror bundle entry; `fetch-deps.sh` esbuild-bundles it and stages jsonrepair/jq-web/Ajv/yaml.
+- `deps/cm-entry.mjs`, `deps/jq-entry.mjs` — CodeMirror and jq bundle entries; `fetch-deps.sh` esbuild-bundles it and stages jsonrepair/jq-web/Ajv/yaml.
 - `sw.js`, `manifest.webmanifest` — offline install.
 
 ## License

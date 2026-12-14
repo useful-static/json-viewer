@@ -80,7 +80,7 @@
       </div>
     </div>
     <span class="sep"></span>
-    <button id="edit" title="Toggle editing (CodeMirror): documents up to 10 MB open in the editor, larger ones read-only" aria-pressed="false" aria-label="Edit"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg><span class="lbl">Edit</span></button>
+    <button id="edit" title="Toggle editing (CodeMirror): documents up to 10 MB open in the editor (a YAML one that is slow to convert, 1 MB), larger ones read-only" aria-pressed="false" aria-label="Edit"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg><span class="lbl">Edit</span></button>
     <button id="undo" title="Undo (Ctrl/Cmd+Z)" aria-label="Undo" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg><span class="lbl">Undo</span></button>
     <button id="redo" title="Redo (Ctrl/Cmd+Shift+Z)" aria-label="Redo" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg><span class="lbl">Redo</span></button>
     <span class="sep"></span>
@@ -161,7 +161,7 @@
   <table class="help">
     <tr><td>Ctrl/Cmd + O</td><td>Open a file</td></tr>
     <tr><td>Ctrl/Cmd + F</td><td>Search (in the editor: the editor’s find)</td></tr>
-    <tr><td>Ctrl/Cmd + Z</td><td>After Repair in read-only mode: the original back</td></tr>
+    <tr><td>Ctrl/Cmd + Z</td><td>Undo (Ctrl/Cmd + Shift + Z: redo). After Repair or a jq Replace: the document before it back</td></tr>
     <tr><td>Ctrl/Cmd + S</td><td>Download</td></tr>
     <tr><td>Ctrl/Cmd + Shift + M</td><td>Minify</td></tr>
     <tr><td>Ctrl/Cmd + Shift + C</td><td>Copy text</td></tr>

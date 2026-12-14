@@ -694,7 +694,7 @@ async function onNav1() {
     if (await asLoad(() => loadText1(kept.text, { yaml: kept.kind === 'yaml', name: kept.name ?? undefined, nameUrl: kept.nameUrl, parts: kept.parts }))) shownEntry = id;
   } else if (frag) {
     navLoad = true;
-    if (await openShare(frag, params.get('path'))) { shownEntry = nextEntry(); history.replaceState({ jp: shownEntry }, ''); }
+    if (await openShare(frag, frag.path ?? params.get('path'))) { shownEntry = nextEntry(); history.replaceState({ jp: shownEntry }, ''); }
   } else if (params.get('src') || params.get('url')) { navLoad = true; await loadUrl(params.get('src') || params.get('url'), params.get('path')); }
   else if (state.rootDesc || loading) { newDoc(); shownEntry = 0; }
   else $('urlwarn').hidden = true; // (an entry's failure card: not this one's) // (a load still going is cancelled: it landed on this entry)
@@ -710,7 +710,7 @@ async function boot() {
   await initCode();
   const frag = readShareFragment(location.hash);
   const params = new URLSearchParams(location.search);
-  if (frag) { if (await openShare(frag, params.get('path'))) { shownEntry = nextEntry(); history.replaceState({ jp: shownEntry }, ''); } return; }
+  if (frag) { if (await openShare(frag, frag.path ?? params.get('path'))) { shownEntry = nextEntry(); history.replaceState({ jp: shownEntry }, ''); } return; }
   // src is the name, as on cad.place. url still opens a link already shared.
   const url = params.get('src') || params.get('url');
   if (url) { loadUrl(url, params.get('path')); return; }

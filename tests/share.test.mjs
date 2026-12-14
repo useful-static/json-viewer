@@ -27,14 +27,18 @@ test('share compresses a repetitive document', async () => {
 });
 
 test('readShareFragment and shareUrl', () => {
-  assert.deepEqual(readShareFragment('#data=abc'), { payload: 'abc', kind: 'json' });
-  assert.deepEqual(readShareFragment('#yaml=abc'), { payload: 'abc', kind: 'yaml' });
+  assert.deepEqual(readShareFragment('#data=abc'), { payload: 'abc', kind: 'json', path: null });
+  assert.deepEqual(readShareFragment('#yaml=abc'), { payload: 'abc', kind: 'yaml', path: null });
   assert.match(shareUrl('https://json.place/', 'zAB', 'yaml'), /#yaml=zAB$/);
   assert.equal(readShareFragment('#other=x'), null);
   assert.equal(readShareFragment(''), null);
   // (the query -- a ?src= address, a token in it -- is not carried)
   const u = shareUrl('https://json.place/?src=https%3A%2F%2Fh%2Fd.json%3Ftoken%3Ds', 'rAAA');
   assert.equal(u, 'https://json.place/#data=rAAA');
+  // (the node's path in the fragment, not the query: the server never sees a key)
+  const p = shareUrl('https://json.place/?path=' + encodeURIComponent('a["x@y"].b'), 'rAAA');
+  assert.equal(new URL(p).search, '');
+  assert.deepEqual(readShareFragment(new URL(p).hash), { payload: 'rAAA', kind: 'json', path: 'a["x@y"].b' });
 });
 
 test('decode rejects a bad marker', async () => {

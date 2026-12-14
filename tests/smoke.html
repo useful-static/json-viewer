@@ -772,7 +772,9 @@ if (adoc) {
   await waitFor(() => !adoc.getElementById('share').hidden && adoc.getElementById('shareurl').value.includes('#'));
   const yUrl = adoc.getElementById('shareurl').value;
   adoc.getElementById('shareclose').click();
-  const yFrag = /#yaml=(.+)$/.exec(yUrl);
+  // (a node selected goes in the fragment before it: #path=…&yaml=…)
+  const yRead = (await import('../js/share.js')).readShareFragment(new URL(yUrl).hash);
+  const yFrag = yRead && yRead.kind === 'yaml' && !new URL(yUrl).search ? [null, yRead.payload] : null;
   const yBack = yFrag ? await (await import('../js/share.js')).decodeShare(yFrag[1]) : '';
   ok(!!yFrag && /^# conf\nname: yamlfile/.test(yBack), `app Share of a YAML document is a #yaml= link carrying its YAML [${yUrl.slice(yUrl.indexOf('#'), yUrl.indexOf('#') + 12)}, ${JSON.stringify(yBack.slice(0, 20))}]`);
   // Format: written again, comments kept
