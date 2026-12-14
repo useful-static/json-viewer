@@ -13,7 +13,7 @@ const WINDOW = 64;
 const MAX_CACHED_CONTAINERS = 200;
 
 const LABEL_MAX = 1000;
-const capLabel = (t) => (t.length > LABEL_MAX ? t.slice(0, LABEL_MAX) + '…' : t);
+const capLabel = (t) => (t.length > LABEL_MAX ? t.slice(0, LABEL_MAX - (t.charCodeAt(LABEL_MAX - 1) >= 0xd800 && t.charCodeAt(LABEL_MAX - 1) < 0xdc00 ? 1 : 0)) + '…' : t); // (not half an emoji)
 export function createTree(container, opts = {}) {
   const query = opts.query;
   const onSelect = opts.onSelect || (() => {});

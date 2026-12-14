@@ -23,11 +23,24 @@ const CANON_INT = /^(?:0|-?[1-9][0-9]*)$/;
 // rounded the long ones, took 1e-400 to 0 and -.0's sign (null if no such)
 const YAML_DEC = /^([-+]?)([0-9]*)(?:\.([0-9]*))?(?:[eE]([-+]?[0-9]+))?$/;
 export function decimalJson(s) {
+  if (s.includes('_')) s = s.replace(/_/g, ''); // (YAML 1.1's 12_345.5: rounded, as a double)
   if (!/[.eE]/.test(s)) return null;
   const m = YAML_DEC.exec(s);
   if (!m || !(m[2] || m[3])) return null;
   const int = m[2].replace(/^0+(?=\d)/, '') || '0';
   return (m[1] === '-' ? '-' : '') + int + (m[3] ? '.' + m[3] : '') + (m[4] !== undefined ? 'e' + m[4] : '');
+}
+// A number as a key: its JSON text as a double would write it (1.0 is the key
+// "1", as the library has it) -- unless the double loses its digits
+// (12345678901234567890123.5 was "1.2345678901234568e+22", 1e400
+// "Infinity"): then the exact decimal
+export function numberKey(s, v) {
+  const ex = typeof s === 'string' ? decimalJson(s) : null;
+  if (!ex) return String(v);
+  if (!Number.isFinite(v)) return ex;
+  const digits = ex.replace(/^-/, '').replace(/[eE].*$/, '').replace('.', '').replace(/^0+/, '').replace(/0+$/, '');
+  // (exact, its fraction's trailing zeros gone: 1.50 is the key "1.5", as a double writes it)
+  return digits.length > 15 ? ex.replace(/^(-?\d+)\.(\d*?)0+(?=[eE]|$)/, (_, i, f) => (f ? `${i}.${f}` : i)) : String(v);
 }
 const CORE_NUM = /^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+|[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
 const NULLS = new Set(['~', 'null', 'Null', 'NULL']);
@@ -58,13 +71,13 @@ function plain(s, key) {
   if (FALSES.has(s)) return 'false';
   if (s === '-0') return key ? '0' : s; // (a value as JSON writes it, as yaml.js does; a key, the integer's text)
   if (INT.test(s)) return String(BigInt(s));
-  if (JSON_NUM.test(s)) { const v = Number(s); if (!Number.isFinite(v)) bail(); return key ? String(v) : s; }
+  if (JSON_NUM.test(s)) { const v = Number(s); if (!Number.isFinite(v) && !key) bail(); return key ? numberKey(s, v) : s; }
   if (CORE_NUM.test(s)) {
     // (0x1F, 0o17: integers, read exactly; 1., .5, +1.5: the number's JSON)
     if (s.charCodeAt(0) === 48 && (s[1] === 'x' || s[1] === 'o')) return String(BigInt(s));
     const v = Number(s);
-    if (!Number.isFinite(v) && !(decimalJson(s) && !key)) bail(); // (.inf, .nan: listed by the library; +1e400 is a decimal)
-    return key ? String(v) : decimalJson(s) ?? JSON.stringify(v);
+    if (!Number.isFinite(v) && !decimalJson(s)) bail(); // (.inf, .nan: listed by the library; +1e400 is a decimal)
+    return key ? numberKey(s, v) : decimalJson(s) ?? JSON.stringify(v);
   }
   return key ? s : JSON.stringify(s);
 }
@@ -87,7 +100,7 @@ function plain11(s, key) {
   if (s === '~') return 'null';
   if (CANON_INT.test(s)) return s;
   if (s === '-0') return key ? '0' : s; // (an integer, written as JSON writes it)
-  if (JSON_NUM.test(s)) { const v = Number(s); if (!Number.isFinite(v)) bail(); return key ? String(v) : s; }
+  if (JSON_NUM.test(s)) { const v = Number(s); if (!Number.isFinite(v) && !key) bail(); return key ? numberKey(s, v) : s; }
   if (NUM11.test(s)) bail();
   return key ? s : JSON.stringify(s);
 }

@@ -55,7 +55,7 @@ export async function createEditor(container, opts = {}) {
 // the background for seconds after a load; it is the read-only view's
 // highlighting that a reader sees past 10,000 chars anyway)
   const LONG_LINE = 50000;
-  let plain = false;
+  let plain = false, plainTimer = 0;
   const hasLongLine = (t) => { for (let i = 0; i < t.length;) { const j = t.indexOf('\n', i); const e = j < 0 ? t.length : j; if (e - i > LONG_LINE) return true; i = e + 1; } return false; };
   const langExt = () => (plain ? [] : language === 'yaml' ? [yaml(), yamlScalars] : json());
   const label = () => EditorView.contentAttributes.of({ 'aria-label': (language === 'yaml' ? 'YAML' : 'JSON') + ' source editor', spellcheck: 'false' });
@@ -79,6 +79,9 @@ export async function createEditor(container, opts = {}) {
     lockC.of([]),
     lintGutter(),
     EditorView.updateListener.of((u) => {
+      // (plain, and edited: the long line may be gone -- an undo of a Minify --
+      // asked again after a pause; it stayed plain until the next load)
+      if (u.docChanged && plain) { clearTimeout(plainTimer); plainTimer = setTimeout(() => { const t = view.state.doc.toString(); const p = t.length > LONG_LINE && hasLongLine(t); if (p !== plain) { plain = p; view.dispatch({ effects: lang.reconfigure(langExt()) }); } }, 500); }
       if (!u.docChanged || suppress) return;
       pending = pending ? pending.compose(u.changes) : u.changes;
       if (opts.onChange) opts.onChange();

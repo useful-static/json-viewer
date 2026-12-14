@@ -393,7 +393,9 @@ function applyParsed(res, text, opts = {}) {
   // a document opened over another lost them)
   // (a BOM is a file's: a converted CSV's JSON has none; one put back -- Back,
   // Ctrl+Z -- comes as opts.bom)
-  if (!opts.fromEdit && !opts.lfCopy && text != null) { state.crlf = text.includes('\r\n'); state.orig = text; state.bom = !!(res.bom || opts.bom) && !res.from; ranOn = null; }
+  // (an undoable change in the editor -- Repair, Format -- keeps them: its own
+  // Ctrl+Z gives back the original, which then went out as LF, no BOM)
+  if (!opts.fromEdit && !opts.lfCopy && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = text.includes('\r\n'); state.orig = text; state.bom = !!(res.bom || opts.bom || (opts.undoable && state.bom)) && !res.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
   if (!opts.fromEdit && code.isEditor && text.includes('\r')) {
     const lf = toLF(text);
     // (a load still, to its end: an edit to the old text meanwhile is dropped,
@@ -752,7 +754,7 @@ async function formatOnce(minify) {
   // would format the new one -- a text with syntax errors, its values lost)
   if (loading) { tell('wait for the document to load'); return; }
   if (!state.rootDesc) return;
-  if (state.hasError) { tell('fix the syntax errors before formatting'); return; }
+  if (state.hasError) { tell('fix the problems listed before formatting'); return; }
   // (its parts, not its path: which of a repeated key is selected)
   const keepParts = state.selectedPath !== null ? state.selectedParts : null;
   const what = minify ? 'minifying…' : 'formatting…';
@@ -793,7 +795,7 @@ async function formatOnce(minify) {
     if (tries === 3) { tell('the text changed while formatting; format again'); await sendEdits(); return; }
     await sendEdits();
     if (gen !== loadGen) return;
-    if (state.hasError) { tell('fix the syntax errors before formatting'); return; }
+    if (state.hasError) { tell('fix the problems listed before formatting'); return; }
     try { res = await format({ minify, indent: 2 }); } catch (err) { tell(err.message); return; }
     if (gen !== loadGen) return;
   }
@@ -906,7 +908,7 @@ async function doExportYaml() {
   if (!haveDoc()) return;
   await flushEdits(); // export the text as typed
   if (!state.rootDesc) return;
-  if (state.hasError) { tell('fix the syntax errors before exporting'); return; }
+  if (state.hasError) { tell('fix the problems listed before exporting'); return; }
   let res;
   if (state.kind === 'yaml') {
     try { res = await work('writing JSON…', 'json'); } catch (err) { tell(err.message); return; }
@@ -988,7 +990,7 @@ async function runSearch(q) {
   box.replaceChildren(...res.matches.slice(0, 200).map((m) => {
     const li = document.createElement('li');
     li.innerHTML = `<span class="sr-path"></span> <span class="sr-kind"></span> <span class="sr-prev"></span>`;
-    li.querySelector('.sr-path').textContent = jsonPath(m.parts);
+    li.querySelector('.sr-path').textContent = cutLabel(jsonPath(m.parts), 1000); // (1 MiB keys: 1.2 s laying the list out)
     li.querySelector('.sr-kind').textContent = m.kind;
     li.querySelector('.sr-prev').textContent = m.preview;
     li.addEventListener('click', () => tree.select(m.parts));
@@ -1071,6 +1073,8 @@ function listKeys(input, list, { stale = () => false, refresh = null } = {}) {
     mark(all[next]);
   });
 }
+// (a long label cut on a whole character, said with …)
+const cutLabel = (t, n) => (t.length > n ? cutText(t, n) + '…' : t);
 function fineLi(t) { const li = document.createElement('li'); li.className = 'sr-none'; li.setAttribute('role', 'none'); li.textContent = t; return li; } // (in a listbox: no option)
 // said to a screen reader (the focus stays on the button: a result's count,
 // a message, was not heard) -- cleared first, so the same words again are said
@@ -1114,7 +1118,7 @@ async function toggleSchema() {
   const p = $('schemapanel'); p.hidden = !p.hidden;
   // (a recovered tree's schema is a guess -- a key "]" made up, members lost)
   if (!p.hidden && state.rootDesc && state.hasError) { $('schematext').value = ''; tell('fix the syntax errors before inferring a schema'); }
-  else if (!p.hidden && state.rootDesc) { const gen = loadGen; try { const r = await work('inferring the schema…', 'schema', { parts: [] }); if (gen === loadGen) $('schematext').value = r.text; } catch (err) { tell(err.message); } }
+  else if (!p.hidden && state.rootDesc) { const gen = loadGen; try { const r = await work('inferring the schema…', 'schema', { parts: [] }); if (gen === loadGen) $('schematext').value = r.text; } catch (err) { if (gen === loadGen) $('schematext').value = ''; tell(err.message); } } // (refused: the last document's schema stayed in the box)
   else if (!p.hidden) $('schematext').value = '';
   if (!p.hidden) focusPanel('schemapanel');
   syncPressed();
@@ -1129,10 +1133,11 @@ async function doValidate() {
   const schemaText = $('validatetext').value.trim();
   if (!schemaText) { tell('paste a JSON Schema to validate against'); return; }
   if (!haveDoc()) return;
+  const gen = loadGen;
   await flushEdits(); // the worker validates its copy: give it the last keystrokes
   let r;
-  try { r = await work('validating…', 'validate', { schemaText }); }
-  catch (err) { const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = err.message; box.append(li); return; }
+  try { r = await work('validating…', 'validate', { schemaText }); if (gen !== loadGen) return; } // (New or another document since: not its answer)
+  catch (err) { if (gen !== loadGen) return; const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = err.message; box.append(li); return; }
   if (r.valid) { box.append(fineLi('✓ valid against the schema')); announce('valid against the schema'); return; }
   box.append(fineLi(`${r.total.toLocaleString()} error${r.total === 1 ? '' : 's'}${r.total > r.errors.length ? ` (the first ${r.errors.length} shown)` : ''}`)); announce(box.lastChild.textContent);
   for (const e of r.errors) {
@@ -1147,7 +1152,7 @@ async function doCSV() {
   if (!haveDoc()) return;
   await flushEdits(); // (the worker writes its copy)
   if (!state.rootDesc) return;
-  if (state.hasError) { tell('fix the syntax errors before exporting'); return; } // (a recovered tree: keys made up, members lost)
+  if (state.hasError) { tell('fix the problems listed before exporting'); return; } // (a recovered tree: keys made up, members lost)
   let r;
   try { r = await work('writing CSV…', 'csv', { parts: nearestArray(state.selectedParts) }); } catch (err) { tell(err.message); return; }
   // ([{}, {}]: no column -- blank lines, read back as no rows)
@@ -1203,7 +1208,7 @@ async function runJsonPath() {
   announce(box.lastChild.textContent);
   for (const m of r.matches.slice(0, 200)) {
     const li = document.createElement('li');
-    li.textContent = (m.path.length > 1000 ? m.path.slice(0, 1000) + '…' : m.path) + ' = ' + m.preview; // (worker: jsonpath.js previewJSON, a big integer as its digits; a path of 1 MiB keys froze the list)
+    li.textContent = cutLabel(m.path, 1000) + ' = ' + m.preview; // (worker: jsonpath.js previewJSON, a big integer as its digits; a path of 1 MiB keys froze the list)
     actionable(li, () => tree.select(m.parts || parsePath(m.path)));
     box.append(li);
   }
@@ -1251,7 +1256,8 @@ async function runJq() {
   const text = r.out;
   // (typed into while it ran: its result is of the text before -- said, as an
   // edit after it says)
-  if (ranOn != null && currentText() !== ranOn && !sameButCR(currentText(), ranOn)) { const li = fineLi('the document changed since — run it again'); li.classList.add('stale'); box.append(li); }
+  // (ranOn null: a Format meanwhile reset it)
+  if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { const li = fineLi('the document changed since — run it again'); li.classList.add('stale'); box.append(li); }
   // (the first JQ_SHOWN chars shown: a 20 MB result laid out in the page
   // froze it for 19 s; Replace document takes all of it)
   const pre = document.createElement('pre'); pre.className = 'insight-schema';

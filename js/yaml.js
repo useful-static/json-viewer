@@ -13,7 +13,7 @@
 const JSON_NUM = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/;
 
 import { loadLib } from './lib-load.js';
-import { fastYaml, decimalJson } from './yaml-fast.js';
+import { fastYaml, decimalJson, numberKey } from './yaml-fast.js';
 
 let lib = null;
 // the YAML parser (vendor/yaml.mjs, staged by fetch-deps.sh), loaded on first use
@@ -223,7 +223,7 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     }
     const v = k.value;
     // (a 1.1 merge key "<<" is a symbol: "<<", as in 1.2)
-    return v === null || v === undefined ? 'null' : typeof v === 'symbol' ? (v.description ?? '') : typeof v === 'object' ? objectText(k, v) : String(v);
+    return v === null || v === undefined ? 'null' : typeof v === 'symbol' ? (v.description ?? '') : typeof v === 'object' ? objectText(k, v) : typeof v === 'number' ? numberKey(k.source, v) : String(v); // (a number's digits kept when a double loses them)
   };
   // A map's entries with its 1.1 merges done, as the library's toJS does
   // them: "<<: *a" or "<<: [*a, *b]" brings each source map's entries (its
@@ -978,7 +978,7 @@ export function formatYamlConverted(Y, text, indent = 2, before = null, maxLen =
 // a string as a YAML scalar: plain when it cannot read as anything else (a
 // word, a path, a dotted name), else JSON's double-quoted form, which YAML
 // reads the same (its escapes are YAML's too)
-const RESERVED = /^(true|false|null|yes|no|on|off|y|n|~)$/i;
+const RESERVED = /^(true|false|null|yes|no|on|off|y|n|~|[eE][-+]?[0-9]+)$/i; // (e5: YAML 1.1 reads a float -- NaN)
 export const LONG_KEY = 1000;
 export function yamlString(s) {
   if (/^[A-Za-z_/][A-Za-z0-9_ ./@-]*$/.test(s) && !/ $/.test(s) && !RESERVED.test(s)) return s;
@@ -1017,7 +1017,11 @@ export function jsonToYaml(root) {
     let lead = first;
     const line = (s) => { out.push(lead + s); lead = pad; };
     if (n.type === 'object') {
-      for (const m of n.children) {
+      // (a repeated key: the last, as JSON reads it -- both, the YAML would not
+      // open: "Map keys must be unique")
+      const lastOf = new Map(); n.children.forEach((m, i) => lastOf.set(m.key ?? '', i));
+      for (const [i, m] of n.children.entries()) {
+        if (lastOf.get(m.key ?? '') !== i) continue;
         const k = yamlString(m.key ?? '');
         // (a key past LONG_KEY chars: "? key" and ": value" -- an implicit
         // key's ":" must come within 1024 chars of it)

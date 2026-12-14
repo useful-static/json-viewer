@@ -26,7 +26,7 @@ export function loadLib(url, what, ms = LIB_WAIT) {
     st.started = now;
     const p = start(href, st).catch((err) => { if (st.pending === p) { st.pending = null; st.n++; } throw err; });
     st.pending = p;
-  } else if (st.gaveUp && !st.done && (st.out < 2 || (st.out < 3 && now - st.started > 3 * ms))) { // (3 stalled at most: one a minute had no end)
+  } else if (st.gaveUp && !st.done && (st.out < 2 || (st.out < 3 && now - st.started > 3 * ms) || now - st.started > 15 * ms)) { // (3 stalled at most: one a minute had no end)
     // (given up on before: a new request beside the old one -- one at most: each
     // try's stalled request held one of the 6 a browser keeps per host, and
     // after 6 tries nothing from the site loaded; both stalled, one more each

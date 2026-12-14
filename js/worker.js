@@ -290,7 +290,7 @@ function setHelpers(ports) {
       // (a late answer: alive. A success, asked again at once -- marked failed
       // for being slow, it stayed so all session; an error, again in a minute: a
       // helper erring late on every piece cost the deadline on every load)
-      if (!e.data.error) h.failed = h.failed && h.dead; else if (h.failed && !h.dead) h.retryAt = Date.now() + 60000;
+      if (!e.data.error) { h.failed = h.failed && h.dead; h.retryAt = 0; } else if (h.failed && !h.dead) h.retryAt = Date.now() + 60000;
       const p = h.pending.get(e.data.id);
       if (!p) return;
       h.pending.delete(e.data.id);
@@ -393,6 +393,7 @@ async function validate(schemaText) {
   const Ajv = (await loadLib(new URL('../vendor/ajv2020.mjs', import.meta.url), 'the schema validator')).default;
   const ajv = new Ajv({ allErrors: true, strict: false, ownProperties: true }); // (ownProperties: a document member only -- not an object's inherited "constructor")
   const validateFn = ajv.compile(JSON.parse(schemaText));
+  if (!compact && !root) throw new Error('no document to validate'); // (dropped: New -- null was validated)
   const doc = plainDoc();
   const valid = validateFn(doc);
   // the first SHOWN_ERRORS, each with its node's parts; the rest only counted
@@ -416,8 +417,9 @@ self.onmessage = (e) => {
   // that this worker is alive, and a new load cancelling a fetch)
   if (e.data.cmd === 'ping') { send({ id: e.data.id, pong: true }); return; }
   if (e.data.cmd === 'abortFetch') { if (fetching) fetching.abort(); return; }
-  // (New: the document let go -- a 100 MB one stayed held, 300 MB, until the next load)
-  if (e.data.cmd === 'drop') { compact = null; root = null; text = ''; ysrc = null; ylast = null; dropCaches(); return; }
+  // (New: the document let go -- a 100 MB one stayed held, 300 MB, until the
+  // next load. In the queue: out of it, a load still running set it again)
+  if (e.data.cmd === 'drop') { queue = queue.then(() => { compact = null; root = null; text = ''; ysrc = null; ylast = null; dropCaches(); }); return; }
   queue = queue.then(() => handle(e));
 };
 const handle = async (e) => {
