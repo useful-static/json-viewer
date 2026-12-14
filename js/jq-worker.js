@@ -30,14 +30,21 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { //
 // failed run, so the filter runs again under try, which gives them and then
 // the marker in place of the error. (A filter try cannot wrap -- an import
 // first -- compiles to an error: none, as before.)
-const MARK = '\u0000json.place: the error';
+// (one a run: a document or filter holding the marker's text has it as its own)
+const newMark = () => '\u0000json.place: the error ' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+// (each input value runs alone, jq going on past one that errs: every marker
+// out, not the last only. The filter on try's line: $__loc__ said line 2.
+// A document past PARTIAL_MAX not run again: twice the time -- 4.2 s on 50 MB)
+const PARTIAL_MAX = 8 << 20;
 async function partialOut(text, filter, msg) {
   if (!/^Non-zero exit code: 5\b/.test(msg)) return {};
+  if (text.length > PARTIAL_MAX) return { partialSkipped: true };
   try {
-    const out = await jq.raw(text, `try (\n${filter}\n) catch ${JSON.stringify(MARK)}`);
-    const s = typeof out === 'string' ? out : '';
-    const at = s.lastIndexOf(JSON.stringify(MARK));
-    return at > 0 ? { out: s.slice(0, at).replace(/\n$/, '') } : {};
+    const MARK = newMark(), mark = JSON.stringify(MARK);
+    const out = await jq.raw(text, `try (${filter}\n) catch ${mark}`);
+    const lines = (typeof out === 'string' ? out : '').split('\n').filter((l) => l !== mark);
+    const s = lines.join('\n').replace(/\n+$/, '');
+    return s ? { out: s } : {};
   } catch { return {}; }
 }
 

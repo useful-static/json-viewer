@@ -4,7 +4,7 @@
 // and lint in sync. Nothing is uploaded; inputs are capped.
 import { parsePath, formatPath, jsonPath } from './path.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP } from './share.js';
-import { MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_EDIT_MS, tooLarge, firstProblems, cutText } from './limits.js';
+import { MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, tooLarge, firstProblems, cutText } from './limits.js';
 import { createTree } from './tree-view.js';
 import { createCode } from './code-view.js';
 import { createTable } from './table-view.js';
@@ -230,7 +230,7 @@ async function toggleEdit() {
     if (code && code.destroy) code.destroy(); // (the read-only view: its listeners on #code)
     $('code').replaceChildren();
     let ed;
-    try { ed = await createEditor($('code'), { language: state.kind, onChange: scheduleEdit, onUndoPast: () => (preRepair ? (undoRepair(), true) : false) }); } finally { entering = false; }
+    try { ed = await createEditor($('code'), { language: state.kind, onChange: scheduleEdit, onUndoPast: () => (preRepair ? (undoRepair(), true) : false), onMinify: () => doFormat(true) }); } finally { entering = false; }
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); tell(navigator.onLine === false ? 'the editor is not available offline — it was not kept from an online visit; read-only here' : 'the editor could not be loaded — try Edit again'); return; } // (fetch-deps.sh: the developer's words, not a visitor's)
     mark('jp:edit-created');
     code = ed; state.editMode = true;
@@ -471,11 +471,10 @@ function applyParsed(res, text, opts = {}) {
       if (state.tableView) table.refresh(nearestArray(parts));
     }, () => {});
   }
-  // (a YAML document whose edits cannot convert where they land: converting
-  // the whole of it per edit, the editor only for a small one, or one that
-  // converted quickly enough on opening)
-  const wholeMs = res.yamlMs ? res.yamlMs.convert + res.yamlMs.tree : Infinity;
-  const editMax = state.kind === 'yaml' && !res.yamlEditsInPlace && !(wholeMs <= YAML_EDIT_MS) ? YAML_EDIT_DEFAULT_MAX : EDIT_DEFAULT_MAX;
+  // (past 1 MiB a YAML one read-only, whatever it did on opening: an edit
+  // that makes a parse error converts the whole -- 28 s at 10 MiB, 8 s at 8
+  // MiB of documents that converted fast as they opened)
+  const editMax = state.kind === 'yaml' ? YAML_EDIT_DEFAULT_MAX : EDIT_DEFAULT_MAX;
   if (!opts.fromEdit && !state.editMode && state.len <= editMax && editByDefault()) toggleEdit();
 }
 
@@ -661,6 +660,7 @@ function loadUrl(url, selectPath = null) {
     $('empty').hidden = false;
     $('urlwarn').hidden = false;
     $('urlwarn').textContent = await urlFailText(abs, err);
+    hideTell('fetching…'); // (said on the card: the toast stayed past 60 s)
     return '';
   }).then((ok) => { if (ok) pageUrl(url, selectPath); return ok; });
 }
@@ -833,16 +833,29 @@ function docName() {
 // own words are the address's, said as such ("Your session expired" as a
 // file name was the page speaking); controls out, 60 characters at most
 // (controls and direction controls out: "evil\u202Egpj.json" shown reversed)
-const plainName = (n) => String(n).replace(/[\t\n\r\u0085\u2028\u2029]+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '') /* (ZWJ, ZWNJ kept: 👨‍👩‍👧 and Persian names need them) */.trim(); // (a line break a space: words ran together)
+const plainName = (n) => String(n).replace(/[\t\n\r\u0085\u2028\u2029]+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
+  // (ZWJ, ZWNJ kept after an emoji or a letter of a script joined with them --
+  // 👨‍👩‍👧, Persian, Devanagari; after a Latin letter or alone they are
+  // unseen: "pay‍pal.json" showed as paypal.json, three of them as a name)
+  .replace(/(^|.)([\u200c\u200d]+)/gsu, (m, prev, z) => (prev && /[\p{Extended_Pictographic}\ufe0f\p{M}]|[^\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Armenian}\p{Script=Common}\p{Script=Inherited}]/u.test(prev) ? m : prev)).trim(); // (a line break a space: words ran together)
 // an Insight link's words: the address as the browser reads it -- the host
 // in punycode (a Cyrillic о in gооgle.com shown as xn--...), direction
 // controls out (U+202E showed it reversed)
 // (a run of %XX escapes decoded only to letters, marks and digits past ASCII --
 // %25, %2F, a direction control, a look-alike ∕ stay escaped: decodeURI made
 // %2525 read %25, and dropped U+202E unseen)
+// (a letter, mark or digit of the Basic Multilingual Plane outside its
+// right-to-left blocks -- a list of RTL scripts missed Phoenician, Old
+// Hungarian and more past it -- or an emoji)
+const shownInLink = (ch) => {
+  const c = ch.codePointAt(0);
+  if (/[\p{Extended_Pictographic}]/u.test(ch) || c === 0xfe0f) return true;
+  if (c < 0x80 || c > 0xffff || (c >= 0x590 && c <= 0x8ff) || (c >= 0xfb1d && c <= 0xfdff) || (c >= 0xfe70 && c <= 0xfeff)) return false;
+  return /[\p{L}\p{M}\p{N}]/u.test(ch);
+};
 const readableEscapes = (t) => t.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
   let dec; try { dec = decodeURIComponent(run); } catch { return run; }
-  return [...dec].map((ch) => (ch.codePointAt(0) >= 0x80 && /[\p{L}\p{M}\p{N}]/u.test(ch) && !/[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}\p{Script=Samaritan}\p{Script=Mandaic}]/u.test(ch) ? ch /* (right-to-left letters escaped: they reorder the address around them) */ : encodeURIComponent(ch).replace(/[!'()*~]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase()))).join('');
+  return [...dec].map((ch) => (shownInLink(ch) ? ch : encodeURIComponent(ch).replace(/[!'()*~]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase()))).join('');
 });
 function linkText(href) {
   let t = href;
@@ -1145,7 +1158,7 @@ async function downloadSchema() {
   // (the box empty -- the schema too large to show: the whole of it, from the
   // worker, not an empty file)
   let text = $('schematext').value;
-  if (!text && state.rootDesc && !state.hasError) { try { text = (await work('inferring the schema…', 'schema', { parts: [], whole: true })).text; } catch (err) { tell(err.message); return; } }
+  if (!text && state.rootDesc && !state.hasError) { const gen = loadGen; try { text = (await work('inferring the schema…', 'schema', { parts: [], whole: true })).text; } catch (err) { if (gen === loadGen) tell(err.message); return; } if (gen !== loadGen) return; } // (another document since: not its schema)
   if (!text) { tell('no schema to download'); return; }
   const blob = new Blob([text], { type: 'application/schema+json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'schema.json'; a.click();
@@ -1279,7 +1292,9 @@ async function runJq() {
     // (the outputs before a runtime error, as jq prints them -- no Replace:
     // the run did not finish)
     if (r.out) { const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = r.out.length > JQ_SHOWN ? cutText(r.out, JQ_SHOWN) + '\n…' : r.out; box.append(pre); }
-    box.append(errLi('jq: ' + r.error)); return;
+    box.append(errLi('jq: ' + r.error));
+    if (r.partialSkipped) box.append(fineLi('(outputs before the error are not shown for a document this large)'));
+    return;
   }
   const text = r.out ?? '';
   if (!text.trim()) { box.append(fineLi('jq: no output')); return; } // (`empty`, `select(false)`)
@@ -1558,6 +1573,11 @@ window.addEventListener('keydown', (e) => {
   // the editor is the editor's find, not this page's search. (Escape below
   // still closes the page's panels whoever saw it first.)
   if (e.defaultPrevented && e.key !== 'Escape') return;
+  // (an Escape the editor used -- its find box closed, its cursors made one: its
+  // own; the Transform panel closed with it)
+  // (its find box: Escape there is not marked taken, and the box is gone from
+  // the page by now -- the target no longer inside #code)
+  if (e.key === 'Escape' && e.target instanceof Element && (e.target.closest('.cm-panel') || ($('code').contains(e.target) && e.defaultPrevented))) return;
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === 'o') { e.preventDefault(); $('file').click(); }
   else if (mod && e.key.toLowerCase() === 'f') {

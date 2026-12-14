@@ -856,8 +856,9 @@ export function parseLoose(text, range = null) {
       vals.set(id, out);
       return id;
     }
-    error(`unexpected character ${JSON.stringify(text[pos])}: a value was expected`);
-    pos++;
+    const whole = String.fromCodePoint(text.codePointAt(pos)); // (the whole character, as json-parse.js)
+    error(`unexpected character ${JSON.stringify(whole)}: a value was expected`);
+    pos += whole.length;
     return errorNode(s);
   }
   function word(w, t, s) { const id = alloc(t, s); pos += w; end[id] = pos; nodes++; return id; }

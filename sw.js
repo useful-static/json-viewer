@@ -35,9 +35,9 @@ self.addEventListener('install', (e) => {
     if (!keepable(page)) throw new Error('the page did not load');
     await c.put(PAGE, await plain(page));
     await Promise.all(OPTIONAL.map(async (f) => { try { const res = await fetch(f); if (keepable(res)) await c.put(keyOf(new URL(f, self.location.href)), await plain(res)); } catch { /* (not staged: left out) */ } }));
-    } catch (err) { await caches.delete(CACHE + '~'); throw err; } // (a failed install leaves no half copy)
-    const live = await caches.open(CACHE);
-    for (const k of await c.keys()) await live.put(k, await c.match(k));
+      const live = await caches.open(CACHE);
+      for (const k of await c.keys()) await live.put(k, await c.match(k));
+    } catch (err) { await caches.delete(CACHE + '~'); throw err; } // (a failed install -- the quota reached in the copy too -- leaves no staging copy)
     await caches.delete(CACHE + '~');
     await self.skipWaiting();
   })());

@@ -147,8 +147,11 @@ class Parser {
     if (this.text.startsWith('NaN', this.pos)) { this.error('NaN is not valid JSON'); this.pos += 3; this.col += 3; return this.errorNode(start); }
     if (this.text.startsWith('Infinity', this.pos)) { this.error('Infinity is not valid JSON'); this.pos += 8; this.col += 8; return this.errorNode(start); }
     if (ch === "'") { this.error('single-quoted string: JSON requires double quotes'); return this.parseSingleQuoted(start); }
-    this.error(`unexpected character ${JSON.stringify(ch)}: a value was expected`);
+    // (the whole character: 😀 was its first half, and a second error at its second)
+    const whole = String.fromCodePoint(this.text.codePointAt(this.pos));
+    this.error(`unexpected character ${JSON.stringify(whole)}: a value was expected`);
     this.advance();
+    if (whole.length === 2) this.advance();
     return this.errorNode(start);
   }
 

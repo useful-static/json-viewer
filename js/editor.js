@@ -55,6 +55,9 @@ export async function createEditor(container, opts = {}) {
 // the background for seconds after a load; it is the read-only view's
 // highlighting that a reader sees past 10,000 chars anyway)
   const LONG_LINE = 50000;
+  // (and past 2 MiB: its JSON parser cost each key 100 ms on 10 MB -- 16 ms with none)
+  const HIGHLIGHT_MAX = 2 * 1048576;
+  const isPlain = (t) => t.length > HIGHLIGHT_MAX || (t.length > LONG_LINE && hasLongLine(t));
   let plain = false, plainTimer = 0;
   const hasLongLine = (t) => { for (let i = 0; i < t.length;) { const j = t.indexOf('\n', i); const e = j < 0 ? t.length : j; if (e - i > LONG_LINE) return true; i = e + 1; } return false; };
   const langExt = () => (plain ? [] : language === 'yaml' ? [yaml(), yamlScalars] : json());
@@ -73,6 +76,10 @@ export async function createEditor(container, opts = {}) {
     // Replace put in place of another comes back; the editor's binding took
     // the key whether it undid anything or not)
     ...(keymap && opts.onUndoPast ? [keymap.of([{ key: 'Mod-z', run: (v) => undo(v) || opts.onUndoPast() }])] : []),
+    // (the page's keys, before basicSetup's: Ctrl+Shift+M opened its lint
+    // panel, not Minify; Ctrl+Shift+Z redid on Linux and Mac only -- Windows
+    // had Ctrl+Y alone, the help saying Ctrl+Shift+Z)
+    ...(keymap ? [keymap.of([{ key: 'Mod-Shift-z', run: (v) => redo(v) }, ...(opts.onMinify ? [{ key: 'Mod-Shift-m', run: () => (opts.onMinify(), true) }] : [])])] : []),
     basicSetup,
     lang.of(langExt()),
     labelC.of(label()),
@@ -81,7 +88,7 @@ export async function createEditor(container, opts = {}) {
     EditorView.updateListener.of((u) => {
       // (plain, and edited: the long line may be gone -- an undo of a Minify --
       // asked again after a pause; it stayed plain until the next load)
-      if (u.docChanged && plain) { clearTimeout(plainTimer); plainTimer = setTimeout(() => { const t = view.state.doc.toString(); const p = t.length > LONG_LINE && hasLongLine(t); if (p !== plain) { plain = p; view.dispatch({ effects: lang.reconfigure(langExt()) }); } }, 500); }
+      if (u.docChanged && plain) { clearTimeout(plainTimer); plainTimer = setTimeout(() => { const t = view.state.doc.toString(); const p = isPlain(t); if (p !== plain) { plain = p; view.dispatch({ effects: lang.reconfigure(langExt()) }); } }, 500); }
       if (!u.docChanged || suppress) return;
       pending = pending ? pending.compose(u.changes) : u.changes;
       if (opts.onChange) opts.onChange();
@@ -132,7 +139,7 @@ export async function createEditor(container, opts = {}) {
     // once the text is in, false if a newer setText overtook it.
     async setText(text, { undoable = false } = {}) {
       const my = ++gen;
-      { const p = text.length > LONG_LINE && hasLongLine(text); if (p !== plain) { plain = p; view.dispatch({ effects: lang.reconfigure(langExt()) }); } }
+      { const p = isPlain(text); if (p !== plain) { plain = p; view.dispatch({ effects: lang.reconfigure(langExt()) }); } }
       suppress = true; filling = true; pending = null; // edits to the replaced text are void
       mark('jp:edit-fill-start');
       // a large new document shows its first lines at once, read-only (no

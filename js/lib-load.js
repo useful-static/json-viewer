@@ -41,9 +41,9 @@ export function loadLib(url, what, ms = LIB_WAIT) {
     const ac = typeof AbortController === 'function' ? new AbortController() : null;
     let fail = null;
     const gone = new Promise((_, rej) => { fail = rej; });
-    const timer = setTimeout(() => { if (ac) ac.abort(); st.probing = false; fail(new Error('no answer')); }, (ms === Infinity ? LIB_WAIT : ms) + 1000);
+    const timer = setTimeout(() => { if (ac) ac.abort(); st.probing = false; fail(new Error('no answer')); }, ms === Infinity ? LIB_WAIT : ms); // (at the try's own wait: a second past it kept the check out, and the retry after a server came back failed)
     st.probing = true;
-    const again = Promise.race([gone, fetch(at, ac ? { signal: ac.signal } : {}).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.arrayBuffer(); })])
+    const again = Promise.race([gone, fetch(at, ac ? { signal: ac.signal } : {}).catch((err) => { if (err && err.name !== 'AbortError') err.network = true; throw err; }).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.arrayBuffer(); })])
       .finally(() => { clearTimeout(timer); st.probing = false; })
       .then(() => { st.out = (st.out || 0) + 1; const q = import(at); q.then(() => { st.out--; }, () => { st.out--; }); return q; });
     const old = st.pending;
@@ -63,7 +63,10 @@ export function loadLib(url, what, ms = LIB_WAIT) {
       // (a fetch that failed -- offline, or the site not answering -- said as
       // such, not as the browser's "Failed to fetch dynamically imported module")
       const m = err && err.message ? err.message.split('\n')[0] : 'failed';
-      const net = (typeof navigator !== 'undefined' && navigator.onLine === false) || /Failed to fetch|NetworkError|error loading dynamically imported/i.test(m);
+      // (the words of an error the browser gave -- a 404, a syntax error -- read
+      // online as "offline": only offline, or a check that failed on the network)
+      const net = (typeof navigator !== 'undefined' && navigator.onLine === false) || (err && err.network);
+      if (err && (err.name === 'AbortError' || err.message === 'no answer')) { rej(new Error(`${what} could not be loaded (no answer in ${Math.round((ms === Infinity ? LIB_WAIT : ms) / 1000)} s) — try again`)); return; }
       rej(new Error(net ? `${what} could not be fetched — offline, or the site is not answering, and it was not kept from an earlier visit — try again once online` : `${what} could not be loaded (${m}) — try again`));
     } });
   });

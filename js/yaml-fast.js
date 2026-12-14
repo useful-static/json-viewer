@@ -53,7 +53,7 @@ export function numberKey(s, v) {
 // 1.50e-310 were two keys; 12345678901234567890123.5 and .50 one)
 export function canonDecimal(ex) {
   const m = /^(-?)(\d*)(?:\.(\d*))?(?:e([-+]?\d+))?$/i.exec(ex);
-  if (!m) return ex;
+  if (!m || (m[4] && m[4].length > 1000)) return ex; // (an exponent of a million digits: BigInt took 3 s -- kept as written)
   // (the exponent exact: 1e9999999999999999999999 through Number() was "1e+1e+22")
   let d = (m[2] || '') + (m[3] || ''), n = BigInt((m[2] || '').length) + BigInt(m[4] || 0);
   const lead = /^0*/.exec(d)[0].length; d = d.slice(lead); n -= BigInt(lead);

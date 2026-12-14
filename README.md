@@ -42,9 +42,10 @@ works offline after one online visit (installable PWA; an installed app opens
 
 Limits: a document up to 100 MiB; a share link up to 2 MiB (a warning past
 32 KiB, which chat apps may cut); documents up to 10 MiB open in the editor,
-larger ones read-only (Edit edits them; a YAML one whose edits cannot convert
-where they land -- a parse error, several documents -- and that is slow to
-convert, past 1 MiB); the table shows the first 1,000
+larger ones read-only (Edit edits them; a YAML one past 1 MiB, as an edit
+that makes a parse error converts all of it -- 28 s at 10 MiB); past 2 MiB the
+editor does not highlight (it cost each key 100 ms at 10 MB); the table shows
+the first 1,000
 columns (CSV export has all). Back and Forward return to earlier
 documents, a dropped or pasted one included, with their edits (the last 8, up
 to 8 MiB each, kept in the page).
@@ -97,6 +98,14 @@ the WebAssembly parse with `wasm/parse.wasm`, the JS parse without it):
 |---|---|---|---|
 | 10 MB | 392–411 ms | 45–49 / 148–150 ms | 1–50 ms |
 | 50 MB | 883–920 ms | 241–250 / 659–672 ms | 1–50 ms |
+
+An edit with no container around it (after the top value's end) or in a
+text with syntax errors re-parses it all: 80 ms at 10 MB and 413–422 ms at
+50 MB after the end; 297–313 ms in a 10 MB text with errors.
+
+Download writes the text as it was opened while it is unedited (its bytes,
+BOM and line ends); an edited one keeps a BOM it had, and its line ends are
+CRLF when the opened text had a CRLF, else LF.
 
 ## Layout
 
