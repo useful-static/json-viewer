@@ -287,7 +287,10 @@ function setHelpers(ports) {
   helpers = ports.map((port) => {
     const h = { port, failed: false, pending: new Map() };
     port.onmessage = (e) => {
-      h.failed = h.failed && h.dead; // (a late answer, an error too: alive, asked again -- its import has no give-up of its own, so an error is a real one, which its next piece asks again; marked failed, it stayed so all session)
+      // (a late answer: alive. A success, asked again at once -- marked failed
+      // for being slow, it stayed so all session; an error, again in a minute: a
+      // helper erring late on every piece cost the deadline on every load)
+      if (!e.data.error) h.failed = h.failed && h.dead; else if (h.failed && !h.dead) h.retryAt = Date.now() + 60000;
       const p = h.pending.get(e.data.id);
       if (!p) return;
       h.pending.delete(e.data.id);
@@ -313,6 +316,8 @@ function askHelper(h, job) {
 }
 async function yamlInPieces(Y, src) {
   const t0 = performance.now();
+  const now = Date.now();
+  for (const h of helpers) if (h.failed && !h.dead && h.retryAt && now >= h.retryAt) { h.failed = false; h.retryAt = 0; }
   const ws = src.length >= PIECES_MIN ? helpers.filter((h) => !h.failed) : [];
   if (!ws.length) return null;
   const split = yamlSplit(src, ws.length + 1);

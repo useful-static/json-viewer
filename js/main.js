@@ -238,7 +238,7 @@ async function toggleEdit() {
     if (hadCR) {
       // the editor holds \n line breaks only; the worker must hold the same text
       const lf = toLF(state.text);
-      try { applyParsed(await reparse(lf), lf, { fromEdit: true, keepTree: true }); }
+      try { applyParsed(await reparse(lf), lf, { fromEdit: true, keepTree: true, sameText: true }); } // (its line ends only)
       catch (err) { tell(err.message); }
     }
     const filled = code.setText(state.text);
@@ -391,7 +391,9 @@ function applyParsed(res, text, opts = {}) {
   // BOM: while it is unedited it is written back as it came; the editor holds
   // its \n copy, and one yes/no for CRLF rewrote mixed ones, dropped CRs, and
   // a document opened over another lost them)
-  if (!opts.fromEdit && !opts.lfCopy && text != null) { state.crlf = text.includes('\r\n'); state.orig = text; state.origLF = null; state.bom = !!res.bom; }
+  // (a BOM is a file's: a converted CSV's JSON has none; one put back -- Back,
+  // Ctrl+Z -- comes as opts.bom)
+  if (!opts.fromEdit && !opts.lfCopy && text != null) { state.crlf = text.includes('\r\n'); state.orig = text; state.bom = !!(res.bom || opts.bom) && !res.from; ranOn = null; }
   if (!opts.fromEdit && code.isEditor && text.includes('\r')) {
     const lf = toLF(text);
     // (a load still, to its end: an edit to the old text meanwhile is dropped,
@@ -437,7 +439,9 @@ function applyParsed(res, text, opts = {}) {
     // and the rest of the load was skipped)
     let sel = opts.parts || [];
     if (!opts.parts && opts.path) { try { sel = parsePath(opts.path); } catch { sel = []; setTimeout(() => tell('the link’s path is not one this document has: the top is shown'), 0); } } // (not echoed: a link's text in the page's voice)
-    tree.select(sel);
+    // (a path this document has not: the top, said -- nothing was selected,
+    // and the last document's path stayed shown)
+    tree.select(sel).then((d) => { if (!d && sel.length) { tree.select([]); tell('the link’s path is not one this document has: the top is shown'); } }, () => {});
   }
   if (state.graphView) refreshGraph();
   // (the search list is this document's: run again on a load or an edit --
@@ -452,7 +456,7 @@ function applyParsed(res, text, opts = {}) {
   if (!opts.fromEdit) $('transformresults').replaceChildren();
   // (an edit: the list is the text before it, said -- shown as current, a
   // match clicked selected what was gone)
-  else { const tb = $('transformresults'); if (tb.children.length && !tb.querySelector('.stale')) { const li = fineLi('the document changed since — run it again'); li.classList.add('stale'); tb.prepend(li); announce(li.textContent); } }
+  else if (!opts.sameText) { const tb = $('transformresults'); if (tb.children.length && !tb.querySelector('.stale')) { const li = fineLi('the document changed since — run it again'); li.classList.add('stale'); tb.prepend(li); announce(li.textContent); } }
   // after an edit the selected node moved or changed: its desc read again
   // (copy-node takes its range from it) and the table it shows read again --
   // after every edit: one that took the selected node away leaves the table
@@ -529,7 +533,7 @@ function keepShown() {
   if (!shownEntry || !state.rootDesc) return;
   const text = String(asLoaded(currentText() ?? '')); // (its line ends as it came: Back gave its \n copy)
   entryDocs.delete(shownEntry);
-  if (text && text.length <= ENTRY_MAX) entryDocs.set(shownEntry, { text, kind: state.kind, name: state.name, nameUrl: state.nameUrl, parts: state.selectedParts ? [...state.selectedParts] : [] }); // (and the node selected)
+  if (text && text.length <= ENTRY_MAX) entryDocs.set(shownEntry, { text, bom: state.bom, kind: state.kind, name: state.name, nameUrl: state.nameUrl, parts: state.selectedParts ? [...state.selectedParts] : [] }); // (and the node selected)
   while (entryDocs.size > ENTRY_KEEP) entryDocs.delete(entryDocs.keys().next().value);
 }
 async function loadText1(text, opts) {
@@ -701,7 +705,7 @@ async function onNav1() {
   if (kept) {
     // (as it was left; the address stays the entry's own)
     navLoad = true;
-    if (await asLoad(() => loadText1(kept.text, { yaml: kept.kind === 'yaml', name: kept.name ?? undefined, nameUrl: kept.nameUrl, parts: kept.parts }))) shownEntry = id;
+    if (await asLoad(() => loadText1(kept.text, { yaml: kept.kind === 'yaml', name: kept.name ?? undefined, nameUrl: kept.nameUrl, parts: kept.parts, bom: kept.bom }))) shownEntry = id;
   } else if (frag) {
     navLoad = true;
     if (await openShare(frag, frag.path ?? params.get('path'))) { shownEntry = nextEntry(); history.replaceState({ jp: shownEntry }, '', fragOnly(frag, params)); }
@@ -772,9 +776,10 @@ async function formatOnce(minify) {
     // the editor must still hold the text the worker formatted (no typing since)
     if (code.isEditor && !code.isFilling() && !code.hasChanges() && code.length() === res.base) {
       const old = code.getText();
+      const sameText = old.slice(res.from, res.to) === res.mid; // (nothing to format: no stale mark)
       code.replaceRange(res.from, res.to, res.mid);
       const d = document.documentElement.dataset; d.formatSpan = String(Number(d.formatSpan || 0) + 1); // for the tests
-      applyParsed(res, null, { fromEdit: true, keepTree: true, len: res.len });
+      applyParsed(res, null, { fromEdit: true, keepTree: true, len: res.len, sameText });
       if (code.isFilling()) state.text = old.slice(0, res.from) + res.mid + old.slice(res.to); // (a large span goes in by parts: Download and Copy read this meanwhile)
       tree.select(keepParts || []);
       tell(minify ? 'minified' : 'formatted');
@@ -876,9 +881,21 @@ function saveAs(text, type, name) {
 // back LF from edit mode, from read mode CRLF)
 // (and after Done: the text held is the editor's, \n only -- one with a \r
 // in it is the file's own)
+// t is orig with its line ends made \n (compared in place: a cached \n copy
+// was a third copy of a large document)
+function sameButCR(t, o) {
+  if (!o.includes('\r') || t.length > o.length) return false;
+  let i = 0, j = 0;
+  for (; j < o.length; i++, j++) {
+    const c = o.charCodeAt(j);
+    if (c === 13) { if (t.charCodeAt(i) !== 10) return false; if (o.charCodeAt(j + 1) === 10) j++; }
+    else if (t.charCodeAt(i) !== c) return false;
+  }
+  return i === t.length;
+}
 function asLoaded(t, { bom = false } = {}) {
   let out;
-  if (state.orig != null && (t === state.orig || t === (state.origLF ??= toLF(state.orig)))) out = state.orig; // (unedited: as it came)
+  if (state.orig != null && (t === state.orig || sameButCR(t, state.orig))) out = state.orig; // (unedited: as it came)
   else out = state.crlf && !t.includes('\r') ? t.replace(/\n/g, '\r\n') : t;
   return bom && state.bom ? '\uFEFF' + out : out;
 }
@@ -938,7 +955,7 @@ function newDoc() {
   const push = !navigating && !!state.rootDesc;
   if (push) keepShown(); // (Back brings it back)
   worker.postMessage({ cmd: 'abortFetch' }); // (a fetch still going: its bar and its bytes stopped)
-  loadGen++; newGen++; dropEdits(); if (jqStop) jqStop(); state.name = null; preRepair = null;
+  loadGen++; newGen++; dropEdits(); if (jqStop) jqStop(); state.name = null; preRepair = null; ranOn = null; state.orig = null; // (a 20 MB text was held past New)
   $('schematext').value = ''; $('validateerrors').replaceChildren(); $('transformresults').replaceChildren();
   if (state.editMode) { if (code.destroy) code.destroy(); $('code').replaceChildren(); code = makeReadOnly(); state.editMode = false; $('edit').setAttribute('aria-pressed', 'false'); setEditLabel(); }
   syncEditButtons();
@@ -1149,7 +1166,7 @@ async function doRepair() {
   if (!haveDoc()) return;
   const gen = loadGen;
   await flushEdits(); // the worker repairs its copy: give it the last keystrokes
-  const before = code.isEditor ? null : { text: asLoaded(currentText()), name: state.name, nameUrl: state.nameUrl, kind: state.kind }; // (its line ends as it came)
+  const before = code.isEditor ? null : { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind }; // (its line ends as it came)
   const sent0 = editsSent;
   let res;
   try { res = await work('repairing…', 'repair'); } catch (err) { tell('repair failed: ' + err.message); return; }
@@ -1170,7 +1187,7 @@ async function doRepair() {
 const isTextControl = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
 function undoRepair() {
   const p = preRepair; preRepair = null;
-  if (p) loadText(p.text, { name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml' }); // (a YAML document back as YAML)
+  if (p) loadText(p.text, { name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml', bom: p.bom }); // (a YAML document back as YAML)
   return !!p;
 }
 function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden; if (!p.hidden) $('jpathinput').focus(); syncPressed(); }
@@ -1231,6 +1248,9 @@ async function runJq() {
   if (r.stopped) { if (!jqStop) box.append(fineLi('jq: stopped')); return; }
   if (r.error != null) { box.append(errLi('jq: ' + r.error)); return; }
   const text = r.out;
+  // (typed into while it ran: its result is of the text before -- said, as an
+  // edit after it says)
+  if (ranOn != null && currentText() !== ranOn && !sameButCR(currentText(), ranOn)) { const li = fineLi('the document changed since — run it again'); li.classList.add('stale'); box.append(li); }
   // (the first JQ_SHOWN chars shown: a 20 MB result laid out in the page
   // froze it for 19 s; Replace document takes all of it)
   const pre = document.createElement('pre'); pre.className = 'insight-schema';
@@ -1249,8 +1269,8 @@ async function runJq() {
     // editor, and a YAML one came back as JSON)
     // (typed into since jq ran: the result is the old text's -- applied, the
     // typing went, silently)
-    if (currentText() !== ranOn) { tell('the document changed since jq ran — run it again'); return; }
-    const before = { text: asLoaded(currentText()), name: state.name, nameUrl: state.nameUrl, kind: state.kind };
+    if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { tell('the document changed since jq ran — run it again'); return; }
+    const before = { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind };
     loadText(resultDocument(vals), { name: 'jq result' }).then((ok) => { if (ok) { preRepair = before; preRepair.after = currentText(); tell('replaced — Ctrl+Z puts the document back'); } }); // (numbers as jq wrote them)
     $('tree').focus(); // (the button goes with the results it replaced)
   });
