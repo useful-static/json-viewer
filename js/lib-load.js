@@ -67,7 +67,16 @@ export function loadLib(url, what, ms = LIB_WAIT) {
       // online as "offline": only offline, or a check that failed on the network)
       const net = (typeof navigator !== 'undefined' && navigator.onLine === false) || (err && err.network);
       if (err && (err.name === 'AbortError' || err.message === 'no answer')) { rej(new Error(`${what} could not be loaded (no answer in ${Math.round((ms === Infinity ? LIB_WAIT : ms) / 1000)} s) — try again`)); return; }
-      rej(new Error(net ? `${what} could not be fetched — offline, or the site is not answering, and it was not kept from an earlier visit — try again once online` : `${what} could not be loaded (${m}) — try again`));
+      const say = (n, words) => rej(new Error(n ? `${what} could not be fetched — offline, or the site is not answering, and it was not kept from an earlier visit — try again once online` : `${what} could not be loaded (${words}) — try again`));
+      // (an import that failed to fetch -- no reason given, the URL in the
+      // browser's words: a refused connection read as a 404 -- asked once,
+      // bounded: no answer at all is the offline wording, an answer its status)
+      if (net || !/fetch|import/i.test(m) || typeof fetch !== 'function') { say(net, m); return; }
+      const ac2 = typeof AbortController === 'function' ? new AbortController() : null;
+      const t2 = setTimeout(() => { if (ac2) ac2.abort(); }, 3000);
+      fetch(href, { cache: 'no-store', ...(ac2 ? { signal: ac2.signal } : {}) })
+        .then((r) => { if (r.body && r.body.cancel) r.body.cancel().catch(() => {}); const ct = (r.headers.get('content-type') || '').split(';')[0].trim(); say(false, !r.ok ? `HTTP ${r.status}` : ct && !/javascript|ecmascript/i.test(ct) ? `served as ${ct}, not a script` : m); }, (e) => say(!(e && e.name === 'AbortError'), m))
+        .finally(() => clearTimeout(t2));
     } });
   });
 }

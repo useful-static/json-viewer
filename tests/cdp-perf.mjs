@@ -4,6 +4,9 @@
 // the driver. Node's WebSocket (run with --experimental-websocket on Node 20).
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const PORT = process.env.CDP_PORT || 9222;
 const PAGE = process.argv[2];
@@ -18,9 +21,21 @@ if (typeof WebSocket === 'undefined') { console.error('PERF FAIL: no WebSocket (
 // the heap, so heap_mb is what the page holds, not when the GC last ran
 // (no name resolves but the local server's: the page's sibling-site list
 // from known.name was fetched by every smoke and perf run)
-const chrome = spawn(CHROME, ['--headless', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost', '--disable-gpu', '--no-sandbox', '--js-flags=--expose-gc', '--enable-precise-memory-info', `--remote-debugging-port=${PORT}`, 'about:blank'], { stdio: 'ignore' });
-const cleanup = () => { try { chrome.kill('SIGKILL'); } catch {} };
+// (a profile of its own, removed after: without one the run used -- and
+// wrote to -- the user's default Chromium profile)
+const PROFILE = mkdtempSync(join(process.env.CDP_PROFILE_DIR || tmpdir(), 'jp-cdp-'));
+const chrome = spawn(CHROME, ['--headless', `--user-data-dir=${PROFILE}`, '--no-first-run', '--no-default-browser-check', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost', '--disable-gpu', '--no-sandbox', '--js-flags=--expose-gc', '--enable-precise-memory-info', `--remote-debugging-port=${PORT}`, 'about:blank'], { stdio: 'ignore' });
+const cleanup = () => { try { chrome.kill('SIGKILL'); } catch {} try { rmSync(PROFILE, { recursive: true, force: true, maxRetries: 3 }); } catch {} };
 process.on('exit', cleanup);
+// (the profile removed once Chromium has exited: removed while it still wrote
+// there, it was left behind)
+async function shutdown(code) {
+  const gone = new Promise((res) => { if (chrome.exitCode !== null || chrome.signalCode !== null) res(); else chrome.once('exit', res); });
+  try { chrome.kill('SIGKILL'); } catch {}
+  await Promise.race([gone, sleep(5000)]);
+  try { rmSync(PROFILE, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
+  process.exit(code);
+}
 process.on('SIGTERM', () => { cleanup(); process.exit(1); });
 
 async function getJSON(path) { const res = await fetch(`http://127.0.0.1:${PORT}${path}`); return res.json(); }
@@ -30,7 +45,7 @@ for (let i = 0; i < 60 && !wsUrl; i++) {
   await sleep(250);
   try { const t = await getJSON('/json/list'); const p = t.find((x) => x.type === 'page'); if (p) wsUrl = p.webSocketDebuggerUrl; } catch {}
 }
-if (!wsUrl) { console.error('PERF FAIL: no CDP page target'); cleanup(); process.exit(1); }
+if (!wsUrl) { console.error('PERF FAIL: no CDP page target'); await shutdown(1); }
 
 const ws = new WebSocket(wsUrl);
 let msgId = 0;
@@ -59,10 +74,8 @@ try {
     } catch { /* renderer busy; retry */ }
   }
   console.log(text || 'PERF FAIL: probe produced no output');
-  cleanup();
-  process.exit(text.includes(DONE) ? 0 : 1);
+  await shutdown(text.includes(DONE) ? 0 : 1);
 } catch (err) {
   console.error('PERF FAIL: ' + err.message);
-  cleanup();
-  process.exit(1);
+  await shutdown(1);
 }

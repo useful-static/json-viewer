@@ -56,7 +56,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .menu.open > .menu-btn, #edit[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
 .compact .lbl { display: none; }
 .compact .menu-panel .lbl { display: inline; } /* (a menu's items keep their names: icons alone, the name only in a tooltip touch never shows) */
-.compact > button, .compact .menu-btn { padding-left: 7px; padding-right: 7px; }
+.compact > button, .compact .menu-btn { padding-left: 7px; padding-right: 7px; min-width: 40px; } /* (icon-only: 32 px wide, beside 40 px family controls) */
 /* a menu's panel: the real controls, one per row, under its button */
 .menu-panel { position: fixed; z-index: 30; display: flex; flex-direction: column; gap: 2px; padding: 6px; min-width: 180px;
   /* (no taller than the screen below the bar, scrolled inside: on a landscape
@@ -68,7 +68,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .menu-panel > .sep { width: auto; height: 1px; margin: 4px 6px; }
 .folded-out { display: none !important; }
 .more { flex: none; }
-#morebtn { display: inline-flex; align-items: center; padding-left: 7px; padding-right: 7px; }
+#morebtn { display: inline-flex; align-items: center; justify-content: center; padding-left: 7px; padding-right: 7px; min-width: 40px; }
 #morebtn[aria-expanded="true"] { border-color: var(--accent); background: var(--accent-soft); }
 /* a grid, so a phone's folded controls fit without scrolling */
 .morepanel { position: fixed; z-index: 30; display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 4px; padding: 6px;
@@ -82,9 +82,9 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 /* a folded menu: its items inline in the grid, under the menu's name */
 .morepanel .menu, .morepanel .menu-panel, .morepanel .menu-panel[hidden] { display: contents !important; }
 .morepanel .menu-btn { display: none !important; }
-.morepanel .menu::before { content: attr(data-label); grid-column: 1 / -1; margin: 4px 2px 0; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.morepanel .menu::before { content: attr(data-label); grid-column: 1 / -1; margin: 4px 2px 0; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 .sep { width: 1px; height: 20px; background: var(--line); }
-.badge { background: var(--err); color: var(--bg); border-radius: 8px; padding: 0 6px; font-size: 11px; }
+.badge { background: var(--err); color: var(--bg); border-radius: 8px; padding: 0 6px; font-size: 12px; }
 .badge:empty { display: none; }
 
 main { flex: 1; min-height: 0; display: flex; overflow: auto; position: relative; }
@@ -128,15 +128,19 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; position: relative
 .code-gutter.err { cursor: help; }
 .code-text { padding-right: 16px; }
 .tk-key { color: var(--tk-key); } .tk-str { color: var(--tk-str); } .tk-num { color: var(--tk-num); }
+/* (each token its own direction: an Arabic key and value were drawn value first) */
+.code-text > span, .code .cm-line > span { unicode-bidi: isolate; }
 .tk-lit { color: var(--tk-lit); } .tk-punc { color: var(--tk-punc); }
 .tk-com { color: var(--tk-punc); font-style: italic; }
 
 .tree-row { height: 24px; gap: 6px; cursor: pointer; padding-right: 12px; }
 .tree-toggle { flex: 0 0 12px; color: var(--muted); cursor: pointer; text-align: center; }
 .tree-toggle.leaf { visibility: hidden; }
-.tree-key { color: var(--tk-key); }
+/* (a long key cut, the value kept in view: a 120-character key left the value
+   0 px wide on a phone) */
+.tree-key { color: var(--tk-key); flex: 0 1 auto; min-width: 2ch; max-width: 65%; overflow: hidden; text-overflow: ellipsis; unicode-bidi: isolate; }
 .tree-hint { margin-left: 8px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
-.tree-val { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-val { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 4ch; unicode-bidi: isolate; }
 .tree-val.t-string { color: var(--tk-str); } .tree-val.t-number { color: var(--tk-num); }
 .tree-val.t-boolean, .tree-val.t-null { color: var(--tk-lit); } .tree-val.t-error { color: var(--err); }
 
@@ -144,7 +148,9 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; position: relative
 button.selpath { background: none; border: 0; padding: 0; text-align: left; cursor: copy; font-size: inherit; }
 button.selpath:hover { text-decoration: underline; }
 .selpath { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }
-.status { margin-left: auto; white-space: nowrap; flex: 0 0 auto; }
+.status { margin-left: auto; white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* (narrow: the path first -- 99 px of a 621 px path beside 181 px of status) */
+@media (max-width: 480px) { .selpath { flex: 1 0 55%; } }
 
 .lint { border-bottom: 1px solid var(--line); background: var(--pane); max-height: 160px; overflow: auto; }
 .lint ul { margin: 0; padding: 6px 12px; list-style: none; }
@@ -183,9 +189,13 @@ button.selpath:hover { text-decoration: underline; }
 .drop { position: fixed; inset: 0; background: color-mix(in srgb, var(--accent) 12%, transparent); border: 3px dashed var(--accent); display: flex; align-items: center; justify-content: center; font-size: 24px; color: var(--accent); z-index: 50; }
 .tell { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 8px 16px; border-radius: 8px; font-size: 13px; z-index: 60; max-width: calc(100vw - 32px); }
 
-@media (max-width: 700px) {
+/* (stacked only when there is height for both: a 640x360 phone on its side had
+   7 code lines over 3 tree rows -- side by side, each the full height) */
+@media (max-width: 700px) and (min-height: 521px) {
   .split { flex-direction: column; }
   .code { border-right: none; border-bottom: 1px solid var(--line); }
+}
+@media (max-width: 700px) {
   /* (at the top, over the code, no taller than it: at the bottom Insight
      covered the whole tree -- the lower pane -- no other node to pick; and
      a box up here stays clear of the keyboard) */
@@ -211,7 +221,7 @@ button.selpath:hover { text-decoration: underline; }
 /* Touch: larger tap targets for the toolbar buttons. */
 @media (pointer: coarse) {
   button { padding: 8px 12px; }
-  .x { padding: 6px 10px; min-width: 40px; min-height: 40px; } /* (a panel's × was 30 px) */
+  .x { padding: 6px 10px; min-width: 44px; min-height: 44px; } /* (a panel's × was 30 px, then 40) */
   /* the bar's controls: 40 px, as every family bar control on touch (File and
      More were 34) */
   #tb button, #tb select { min-height: 40px; box-sizing: border-box; }
@@ -244,14 +254,14 @@ button.selpath:hover { text-decoration: underline; }
 .insightbody { padding: 10px 12px; overflow: auto; min-height: 0; flex: 1 1 auto; }
 .insight-sec { margin-bottom: 14px; }
 .insight-sec h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 6px; }
-.insight-schema { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; background: var(--pane); border: 1px solid var(--line); border-radius: 6px; padding: 8px; overflow: auto; max-height: 240px; white-space: pre; margin: 0; }
+.insight-schema { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; background: var(--pane); border: 1px solid var(--line); border-radius: 6px; padding: 8px; overflow: auto; max-height: 240px; white-space: pre; margin: 0; }
 .preview { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .swatch { width: 24px; height: 24px; border-radius: 4px; border: 1px solid var(--line); display: inline-block; }
 .preview-img { max-width: 100%; max-height: 160px; border-radius: 6px; border: 1px solid var(--line); }
 .preview a { color: var(--accent-text); word-break: break-all; } /* (--accent: 3.9-4.4:1) */
 
 /* M2: schema panel */
-.schemata { width: calc(100% - 24px); margin: 6px 12px; height: 140px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; resize: vertical; }
+.schemata { width: calc(100% - 24px); margin: 6px 12px; height: 140px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; resize: vertical; }
 #validateerrors { max-height: 160px; overflow: auto; }
 
 /* M3: CodeMirror editor fills the code pane */
@@ -264,7 +274,8 @@ button.selpath:hover { text-decoration: underline; }
 /* (--muted: the structure is read from these; --line was 1.26:1) */
 .graph-link { fill: none; stroke: var(--muted); stroke-width: 1.5; }
 .graph-node rect { fill: var(--pane); stroke: var(--muted); stroke-width: 1; }
-.graph-node text { font: 11px ui-monospace, Menlo, Consolas, monospace; fill: var(--fg); }
+.graph-node text { font: 12px ui-monospace, Menlo, Consolas, monospace; fill: var(--fg); direction: ltr; }
+.graph-node tspan { unicode-bidi: isolate; } /* (key, then value: an Arabic one was drawn value first) */
 .graph-node { cursor: pointer; }
 .graph-node:hover rect { stroke: var(--accent); }
 .graph-node.t-string .graph-val { fill: var(--tk-str); }

@@ -165,7 +165,9 @@ export function createTree(container, opts = {}) {
       if (desc && desc.hint && !isOpen) { const h = document.createElement('span'); h.className = 'tree-hint'; h.textContent = desc.hint; el.append(h); }
       if (hasChildren) toggle.addEventListener('click', (ev) => { ev.stopPropagation(); toggleRow(parts, desc, childIndex, seg); });
       el.addEventListener('click', () => { if (parts && desc) { pendingRow = null; cursorRow = row; selectedPath = partsKey(parts); const r = rowInfo(row); selAt = r ? placeOf(r) : null; onSelect(parts, desc); render(); } });
-      el.addEventListener('dblclick', () => { if (hasChildren) toggleRow(parts, desc, childIndex, seg); });
+      // (not on the toggle -- its two clicks toggled it already -- nor on a row
+      // rendered over since: two quick taps of ▾ ended folded)
+      el.addEventListener('dblclick', (ev) => { if (!el.isConnected || (ev.target instanceof Element && ev.target.closest('.tree-toggle'))) return; if (hasChildren) toggleRow(parts, desc, childIndex, seg); });
       frag.append(el);
     }
     layer.replaceChildren(frag);

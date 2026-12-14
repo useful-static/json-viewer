@@ -64,7 +64,7 @@ export function createGraph(container, opts = {}) {
       const label = n.label + (n.type === 'object' ? ` {${n.size}}` : n.type === 'array' ? ` [${n.size}]` : '');
       const cut = (s, max) => (s.length > max ? cutText(s, Math.max(0, max - 1)) + '…' : s);
       const head = cut(label, MAX_CHARS);
-      text.textContent = head;
+      const k = document.createElementNS('http://www.w3.org/2000/svg', 'tspan'); k.setAttribute('class', 'graph-key'); k.textContent = head; text.append(k); // (a span of its own: isolated from the value)
       if (n.preview !== undefined && head.length < MAX_CHARS - 2) {
         const v = document.createElementNS('http://www.w3.org/2000/svg', 'tspan');
         v.setAttribute('class', 'graph-val');

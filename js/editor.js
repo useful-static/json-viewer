@@ -88,7 +88,12 @@ export async function createEditor(container, opts = {}) {
     EditorView.updateListener.of((u) => {
       // (plain, and edited: the long line may be gone -- an undo of a Minify --
       // asked again after a pause; it stayed plain until the next load)
-      if (u.docChanged && plain) { clearTimeout(plainTimer); plainTimer = setTimeout(() => { const t = view.state.doc.toString(); const p = isPlain(t); if (p !== plain) { plain = p; view.dispatch({ effects: lang.reconfigure(langExt()) }); } }, 500); }
+      // (and highlighted, grown past the cap -- a paste, an undo of a delete --
+      // made plain at once: 8 MB pasted into a 1.9 MB text stayed highlighted,
+      // 116 ms a key; a long line pasted, asked after the same pause)
+      const recheck = () => { const t = view.state.doc.toString(); const p = isPlain(t); if (p !== plain) { plain = p; view.dispatch({ effects: lang.reconfigure(langExt()) }); } };
+      if (u.docChanged && !plain && u.state.doc.length > HIGHLIGHT_MAX) { clearTimeout(plainTimer); plainTimer = setTimeout(recheck, 0); }
+      else if (u.docChanged && (plain || u.state.doc.length > LONG_LINE)) { clearTimeout(plainTimer); plainTimer = setTimeout(recheck, 500); }
       if (!u.docChanged || suppress) return;
       pending = pending ? pending.compose(u.changes) : u.changes;
       if (opts.onChange) opts.onChange();
@@ -115,7 +120,7 @@ export async function createEditor(container, opts = {}) {
       '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'var(--sel)' },
       '.cm-content': { caretColor: 'var(--fg)' },
       '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--fg)' },
-      '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground': { backgroundColor: 'color-mix(in srgb, var(--accent) 28%, transparent)' },
+      '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground': { backgroundColor: 'color-mix(in srgb, var(--accent) 10%, transparent)' }, // (28%: selected text 3.6:1 in the light theme, 16% 4.2:1)
       '.cm-panels': { backgroundColor: 'var(--pane)', color: 'var(--fg)' },
       '.cm-tooltip': { backgroundColor: 'var(--pane)', color: 'var(--fg)', border: '1px solid var(--line)' },
       '.cm-foldPlaceholder': { backgroundColor: 'var(--fill)', color: 'var(--muted)', border: '1px solid var(--line)' },

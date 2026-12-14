@@ -12,16 +12,10 @@ export const SHARE_SOFT_CAP = 32 * 1024;      // warn past this (chat apps trunc
 // never drew -- one grid track and one header cell each; CSV export has all)
 export const TABLE_MAX_COLS = 1000;
 export const EDIT_DEFAULT_MAX = 10 * 1048576; // a document up to this opens in the editor
-// a YAML one up to this when its edits cannot convert where they land (a parse
-// error, several documents, a flow root: yaml.js yamlEdit) -- each converts
-// the whole YAML again, which the yaml library does at ~1 MB/s (5 MB: 5.1 s)
+// a YAML one up to this, whatever it did on opening: an edit that makes a
+// parse error converts the whole YAML again (the yaml library: ~1 MB/s --
+// 28 s a key at 10 MiB); a larger one opens read-only, and Edit warns
 export const YAML_EDIT_DEFAULT_MAX = 1048576;
-// ... or larger, up to EDIT_DEFAULT_MAX, when converting it all (and its tree)
-// took no longer than this on opening: what that 1 MiB costs on the library
-// path (1 MB with a parse error: 1424 ms; each edit 1.5-1.6 s), where
-// js/yaml-fast.js converts it (4.5 MB of "---" documents: 550 ms, each edit
-// 0.8-0.9 s)
-export const YAML_EDIT_MS = 1400;
 
 export function tooLarge(bytes) {
   // (rounded up, and to more places near the limit: 1 byte over read "100.0 MB")

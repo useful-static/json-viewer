@@ -220,12 +220,14 @@ async function initCode() {
 const MODE_KEY = 'jp.mode';
 function editByDefault() { try { return localStorage.getItem(MODE_KEY) !== 'read'; } catch { return true; } }
 function rememberMode(read) { try { if (read) localStorage.setItem(MODE_KEY, 'read'); else localStorage.removeItem(MODE_KEY); } catch { /* private mode: not kept */ } }
-function onEditClick() { rememberMode(state.editMode); toggleEdit(); }
+function onEditClick() { rememberMode(state.editMode); toggleEdit(true); }
 let entering = false; // an editor is being created: a second enter must not make another
-async function toggleEdit() {
+const yamlSlowText = () => `a YAML document past ${fmtBytes(YAML_EDIT_DEFAULT_MAX)} opens read-only: an edit that makes a parse error converts all of it again (seconds per key) — Edit to edit anyway`;
+async function toggleEdit(ev) {
   preRepair = null; // (edits since: Ctrl+Z would drop them)
   if (!state.editMode) {
     if (entering) return;
+    if (ev && state.kind === 'yaml' && state.len > YAML_EDIT_DEFAULT_MAX) tell('editing a large YAML document: an edit that makes a parse error converts all of it again — seconds per key', 8000);
     entering = true;
     if (code && code.destroy) code.destroy(); // (the read-only view: its listeners on #code)
     $('code').replaceChildren();
@@ -476,6 +478,9 @@ function applyParsed(res, text, opts = {}) {
   // MiB of documents that converted fast as they opened)
   const editMax = state.kind === 'yaml' ? YAML_EDIT_DEFAULT_MAX : EDIT_DEFAULT_MAX;
   if (!opts.fromEdit && !state.editMode && state.len <= editMax && editByDefault()) toggleEdit();
+  // (the editor on from an earlier document: a 10 MB YAML opened in it, 29 s a
+  // key -- read-only, said; Edit then still opens it, warned)
+  else if (!opts.fromEdit && state.editMode && state.kind === 'yaml' && state.len > YAML_EDIT_DEFAULT_MAX) { toggleEdit().then(() => tell(yamlSlowText(), 8000)); }
 }
 
 // a worker request the user waits on: the loader (busy.js) if it runs long
@@ -833,11 +838,15 @@ function docName() {
 // own words are the address's, said as such ("Your session expired" as a
 // file name was the page speaking); controls out, 60 characters at most
 // (controls and direction controls out: "evil\u202Egpj.json" shown reversed)
-const plainName = (n) => String(n).replace(/[\t\n\r\u0085\u2028\u2029]+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
-  // (ZWJ, ZWNJ kept after an emoji or a letter of a script joined with them --
-  // 👨‍👩‍👧, Persian, Devanagari; after a Latin letter or alone they are
-  // unseen: "pay‍pal.json" showed as paypal.json, three of them as a name)
-  .replace(/(^|.)([\u200c\u200d]+)/gsu, (m, prev, z) => (prev && /[\p{Extended_Pictographic}\ufe0f\p{M}]|[^\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Armenian}\p{Script=Common}\p{Script=Inherited}]/u.test(prev) ? m : prev)).trim(); // (a line break a space: words ran together)
+// (ZWJ, ZWNJ kept after an emoji -- a skin tone, a keycap, U+FE0F -- or a
+// letter of a script joined with them, its marks between: 👩🏽‍💻, Persian,
+// Devanagari's virama; after a Latin letter, its marks or CGJ between, or
+// alone they are unseen: "pay‍pal.json", "pay\u034F\u200Dpal" read paypal)
+const joinsHere = (base, marks) => !!base && (/[\ufe0f\u20e3]/u.test(marks) || /[\p{Extended_Pictographic}\p{Emoji_Modifier}]/u.test(base)
+  || !/[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Armenian}\p{Script=Common}\p{Script=Inherited}]/u.test(base));
+const stripJoiners = (n) => n.replace(/(^|[^\p{M}])(\p{M}*)([\u200c\u200d]+)/gsu, (m, base, marks) => (joinsHere(base, marks) ? m : base + marks));
+const plainName = (n) => String(n).replace(/[\t\n\r\u0085\u2028\u2029]+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u115f\u1160\u3164\uffa0]/g, '') // (Hangul fillers: unseen letters)
+  .replace(/[^]*/su, stripJoiners).trim(); // (a line break a space: words ran together)
 // an Insight link's words: the address as the browser reads it -- the host
 // in punycode (a Cyrillic о in gооgle.com shown as xn--...), direction
 // controls out (U+202E showed it reversed)
@@ -849,13 +858,27 @@ const plainName = (n) => String(n).replace(/[\t\n\r\u0085\u2028\u2029]+/g, ' ').
 // Hungarian and more past it -- or an emoji)
 const shownInLink = (ch) => {
   const c = ch.codePointAt(0);
-  if (/[\p{Extended_Pictographic}]/u.test(ch) || c === 0xfe0f) return true;
+  if (/[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Script=Han}]/u.test(ch)) return true; // (an emoji's skin tone; CJK past the BMP: 𠮷野家)
+  // (unseen or look-alike: CGJ, variation selectors, Hangul fillers, fullwidth ASCII)
+  if (c === 0x34f || (c >= 0xfe00 && c <= 0xfe0f) || c === 0x20e3 || c === 0x115f || c === 0x1160 || c === 0x3164 || c === 0xffa0 || (c >= 0xff01 && c <= 0xff5e)) return false;
   if (c < 0x80 || c > 0xffff || (c >= 0x590 && c <= 0x8ff) || (c >= 0xfb1d && c <= 0xfdff) || (c >= 0xfe70 && c <= 0xfeff)) return false;
   return /[\p{L}\p{M}\p{N}]/u.test(ch);
 };
 const readableEscapes = (t) => t.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
   let dec; try { dec = decodeURIComponent(run); } catch { return run; }
-  return [...dec].map((ch) => (shownInLink(ch) ? ch : encodeURIComponent(ch).replace(/[!'()*~]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase()))).join('');
+  const cs = [...dec];
+  // (a ZWJ between two emoji shown: 👨‍👩 was 👨%E2%80%8D👩)
+  const zwjOk = (i) => i > 0 && i < cs.length - 1 && /[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f]/u.test(cs[i - 1]) && /\p{Extended_Pictographic}/u.test(cs[i + 1]);
+  // (a mark, FE0F or a keycap shown only on a base shown: after an escaped
+  // letter it drew over the % sign; FE0F alone is unseen)
+  const shown = [];
+  for (let i = 0; i < cs.length; i++) {
+    const ch = cs[i], c = ch.codePointAt(0), prev = i > 0 && shown[i - 1];
+    if (c === 0xfe0f || c === 0x20e3) shown.push(!!prev && /[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f0-9#*]/u.test(cs[i - 1]) && (c === 0xfe0f || cs[i - 1] === '\ufe0f'));
+    else if (/\p{M}/u.test(ch)) shown.push(!!prev && shownInLink(ch));
+    else shown.push(shownInLink(ch) || (ch === '\u200d' && zwjOk(i)));
+  }
+  return cs.map((ch, i) => (shown[i] ? ch : encodeURIComponent(ch).replace(/[!'()*~]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase()))).join('');
 });
 function linkText(href) {
   let t = href;
@@ -873,8 +896,10 @@ function docTitle() {
 function docBase() {
   let n = docName();
   n = n.replace(/\.(json|jsonc|json5|geojson|ndjson|jsonl|ya?ml|csv|tsv|txt)(\.gz)?$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
-    .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '') // (direction controls: "photo\u202Egpj.json" read as another extension)
+    .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/[\u034f\u2060-\u2065\u200b\ufeff\u115f\u1160\u3164\uffa0]/g, '') // (invisible: the title drops them too; a ZWJ as there -- direction controls: "photo\u202Egpj.json" read as another extension)
     .replace(/^[.\s]+/, '').trim(); // (leading dots: a hidden file, or "..")
+  n = stripJoiners(n);
   return n || 'document';
 }
 async function doCopy() {

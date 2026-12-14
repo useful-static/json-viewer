@@ -51,14 +51,40 @@ export function numberKey(s, v) {
 // writes a number -- its digits, no zeros before or after, a plain form from
 // 1e-7 to 1e21, else d.ddde+N: one text for one number (1.5e-310 and
 // 1.50e-310 were two keys; 12345678901234567890123.5 and .50 one)
+// a long decimal digit string plus a small signed delta (|delta| far below it)
+function addSmall(digits, delta) {
+  if (!delta) return digits;
+  const cut = Math.max(0, digits.length - 30);
+  let head = digits.slice(0, cut), t = BigInt(digits.slice(cut)) + BigInt(delta);
+  const W = 10n ** BigInt(digits.length - cut);
+  let carry = 0;
+  if (t >= W) { t -= W; carry = 1; } else if (t < 0n) { t += W; carry = -1; }
+  if (carry) {
+    const h = head.split(''); let i = h.length - 1;
+    while (i >= 0) { const v = h[i].charCodeAt(0) - 48 + carry; if (v >= 0 && v <= 9) { h[i] = String(v); carry = 0; break; } h[i] = carry > 0 ? '0' : '9'; i--; }
+    head = (carry > 0 ? '1' : '') + h.join('');
+  }
+  return (head + String(t).padStart(digits.length - cut, '0')).replace(/^0+(?=\d)/, '');
+}
 export function canonDecimal(ex) {
   const m = /^(-?)(\d*)(?:\.(\d*))?(?:e([-+]?\d+))?$/i.exec(ex);
-  if (!m || (m[4] && m[4].length > 1000)) return ex; // (an exponent of a million digits: BigInt took 3 s -- kept as written)
-  // (the exponent exact: 1e9999999999999999999999 through Number() was "1e+1e+22")
-  let d = (m[2] || '') + (m[3] || ''), n = BigInt((m[2] || '').length) + BigInt(m[4] || 0);
-  const lead = /^0*/.exec(d)[0].length; d = d.slice(lead); n -= BigInt(lead);
+  if (!m) return ex;
+  // (the exponent's own zeros out first: 1e0999... and 1e999... one key)
+  const eNeg = !!m[4] && m[4][0] === '-', eDigits = m[4] ? m[4].replace(/^[-+]?0*/, '') : '';
+  let d = (m[2] || '') + (m[3] || '');
+  const lead = /^0*/.exec(d)[0].length; d = d.slice(lead);
+  const intLen = (m[2] || '').length;
   d = d.replace(/0+$/, '');
   if (!d) return '0';
+  // (an exponent past 1,000 digits: never the plain form; its digits shifted
+  // by the mantissa's few as text -- BigInt of a million digits took 3 s, and
+  // kept as written 1e999... and 1e0999... were two keys)
+  if (eDigits.length > 1000) {
+    const sign = m[1], k = d.length, shift = intLen - lead - 1; // the exponent of d[0]
+    return sign + d[0] + (k > 1 ? '.' + d.slice(1) : '') + 'e' + (eNeg ? '-' : '+') + addSmall(eDigits, eNeg ? -shift : shift);
+  }
+  // (the exponent exact: 1e9999999999999999999999 through Number() was "1e+1e+22")
+  let n = BigInt(intLen) + (eDigits ? (eNeg ? -BigInt(eDigits) : BigInt(eDigits)) : 0n) - BigInt(lead);
   const k = d.length, sign = m[1];
   if (-6n < n && n <= 21n) {
     const i = Number(n);
