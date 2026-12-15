@@ -63,7 +63,7 @@ export function createTable(container, opts = {}) {
     if (!measure) measure = document.createElement('canvas').getContext('2d');
     measure.font = font;
     let w = measure.measureText(text).width;
-    if (sp) { w += sp.ls * [...text].length; if (sp.ws) w += sp.ws * (text.split(' ').length - 1); } // (and word spacing: "a b c d e f" was cut)
+    if (sp) { w += sp.ls * [...text].length; if (sp.ws) w += sp.ws * (text.match(/[ \u00a0]/g) || []).length; } // (and word spacing: "a b c d e f" was cut)
     return w;
   }
   const spacing = (cs) => ({ ls: parseFloat(cs.letterSpacing) || 0, ws: parseFloat(cs.wordSpacing) || 0 });

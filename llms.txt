@@ -8,7 +8,7 @@ The viewer is driven by its address, so a link can open a document with no accou
 
 `https://json.place/?src=<url of the JSON>` fetches and opens one document. The file's host must send CORS headers (`Access-Control-Allow-Origin`), because the browser fetches it from the viewer's page. When it does not, the viewer says so; the user can download the file and drop it on json.place instead.
 
-Example: `https://json.place/?src=https://example.com/data.json`
+Example: `https://json.place/?src=https://example.com/data.json` (`?url=` is read the same way)
 
 ## Deep-link a node: `?path=`
 
@@ -20,7 +20,7 @@ Example: `https://json.place/?src=https://example.com/data.json&path=items[0]["w
 
 Share copies a link that carries the whole document in the URL fragment (`#data=…`), base64url of the UTF-8 bytes, deflate-raw compressed when the browser supports it. Browsers never send the fragment to a server, so the document is shared without being uploaded or stored. Anyone with the link can read it. Long links may be truncated by chat apps; for a large document, share the file instead.
 
-Example shape: `https://json.place/#data=<copied from Share>`. A YAML document's link is `#yaml=…`, and opens as YAML.
+Example shape: `https://json.place/#data=<copied from Share>`. A YAML document's link is `#yaml=…`, and opens as YAML. With a node selected, the link starts `#path=<that node>&` and opens there.
 
 ## Privacy
 
@@ -39,9 +39,9 @@ A document opened from the device, from a URL, or from a share fragment is read 
 - YAML: open, edit, format and share YAML as YAML; its tree, table, search, JSONPath, jq, schema and diff work as for JSON. Export converts YAML to JSON and JSON to YAML. Numbers, including big integers, are kept exactly.
 - Edit, with undo and redo. Search. A problems list of every syntax error at once (the count is all of them; the list, the first 200).
 - A shelf of documents saved in this browser only.
-- Numbers stay lossless, including big integers. The app works offline after one online visit; installed, it opens .json, .yaml, .csv and .tsv files.
+- Numbers stay lossless, including big integers. The app works offline after one online visit; installed, it opens .json, .geojson, .yaml, .yml, .csv, .tsv and gzip-compressed (.gz) files.
 - Opens .gz files (gzip, several members too), and a file or URL whose name says nothing of its kind by its text or its served type (YAML, CSV).
-- Limits: a document up to 100 MiB; a share link up to 2 MiB (long links may be cut by chat apps past 32 KiB); up to 10 MiB opens in the editor (a YAML one, 1 MiB; no highlighting past 2 MiB), larger read-only; the table shows the first 1,000 columns.
+- Limits (1 MB = 1,048,576 bytes, as the status bar counts): a document up to 100 MB; a share link up to 2 MB (long links may be cut by chat apps past 32 KB); up to 10 MB opens in the editor (a YAML one, 1 MB; no highlighting past 2 MB), larger read-only; the table shows the first 1,000 columns.
 - Back and Forward return to the earlier documents of the visit, with their edits.
 
 ## Help pages

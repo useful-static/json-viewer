@@ -12,13 +12,13 @@
 <meta property="og:site_name" content="Useful Static">
 <meta property="og:url" content="https://json.place/">
 <meta property="og:title" content="json.place — private JSON viewer">
-<meta property="og:description" content="Paste or drop JSON. It is parsed in your browser and never uploaded. Share a link that carries the document in the URL fragment.">
+<meta property="og:description" content="Paste or drop JSON or YAML. It is parsed in your browser and never uploaded. Share a link that carries the document in the URL fragment.">
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="json.place — private JSON viewer">
-<meta name="twitter:description" content="Paste or drop JSON. It is parsed in your browser and never uploaded.">
+<meta name="twitter:description" content="Paste or drop JSON or YAML. It is parsed in your browser and never uploaded.">
 <script type="application/ld+json">
 {"@context":"https://schema.org","@type":"SoftwareApplication","name":"json.place","url":"https://json.place/",
-"description":"A private JSON viewer. Paste or drop a document and read it as code, a tree, a table or a graph. The document is parsed in the browser and never uploaded.",
+"description":"A private JSON and YAML viewer. Paste or drop a document and read it as code, a tree, a table or a graph. The document is parsed in the browser and never uploaded.",
 "applicationCategory":"DeveloperApplication","operatingSystem":"Any (web browser)","isAccessibleForFree":true,
 "offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},
 "featureList":["Paste, drop or open a JSON file","View, edit and share YAML as YAML; convert between YAML and JSON","Code, tree, table and graph views","Fuzzy search, format and minify","Lossless numbers, including big integers","Share a link that carries the document in the URL fragment","Open a document from a URL when that host sends CORS headers","No account, no ads, no tracking, works offline"],
@@ -161,14 +161,14 @@
   <div class="panelhead"><strong>Help</strong><button id="helpclose" class="x" title="Close (Esc)">×</button></div>
   <table class="help">
     <tr><td>Ctrl/Cmd + O</td><td>Open a file</td></tr>
-    <tr><td>Ctrl/Cmd + F</td><td>Search (in the editor: the editor’s find)</td></tr>
-    <tr><td>Ctrl/Cmd + Z</td><td>Undo (Ctrl/Cmd + Shift + Z: redo). After Repair or a jq Replace: the document before it back</td></tr>
+    <tr><td>Ctrl/Cmd + F</td><td>Search the document (in the editor: the editor’s find; with no document open: the browser’s)</td></tr>
+    <tr><td>Ctrl/Cmd + Z</td><td>Undo while editing (Ctrl/Cmd + Shift + Z: redo). After Repair or a jq Replace: the document before it back</td></tr>
     <tr><td>Ctrl/Cmd + S</td><td>Download</td></tr>
     <tr><td>Ctrl/Cmd + Shift + M</td><td>Minify</td></tr>
     <tr><td>Ctrl/Cmd + Shift + C</td><td>Copy text</td></tr>
     <tr><td>Ctrl/Cmd + Enter</td><td>View pasted text</td></tr>
     <tr><td>Esc</td><td>Close panels</td></tr>
-    <tr><td>?</td><td>This help</td></tr>
+    <tr><td>?</td><td>This help · <a href="/help/">how-to guides</a></td></tr>
     <tr><td>Tree ↑ ↓ ← →</td><td>Move / out or collapse / expand or in</td></tr>
     <tr><td>Tree Home End PgUp PgDn</td><td>First / last / a screen up / down</td></tr>
     <tr><td>Tree Ctrl/Cmd + C</td><td>Copy the selected value</td></tr>

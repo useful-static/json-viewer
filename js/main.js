@@ -1718,7 +1718,7 @@ async function refreshShelf() {
   let items, fail = null; try { items = await shelfList(); } catch (err) { fail = err; }
   if (g !== shelfGen) return;
   box.replaceChildren();
-  if (had) queueMicrotask(() => { const b = [...box.querySelectorAll('button')].find((x) => x.dataset.id === had.id && x.classList.contains('x') === had.x); (b || box.querySelector('button:not(.x)') || $('shelfname')).focus(); }); // (gone: the list's first document, never another's delete)
+  if (had) queueMicrotask(() => { const b = [...box.querySelectorAll('button')].find((x) => x.dataset.id === had.id && x.classList.contains('x') === had.x); if (b) b.focus(); else { box.tabIndex = -1; box.focus(); } }); // (gone: the list itself -- Enter on another's button opened or deleted it)
   if (fail) { box.append(fineLi('shelf: ' + fail.message)); return; }
   if (!items.length) { box.append(fineLi('no saved documents')); return; }
   for (const it of items) {
@@ -1940,7 +1940,9 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && e.target instanceof Element && (e.target.closest('.cm-panel') || ($('code').contains(e.target) && e.defaultPrevented))) return;
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === 'o') { e.preventDefault(); $('file').click(); }
-  else if (mod && e.key.toLowerCase() === 'f') {
+  // (no document open: the browser's own find -- the page's words, the
+  // questions; ours searched an empty document and said nothing)
+  else if (mod && e.key.toLowerCase() === 'f' && (state.rootDesc || state.len)) {
     e.preventDefault();
     if (document.activeElement && document.activeElement !== document.body && !$('search').contains(document.activeElement)) opener.set('search', document.activeElement);
     $('search').hidden = false; $('searchinput').focus();

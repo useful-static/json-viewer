@@ -77,11 +77,15 @@ function add(acc, node, run) {
     default: slot(acc, 'other', () => ({}));
   }
 }
+// (the schema's own "required" only, by its keywords: a member of the
+// document named "required" -- under properties -- went with it, and its
+// type was no longer checked)
 function dropRequired(s) {
   if (!s || typeof s !== 'object') return;
-  if (Array.isArray(s)) { for (const x of s) dropRequired(x); return; }
-  delete s.required;
-  for (const v of Object.values(s)) dropRequired(v);
+  if (Array.isArray(s.required)) delete s.required;
+  if (s.properties) for (const v of Object.values(s.properties)) dropRequired(v);
+  if (s.items) dropRequired(s.items);
+  if (s.anyOf) for (const v of s.anyOf) dropRequired(v);
 }
 function write(acc) {
   const out = [];
