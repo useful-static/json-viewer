@@ -32,6 +32,8 @@ shopt -s nullglob
 emit() { local n; n=$(wc -c < "$1") || exit 1; printf '%s\0%s\0' "$1" "$n"; cat -- "$1" || exit 1; }
 ver=$( {
     for f in index.html sw.js manifest.webmanifest theme.* switcher.* llms.txt css/*.css js/*.js wasm/*.wasm help/*.html; do if [[ -f $f ]]; then emit "$f"; fi; done
+    # (a link to a directory: its files went unhashed -- not followed, said)
+    if [[ -d vendor ]] && [[ -n $(find vendor -type l -xtype d -print -quit) ]]; then die 'vendor/ has a symlink to a directory: copy it in'; fi
     if [[ -d vendor ]]; then find vendor -xtype f -print0 | sort -z | while IFS= read -r -d '' f; do emit "$f"; done; fi
   } | sha256sum | cut -c1-16)
 [[ $ver =~ ^[0-9a-f]{16}$ ]] || die 'no version: a file could not be read'

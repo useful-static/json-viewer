@@ -971,8 +971,9 @@ async function formatOnce(minify) {
   // Repair's, for Ctrl+Z; nothing could undo a 12 MB Format)
   const before = code.isEditor ? null : { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind };
   applyParsed(res, res.text, { keepTree: true, parts: keepParts, undoable: true });
-  if (before) { preRepair = before; before.after = currentText(); }
-  tell((minify ? 'minified' : 'formatted') + (before ? ' — Ctrl+Z puts the original back' : ''));
+  // (a Repair's or a Format's before it kept: the oldest -- Repair then Format, Ctrl+Z gave the repaired text)
+  if (before) { if (!preRepair) preRepair = before; preRepair.after = currentText(); }
+  tell((minify ? 'minified' : 'formatted') + (before ? ' — Ctrl+Z undoes it' : ''));
 }
 // the selected node: its path (the status bar's button), or its JSON exactly
 // as written (Ctrl/Cmd+C in the tree, when no text is selected)
@@ -1090,7 +1091,7 @@ function cutLink(href) {
   const t = linkText(href);
   if (t.length <= 300) return t;
   let host = '';
-  try { const u = new URL(href); host = `${u.protocol}//${u.host}`; } catch { return cutText(t, 300) + '…'; }
+  try { const u = new URL(href); host = `${u.protocol}//${u.host.length > 100 ? cutText(u.host, 100) + '…' : u.host}`; } catch { return cutText(t, 300) + '…'; } // (a 250,000-character host: cut too)
   return `${host} ${cutText(t, 300)}…`;
 }
 function linkText(href) {
@@ -1531,13 +1532,19 @@ async function doRepair() {
   const orig0 = currentText();
   const before = code.isEditor ? null : { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind }; // (its line ends as it came)
   const sent0 = editsSent;
-  let res;
-  try { res = await work('repairing…', 'repair'); } catch (err) {
+  if (state.kind === 'yaml') { tell('Repair is for JSON; YAML problems are listed in Problems'); return; }
+  let res, rep;
+  try { rep = await repairText(orig0, gen); } catch (err) {
     // (the repairer slows with size squared: "worker timeout" said nothing of why)
-    tell(/timeout/.test(err.message) ? 'repair did not finish in 2 minutes — it slows sharply with size (about 10 s for 1 MB with many problems): repair a smaller part' : 'repair failed: ' + err.message);
+    if (gen !== loadGen) return;
+    tell(err.message === 'timeout' ? 'repair did not finish in 2 minutes — it slows sharply with size (about 10 s for 1 MB with many problems): repair a smaller part' : err.message === 'stopped' ? 'repair stopped — the document is as it was' : 'repair failed: ' + err.message);
     return;
   }
   if (gen !== loadGen) return; // (New, or another document, since: not this one's)
+  // (the worker holds the repaired text only now, taken: a repair given up
+  // finished later and swapped it for the one shown)
+  try { res = await work('repairing…', 'parse', { text: rep.text, yaml: false }); } catch (err) { tell('repair failed: ' + err.message); return; }
+  if (gen !== loadGen) return;
   if (code.isEditor && !code.isFilling() && (code.hasChanges() || editsSent !== sent0)) {
     // (typed while it repaired -- still in the editor, or sent behind it: the repair is of the text before, and the
     // typing was dropped. The worker holds the repaired text: given the
@@ -1547,12 +1554,31 @@ async function doRepair() {
     tell('the text changed while repairing; repair again');
     return;
   }
-  applyParsed(res, res.text, { keepTree: true, undoable: true });
+  applyParsed(res, rep.text, { keepTree: true, undoable: true }); // (the parse's reply has no text: the repairer's)
   preRepair = before; if (before) before.after = currentText();
   // (said by the text before and after: limits.js repairNote)
   const bare = repairNote(orig0, currentText()); // (walks, not replaces -- that overflowed on a 10 M string)
-  const made = [bare.nan && 'NaN and Infinity became strings', bare.undef && 'undefined became null'].filter(Boolean).join(', ');
+  const made = [rep.droppedEmpty && 'empty elements (,,) dropped', bare.nan && 'NaN and Infinity became strings', bare.undef && 'undefined became null'].filter(Boolean).join(', ');
   tell((before ? 'repaired — Ctrl+Z puts the original back' : 'repaired') + (made ? ` (${made})` : ''));
+}
+// Repair runs in its own worker (js/repair-worker.js), ended on Esc, after
+// 2 minutes, or by another document: the document's worker stays free
+let repairStop = null;
+function repairText(text, gen) {
+  return new Promise((resolve, reject) => {
+    const w = new Worker(new URL('./repair-worker.js', import.meta.url), { type: 'module' });
+    let done = false;
+    const end = (err, v) => { if (done) return; done = true; clearTimeout(timer); clearInterval(watch); removeEventListener('keydown', onKey, true); repairStop = null; w.terminate(); hideTell('repairing… (Esc stops it)'); if (err) reject(new Error(err)); else resolve(v); };
+    const timer = setTimeout(() => end('timeout'), 120000);
+    const watch = setInterval(() => { if (gen !== loadGen) end('stopped'); }, 250);
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); end('stopped'); } };
+    addEventListener('keydown', onKey, true);
+    repairStop = () => end('stopped');
+    w.onmessage = (e) => (e.data.error ? end(e.data.error) : end(null, e.data));
+    w.onerror = (e) => { e.preventDefault(); end('the repairer could not start'); };
+    tell('repairing… (Esc stops it)', 120000);
+    w.postMessage({ id: 1, text });
+  });
 }
 const isTextControl = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
 function undoRepair() {
@@ -1565,10 +1591,14 @@ async function runJsonPath() {
   const box = $('transformresults'); box.replaceChildren();
   box.setAttribute('role', 'listbox'); box.setAttribute('aria-label', 'JSONPath results'); // (matches are options)
   const expr = $('jpathinput').value.trim();
+  const my = ++transformSeq; // (a later run's results only: two quick runs appended both lists)
+  if (jqStop) jqStop();
   if (!expr) return;
   await flushEdits(); // (the worker queries its copy)
-  if (!state.rootDesc) return;
-  let r; try { r = await work('querying…', 'jsonpath', { expr }); } catch (err) { box.append(errLi(err.message)); return; }
+  if (!state.rootDesc || my !== transformSeq) return;
+  let r; try { r = await work('querying…', 'jsonpath', { expr }); } catch (err) { if (my === transformSeq) box.append(errLi(err.message)); return; }
+  if (my !== transformSeq) return;
+  box.replaceChildren();
   box.append(fineLi(r.more ? `more than ${r.total.toLocaleString()} matches (the first ${Math.min(200, r.total)} shown)` : `${r.total.toLocaleString()} match${r.total === 1 ? '' : 'es'}${r.total > 200 ? ' (the first 200 shown)' : ''}`));
   announce(box.lastChild.textContent);
   for (const m of r.matches.slice(0, 200)) {
@@ -1583,13 +1613,14 @@ async function runJsonPath() {
 // stopping ends the worker (a new one starts with the next run). jqStop ends
 // the current run AND undoes its busy state at once, so a run replacing it
 // starts clean; the ended run then writes nothing.
-let jqWorker = null, jqSeq = 0, jqStop = null;
+let jqWorker = null, jqSeq = 0, jqStop = null, transformSeq = 0;
 const JQ_SHOWN = 1 << 18; const JQ_LINES = 5000;
 let ranOn = null; // (the text jq ran on)
 async function runJq() {
   // (a jq result is text and a button, no options: no listbox, unnamed)
   { const b = $('transformresults'); b.setAttribute('role', 'group'); b.setAttribute('aria-label', 'jq result'); }
   if (jqStop) jqStop(); // (a new run replaces one still going)
+  ++transformSeq; // (a JSONPath query still answering: its list not put under this)
   const box = $('transformresults'); box.replaceChildren();
   const filter = $('jqinput').value.trim();
   if (!filter || !state.rootDesc) return;
@@ -1665,7 +1696,7 @@ async function runJq() {
     if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { tell('the document changed since jq ran — run it again'); return; }
     const before = { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind };
     const wasUnsaved = unsaved(); // (a typed document replaced: the typed one is nowhere -- still asks)
-    loadText(resultDocument(vals), { name: 'jq result' }).then((ok) => { if (ok) { if (wasUnsaved) typedDoc = true; preRepair = before; preRepair.after = currentText(); tell('replaced — Ctrl+Z puts the document back'); } }); // (numbers as jq wrote them)
+    loadText(resultDocument(vals), { name: 'jq result' }).then((ok) => { if (ok) { if (wasUnsaved) typedDoc = true; preRepair = before; preRepair.after = currentText(); tell('replaced' + (before.kind === 'yaml' ? ' (as JSON: jq writes JSON)' : '') + (vals.length > 1 ? ` (its ${vals.length} outputs as one array)` : '') + ' — Ctrl+Z puts the document back', 8000); } }); // (numbers as jq wrote them)
     $('tree').focus(); // (the button goes with the results it replaced)
   });
   box.append(apply);
@@ -1921,10 +1952,12 @@ window.addEventListener('pointerdown', (e) => { if (e.isTrusted) dragInside = fa
 // whose source left the page -- the tree rebuilt its rows mid-drag -- sent
 // no dragend, and every file dropped after was ignored)
 const fromPage = (e) => dragInside && !(e.dataTransfer && [...e.dataTransfer.types].includes('Files'));
-// (hidden when the drag-overs stop: a drag cancelled sent no dragleave, and
-// the overlay stayed over the page, taking every click)
-let dropTimer = 0;
-window.addEventListener('dragover', (e) => { if (fromPage(e)) return; dragInside = false; e.preventDefault(); $('drop').hidden = false; clearTimeout(dropTimer); dropTimer = setTimeout(() => { $('drop').hidden = true; }, 600); });
+// (a drag cancelled sent no dragleave, and the overlay stayed over the page,
+// taking every click: hidden by the next pointer move or key -- none come
+// during a drag. A timer after the last drag-over hid it while the pointer
+// held still, and the drop after was lost)
+window.addEventListener('dragover', (e) => { if (fromPage(e)) return; dragInside = false; e.preventDefault(); $('drop').hidden = false; });
+for (const t of ['pointermove', 'pointerdown', 'keydown']) window.addEventListener(t, () => { if (!$('drop').hidden) $('drop').hidden = true; }, true);
 window.addEventListener('dragleave', (e) => { if (e.relatedTarget === null) $('drop').hidden = true; });
 window.addEventListener('drop', (e) => {
   if (fromPage(e)) { dragInside = false; return; }
@@ -1935,9 +1968,13 @@ window.addEventListener('drop', (e) => {
   // (a link dragged in: opened as Load URL does -- its address was read as a
   // document, "0 nodes · 2 problems", over the one shown)
   if (!files.length) {
-    const t = e.dataTransfer.getData('text/plain'), u = (e.dataTransfer.getData('text/uri-list') || '').split(/\r?\n/).find((l) => l && !l.startsWith('#'));
+    const t = e.dataTransfer.getData('text/plain'), u = (e.dataTransfer.getData('text/uri-list') || '').split(/\r?\n/).find((l) => /^https?:/i.test(l));
     const link = u || (t && /^https?:\/\/\S+$/i.test(t.trim()) ? t.trim() : '');
-    if (link && /^https?:/i.test(link)) loadUrl(link);
+    // (one on this device or its local network: not fetched -- a page's drag
+    // carries any address, as a link does, and Load URL is the asking)
+    const local = link && localTarget(link, location.href);
+    if (local) tell(`the dropped link is an address on this device or its local network (${local}) — nothing was fetched; use Load URL to open it`, 8000);
+    else if (link) loadUrl(link);
     else if (t && t.trim()) loadPasted(t); else tell('nothing to open — drop a file');
     return;
   }

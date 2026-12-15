@@ -83,7 +83,7 @@ export function relatedValues(root, parts) {
 function shown(t) { return t.length > SHOWN + 3 ? cutText(t, SHOWN) + '…' : t; }
 
 const KEY_BUDGET = 200000;
-const sizeKey = (n) => (n.type === 'object' ? `{${n.size}}` : n.type === 'array' ? `[${n.size}]` : written(n));
+const sizeKey = (n) => (n.type === 'object' ? `{${n.size}}` : n.type === 'array' ? `[${n.size}]` : shown(written(n)));
 function valueKey(n) {
   switch (n.type) {
     case 'number': return 'n' + numberKey(n.raw);
@@ -113,7 +113,7 @@ function written(n) {
     switch (x.type) {
       case 'object': if (put('{')) return true; for (let i = 0; i < x.children.length; i++) { const c = x.children[i]; if ((i && put(',')) || put(JSON.stringify(c.key ?? '') + ':') || walk(c.node)) return true; } return put('}');
       case 'array': if (put('[')) return true; for (let i = 0; i < x.children.length; i++) if ((i && put(',')) || walk(x.children[i])) return true; return put(']');
-      case 'string': return put(JSON.stringify(x.value));
+      case 'string': return put(JSON.stringify(x.value.length > SHOWN + 3 ? cutText(x.value, SHOWN + 3) : x.value)); // (a 2 MB string, cut: never sent whole)
       case 'number': return put(x.raw);
       case 'boolean': return put(String(x.value));
       case 'null': return put('null');

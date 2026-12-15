@@ -121,9 +121,12 @@ const dfBad = await askW(181, 'diff', { otherText: '[{"s":"a","n":1},{"s":"b","n
 ok(dfBad.otherOk === false && Array.isArray(dfBad.changes), `worker diff against a second document with errors says so [otherOk ${dfBad.otherOk}, ${dfBad.changes && dfBad.changes.length} changes]`);
 const gr = await askW(19, 'graph', { parts: [], maxNodes: 50 });
 ok(gr.nodes && gr.nodes.length > 0 && gr.links.length > 0, 'worker graph');
-await askW(20, 'parse', { text: '{a:1,}' });
-const rep = await askW(21, 'repair');
-ok(rep.ok === true, 'worker repair');
+// (Repair runs in its own worker: js/repair-worker.js)
+const rw = new Worker(new URL('../js/repair-worker.js', import.meta.url), { type: 'module' });
+const rep = await new Promise((res) => { rw.onmessage = (e) => res(e.data); rw.postMessage({ id: 1, text: '{a:1,,}' }); });
+rw.terminate();
+let repOk = false; try { repOk = JSON.stringify(JSON.parse(rep.text)) === '{"a":1}'; } catch { /* (not JSON) */ }
+ok(repOk && rep.droppedEmpty === true, 'worker repair');
 worker.terminate();
 
 // renderers: the tree view fetches descriptors through a query interface

@@ -485,10 +485,15 @@ function jsonlToJson(t) {
 // were CSV, "%PDF is…" text)
 const MAGIC = [[[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 'a PNG image'], [[0xff, 0xd8, 0xff], 'a JPEG image'], [[0x47, 0x49, 0x46, 0x38, -1, 0x61, -2], 'a GIF image'], [[0x25, 0x50, 0x44, 0x46, 0x2d, -3], 'a PDF'], [[0x50, 0x4b, 0x03, 0x04], 'a ZIP archive'], [[0x7f, 0x45, 0x4c, 0x46], 'a program (ELF)']];
 const FREE = { [-1]: (x) => x === 0x37 || x === 0x39, [-2]: () => true, [-3]: (x) => x >= 0x30 && x <= 0x39 };
-function controlShare(t) {
-  const n = Math.min(t.length, 4096); let c = 0;
-  for (let i = 0; i < n; i++) { const x = t.charCodeAt(i); if ((x < 32 && x !== 9 && x !== 10 && x !== 13 && x !== 27) || x === 127) c++; }
-  return n ? c / n : 0;
+// (a .csv holding JSON: all of it JSON -- "[INFO] start,ok" starts as JSON too)
+function isJson(t) { try { JSON.parse(t); return true; } catch { return false; } }
+// (random bytes: control characters AND high ones throughout -- text with
+// controls in it, a FileMaker CSV's \x0b, a JSON text sequence's RS, NUL
+// padding, is mostly ASCII, and was refused by the controls alone)
+function looksRandom(t) {
+  const n = Math.min(t.length, 4096); let c = 0, h = 0;
+  for (let i = 0; i < n; i++) { const x = t.charCodeAt(i); if ((x < 32 && x !== 9 && x !== 10 && x !== 13 && x !== 27) || x === 127) c++; else if (x >= 128) h++; }
+  return n > 0 && c / n > 0.02 && h / n > 0.2;
 }
 function binaryKind(b) {
   for (const [m, name] of MAGIC) if (b.length >= m.length && m.every((x, i) => (x < 0 ? FREE[x](b[i]) : b[i] === x))) return name;
@@ -633,7 +638,7 @@ const handle = async (e) => {
       // (bytes no encoding reads as text -- random, or a format with no known
       // signature: control characters throughout. Read as windows-1252 they
       // were "0 nodes", and Download offered to save them as UTF-8)
-      if (encoding === 'windows-1252' && controlShare(t) > 0.02) { send({ id, error: 'not a text file — its bytes are not text in any encoding read here' }); return; }
+      if (encoding === 'windows-1252' && looksRandom(t)) { send({ id, error: 'not a text file — its bytes are not text in any encoding read here' }); return; }
       // (YAML by the type a server gave -- a path with no extension -- or, for
       // a name that says nothing, by its text, as a paste is)
       // (+yaml: application/vnd.foo+yaml, RFC 9512's suffix)
@@ -643,7 +648,7 @@ const handle = async (e) => {
       // (and a table, by its text, as a paste's)
       // (only for a path that says nothing of its kind: a .json served as text/csv is JSON)
       const asCsv = !e.data.csv && e.data.sniff && (/^text\/(csv|tab-separated-values)$/.test(fetchType) ? !startsAsJson(t) && (fetchType.endsWith('values') ? '\t' : true) : looksLikeCsv(t)); // (the delimiter last: '\t' && x was x, the tab lost)
-      const y = await convertIn(asCsv ? { ...e.data, csv: asCsv } : { ...e.data, ...(e.data.csv && startsAsJson(t) ? { csv: false } : null), jsonl: e.data.sniff || e.data.jsonlHint }, t); // (a .csv whose text is JSON: JSON, as a fetch's -- it became [] of no rows)
+      const y = await convertIn(asCsv ? { ...e.data, csv: asCsv } : { ...e.data, ...(e.data.csv && startsAsJson(t) && isJson(t) ? { csv: false } : null), jsonl: e.data.sniff || e.data.jsonlHint }, t); // (a .csv whose text is JSON: JSON, as a fetch's -- it became [] of no rows)
       if (y) { t = y.text; utf8 = null; }
       const runs = wasmParse.runs, t1 = performance.now();
       const res = parseResult(t, { utf8 });
@@ -831,11 +836,6 @@ const handle = async (e) => {
       send({ id, ...(compact ? tableWindowC(compact, parts, from, count) : tableWindow(root, parts, from, count)) });
     } else if (cmd === 'validate') {
       send({ id, ...(await validate(e.data.schemaText, e.data.ag)) });
-    } else if (cmd === 'repair') {
-      if (ysrc !== null) { send({ id, error: 'Repair is for JSON; YAML problems are listed in Problems' }); return; }
-      const { jsonrepair } = await loadLib(new URL('../vendor/jsonrepair.mjs', import.meta.url), 'Repair (jsonrepair)');
-      const out = jsonrepair(flat());
-      send({ id, text: out, ...parseResult(out) });
     } else if (cmd === 'jsonpath') {
       // (the first 1000, each a short preview -- not its value: the page shows
       // a line of each, and $ alone is the whole document)

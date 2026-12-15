@@ -177,7 +177,8 @@ button.selpath:hover { text-decoration: underline; }
   max-height: min(70vh, calc(100dvh - 72px)); overflow: auto; overscroll-behavior: contain; }
 .search input { margin: 10px 12px; }
 .results { list-style: none; margin: 0; padding: 0 12px 12px; overflow: auto; min-height: 0; flex: 1 1 auto; } /* (it scrolls, the panel's head and box staying: the panel scrolling too was two scrollbars, results 12 px tall) */
-.results li { padding: 5px 6px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+.results li { padding: 5px 6px; border-radius: 6px; cursor: pointer; font-size: 12px; overflow-wrap: anywhere; } /* (a 3000-character value: wrapped, not cut at 320 px) */
+.results li[role="alert"] { color: var(--err); } /* (an error read as one) */
 .results li:hover, .results li.active { background: var(--sel); }
 .results li.active { box-shadow: inset 3px 0 0 var(--accent); }
 .sr-path { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--accent-text); }

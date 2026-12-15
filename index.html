@@ -197,11 +197,11 @@
 <div id="transformpanel" class="search panel" hidden>
   <div class="panelhead"><strong>Transform</strong><button id="transformclose" class="x" title="Close (Esc)">×</button></div>
   <div class="transformrow">
-    <input id="jpathinput" type="text" placeholder="JSONPath, e.g. $.items[*].name" spellcheck="false">
+    <input id="jpathinput" type="text" placeholder="JSONPath, e.g. $.sample.tags[*]" spellcheck="false">
     <button id="jpathgo">Query</button>
   </div>
   <div class="transformrow">
-    <input id="jqinput" type="text" placeholder="jq filter, e.g. .items | map(.name)" spellcheck="false">
+    <input id="jqinput" type="text" placeholder="jq filter, e.g. .sample.tags | map(ascii_upcase)" spellcheck="false">
     <button id="jqgo">jq</button>
   </div>
   <ul id="transformresults" class="results"></ul>
