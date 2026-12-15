@@ -69,12 +69,12 @@ export async function createEditor(container, opts = {}) {
   const bidiIso = ViewPlugin.fromClass(class {
     constructor(view) { this.decorations = this.build(view); this.timer = 0; this.view = view; }
     // (an edit on a long line -- 200,000 characters: 33 ms a key, 1.9 before --
-    // mapped at once, built again after a pause)
+    // mapped at once, built again within 250 ms)
     update(u) {
       if (u.docChanged) {
         let long = false;
         u.changes.iterChangedRanges((a, b, c, d) => { if (!long && u.state.doc.lineAt(c).length > 5000) long = true; });
-        if (long) { this.decorations = this.decorations.map(u.changes); clearTimeout(this.timer); this.timer = setTimeout(() => { this.decorations = this.build(this.view); this.view.dispatch({}); }, 300); return; }
+        if (long) { this.decorations = this.decorations.map(u.changes); if (!this.timer) this.timer = setTimeout(() => { this.timer = 0; this.decorations = this.build(this.view); this.view.dispatch({}); }, 250); return; } // (at most each 250 ms while typing goes on: after a pause only, a new word stayed unisolated)
       }
       if (u.docChanged || u.viewportChanged) this.decorations = this.build(u.view);
     }
@@ -208,9 +208,14 @@ export async function createEditor(container, opts = {}) {
   const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '');
   function fresh(doc, keep) {
     const st = view.state, head = st.selection.main.head;
-    const was = { doc: st.doc, anchor: st.selection.main.anchor, head, scrollTop: view.scrollDOM.scrollTop };
+    // (the caret's line kept where it was on the screen: the old scrollTop put
+    // line 20000 off it when the text above changed height)
+    const offset = view.lineBlockAt(head).top - view.scrollDOM.scrollTop;
+    const was = { doc: st.doc, anchor: st.selection.main.anchor, head, offset };
     const panel = view.dom.querySelector('.cm-search');
-    const query = panel ? (panel.querySelector('input[name=search]') || {}).value : null;
+    // (every field of the find box: the replace text and the case, regexp and
+    // word toggles were lost, the query alone kept)
+    const fields = panel ? [...panel.querySelectorAll('input[name]')].map((el) => [el.name, el.type === 'checkbox' ? el.checked : el.value, el.type === 'checkbox']) : null;
     const act = document.activeElement;
     const inPanel = panel && act && panel.contains(act) ? act.getAttribute('name') : null;
     const hadFocus = view.hasFocus || (act && view.dom.contains(act));
@@ -219,14 +224,24 @@ export async function createEditor(container, opts = {}) {
     else { const ln = Math.min(st.doc.lineAt(head).number, doc.lines); const at = doc.line(ln).from; sel = { anchor: at, head: at }; }
     const p = isPlain(doc.toString()); plain = p;
     view.setState(EditorState.create({ doc, selection: sel, extensions: extensions() }));
-    view.scrollDOM.scrollTop = keep ? keep.scrollTop : was.scrollTop;
-    if (query !== null && query !== undefined) {
+    const off = keep ? keep.offset : offset;
+    const place = () => { view.scrollDOM.scrollTop = Math.max(0, view.lineBlockAt(sel.head).top - off); };
+    place(); requestAnimationFrame(place); // (again once measured: the first is on estimated heights)
+    if (fields) {
       view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', keyCode: 70, ctrlKey: !IS_MAC, metaKey: IS_MAC, bubbles: true, cancelable: true }));
       const np = view.dom.querySelector('.cm-search');
-      const qi = np && np.querySelector('input[name=search]');
-      if (qi) { qi.value = query; qi.dispatchEvent(new Event('input', { bubbles: true })); qi.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true })); }
+      if (np) {
+        for (const [name, v, box] of fields) {
+          const el = np.querySelector(`input[name="${name}"]`);
+          if (!el) continue;
+          if (box) { if (el.checked !== v) { el.checked = v; el.dispatchEvent(new Event('change', { bubbles: true })); } }
+          else { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true })); }
+        }
+      }
       const f = np && inPanel ? np.querySelector(`[name="${inPanel}"]`) : null;
-      if (f) f.focus(); else if (hadFocus && !inPanel) view.focus();
+      if (f) f.focus();
+      else if (hadFocus) view.focus();
+      else if (act && act.isConnected && act.focus) act.focus(); // (a page button pressed: the focus stays on it, not in the find box)
     } else if (hadFocus) view.focus();
     return was;
   }

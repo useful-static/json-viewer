@@ -68,7 +68,7 @@ export function loadLib(url, what, ms = LIB_WAIT) {
       const m = err && err.message ? err.message.split('\n')[0] : 'failed';
       // (the words of an error the browser gave -- a 404, a syntax error -- read
       // online as "offline": only offline, or a check that failed on the network)
-      const net = (typeof navigator !== 'undefined' && navigator.onLine === false) || (err && err.network);
+      const net = (typeof navigator !== 'undefined' && navigator.onLine === false && /fetch|import|network/i.test(m) && !(err && err.name === 'SyntaxError')) || (err && err.network); // (a kept file that does not parse -- cut short -- is no "not kept")
       if (err && (err.name === 'AbortError' || err.message === 'no answer')) { rej(new Error(`${what} could not be loaded (no answer in ${Math.round((ms === Infinity ? LIB_WAIT : ms) / 1000)} s) — try again`)); return; }
       const say = (n, words) => rej(new Error(n ? `${what} could not be fetched — offline, or the site is not answering, and it was not kept from an earlier visit — try again once online` : `${what} could not be loaded (${words}) — try again`));
       // (an import that failed to fetch -- no reason given, the URL in the

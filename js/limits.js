@@ -42,8 +42,21 @@ export function firstProblems(list, cap) {
 
 // the first n code units of s, one fewer rather than half a surrogate pair
 // (a preview cut there would end in a lone surrogate)
+// -- and before a character the cut would split: a flag, an emoji of several
+// (ZWJ, a skin tone), a letter and its accents ("…🇯…": half a flag)
+const SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+const JOINS = /[\p{M}\u200d\ufe0e\ufe0f\u{1f3fb}-\u{1f3ff}\u{e0020}-\u{e007f}\u{1f1e6}-\u{1f1ff}]/u;
 export function cutText(s, n) {
   if (n <= 0) return '';
+  if (n >= s.length) return s;
   const c = s.charCodeAt(n - 1);
-  return n < s.length && c >= 0xd800 && c < 0xdc00 ? s.slice(0, n - 1) : s.slice(0, n);
+  let at = c >= 0xd800 && c < 0xdc00 ? n - 1 : n;
+  // (only where the next character may join the one before: the rest as before)
+  if (SEG && (JOINS.test(String.fromCodePoint(s.codePointAt(at))) || s.charCodeAt(at - 1) === 0x200d || /[\u{1f1e6}-\u{1f1ff}]/u.test(s.slice(Math.max(0, at - 2), at)))) {
+    const from = Math.max(0, at - 64);
+    let last = from;
+    for (const g of SEG.segment(s.slice(from, Math.min(s.length, at + 64)))) { const end = from + g.index + g.segment.length; if (end > at) break; last = end; }
+    if (last > from || from === 0) at = last;
+  }
+  return s.slice(0, at);
 }

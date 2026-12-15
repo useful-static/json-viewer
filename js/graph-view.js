@@ -1,6 +1,7 @@
 // json.place graph view (M3): a horizontal node-link tree rendered as SVG from
 // the worker's bounded graph model. x is depth, y is a tidy leaf-order layout.
 // Clicking a node selects its path. The pane scrolls for a large graph.
+import { cutText } from './limits.js';
 const X_GAP = 190, Y_GAP = 34, NODE_W = 150, NODE_H = 26, PAD = 24;
 // (in cells: a wide character -- CJK, Hangul, fullwidth, an emoji -- two;
 // counted as one, a CJK label ran 154-197 px in the 150 px box)
@@ -9,13 +10,18 @@ const WIDE = /[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff
 // emoji -- 🀄 past the U+1F300 block too -- two cells)
 const SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
 const graphemes = (s) => (SEG ? Array.from(SEG.segment(s), (g) => g.segment) : Array.from(s));
-const cellW = (g) => (WIDE.test(g) || /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(g) ? 2 : 1);
+// (a keycap -- 1️⃣, #️⃣ -- is drawn as an emoji too: one cell overflowed the box)
+const cellW = (g) => (WIDE.test(g) || /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(g) ? 2 : 1);
 const cellsOf = (s) => { let w = 0; for (const g of graphemes(s)) w += cellW(g); return w; };
+// (only the label's head is segmented: a label is cut to a few cells, and
+// all of a 50,000-character one took 1.7 s over 200 keys)
+const HEAD = 256;
 function cutCells(s, max) {
   if (s.length <= max / 2) return s;
-  const gs = graphemes(s);
+  const long = s.length > HEAD;
+  const gs = graphemes(long ? cutText(s, HEAD) : s);
   let w = 0; for (const g of gs) w += cellW(g);
-  if (w <= max) return s;
+  if (w <= max && !long) return s;
   let out = ''; w = 0;
   for (const g of gs) { const cw = cellW(g); if (w + cw > max - 1) break; w += cw; out += g; }
   return out + '…';

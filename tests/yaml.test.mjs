@@ -123,7 +123,9 @@ test('JSON out as YAML: a document with errors is refused', () => {
 test('what reads as YAML, and YAML file names', () => {
   for (const s of ['a: 1', 'name: x\nlist:\n  - 1', '- a\n- b', '---\nx', '# c\nkey: v']) assert.equal(looksLikeYaml(s), true, s);
   // (JSON's start, even with a YAML line after it: a JSON fragment is the repairer's, not YAML)
-  for (const s of ['{"a": 1}', '[1, 2]', '"str"', '42', 'true', '', '  \n', '{a: 1}', '\uFEFF{"a":1}', '"a": 1, "b": 2', '"a": 1\nb: 2']) assert.equal(looksLikeYaml(s), false, s);
+  for (const s of ['{"a": 1}', '[1, 2]', '"str"', '42', 'true', '', '  \n', '{a: 1}', '\uFEFF{"a":1}', '"a": 1, "b": 2', '"a": 1,\n"b": 2']) assert.equal(looksLikeYaml(s), false, s);
+  // (a quoted first key with no commas: YAML -- the app's own export of {"n": 1, "b": 2})
+  for (const s of ['"a": 1\nb: 2', '"n": 1\nb: 2', '"東京": 1']) assert.equal(looksLikeYaml(s), true, s);
   for (const s of ['a.yaml', 'B.YML', 'https://x/y/c.yml?raw=1']) assert.equal(isYamlName(s), true, s);
   for (const s of ['a.json', 'yaml', 'a.yaml.json', '']) assert.equal(isYamlName(s), false, s);
 });

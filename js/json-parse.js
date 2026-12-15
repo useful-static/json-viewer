@@ -2,6 +2,11 @@
 // tree with source ranges, every syntax error at once (line/col), and numbers
 // kept as their exact literal so big integers survive a round trip. Shared by
 // the browser worker and the Node tests; no dependencies.
+// (a character the eye does not see -- a no-break space, a zero-width one, a
+// BOM mid-text -- named by its code point: the message showed '" "' or '""b""')
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}   -   　ᅟᅠㅤﾠ]/u;
+const UNSEEN_NAME = { 0xa0: 'no-break space', 0xfeff: 'byte order mark', 0x200b: 'zero-width space', 0x200c: 'zero-width non-joiner', 0x200d: 'zero-width joiner', 0x2028: 'line separator', 0x2029: 'paragraph separator', 0x3000: 'ideographic space', 0xad: 'soft hyphen' };
+const showUnseen = (s) => (UNSEEN.test(s) ? [...s].map((c) => { if (!UNSEEN.test(c)) return c; const cp = c.codePointAt(0); return `<U+${cp.toString(16).toUpperCase().padStart(4, '0')}${UNSEEN_NAME[cp] ? ' ' + UNSEEN_NAME[cp] : ''}>`; }).join('') : s);
 
 export const MAX_DEPTH = 1000;
 
@@ -149,7 +154,7 @@ class Parser {
     if (ch === "'") { this.error('single-quoted string: JSON requires double quotes'); return this.parseSingleQuoted(start); }
     // (the whole character: 😀 was its first half, and a second error at its second)
     const whole = String.fromCodePoint(this.text.codePointAt(this.pos));
-    this.error(`unexpected character ${JSON.stringify(whole)}: a value was expected`);
+    this.error(`unexpected character ${UNSEEN.test(whole) ? showUnseen(whole) : JSON.stringify(whole)}: a value was expected`);
     this.advance();
     if (whole.length === 2) this.advance();
     return this.errorNode(start);
@@ -194,7 +199,7 @@ class Parser {
         let bare = '';
         while (!this.eof() && !':,{}'.includes(this.peek())) bare += this.advance();
         key = bare.trim() || null;
-        if (key !== null) this.warn(`unquoted key "${key}"`, keyStart);
+        if (key !== null) this.warn(`unquoted key "${showUnseen(bare.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ''))}"`, keyStart);
       }
       this.skipWs();
       if (this.peek() === ':') this.advance();

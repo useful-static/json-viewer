@@ -26,10 +26,11 @@ self.addEventListener('install', (e) => {
     // the page a 404 -- had already written the new modules over the kept
     // ones, the old page beside them: the same name when only sw.js changed)
     await caches.delete(CACHE + '~');
-    // (not tried with no room for it -- ~10.5 MB: a failed install's caches,
-    // deleted, were still counted 85 s after, and the shelf refused 7 bytes)
+    // (not tried with no room for it -- the app is ~10.5 MB: a failed
+    // install's caches, deleted, were still counted 85 s after, and the shelf
+    // refused 7 bytes. 16 MiB free refused an update with 11.8 free that fit)
     const est = self.navigator && navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate().catch(() => null) : null;
-    if (est && est.quota - est.usage < 16 * 1048576) throw new Error('no room to keep the app offline');
+    if (est && est.quota - est.usage < 11 * 1048576) throw new Error('no room to keep the app offline');
     const had = await caches.has(CACHE);
     const c = await caches.open(CACHE + '~');
     try {
@@ -39,10 +40,11 @@ self.addEventListener('install', (e) => {
     const page = await fetch('./', { cache: 'no-cache' });
     if (!keepable(page)) throw new Error('the page did not load');
     await c.put(PAGE, await plain(page));
-    // (one not staged -- a 404 -- is left out; the network failing fails the
-    // install, tried again next visit: it activated with 49 of 62 files, the
-    // editor, jq and help missing offline for good)
-    await Promise.all(OPTIONAL.map(async (f) => { const res = await fetch(f); if (keepable(res)) await c.put(keyOf(new URL(f, self.location.href)), await plain(res)); else if (res.status !== 404 && res.status !== 410) throw new Error(`${f}: HTTP ${res.status}`); }));
+    // (one the server will not give -- not staged, a 403, a 503 -- is left
+    // out; the network failing fails the install, tried again next visit: it
+    // activated with 49 of 62 files, the editor, jq and help missing offline
+    // for good. A 503 failing it never installed at all)
+    await Promise.all(OPTIONAL.map(async (f) => { const res = await fetch(f); if (keepable(res)) await c.put(keyOf(new URL(f, self.location.href)), await plain(res)); }));
       const live = await caches.open(CACHE);
       for (const k of await c.keys()) await live.put(k, await c.match(k));
     } catch (err) {

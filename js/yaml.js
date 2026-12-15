@@ -36,7 +36,14 @@ export async function loadYaml(ms) {
 // beyond that, a `key:` line, a `- ` item line or a `---` document start.
 export function looksLikeYaml(text) {
   const s = text.replace(/^﻿/, '').trimStart();
-  if (!s || '{["'.includes(s[0])) return false;
+  if (!s || '{['.includes(s[0])) return false;
+  // (a quoted key -- the app's own YAML export of {"n": 1} is '"n": 1', n
+  // being "no" in YAML 1.1 -- is YAML, pasted back; a JSON fragment -- its
+  // members end in commas -- stays the repairer's)
+  if (s[0] === '"') {
+    const head = s.slice(0, 4096);
+    return /^"(?:[^"\\\n]|\\.)*"[ \t]*:(?:[ \t]|\r?\n|$)/.test(s) && !/,[ \t]*(?:\r?\n|$)/.test(head) && !/^[^\n]*,[ \t]*"/.test(head);
+  }
   return /^---(\s|$)/.test(s) || /^[^\s#{[\]},][^\n]*?:(\s|$)/m.test(s) || /^\s*- \S/m.test(s);
 }
 

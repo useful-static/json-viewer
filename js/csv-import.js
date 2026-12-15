@@ -117,7 +117,7 @@ function cellJSON({ v, q }) {
 // table text -> { text: JSON text, rows, columns }
 // (Excel's first line "sep=;": the delimiter, not the header -- it was read
 // as {"sep=": "a"}, the real header a row)
-const SEP_LINE = /^\uFEFF?sep=([^\p{L}\p{N}\s"]|\t)\r?\n/iu; // (a delimiter: "sep=x" over "xylophone" is a one-column table's header)
+const SEP_LINE = /^\uFEFF?sep=([!#-\/:-@\[-`{-~]|\t)\r?\n/i; // (a delimiter: "sep=x" over "xylophone" is a one-column table's header)
 export function csvToJson(text, delim) {
   const sep = SEP_LINE.exec(text);
   if (sep) { text = text.slice(sep[0].length); if (delim === undefined) delim = sep[1]; }

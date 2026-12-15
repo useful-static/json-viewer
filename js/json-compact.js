@@ -4,6 +4,11 @@
 // demand (a string's range; a binary search of the line-start index). Any
 // syntax error throws BAIL and the caller uses the full parser (json-parse.js),
 // which recovers and reports every error. Stats and warnings match parse().
+// (a character the eye does not see -- a no-break space, a zero-width one, a
+// BOM mid-text -- named by its code point: the message showed '" "' or '""b""')
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}   -   　ᅟᅠㅤﾠ]/u;
+const UNSEEN_NAME = { 0xa0: 'no-break space', 0xfeff: 'byte order mark', 0x200b: 'zero-width space', 0x200c: 'zero-width non-joiner', 0x200d: 'zero-width joiner', 0x2028: 'line separator', 0x2029: 'paragraph separator', 0x3000: 'ideographic space', 0xad: 'soft hyphen' };
+const showUnseen = (s) => (UNSEEN.test(s) ? [...s].map((c) => { if (!UNSEEN.test(c)) return c; const cp = c.codePointAt(0); return `<U+${cp.toString(16).toUpperCase().padStart(4, '0')}${UNSEEN_NAME[cp] ? ' ' + UNSEEN_NAME[cp] : ''}>`; }).join('') : s);
 
 export const BAIL = Symbol('bail');
 // a range parse whose value closed somewhere other than the range's end
@@ -857,7 +862,7 @@ export function parseLoose(text, range = null) {
       return id;
     }
     const whole = String.fromCodePoint(text.codePointAt(pos)); // (the whole character, as json-parse.js)
-    error(`unexpected character ${JSON.stringify(whole)}: a value was expected`);
+    error(`unexpected character ${UNSEEN.test(whole) ? showUnseen(whole) : JSON.stringify(whole)}: a value was expected`);
     pos += whole.length;
     return errorNode(s);
   }
@@ -908,7 +913,7 @@ export function parseLoose(text, range = null) {
         for (;;) { const ch = text.charCodeAt(pos); if (pos >= n || ch === 58 || ch === 44 || ch === 123 || ch === 125) break; bare += text[pos++]; }
         key = bare.trim() || null;
         keyClean = false;
-        if (key !== null) warn(`unquoted key "${key}"`, ks);
+        if (key !== null) warn(`unquoted key "${showUnseen(bare.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ''))}"`, ks);
       }
       ws();
       if (text.charCodeAt(pos) === 58) pos++;
@@ -995,7 +1000,7 @@ export function parseLoose(text, range = null) {
         for (;;) { const ch = text.charCodeAt(pos); if (pos >= n || ch === 58 || ch === 44 || ch === 123 || ch === 125) break; bare += text[pos++]; }
         key = bare.trim() || null;
         keyClean = false;
-        if (key !== null) warn(`unquoted key "${key}"`, ks);
+        if (key !== null) warn(`unquoted key "${showUnseen(bare.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ''))}"`, ks);
       }
       ws();
       if (text.charCodeAt(pos) === 58) pos++;

@@ -43,7 +43,7 @@ export async function urlFailText(url, err, env = globalThis) {
   // (only when followed they lead nowhere -- a loop, or to an address the
   // browser does not fetch: a redirect to a site without CORS is that site's
   // refusal, said as such; asked only then, no request more when it answered)
-  const loop = `could not fetch ${url}: ${host || 'the site'} answered with redirects that do not lead to the file (a redirect loop, too many, or to an address the browser does not fetch) — check the address`;
+  const loop = `could not fetch ${url}: ${host || 'the site'} answered with a redirect, and where it leads could not be fetched (a site that is down, a redirect loop or too many, or an address the browser does not fetch) — check the address`;
   const followed = async () => {
     try {
       const timeout = typeof env.AbortSignal?.timeout === 'function' ? { signal: env.AbortSignal.timeout(8000) } : {};

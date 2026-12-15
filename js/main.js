@@ -210,6 +210,7 @@ async function asLoad(fn) {
   return ok;
 }
 // The document as a string: the editor's when editing, else the loaded text.
+let keptText = null, pasteTyped = false, typedDoc = false; // (unsaved(): what the page asks about before it goes)
 function currentText() { return code && code.isEditor && !code.isFilling() ? code.getText() : state.text; }
 function makeReadOnly() {
   return createCode($('code'), { language: state.kind, onOffset: async (off) => { const r = await ask('atOffset', { offset: off }); if (r.hit) tree.select(r.hit.parts); } });
@@ -412,7 +413,7 @@ function applyParsed(res, text, opts = {}) {
   // Ctrl+Z -- comes as opts.bom)
   // (an undoable change in the editor -- Repair, Format -- keeps them: its own
   // Ctrl+Z gives back the original, which then went out as LF, no BOM)
-  if (!opts.fromEdit && !opts.lfCopy && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = text.includes('\r\n'); state.orig = text; state.bom = !!(res.bom || opts.bom || (opts.undoable && state.bom)) && !res.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
+  if (!opts.fromEdit && !opts.lfCopy && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = text.includes('\r\n'); state.orig = text; typedDoc = false; keptText = null; state.bom = !!(res.bom || opts.bom || (opts.undoable && state.bom)) && !res.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
   if (!opts.fromEdit && code.isEditor && text.includes('\r')) {
     const lf = toLF(text);
     // (a load still, to its end: an edit to the old text meanwhile is dropped,
@@ -577,7 +578,8 @@ async function loadText1(text, opts) {
 // looksLikeYaml), else a table when it reads as one (csv-import looksLikeCsv)
 const loadPasted = (text) => {
   const yaml = looksLikeYaml(text);
-  return loadText(text, { yaml, csv: !yaml && looksLikeCsv(text) });
+  const typed = pasteTyped; pasteTyped = false;
+  return Promise.resolve(loadText(text, { yaml, csv: !yaml && looksLikeCsv(text) })).then((r) => { if (typed && state.orig === text) typedDoc = true; return r; });
 };
 // (a table converted to JSON says so)
 function toldFrom(f) {
@@ -781,11 +783,15 @@ async function boot() {
 
 // -- actions ---------------------------------------------------------------
 async function doFormat(minify) {
+  // (a Format of a document as it came is no edit to keep: the page asked
+  // before leaving after a Format alone)
+  const clean = !unsaved();
   const run = formatOnce(minify).catch((err) => tell(err.message)).finally(() => {
     if (code && code.isEditor && !code.isFilling() && code.hasChanges()) scheduleEdit(); // (typing held while it formatted)
   });
   formatRun = run;
   try { await run; } finally { if (formatRun === run) formatRun = null; }
+  if (clean && !(code && code.isEditor && code.hasChanges())) keptText = currentText();
 }
 async function formatOnce(minify) {
   await sendEdits(); // format the text as typed, and judge its errors, not the last pause's
@@ -979,16 +985,17 @@ function wellFormed(text, type) {
 }
 // Edits not downloaded nor on the shelf: the browser asks before the page
 // goes -- a reload to take an update dropped them without a word
-let keptText = null;
+// (a document typed by hand -- in the paste box -- has no copy anywhere: it
+// asks from the start; one pasted is on the clipboard still, a file's in it)
 function unsaved() {
+  if (pasteTyped && $('paste').value.trim() && $('paste').getClientRects().length) return true;
   const t = currentText();
   if (!t || t === keptText) return false;
-  const base = state.orig ?? '';
+  const base = typedDoc ? '' : state.orig ?? '';
   return !(t === base || sameButCR(t, base));
 }
 addEventListener('beforeunload', (e) => { if (unsaved()) { e.preventDefault(); e.returnValue = ''; } });
 function saveAs(text, type, name) {
-  keptText = currentText();
   const blob = new Blob([wellFormed(text, type)], { type });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name; a.click();
@@ -1016,7 +1023,7 @@ function asLoaded(t, { bom = false } = {}) {
   else out = state.crlf && !t.includes('\r') ? t.replace(/\n/g, '\r\n') : t;
   return bom && state.bom ? '\uFEFF' + out : out;
 }
-function doDownload() { if (!haveDoc()) return; if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + '.yaml'); else saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.json'); }
+function doDownload() { if (!haveDoc()) return; keptText = currentText(); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + '.yaml'); else saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.json'); }
 // the document in the other language: a JSON one as YAML (worker: yaml.js
 // jsonToYaml; numbers as written, an exponent as YAML 1.1 reads it too), a YAML one as the JSON it converts to
 async function doExportYaml() {
@@ -1374,7 +1381,7 @@ async function runJq() {
   // -- or gave a large result)
   // (the engine's own words only: "Aborted(by user)" in a value jq quoted in
   // its error read as out of memory, the worker ended)
-  const aborted = r.error != null && (/^Aborted\(\)(?:\. Build with -sASSERTIONS[^]*)?$|^Aborted\([^)]*\)\. Build with -sASSERTIONS/.test(r.error.trim()) || /^(?:RangeError: )?(?:Invalid array length|Array buffer allocation failed|Out of memory)$/i.test(r.error.trim()));
+  const aborted = r.error != null && (/^Aborted\(\)(?:\. Build with -sASSERTIONS[^]*)?$|^Aborted\([^)]*\)\. Build with -sASSERTIONS/.test(r.error.trim()) || /^(?:RangeError: )?(?:Invalid array length|Array buffer allocation failed)$/.test(r.error.trim()));
   if (aborted) r.error = 'ran out of memory — the result is too large (try a filter that keeps less)';
   if (!r.stopped && (state.len > 8 << 20 || aborted || (r.out && r.out.length > 8 << 20))) end();
   if (r.stopped) { if (!jqStop) box.append(fineLi('jq: stopped')); return; }
@@ -1525,7 +1532,10 @@ function tell(msg, ms0 = /^(could not|fix |bad |no |the |not |wait |repair faile
 $('tell').addEventListener('pointerenter', () => { tellHeld = true; clearTimeout(tellTimer); });
 $('tell').addEventListener('pointerleave', () => { tellHeld = false; if (tellMs && !$('tell').hidden) tellTimer = setTimeout(() => { if (workerDead && $('tell').textContent !== WORKER_DEAD) tell(WORKER_DEAD, 0); else $('tell').hidden = true; }, 2000); }); // (the worker failed: that comes back)
 function hideTell(msg) { const el = $('tell'); if (el.textContent === msg) el.hidden = true; }
-function fmtBytes(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
+// (in the reader's own digits, as the counts beside it: "67.0 KB · ١٢٬٥٢٠
+// nodes" mixed two digit systems in one line under ar-EG)
+const ONE_PLACE = { minimumFractionDigits: 1, maximumFractionDigits: 1 };
+function fmtBytes(n) { return n < 1024 ? n.toLocaleString() + ' B' : n < 1048576 ? (Math.round(n / 102.4) / 10).toLocaleString(undefined, ONE_PLACE) + ' KB' : (Math.round(n / 104857.6) / 10).toLocaleString(undefined, ONE_PLACE) + ' MB'; }
 
 // -- wiring ----------------------------------------------------------------
 $('open').addEventListener('click', () => $('file').click());
@@ -1613,6 +1623,7 @@ $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sampl
 $('emptyurlgo').addEventListener('click', () => loadUrl($('emptyurl').value.trim()));
 $('paste').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); loadPasted($('paste').value); } });
 $('pastego').addEventListener('click', () => loadPasted($('paste').value));
+$('paste').addEventListener('input', (e) => { if (!$('paste').value) pasteTyped = false; else if (e.inputType && !/^insertFrom(?:Paste|Drop)/.test(e.inputType)) pasteTyped = true; });
 // (a large paste: opened, not put in the box -- 60 MB set in it and read back
 // took 22 s, the page frozen 16 s; the Diff box does the same)
 $('paste').addEventListener('paste', (e) => { const t = e.clipboardData.getData('text'); if (t.length <= BIG_PASTE) return; e.preventDefault(); e.stopPropagation(); loadPasted(t); });
@@ -1663,6 +1674,12 @@ window.addEventListener('paste', (e) => {
   const text = e.clipboardData.getData('text');
   if (text && text.trim()) { e.preventDefault(); loadPasted(text); }
 });
+// (an IME's Enter or Escape -- committing or cancelling a composition -- is
+// the IME's: it saved the shelf entry, ran jq, closed the panel mid-word.
+// Caught first, for every box; the editor's own handling left to it)
+window.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === 'Escape' || e.keyCode === 229) && (e.isComposing || e.keyCode === 229) && !(e.target && e.target.closest && e.target.closest('.cm-editor'))) e.stopImmediatePropagation();
+}, true);
 window.addEventListener('keydown', (e) => {
   // a shortcut the editor (or any control) already took is its own: Ctrl+F in
   // the editor is the editor's find, not this page's search. (Escape below

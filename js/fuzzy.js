@@ -11,11 +11,14 @@ export function fuzzyScore(query, text) {
 const SEP = /[\s._\-/]/;
 const isSep = (code, ch) => (code < 128 ? code === 32 || (code >= 9 && code <= 13) || code === 46 || code === 95 || code === 45 || code === 47 : SEP.test(ch));
 // fuzzyScore for one query, over many texts (a search: the query folded once)
-const MARK = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]/;
+// (and kana voicing marks, Hangul jamo: が as か + ゛, 한 as its jamo -- NFD
+// file names from a Mac -- not found)
+const MARK = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f\u3099\u309a\u1100-\u11ff]/;
 // (lower case, and one letter as one form: final sigma as σ -- toLowerCase
 // makes a word-final Σ "ς", a query's lone Σ "σ"; é composed or as e + its
 // accent; ß as ss -- 'é' did not find "e\u0301", 'strasse' "Straße")
 export function fold(x) {
+  if (x.indexOf('İ') >= 0) x = x.replace(/İ/g, 'i'); // (lower case it is i + a dot above: İstanbul did not find istanbul)
   x = x.toLowerCase();
   if (x.indexOf('ς') >= 0) x = x.replace(/ς/g, 'σ');
   if (x.indexOf('ß') >= 0) x = x.replace(/ß/g, 'ss');
