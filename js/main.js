@@ -3,7 +3,7 @@
 // file, URL, share fragment), drives the worker, and keeps code, tree, search
 // and lint in sync. Nothing is uploaded; inputs are capped.
 import { parsePath, formatPath, jsonPath, partsKey } from './path.js';
-import { shownText } from './fuzzy.js';
+import { shownText, jsonShown } from './fuzzy.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP } from './share.js';
 import { MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, tooLarge, firstProblems, cutText, matchOutsideStrings } from './limits.js';
 import { createTree } from './tree-view.js';
@@ -366,13 +366,15 @@ function selectNode(parts, desc) {
   const sp = jsonPath(parts);
   $('selpath').textContent = sp;
   $('selpath').title = 'Copy this path: ' + sp;
-  if (state.tableView) { const arr = nearestArray(parts), at = parts.length > arr.length ? parts[arr.length].index : undefined; table.setTarget(arr, at !== undefined ? at : -1); }
+  if (state.tableView) tableTo(parts);
   if (!$('insightpanel').hidden) updateInsight(parts);
 }
 
 // The table views the selection when it is an array, else its nearest enclosing
 // array (or the root). An index part means its container (the path BEFORE the
 // index) is the array.
+// (the table at the selected item's array, that item's row marked)
+function tableTo(parts) { const arr = nearestArray(parts), at = parts.length > arr.length ? parts[arr.length].index : undefined; table.setTarget(arr, at !== undefined ? at : -1); }
 function nearestArray(parts, desc = state.selectedDesc) {
   if (desc && desc.type === 'array') return parts;
   for (let i = parts.length; i >= 1; i--) {
@@ -478,13 +480,13 @@ function applyParsed(res, text, opts = {}) {
     else if (box.children.length) { searchSeq++; box.replaceChildren(); box.dataset.q = ''; } }
   // (the Transform list is the last document's: a load drops it -- its
   // matches selected nodes of this one; a jq result replaced this one)
-  if (!opts.fromEdit) $('transformresults').replaceChildren();
+  if (!opts.fromEdit) { $('transformresults').replaceChildren(); $('diffresults').replaceChildren(); } // (another document's diff: not shown over this one)
   // (an edit: the list is the text before it, said -- shown as current, a
   // match clicked selected what was gone)
   else if (!opts.sameText) {
     // (Validate's errors too: an edit left "$.a must
     // be string" about a value fixed since, unmarked)
-    for (const [id, words] of [['transformresults', 'the document changed since — run it again'], ['validateerrors', 'the document changed since — validate it again']]) {
+    for (const [id, words] of [['transformresults', 'the document changed since — run it again'], ['validateerrors', 'the document changed since — validate it again'], ['diffresults', 'the document changed since — compare it again']]) {
       const tb = $(id); if (!tb || !tb.children.length || tb.querySelector('.stale')) continue;
       const li = fineLi(words); li.classList.add('stale'); tb.prepend(li); if (id === 'transformresults') announce(li.textContent);
     }
@@ -493,6 +495,10 @@ function applyParsed(res, text, opts = {}) {
   // (copy-node takes its range from it) and the table it shows read again --
   // after every edit: one that took the selected node away leaves the table
   // showing what is there now, and the edits after it too
+  // (the table's rows are of the document they were read from: another
+  // document, or an edit while it was hidden, and they are read again --
+  // the last one's rows stayed, its row 1 marked)
+  if (!opts.fromEdit || !state.tableView) table.forget();
   if (opts.fromEdit) {
     const parts = state.selectedParts;
     ask('locate', { parts }).then((r) => {
@@ -888,6 +894,13 @@ function copyNode() {
     ask('nodeJson', { parts }).then((r) => { if (gen === loadGen) copyText(r && r.text != null ? r.text : t, 'value'); }, () => copyText(t, 'value'));
     return true;
   }
+  // (a YAML block value of several lines: each out-dented by its first
+  // line's column -- "x: 1\n  y: [1, 2]" kept the others' indent, and
+  // parsed as no YAML)
+  if (state.kind === 'yaml' && t.includes('\n')) {
+    const all = currentText(), col = d.start - (all.lastIndexOf('\n', d.start - 1) + 1);
+    if (col > 0) { const re = new RegExp('\\n {1,' + col + '}', 'g'); copyText(t.replace(re, '\n'), 'value'); return true; }
+  }
   copyText(t, 'value');
   return true;
 }
@@ -1110,7 +1123,7 @@ function newDoc() {
   worker.postMessage({ cmd: 'abortFetch' }); worker.postMessage({ cmd: 'abortValidate' }); // (a fetch still going: its bar and its bytes stopped)
   worker.postMessage({ cmd: 'drop' });
   loadGen++; newGen++; dropEdits(); if (jqStop) jqStop(); state.name = null; preRepair = null; ranOn = null; state.orig = null; // (a 20 MB text was held past New)
-  $('schematext').value = ''; $('validateerrors').replaceChildren(); $('transformresults').replaceChildren();
+  $('schematext').value = ''; $('validateerrors').replaceChildren(); $('transformresults').replaceChildren(); $('diffresults').replaceChildren();
   if (state.editMode) { if (code.destroy) code.destroy(); $('code').replaceChildren(); code = makeReadOnly(); state.editMode = false; $('edit').setAttribute('aria-pressed', 'false'); setEditLabel(); }
   syncEditButtons();
   setKind('json');
@@ -1143,7 +1156,7 @@ async function runSearch(q) {
     li.innerHTML = `<span class="sr-path"></span> <span class="sr-kind"></span> <span class="sr-prev"></span>`;
     li.querySelector('.sr-path').textContent = cutLabel(jsonPath(m.parts), 1000); // (1 MiB keys: 1.2 s laying the list out)
     li.querySelector('.sr-kind').textContent = m.kind;
-    li.querySelector('.sr-prev').textContent = shownText(m.preview); // (as the tree shows it: a U+202E turned the preview around)
+    li.querySelector('.sr-prev').textContent = m.preview; // (shown as the tree shows it, by matchPreview: a U+202E turned it around)
     li.addEventListener('click', () => tree.select(m.parts));
     return li;
   }));
@@ -1160,7 +1173,7 @@ function toggleTable() {
   $('tablepane').hidden = !state.tableView;
   $('graphpane').hidden = true;
   $('tree').hidden = state.tableView || state.graphView;
-  if (state.tableView) table.setTarget(nearestArray(state.selectedParts));
+  if (state.tableView) tableTo(state.selectedParts || []); // (its row marked again)
   syncPressed();
 }
 let insightSeq = 0;
@@ -1387,7 +1400,7 @@ async function runJsonPath() {
   announce(box.lastChild.textContent);
   for (const m of r.matches.slice(0, 200)) {
     const li = document.createElement('li');
-    li.textContent = cutLabel(m.path, 1000) + ' = ' + shownText(m.preview); // (worker: jsonpath.js previewJSON, a big integer as its digits; a path of 1 MiB keys froze the list)
+    li.textContent = cutLabel(m.path, 1000) + ' = ' + jsonShown(m.preview); // (worker: jsonpath.js previewJSON, a big integer as its digits; a path of 1 MiB keys froze the list)
     actionable(li, () => tree.select(m.parts || parsePath(m.path)));
     box.append(li);
   }
@@ -1501,17 +1514,29 @@ async function runDiff() {
   const req = diffOther ? (diffOther.file ? { otherFile: diffOther.file } : { otherText: diffOther.text }) : { otherText: $('difftext').value.trim() };
   if ((!req.otherFile && !req.otherText) || !state.rootDesc) { tell('paste a second document to diff against'); return; }
   await flushEdits(); // (the worker compares its copy)
-  let r; try { r = await work('comparing…', 'diff', req); } catch (err) { box.append(errLi(err.message)); return; }
+  // (this document with syntax errors: its tree is a guess -- "~ $.b[2]: null → 3" was of it, unsaid)
+  if (state.hasError) { box.append(errLi('fix the syntax errors before diffing — the tree is a guess at what was meant')); return; }
+  const gen = loadGen;
+  let r; try { r = await work('comparing…', 'diff', req); } catch (err) { if (gen === loadGen) box.append(errLi(err.message)); return; }
+  if (gen !== loadGen) return; // (another document since: not its diff)
   if (!r.otherOk) box.append(fineLi('the second document has syntax errors; diffing its parsed structure'));
   box.append(fineLi(r.more ? `more than ${r.changes.length.toLocaleString()} changes (the first ${r.changes.length.toLocaleString()} found)` : `${r.changes.length} change${r.changes.length === 1 ? '' : 's'}`));
   announce(box.lastChild.textContent);
   // (300 listed: say so -- 1,200 changes read as all of them listed)
   if (r.changes.length > 300) box.append(fineLi(`the first 300 listed`));
+  // (arrays by position, as diff.js compares them: one item put in read as every one after it changed)
+  if (r.changes.some((c) => /\]$/.test(c.path))) box.append(fineLi('arrays are compared item by item, by position'));
+  // (a value that looks the same on both sides -- é composed and not, a
+  // no-break space -- shown by its escapes: "café" → "café" said nothing)
+  const esc = (v) => String(v).replace(/[^\x20-\x7e]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
   for (const c of r.changes.slice(0, 300)) {
     const li = document.createElement('li');
     li.className = 'diff-' + c.kind;
-    const value = c.kind === 'changed' ? `${c.old} → ${c.new}` : c.kind === 'added' ? c.new : c.old;
+    let o = c.old, n = c.new;
+    if (c.kind === 'changed' && shownText(String(o)) === shownText(String(n))) { o = esc(o); n = esc(n); }
+    const value = c.kind === 'changed' ? `${shownText(String(o))} → ${shownText(String(n))}` : shownText(String(c.kind === 'added' ? n : o));
     li.textContent = `${c.kind === 'added' ? '+' : c.kind === 'removed' ? '−' : '~'} ${c.path}: ${value}`;
+    li.setAttribute('aria-label', `${c.kind} ${c.path}: ${value}`); // (the kind in words, not a glyph)
     // to the node (an added one is not in this document: to its parent)
     const at = c.kind === 'added' ? c.parts.slice(0, -1) : c.parts;
     li.title = c.kind === 'added' ? 'Show where it would be added' : 'Show in the document';

@@ -17,10 +17,9 @@ const MARK = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f
 // (lower case, and one letter as one form: final sigma as σ -- toLowerCase
 // makes a word-final Σ "ς", a query's lone Σ "σ"; é composed or as e + its
 // accent; ß as ss -- 'é' did not find "e\u0301", 'strasse' "Straße")
-const WIDE = /[\uff01-\uff5e]/g; // (full-width ASCII as ASCII: "json" did not find "ＪＳＯＮ")
+const WIDE = /[\uff01-\uff5e]/, WIDE_G = /[\uff01-\uff5e]/g; // (full-width ASCII as ASCII: "json" did not find "ＪＳＯＮ")
 export function fold(x) {
-  if (WIDE.test(x)) { WIDE.lastIndex = 0; x = x.replace(WIDE, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)); }
-  WIDE.lastIndex = 0;
+  if (WIDE.test(x)) x = x.replace(WIDE_G, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
   if (x.indexOf('İ') >= 0) x = x.replace(/İ/g, 'i'); // (lower case it is i + a dot above: İstanbul did not find istanbul)
   x = x.toLowerCase();
   if (x.indexOf('ς') >= 0) x = x.replace(/ς/g, 'σ');
@@ -31,20 +30,24 @@ export const isMark = (code) => (code >= 0x300 && code <= 0x36f) || (code >= 0x1
 export function fuzzyScorer(query) {
   if (!query) return () => 0;
   const q = fold(query), m = q.length;
-  // (its letters near each other: 4 letters scattered over a sentence --
-  // "mode" in lorem ipsum -- were 500 matches, none a reason to look. From
-  // the first letter's place on, then from its next places, a few times)
+  // (a substring is scored where it stands, as one run; otherwise the
+  // letters as they first come, charged for the gaps when they spread wide
+  // -- "mode" over a sentence: weak, not dropped -- "acdn" for
+  // applicationConfigurationDisplayName)
   const span = m * 3 + 4;
   const scorer = (text) => {
     const t = fold(text);
-    for (let from = 0, tries = 0; tries < 8; tries++) {
-      const r = scoreFrom(t, text, from);
-      if (r === null) return null;
-      if (r.last - r.first < span || m === 1) { scorer.at = r.first; return r.score + (t === q ? 10 : 0) - Math.floor(t.length / 8); } // (the exact key first: "foo" over "fooBar")
-      from = r.first + 1;
-    }
-    return null;
+    const sub = m > 1 ? t.indexOf(q) : -1;
+    // (no object a try: 1.75x the time was its allocation; rFirst/rLast its place)
+    let bs = scoreFrom(t, text, sub >= 0 ? sub : 0);
+    if (bs === null) return null;
+    let at = rFirst;
+    if (sub < 0 && rLast - rFirst >= span) bs -= Math.floor((rLast - rFirst + 1 - m) / 4); // (no second try: it cost 75% on prose)
+    // (where it matched, in the text's own units: a fold of another length -- ß as ss -- from its start)
+    scorer.at = t.length === text.length ? at : 0;
+    return bs + (t === q ? 10 : 0) - Math.floor(t.length / 8); // (the exact key first: "foo" over "fooBar")
   };
+  let rFirst = -1, rLast = -1;
   return scorer;
   function scoreFrom(t, text, from) {
     let qi = 0, score = 0, run = 0, prev = -2, first = -1, want = q.charCodeAt(0);
@@ -65,8 +68,8 @@ export function fuzzyScorer(query) {
       want = q.charCodeAt(qi);
     }
     if (qi < m) return null;
-    // prefer shorter targets and earlier first match
-    return { score, first, last: prev };
+    rFirst = first; rLast = prev;
+    return score;
   }
 }
 // A match's preview: the text from a little before where it matched (a
@@ -74,13 +77,22 @@ export function fuzzyScorer(query) {
 // and line breaks as ⏎, as the tree shows them (a U+202E in a preview turned
 // "abc‮def" around)
 const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff]/g;
+const PLAIN_NOT = /[\n\r\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff]/;
 export const shownText = (s) => s.replace(/\r\n|[\n\r]/g, '⏎').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
+// (shown first, then cut: 200 NULs made a 961-character preview)
 export function matchPreview(text, at) {
+  if (text.length <= 120 && !PLAIN_NOT.test(text)) return text; // (most: short, nothing to show differently -- 77% of a search's time was this)
   let from = at > 60 ? at - 20 : 0;
   if (from && (text.charCodeAt(from) & 0xfc00) === 0xdc00) from--;
-  const s = from ? text.slice(from) : text;
-  return (from ? '…' : '') + (s.length > 120 ? cutText(s, 120) + '…' : s);
+  const s = shownText((from ? text.slice(from, from + 240) : text.slice(0, 240)));
+  const long = s.length > 120 || text.length - from > 240;
+  let cut = s.length > 120 ? s.slice(0, 120) : s;
+  const lt = cut.lastIndexOf('<U+'); if (lt >= 0 && lt > cut.length - 9 && cut.indexOf('>', lt) < 0) cut = cut.slice(0, lt);
+  return (from ? '…' : '') + (s.length > 120 ? cutText(cut, cut.length) : cut) + (long ? '…' : '');
 }
+// (a JSON preview's hidden characters as JSON escapes: valid JSON still, and
+// not the same as a text "<U+2028>")
+export const jsonShown = (s) => s.replace(HIDDEN, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 
 // Search the tree for query over keys and primitive values. Returns the cap
 // best matches by score (ties: in document order) -- the whole tree read, the

@@ -152,7 +152,7 @@ export function createTable(container, opts = {}) {
       const el = document.createElement('div');
       el.className = 'table-row';
       el.setAttribute('role', 'row'); el.setAttribute('aria-rowindex', String(i + 2));
-      if (i === selRow) { el.classList.add('selected'); el.setAttribute('aria-selected', 'true'); }
+      if (i === selRow) { el.classList.add('selected'); el.setAttribute('aria-current', 'true'); } // (aria-selected on a table's row is not exposed)
       el.style.top = i * ROW_H + shift + 'px';
       el.style.height = ROW_H + 'px';
       el.style.gridTemplateColumns = template;
@@ -186,6 +186,7 @@ export function createTable(container, opts = {}) {
   return {
     // (row: the item selected -- scrolled to and marked: a search result's
     // row 350 put the table back at row 0, no row marked)
+    forget() { parts = null; },
     setTarget(p, row = -1) {
       if (total > 0 && JSON.stringify(p) === JSON.stringify(parts)) { selRow = row; if (row >= 0) showRow(row); render(); return; }
       selRow = row; pendingRow = row;

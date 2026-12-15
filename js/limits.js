@@ -71,7 +71,9 @@ export function matchOutsideStrings(t, re) {
   re.lastIndex = 0;
   let p = 0, inStr = false, m;
   while ((m = re.exec(t))) {
-    for (; p < m.index; p++) { const c = t.charCodeAt(p); if (inStr) { if (c === 92) p++; else if (c === 34) inStr = false; } else if (c === 34) inStr = true; }
+    if (m[0] === '') re.lastIndex++; // (a match of nothing: on, not again)
+    // (a line end ends a string -- JSON has none in one: an unclosed quote hid the rest)
+    for (; p < m.index; p++) { const c = t.charCodeAt(p); if (inStr) { if (c === 92) p++; else if (c === 34 || c === 10) inStr = false; } else if (c === 34) inStr = true; }
     if (p > m.index) { re.lastIndex = Math.max(re.lastIndex, p); continue; } // (an escape skipped past the match's start: inside a string)
     if (!inStr) return m;
   }

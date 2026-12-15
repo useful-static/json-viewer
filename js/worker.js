@@ -411,16 +411,20 @@ function looksLikeJsonl(t) {
   }
   if (lines.length < 2 || !lines.every((l) => /^[[{]/.test(l))) return false;
   try { JSON.parse(lines[0].replace(/^\uFEFF/, '')); } catch { return false; }
-  // (every line one value's shape -- opened and closed on it, or a scalar:
-  // two pretty-printed objects one after the other were read as lines, the
-  // commas put in made errors of their own)
+  // (its lines one value's shape each -- opened and closed on it, or a
+  // scalar: two pretty-printed objects one after the other were read as
+  // lines, the commas put in made errors of their own. A few lines not --
+  // one cut short, a comment -- are the file's problems, said at their
+  // line: one alone read the whole file as one value)
+  let n = 0, bad = 0;
   for (let i = 0; i < t.length;) {
     let j = t.indexOf('\n', i); if (j < 0) j = t.length;
     const l = t.slice(i, j).trim().replace(/^\uFEFF/, ''); i = j + 1;
     if (!l) continue;
-    if (/^[[{]/.test(l) ? !/[\]}]$/.test(l) : l.length > 1000 || !isJsonScalar(l)) return false;
+    n++;
+    if (/^[[{]/.test(l) ? !/[\]}]$/.test(l) : l.length > 1000 || !isJsonScalar(l)) bad++;
   }
-  return true;
+  return bad <= Math.max(1, n / 100);
 }
 function isJsonScalar(l) { try { const v = JSON.parse(l); return v === null || typeof v !== 'object'; } catch { return false; } }
 function jsonlToJson(t) {
@@ -445,6 +449,8 @@ function binaryKind(b) {
   return null;
 }
 async function convertIn(data, t) {
+  // (JSON text sequences, application/json-seq: each record after a U+001E -- dropped, one unit a line)
+  if (data.jsonl && !data.csv && !data.yaml && t.charCodeAt(0) === 0x1e) t = t.replace(/^\u001e/gm, '');
   if (data.jsonl && !data.csv && !data.yaml && looksLikeJsonl(t)) {
     const c = jsonlToJson(t.replace(/^\uFEFF/, ''));
     if (c.text.length > MAX_TEXT) throw new Error(`JSON Lines: as JSON, ${tooLarge(c.text.length)}`);
@@ -464,7 +470,8 @@ async function convertIn(data, t) {
 // minutes. Any other schema here, as before: copying a 95 MB document to
 // another worker took 185% of the time, and a slow uniqueItems on 30,000
 // items was stopped, blamed on a pattern it had not
-const VALIDATE_MS = 30000, SMALL_DOC = 20 * 1048576;
+const VALIDATE_MS = 30000, SMALL_DOC = 5 * 1048576; // (a 19 MB copy took 213% of the time in place)
+let vWorker = null; // (kept between validations: a new one and its validator loaded each time cost 60 ms)
 let abortGen = 0; // (a validation asked before a new load: not run on the document gone)
 let validating = null; // (the running one's stop: a new load ends it)
 function validateApart(schemaText, doc) {
@@ -475,15 +482,16 @@ function validateApart(schemaText, doc) {
   const small = (compact ? compact.text.length : text.length) < SMALL_DOC;
   if ((!risky && !small) || typeof Worker !== 'function') { self.__jpDocWorker = true; return import('./validate-worker.js').then((m) => m.runValidate(schemaText, doc)); }
   return new Promise((resolve, reject) => {
-    const w = new Worker(new URL('./validate-worker.js', import.meta.url), { type: 'module' });
+    const w = vWorker || (vWorker = new Worker(new URL('./validate-worker.js', import.meta.url), { type: 'module' }));
     let t = null;
-    const end = (f, v) => { clearTimeout(t); w.terminate(); validating = null; f(v); };
+    // (ended -- a timeout, a new load, a failure -- it is let go; done, kept)
+    const end = (f, v, keep) => { clearTimeout(t); if (!keep) { w.terminate(); if (vWorker === w) vWorker = null; } w.onmessage = w.onerror = null; validating = null; f(v); };
     validating = () => end(reject, new Error('validation stopped — another document'));
     w.onmessage = (e) => {
       // (the clock from when it is ready: the validator's own load, slow on a
       // slow link, is no pattern's cost)
       if (e.data && e.data.ready) { if (!risky) return; t = setTimeout(() => end(reject, new Error(`validation stopped after ${VALIDATE_MS / 1000} s — a "pattern" in the schema is too costly on a value here (it backtracks): simplify it`)), VALIDATE_MS); return; }
-      if (e.data && e.data.error) end(reject, new Error(e.data.error)); else end(resolve, e.data);
+      if (e.data && e.data.error) end(reject, new Error(e.data.error), true); else end(resolve, e.data, true);
     };
     w.onerror = (e) => { e.preventDefault(); end(reject, new Error('the schema validator could not be started — offline? try again once online' + (e.message ? ` (${e.message})` : ''))); };
     w.postMessage({ schemaText, doc });
@@ -786,10 +794,14 @@ const handle = async (e) => {
         const y = yamlDocument(await loadYaml(), otherText, MAX_TEXT);
         otherPlain = plainC(parseFast(y.text), 0, true); otherOk = !y.errors.some((x) => x.severity === 'error');
       } else {
-        try { otherPlain = plainC(parseFast(otherText), 0, true); }
+        // (JSON Lines and CSV read as a load reads them: a file against
+        // itself said "1 change ~ $: [2] → {1}")
+        const conv = await convertIn({ jsonl: true, csv: !startsAsJson(otherText) && (/\.(csv|tsv)$/i.test(e.data.otherFile ? e.data.otherFile.name : '') ? (/\.tsv$/i.test(e.data.otherFile.name) ? '\t' : true) : looksLikeCsv(otherText)) }, otherText);
+        const ot = conv ? conv.text : otherText;
+        try { otherPlain = plainC(parseFast(ot), 0, true); }
         catch (err) {
           if (err !== BAIL) throw err;
-          const other = parse(otherText);
+          const other = parse(ot);
           otherPlain = toPlain(other.root, true); otherOk = other.ok;
         }
       }

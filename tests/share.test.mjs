@@ -14,16 +14,30 @@ test('base64url round-trips arbitrary bytes', () => {
 test('share encode/decode round-trips text', async () => {
   const text = '{"a":1,"b":"héllo ✓","big":9001111111140993}';
   const payload = await encodeShare(text);
-  assert.match(payload, /^[zr]/);
+  assert.match(payload, /^[xw]/);
   assert.equal(await decodeShare(payload), text);
 });
 
 test('share compresses a repetitive document', async () => {
   const text = JSON.stringify({ rows: Array.from({ length: 200 }, () => ({ same: 'value' })) });
   const payload = await encodeShare(text);
-  assert.equal(payload[0], 'z');
+  assert.equal(payload[0], 'x');
   assert.ok(payload.length < text.length);
   assert.equal(await decodeShare(payload), text);
+});
+
+test('a share link with one character changed is refused, not opened as other JSON', async () => {
+  const text = JSON.stringify({ invoice: 1042, total: 1234.56, qty: 3 });
+  const payload = await encodeShare(text);
+  let opened = 0;
+  for (let i = 1; i < payload.length; i++) {
+    for (const c of 'AQgw09-_') {
+      if (payload[i] === c) continue;
+      const bad = payload.slice(0, i) + c + payload.slice(i + 1);
+      try { const t = await decodeShare(bad); if (t !== text) opened++; } catch { /* refused */ }
+    }
+  }
+  assert.equal(opened, 0);
 });
 
 test('readShareFragment and shareUrl', () => {
@@ -53,7 +67,7 @@ test('decode refuses a link inflating past its limit, as it inflates', async () 
 
 test('a lone surrogate survives a link, and an old link still decodes', async () => {
   for (const t of ['{"a": "\ud800"}', '\udc00x\ud83d\ude00y\ud800', 'x'.repeat(500) + '\udfff']) assert.equal(await decodeShare(await encodeShare(t)), t);
-  assert.match(await encodeShare('plain é 😀'), /^[zr]/); // (no lone surrogate: the old markers)
+  assert.match(await encodeShare('plain é 😀'), /^[xw]/); // (no lone surrogate: UTF-8, with its check)
 });
 
 test('encodeShare refuses a text whose link would pass its limit, as it deflates', async () => {
