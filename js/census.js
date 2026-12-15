@@ -36,10 +36,13 @@ export function relatedValues(root, parts) {
   // held twice -- and the others by their text)
   const strings = new Map(), others = new Map();
   let missing = 0, nulls = 0, order = 0;
-  for (const el of arr.children) {
+  const selIndex = parts[k].index;
+  for (let ix = 0; ix < arr.children.length; ix++) {
+    const el = arr.children[ix];
     // (a repeated key's last member in each item, as JSONPath, the table and
-    // jq read it: the first was counted -- 1 where they had 2)
-    const node = fieldParts.length ? resolveLast(el, fieldParts) : el;
+    // jq read it: the first was counted -- 1 where they had 2. The selected
+    // item by the member selected: it was counted "missing")
+    const node = !fieldParts.length ? el : ix === selIndex ? resolvePath(el, fieldParts) : resolveLast(el, fieldParts);
     if (!node) { missing++; continue; }
     if (node.type === 'null') nulls++;
     // (a number by its value: -0 and 0, 1.0 and 1, 1E5 and 1e5 one value, shown as first written)

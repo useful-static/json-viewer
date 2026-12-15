@@ -40,6 +40,15 @@ export function diffPreviewPair(a, b) {
   const pa = diffPreview(a), pb = diffPreview(b);
   if (pa !== pb) return [pa, pb];
   const full = (v) => { const k = kind(v); return k === 'bigint' || k === 'decimal' ? String(v) : JSON.stringify(v); };
+  // (two strings: compared as written, not as their JSON -- a window opened
+  // inside an escape, "00" shown that is not in the string)
+  if (typeof a === 'string' && typeof b === 'string') {
+    let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++;
+    let from = Math.max(0, i - 20);
+    while (from > 0 && (/\p{M}/u.test(a[from]) || (a.charCodeAt(from) >= 0xdc00 && a.charCodeAt(from) < 0xe000) || a.charCodeAt(from) === 0x200d || a.charCodeAt(from - 1) === 0x200d)) from--; // (not inside a character)
+    const win = (s) => { const t = JSON.stringify(s.slice(from)).slice(1); return (from ? '…' : '"') + (t.length > PREVIEW - 2 ? cutText(t, PREVIEW - 2) + '…' : t); };
+    return [win(a), win(b)];
+  }
   const fa = full(a), fb = full(b);
   if (typeof fa !== 'string' || typeof fb !== 'string' || fa === fb) return [pa, pb];
   let i = 0; while (i < fa.length && i < fb.length && fa[i] === fb[i]) i++;

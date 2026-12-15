@@ -247,10 +247,13 @@ function tableCell(el, col) {
   return c ? cellText(c.node) : '';
 }
 
-// (a string that reads as another type -- "null", "", "1", "true" -- quoted in a cell:
-// it looked as null, a missing member, a number, a boolean)
-const LOOKS_TYPED = /^(?:|null|true|false|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)$/;
-const cellString = (v) => (LOOKS_TYPED.test(v.trim()) || v !== v.trim() && !v.trim() ? JSON.stringify(v) : v.length > 120 ? cutText(v, 120) + '…' : v);
+// (a string that reads as another type -- "null", "", "1", "NaN", "+1" -- quoted in a cell:
+// it looked as null, a missing member, a number, a boolean; one of spaces or
+// invisible characters alone shown by their escapes. Cut first: a 1 MB "1000…"
+// quoted whole took 12 s to draw)
+const LOOKS_TYPED = /^(?:|null|true|false|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?(?:NaN|Infinity))$/;
+const BLANK = /^[\s\u200b-\u200d\u2060\ufeff]+$/;
+const cellString = (v) => (v.length > 120 ? cutText(v, 120) + '…' : BLANK.test(v) ? '"' + v.replace(/[^ ]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')) + '"' : LOOKS_TYPED.test(v.trim()) ? JSON.stringify(v) : v);
 function cellText(n) {
   switch (n.type) {
     case 'string': return cellString(n.value);

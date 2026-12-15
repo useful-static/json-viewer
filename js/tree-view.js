@@ -7,10 +7,11 @@ import { partsKey } from './path.js';
 import { tallScroll } from './tall-scroll.js';
 import { buildModel, segmentAt, rowIndexForPath, parentPathOf } from './tree-model.js';
 // (a character that draws nothing -- NUL, a zero-width space, a BOM, a bidi
-// control -- as its escape: keys "k", "k\u0000" and "k\u200b" were three rows
+// control -- by its code point, <U+0000> (a \\u0000 was the same as the text \\u0000): keys "k", "k\u0000" and "k\u200b" were three rows
 // called k; the joiners an emoji is made of are left as they are)
+const LOOKS_TYPED = /^(?:|null|true|false|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?(?:NaN|Infinity))$/;
 const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
-const showHidden = (t) => (HIDDEN.test(t) ? (HIDDEN.lastIndex = 0, t.replace(HIDDEN, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))) : t);
+const showHidden = (t) => (HIDDEN.test(t) ? (HIDDEN.lastIndex = 0, t.replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>')) : t);
 
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 const ROW_H = COARSE ? 44 : 24;
@@ -117,7 +118,11 @@ export function createTree(container, opts = {}) {
     if (desc.type === 'object') return `{${desc.size}}`;
     if (desc.type === 'array') return `[${desc.size}]`;
     // (a row is one line: a string's line breaks show as ⏎)
-    return desc.type === 'string' ? String(desc.preview).replace(/\r\n|[\n\r]/g, '⏎') : desc.preview;
+    // (a string that reads as another type -- "10", "true", "null", "" --
+    // quoted, as in the table: "s 10" and "n 10" were the same row to a
+    // reader, and apart only by colour on the screen)
+    if (desc.type === 'string') { const t = String(desc.preview); return LOOKS_TYPED.test(t.trim()) ? JSON.stringify(t) : t.replace(/\r\n|[\n\r]/g, '⏎'); }
+    return desc.preview;
   }
 
   function render() {

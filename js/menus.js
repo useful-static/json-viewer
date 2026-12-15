@@ -78,7 +78,7 @@ export function createMenus(root) {
   // whatever the focus went to)
   document.addEventListener('focusin', (e) => { if (openMenu && !openMenu.contains(e.target)) close(); });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && openMenu) { const b = parts(openMenu).btn; close(); b.focus(); }
+    if (e.key === 'Escape' && openMenu) { const b = parts(openMenu).btn; close(); b.focus(); e.stopPropagation(); } // (the menu's: the page's Escape closed the panel under it too)
   });
   window.addEventListener('resize', close);
   return { close };

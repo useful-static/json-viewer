@@ -2,7 +2,7 @@
 // the text, small descriptors and the row model. Loads a document (paste, drop,
 // file, URL, share fragment), drives the worker, and keeps code, tree, search
 // and lint in sync. Nothing is uploaded; inputs are capped.
-import { parsePath, formatPath, jsonPath } from './path.js';
+import { parsePath, formatPath, jsonPath, partsKey } from './path.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP } from './share.js';
 import { MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, tooLarge, firstProblems, cutText } from './limits.js';
 import { createTree } from './tree-view.js';
@@ -599,6 +599,7 @@ function renderLint() {
   // the icons-only bar hides the label, so the count is in the name too
   $('linttoggle').setAttribute('aria-label', n ? `Problems (${n})` : 'Problems');
   $('lint').hidden = n === 0;
+  $('linttoggle').setAttribute('aria-expanded', String(n > 0 && !$('lintlist').hidden)); // (as shown: "expanded" with the bar hidden and no problems)
   $('lintlist').replaceChildren(...firstProblems(errs, 200).map((e) => {
     const li = document.createElement('li');
     li.className = 'lint-' + e.severity;
@@ -1067,7 +1068,16 @@ async function doShare() {
   base.searchParams.delete('path');
   // (a path names a repeated key's first member: past it, the node is not
   // said -- the link would open at another one)
-  if (state.selectedParts && state.selectedParts.length && !state.selectedParts.some((p) => p.nth)) base.searchParams.set('path', formatPath(state.selectedParts));
+  // (a path names a repeated key's last member, as the link opens it: a part
+  // that is not the last -- the first of two "dup" -- is left out, the top
+  // shown; it opened the other member)
+  // (the last member of a repeated key is shared by its plain path: it is
+  // the one that path opens)
+  if (state.selectedParts && state.selectedParts.length) {
+    const plain = state.selectedParts.map((p) => (p.nth ? { key: p.key } : p));
+    const last = await ask('lastParts', { parts: plain }).then((r) => r && r.parts, () => null);
+    if (last && partsKey(last) === partsKey(state.selectedParts)) base.searchParams.set('path', formatPath(plain));
+  }
   const url = shareUrl(base.href, payload, kind);
   // (the whole link counts: Chromium refuses one past 2 MiB chars -- the
   // fragment at the cap made a link that opened nothing)
@@ -1336,6 +1346,7 @@ function undoRepair() {
 function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden; if (!p.hidden) $('jpathinput').focus(); syncPressed(); }
 async function runJsonPath() {
   const box = $('transformresults'); box.replaceChildren();
+  box.setAttribute('role', 'listbox'); box.setAttribute('aria-label', 'JSONPath results'); // (matches are options)
   const expr = $('jpathinput').value.trim();
   if (!expr) return;
   await flushEdits(); // (the worker queries its copy)
@@ -1359,6 +1370,8 @@ let jqWorker = null, jqSeq = 0, jqStop = null;
 const JQ_SHOWN = 1 << 18; const JQ_LINES = 5000;
 let ranOn = null; // (the text jq ran on)
 async function runJq() {
+  // (a jq result is text and a button, no options: no listbox, unnamed)
+  { const b = $('transformresults'); b.setAttribute('role', 'group'); b.setAttribute('aria-label', 'jq result'); }
   if (jqStop) jqStop(); // (a new run replaces one still going)
   const box = $('transformresults'); box.replaceChildren();
   const filter = $('jqinput').value.trim();
@@ -1394,7 +1407,7 @@ async function runJq() {
   const aborted = r.error != null && (/^Aborted\(\)(?:\. Build with -sASSERTIONS[^]*)?$|^Aborted\([^)]*\)\. Build with -sASSERTIONS/.test(r.error.trim()) || /^(?:RangeError: )?(?:Invalid array length|Array buffer allocation failed)$/.test(r.error.trim()));
   if (aborted) r.error = 'ran out of memory — the result is too large (try a filter that keeps less)';
   if (!r.stopped && (state.len > 8 << 20 || aborted || (r.out && r.out.length > 8 << 20))) end();
-  if (r.stopped) { if (!jqStop) box.append(fineLi('jq: stopped')); return; }
+  if (r.stopped) { if (!jqStop) { box.append(fineLi('jq: stopped')); announce('jq: stopped'); } return; }
   if (r.error != null) {
     // (the outputs before a runtime error, as jq prints them -- no Replace:
     // the run did not finish)
@@ -1404,7 +1417,7 @@ async function runJq() {
     return;
   }
   const text = r.out ?? '';
-  if (!text.trim()) { box.append(fineLi('jq: no output')); return; } // (`empty`, `select(false)`)
+  if (!text.trim()) { box.append(fineLi('jq: no output')); announce('jq: no output'); return; } // (`empty`, `select(false)`)
   // (typed into while it ran: its result is of the text before -- said, as an
   // edit after it says)
   // (ranOn null: a Format meanwhile reset it)
@@ -1416,6 +1429,8 @@ async function runJq() {
   let shown = text.length > JQ_SHOWN ? cutText(text, JQ_SHOWN) : text;
   for (let i = 0, n = 0; (i = shown.indexOf('\n', i) + 1) > 0;) if (++n === JQ_LINES) { shown = shown.slice(0, i - 1); break; }
   pre.textContent = shown.length < text.length ? shown + '\n…' : text; box.append(pre);
+  // (said, as JSONPath's count is: a short result itself, a long one by its size)
+  { const one = text.trim(); announce(one.length <= 120 && !one.includes('\n') ? `jq result: ${one}` : `jq result: ${(text.match(/\n/g) || []).length.toLocaleString()} lines`); }
   if (shown.length < text.length) box.append(fineLi(`the first ${shown.length.toLocaleString()} of ${text.length.toLocaleString()} characters shown — Replace document opens all of it`));
   const apply = document.createElement('button'); apply.textContent = 'Replace document with result';
   apply.addEventListener('click', () => {
@@ -1688,7 +1703,11 @@ window.addEventListener('paste', (e) => {
 // (an IME's Enter or Escape -- committing or cancelling a composition -- is
 // the IME's: it saved the shelf entry, ran jq, closed the panel mid-word.
 // Caught first, for every box; the editor's own handling left to it)
+// (a menu open when Escape came -- ours or the site switcher's -- takes it:
+// one Escape closed the menu and the panel under it)
+let escMenu = false;
 window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') escMenu = !!document.querySelector('[role="menu"]:not([hidden])');
   if ((e.key === 'Enter' || e.key === 'Escape' || e.keyCode === 229) && (e.isComposing || e.keyCode === 229) && !(e.target && e.target.closest && e.target.closest('.cm-editor'))) e.stopImmediatePropagation();
 }, true);
 window.addEventListener('keydown', (e) => {
@@ -1715,11 +1734,15 @@ window.addEventListener('keydown', (e) => {
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); doFormat(true); }
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); doCopy(); }
   else if (e.key === 'Escape') {
-    // (a jq run stops with its panel: its Stop was in it)
-    if (jqStop) jqStop();
+    if (escMenu) return;
+    // (the innermost first: Help over a panel closes alone, the focus back to
+    // what opened it -- one Escape closed both, the focus to the tree)
+    if (!$('helpbox').hidden) { closePanel('helpbox'); return; }
     const inPanel = Object.keys(PANEL_BUTTON).find((id) => $(id).contains(document.activeElement));
+    // (a jq run stops with its panel: its Stop was in it)
+    if (jqStop && (!inPanel || inPanel === 'transformpanel')) jqStop();
     const back = inPanel && (opener.get(inPanel) || openerOf($(PANEL_BUTTON[inPanel])));
-    closePanels();
+    if (inPanel) $(inPanel).hidden = true, syncPressed(); else closePanels(); // (the panel the focus is in; from outside them, all)
     if (back && back.isConnected && back.getClientRects().length > 0) back.focus(); // (shown: offsetParent is null for a fixed one too)
     else if (inPanel) $('tree').focus();
   }

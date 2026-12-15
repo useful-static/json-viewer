@@ -51,7 +51,7 @@ self.addEventListener('install', (e) => {
       const res = await fetch(f);
       if (keepable(res)) { await c.put(key, await plain(res)); return; }
       if (res.status === 404 || res.status === 410) return;
-      for (const name of await caches.keys()) { if (name === CACHE + '~') continue; const old = await (await caches.open(name)).match(key); if (old) { await c.put(key, old); return; } }
+      for (const name of await caches.keys()) { if (name === CACHE + '~' || !name.startsWith('jp-app-')) continue; /* (this app's caches only: another's file of that name broke the editor) */ const old = await (await caches.open(name)).match(key); if (old) { await c.put(key, old); return; } }
     }));
       const live = await caches.open(CACHE);
       for (const k of await c.keys()) await live.put(k, await c.match(k));

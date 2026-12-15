@@ -42,9 +42,11 @@ export function looksLikeYaml(text) {
   // members end in commas -- stays the repairer's)
   if (s[0] === '"') {
     const head = s.slice(0, 4096);
-    // (nor a line 1 with a quote left open -- '"a": "hello' -- broken JSON, Repair's)
-    const line1 = /^[^\n]*/.exec(s)[0].replace(/\\./g, '');
-    return /^"(?:[^"\\\n]|\\.)*"[ \t]*:(?:[ \t]|\r?\n|$)/.test(s) && !/,[ \t]*(?:\r?\n|$)/.test(head) && !/^[^\n]*,[ \t]*"/.test(head) && (line1.split('"').length - 1) % 2 === 0;
+    // (nor a line 1 whose value opens a double-quoted string it never closes
+    // -- '"a": "hello' -- broken JSON, Repair's; a quote inside a value, a
+    // single-quoted one or a comment is YAML's: 12" vinyl)
+    const openValue = /^"(?:[^"\\\n]|\\.)*"[ \t]*:[ \t]*"(?:[^"\\\n]|\\.)*$/m.test(/^[^\n]*/.exec(s)[0]);
+    return /^"(?:[^"\\\n]|\\.)*"[ \t]*:(?:[ \t]|\r?\n|$)/.test(s) && !/,[ \t]*(?:\r?\n|$)/.test(head) && !/^[^\n]*,[ \t]*"/.test(head) && !openValue;
   }
   return /^---(\s|$)/.test(s) || /^[^\s#{[\]},][^\n]*?:(\s|$)/m.test(s) || /^\s*- \S/m.test(s);
 }

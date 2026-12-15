@@ -144,7 +144,7 @@ export function createCode(container, opts = {}) {
   const layer = document.createElement('div');
   layer.className = 'code-layer';
   container.append(spacer, layer);
-  container.setAttribute('role', 'list');
+  container.setAttribute('role', 'listbox'); // (listbox / option: a list has no active descendant, and its items were unnamed to a reader)
   container.setAttribute('aria-label', (opts.language === 'yaml' ? 'YAML' : 'JSON') + ' source, read-only');
   container.tabIndex = 0;
   const idBase = 'cl' + (++codeViews) + '-';
@@ -159,9 +159,13 @@ export function createCode(container, opts = {}) {
   const viewTop = tall.top, scrollToY = tall.scrollTo;
   let cursorLine = 0;
   container.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    // (Home, End and the page keys move the cursor line too, as in the tree:
+    // End scrolled the page alone, the next ArrowDown jumped back to line 2)
+    const page = Math.max(1, Math.floor(container.clientHeight / ROW_H) - 1);
+    const step = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page, Home: -Infinity, End: Infinity }[e.key];
+    if (step !== undefined && !e.altKey && !e.metaKey) {
       e.preventDefault();
-      cursorLine = Math.min(lineCount - 1, Math.max(0, cursorLine + (e.key === 'ArrowDown' ? 1 : -1)));
+      cursorLine = Math.min(lineCount - 1, Math.max(0, step === Infinity ? lineCount - 1 : step === -Infinity ? 0 : cursorLine + step));
       selRange = { startLine: cursorLine, endLine: cursorLine };
       const y = cursorLine * ROW_H, top = viewTop();
       if (y < top) scrollToY(y);
@@ -228,7 +232,7 @@ export function createCode(container, opts = {}) {
       if (old) {
         old.classList.toggle('selected', !!(selRange && i >= selRange.startLine && i <= selRange.endLine));
         old.style.top = i * ROW_H + shift + 'px';
-        if (i === cursorLine) { old.setAttribute('aria-current', 'true'); container.setAttribute('aria-activedescendant', old.id); } else old.removeAttribute('aria-current');
+        if (i === cursorLine) { old.setAttribute('aria-current', 'true'); old.setAttribute('aria-selected', 'true'); container.setAttribute('aria-activedescendant', old.id); } else { old.removeAttribute('aria-current'); old.setAttribute('aria-selected', 'false'); }
         kept.set(i, old); frag.append(old);
         continue;
       }
@@ -239,9 +243,10 @@ export function createCode(container, opts = {}) {
       if (selRange && i >= selRange.startLine && i <= selRange.endLine) el.classList.add('selected');
       el.style.top = i * ROW_H + shift + 'px';
       el.style.height = ROW_H + 'px';
-      el.setAttribute('role', 'listitem');
+      el.setAttribute('role', 'option');
       el.id = idBase + i; // (the focus is the list's: aria-activedescendant names the cursor's line)
       // (no name of its own: "line N" hid the line's text; its gutter says the number)
+      el.setAttribute('aria-selected', String(i === cursorLine));
       if (i === cursorLine) { el.setAttribute('aria-current', 'true'); container.setAttribute('aria-activedescendant', el.id); }
       const gut = document.createElement('span');
       gut.className = 'code-gutter';

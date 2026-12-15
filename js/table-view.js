@@ -110,6 +110,7 @@ export function createTable(container, opts = {}) {
       shownCols = res.columns.length; allCols = Math.max(res.columnsTotal || 0, res.columns.length);
       columns = more > 0 ? res.columns.concat(`+${more.toLocaleString()} more columns — Export CSV has all`) : res.columns; total = res.rows.length < WINDOW ? Math.min(res.total, from + res.rows.length) : res.total;
       note.hidden = columns.length > 0;
+      container.setAttribute('role', note.hidden ? 'table' : 'region'); // (the note is a paragraph: no child of a table)
       res.rows.forEach((row, i) => cache.set(from + i, row));
       // (the rows far from here dropped: scrolled to the end of 100k rows x 1000
       // columns, it held 395 MB, and 84 MB after the table closed)
@@ -176,7 +177,7 @@ export function createTable(container, opts = {}) {
 
   return {
     setTarget(p) {
-      generation++; parts = p; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; note.hidden = true;
+      generation++; parts = p; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; note.hidden = true; container.setAttribute('role', 'table');
       head.replaceChildren(); layer.replaceChildren(); tall.size(0); spacer.style.width = '1px'; layer.style.minWidth = '';
       tall.reset(); body.scrollLeft = 0; head.scrollLeft = 0;
       fetchWindow(0);
@@ -188,6 +189,6 @@ export function createTable(container, opts = {}) {
       generation++; cache.clear();
       fetchWindow(Math.floor(tall.top() / ROW_H / WINDOW) * WINDOW);
     },
-    clear() { generation++; parts = []; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; note.hidden = true; head.replaceChildren(); layer.replaceChildren(); tall.size(0); },
+    clear() { generation++; parts = []; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; note.hidden = true; container.setAttribute('role', 'table'); head.replaceChildren(); layer.replaceChildren(); tall.size(0); },
   };
 }

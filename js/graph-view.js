@@ -32,6 +32,7 @@ export function createGraph(container, opts = {}) {
   const onSelect = opts.onSelect || (() => {});
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('class', 'graph-svg');
+  svg.setAttribute('role', 'group'); svg.setAttribute('aria-label', 'Nodes of the document'); // (unnamed, to a reader)
   container.append(svg);
 
   function setModel(model) {
