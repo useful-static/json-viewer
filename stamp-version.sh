@@ -17,7 +17,10 @@ die() { log "ERROR: $*"; exit 1; }
 
 cd "$(dirname "$0")"
 grep -q '<meta name="jp-version" content="dev">' index.html || die 'index.html has no unstamped jp-version meta'
-ver=$(cat index.html sw.js manifest.webmanifest css/*.css js/*.js | sha256sum | cut -c1-16)
+# (every served file the tab may load later: a library or the wasm changed
+# alone was the same version)
+shopt -s nullglob
+ver=$(cat index.html sw.js manifest.webmanifest theme.* switcher.* llms.txt css/*.css js/*.js vendor/* wasm/*.wasm help/*.html | sha256sum | cut -c1-16)
 printf '%s\n' "$ver" > version.txt
 sed -i "s|<meta name=\"jp-version\" content=\"dev\">|<meta name=\"jp-version\" content=\"$ver\">|" index.html
 log "stamped $ver"

@@ -195,6 +195,17 @@ export async function createEditor(container, opts = {}) {
       '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--fg)' },
       '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground': { backgroundColor: 'var(--cm-sel)' }, // (css/style.css: by theme)
       '.cm-panels': { backgroundColor: 'var(--pane)', color: 'var(--fg)' },
+      // (the find bar's fields and buttons in the page's colours: CodeMirror's
+      // own were light grey under light text in the dark theme, 1.07-1.21:1)
+      '.cm-textfield': { backgroundColor: 'var(--bg)', color: 'var(--fg)', border: '1px solid var(--line)', borderRadius: '4px' },
+      '.cm-button': { backgroundImage: 'none', backgroundColor: 'var(--fill)', color: 'var(--fg)', border: '1px solid var(--line)', borderRadius: '4px' },
+      '.cm-panel.cm-search label, .cm-panel.cm-search [name=close]': { color: 'var(--fg)' },
+      // (matches by a light tint and an outline, the text its own colour on
+      // it: orange on CodeMirror's green was 1.85:1, its other match 1.08:1
+      // from the page)
+      '.cm-searchMatch': { backgroundColor: 'color-mix(in srgb, var(--accent) 6%, transparent)', outline: '1px solid var(--accent)' },
+      '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: 'color-mix(in srgb, var(--accent) 9%, transparent)', outline: '2px solid var(--accent)' },
+      '.cm-selectionMatch': { backgroundColor: 'transparent', outline: '1px dashed var(--muted)' },
       '.cm-tooltip': { backgroundColor: 'var(--pane)', color: 'var(--fg)', border: '1px solid var(--line)' },
       '.cm-foldPlaceholder': { backgroundColor: 'var(--fill)', color: 'var(--muted)', border: '1px solid var(--line)' },
     }),

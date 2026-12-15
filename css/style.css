@@ -106,7 +106,8 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; position: relative
   padding: 10px 12px; margin: 0 auto 12px; max-width: 640px; overflow-wrap: anywhere;
   background: color-mix(in srgb, currentColor 12%, transparent); }
 .urlwarn button { margin-top: 8px; }
-.updatenote { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 50; margin: 0; max-width: min(560px, calc(100vw - 24px));
+/* (centred by margins, not a translate: left 50% gave it half the width -- 160 px of 320) */
+.updatenote { position: fixed; left: 0; right: 0; bottom: 16px; z-index: 50; margin: 0 auto; width: fit-content; max-width: min(560px, calc(100vw - 24px));
   padding: 10px 12px; border: 1px solid var(--accent); border-radius: 8px; background: var(--bg, Canvas); color: var(--fg, CanvasText);
   box-shadow: 0 4px 16px rgba(0, 0, 0, .25); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .tagline { color: var(--muted); margin: 0 0 16px; }
@@ -162,7 +163,7 @@ button.selpath:hover { text-decoration: underline; }
    had 99 px, then the status was cut, "6 problems" unseen) */
 @media (max-width: 600px) { .statusbar { flex-wrap: wrap; row-gap: 2px; } .selpath { flex: 1 1 100%; } .status { margin-left: 0; } }
 
-.lint { border-bottom: 1px solid var(--line); background: var(--pane); max-height: 160px; overflow: auto; }
+.lint { border-bottom: 1px solid var(--line); background: var(--pane); max-height: min(160px, 25vh); overflow: auto; } /* (at 400% zoom 160 px of 208 left the code 0 high) */
 .lint ul { margin: 0; padding: 6px 12px; list-style: none; }
 .lint li { cursor: pointer; padding: 2px 0; font-size: 13px; }
 .lint-error { color: var(--err); } .lint-warning { color: var(--warn); }
@@ -248,7 +249,15 @@ button.selpath:hover { text-decoration: underline; }
   .cm-editor .cm-content ::selection { background: Highlight; color: HighlightText; }
   .code-row.selected, .tree-row.selected, .table-row.table-row.selected, .results li.active, .results li:hover { background: Highlight; color: HighlightText; forced-color-adjust: none; }
   .code-row.selected *, .tree-row.selected *, .table-row.selected *, .results li.active * { color: HighlightText; }
-  button[aria-pressed="true"] { outline: 2px solid Highlight; }
+  button[aria-pressed="true"], button[aria-expanded="true"] { outline: 2px solid Highlight; } /* (an open menu's button: only its background had changed) */
+  /* (the editor's matches: tints the mode drops) */
+  .cm-editor .cm-searchMatch { outline: 2px solid Highlight; }
+  .cm-editor .cm-selectionMatch { outline: 1px dashed CanvasText; }
+  /* (the graph in system colours: it kept the dark theme's on a white ground, edges 2.57:1) */
+  .graph-link { stroke: CanvasText !important; } /* (!important: the graph's own rules come later in this file) */
+  .graph-node rect, .graph-node.t-string rect, .graph-node.t-number rect, .graph-node.t-boolean rect, .graph-node.t-null rect { fill: Canvas !important; stroke: CanvasText !important; }
+  .graph-node text, .graph-node .graph-val { fill: CanvasText !important; }
+  .graph-node:hover rect, .graph-node:focus rect { stroke: Highlight !important; stroke-width: 2; }
 }
 
 /* M2: table view */
@@ -272,7 +281,7 @@ button.selpath:hover { text-decoration: underline; }
 .insight-sec h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 6px; }
 .insight-schema { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; background: var(--pane); border: 1px solid var(--line); border-radius: 6px; padding: 8px; overflow: auto; max-height: 240px; white-space: pre; margin: 0; }
 .preview { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.swatch { width: 24px; height: 24px; border-radius: 4px; border: 1px solid var(--line); display: inline-block; }
+.swatch { width: 24px; height: 24px; border-radius: 4px; border: 1px solid var(--line); display: inline-block; forced-color-adjust: none; } /* (its colour is the content: forced colours made it white) */
 .preview-img { max-width: 100%; max-height: 160px; border-radius: 6px; border: 1px solid var(--line); }
 .preview a { color: var(--accent-text); word-break: break-all; } /* (--accent: 3.9-4.4:1) */
 
@@ -322,3 +331,12 @@ button.selpath:hover { text-decoration: underline; }
 #shelflist li { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
 #shelflist li:hover { background: none; }
 #shelflist li button:first-child { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* print: the document's text, whole -- the views draw only the rows in sight,
+   and the toolbar, panels and status printed over one page of them
+   (js/main.js fills #printdoc before printing) */
+#printdoc { display: none; }
+@media print {
+  html, body { height: auto; display: block; background: #fff; color: #000; }
+  html.printing-doc body > :not(#printdoc) { display: none !important; }
+  html.printing-doc #printdoc { display: block; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 9pt/1.35 ui-monospace, Menlo, Consolas, monospace; color: #000; }
+}

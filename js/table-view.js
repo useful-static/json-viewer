@@ -57,17 +57,22 @@ export function createTable(container, opts = {}) {
   // the last one also takes what is left of the pane. The body scrolls across
   // the whole width, and the header follows it.
   let measure = null;
-  function textWidth(text, font) {
+  // (and the letter spacing the page has -- a reader's text-spacing style,
+  // WCAG 1.4.12: the canvas measures without it, and headers were cut)
+  function textWidth(text, font, ls = 0) {
     if (!measure) measure = document.createElement('canvas').getContext('2d');
     measure.font = font;
-    return measure.measureText(text).width;
+    return measure.measureText(text).width + ls * [...text].length;
   }
+  const spacing = (cs) => parseFloat(cs.letterSpacing) || 0;
   function sizeColumns() {
-    const cellFont = getComputedStyle(body).font || '12px sans-serif';
-    const headFont = getComputedStyle(head).font || cellFont;
+    const bcs = getComputedStyle(body), hcs = getComputedStyle(head);
+    const cellFont = bcs.font || '12px sans-serif';
+    const headFont = hcs.font || cellFont;
+    const cls = spacing(bcs), hls = spacing(hcs);
     const widths = columns.map((c, j) => {
-      let w = textWidth(String(c), headFont);
-      for (let i = 0; i < SIZE_ROWS; i++) { const row = cache.get(i); if (row && row[j] != null) w = Math.max(w, textWidth(String(row[j]).slice(0, 80), cellFont)); }
+      let w = textWidth(String(c), headFont, hls);
+      for (let i = 0; i < SIZE_ROWS; i++) { const row = cache.get(i); if (row && row[j] != null) w = Math.max(w, textWidth(String(row[j]).slice(0, 80), cellFont, cls)); }
       return Math.round(Math.min(MAX_COL, Math.max(MIN_COL, w + PAD)));
     });
     const full = widths.reduce((a, b) => a + b, 0);

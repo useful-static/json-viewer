@@ -215,7 +215,13 @@ async function gunzip(bytes) {
       // the member's own bytes, whole, unpack with no error)
       total -= size; chunks.length = first;
       next = -1;
+      // (only ends whose trailer's length is at least what came out, and 8
+      // tried at most: each try unpacks the member again -- a stored member
+      // with a header-like run every 4 KB took 20 s for 8 MB)
+      let tries = 0;
       for (const k of heads(bytes, off + 18)) {
+        if (u32(bytes, k - 4) < size) continue;
+        if (++tries > 8) break;
         const got = await whole(bytes.subarray(off, k), total);
         if (got) { for (const v of got) { chunks.push(v); total += v.length; } next = k; break; }
       }
@@ -488,7 +494,8 @@ function binaryKind(b) {
   if (b.length >= 4 && b[0] === 0x42 && b[1] === 0x5a && b[2] === 0x68 && b[3] >= 0x31 && b[3] <= 0x39) return 'bzip2-compressed (only gzip is unpacked here)';
   if (b.length >= 6 && b[0] === 0xfd && b[1] === 0x37 && b[2] === 0x7a && b[3] === 0x58 && b[4] === 0x5a && b[5] === 0) return 'xz-compressed (only gzip is unpacked here)';
   if (b.length >= 4 && b[0] === 0x28 && b[1] === 0xb5 && b[2] === 0x2f && b[3] === 0xfd) return 'zstd-compressed (only gzip is unpacked here)';
-  if (b.length >= 2 && b[0] === 0x78 && [0x01, 0x5e, 0x9c, 0xda].includes(b[1]) && b.length > 2 && b.subarray(0, 64).some((x) => x < 9 || x > 0x7e && x < 0xa0)) return 'zlib-compressed (only gzip is unpacked here)';
+  // (by control bytes no text has: 0x80-0x9f are UTF-8's own, "x^2: €" was zlib)
+  if (b.length > 2 && b[0] === 0x78 && [0x01, 0x5e, 0x9c, 0xda].includes(b[1]) && b.subarray(0, 64).some((x) => x < 9 || (x > 13 && x < 32 && x !== 27))) return 'zlib-compressed (only gzip is unpacked here)';
   return null;
 }
 async function convertIn(data, t) {

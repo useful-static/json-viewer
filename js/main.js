@@ -31,6 +31,7 @@ if (framedElsewhere()) {
   for (const el of document.body.children) el.hidden = true;
   const a = document.createElement('a'); a.href = location.href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Open json.place in its own tab';
   document.body.append(a);
+  window.__jpStarted = true; // (js/boot-check.js: this is the page as meant, not one that failed)
   await new Promise(() => {});
 }
 
@@ -587,10 +588,18 @@ let shownEntry = 0, entrySeq = 0;
 // (each entry's place in the history, in its state: a new entry pushed cuts
 // the ones after it from the history, and their edits can no longer be
 // reached -- "leave?" asked over them still)
-let shownPos = (history.state && history.state.pos) || 0;
-const hstate = () => ({ jp: shownEntry, pos: shownPos });
+// (each entry's own place, by its id: kept by the place shown at the time
+// it was left, a Forward pressed while another loaded filed it under the
+// newer place, and the next push dropped its edits)
+// (an entry with no place -- the first, or one the browser made for a link
+// typed or followed to a share fragment -- is given one: it was 0, and the
+// entries after the one left stayed kept, "leave?" asked over them)
+if (!history.state || history.state.pos == null) history.replaceState({ ...(history.state || {}), pos: 0 }, '');
+let shownPos = history.state.pos;
+const posOf = new Map();
+const hstate = () => { posOf.set(shownEntry, shownPos); return { jp: shownEntry, pos: shownPos }; };
 function pushed() {
-  for (const [id, e] of [...entryDocs]) if (e.pos > shownPos) entryDocs.delete(id);
+  for (const [id, e] of [...entryDocs]) if (e.pos > shownPos) { entryDocs.delete(id); posOf.delete(id); }
   shownPos++;
 }
 // (an id is this page load's: entries from before a reload keep theirs,
@@ -607,7 +616,7 @@ function keepShown() {
   const dirty = docUnsaved(), orig = dirty ? (typedDoc ? '' : state.orig ?? '') : undefined;
   // (an edited one kept whatever its size, and dropped last: a 9 MB edit, or
   // one under 8 pastes after it, went unasked)
-  if (text && (dirty || text.length <= ENTRY_MAX)) entryDocs.set(shownEntry, { text, bom: state.bom, kind: state.kind, name: state.name, nameUrl: state.nameUrl, parts: state.selectedParts ? [...state.selectedParts] : [], dirty, orig, pos: shownPos }); // (and the node selected)
+  if (text && (dirty || text.length <= ENTRY_MAX)) entryDocs.set(shownEntry, { text, bom: state.bom, kind: state.kind, name: state.name, nameUrl: state.nameUrl, parts: state.selectedParts ? [...state.selectedParts] : [], dirty, orig, pos: posOf.get(shownEntry) ?? shownPos }); // (and the node selected)
   while (entryDocs.size > ENTRY_KEEP) {
     let drop = null;
     for (const [id, e] of entryDocs) if (!e.dirty) { drop = id; break; }
@@ -827,6 +836,7 @@ async function onNav1() {
   }
   keepShown();
   if (history.state && history.state.pos != null) shownPos = history.state.pos;
+  else pushed(); // (a new entry the browser made: a share link typed or followed in the page)
   const id = history.state && history.state.jp;
   const kept = id ? entryDocs.get(id) : null;
   const frag = readShareFragment(location.hash);
@@ -835,7 +845,7 @@ async function onNav1() {
     // (as it was left; the address stays the entry's own)
     navLoad = true;
     if (await asLoad(() => loadText1(kept.text, { yaml: kept.kind === 'yaml', name: kept.name ?? undefined, nameUrl: kept.nameUrl, parts: kept.parts, bom: kept.bom }))) {
-      shownEntry = id;
+      shownEntry = id; posOf.set(id, kept.pos);
       if (kept.dirty) { state.orig = kept.orig; typedDoc = false; keptText = null; } // (still edited: leaving asks)
     }
   } else if (frag) {
@@ -1692,16 +1702,20 @@ function toggleShelf() { const p = $('shelfpanel'); p.hidden = !p.hidden; if (!p
 let shelfGen = 0;
 async function refreshShelf() {
   const box = $('shelflist'), g = ++shelfGen;
-  const had = box.contains(document.activeElement) ? [...box.querySelectorAll('button')].indexOf(document.activeElement) : -1;
+  // (by the document and the button, not the place in the list: a save in
+  // another tab put the focus from "Delete b" on "Delete c", and Enter
+  // deleted c)
+  const f = box.contains(document.activeElement) ? document.activeElement : null;
+  const had = f ? { id: f.dataset.id, x: f.classList.contains('x') } : null;
   let items, fail = null; try { items = await shelfList(); } catch (err) { fail = err; }
   if (g !== shelfGen) return;
   box.replaceChildren();
-  if (had >= 0) queueMicrotask(() => { const bs = box.querySelectorAll('button'); if (bs.length) bs[Math.min(had, bs.length - 1)].focus(); else $('shelfname').focus(); });
+  if (had) queueMicrotask(() => { const b = [...box.querySelectorAll('button')].find((x) => x.dataset.id === had.id && x.classList.contains('x') === had.x); (b || $('shelfname')).focus(); });
   if (fail) { box.append(fineLi('shelf: ' + fail.message)); return; }
   if (!items.length) { box.append(fineLi('no saved documents')); return; }
   for (const it of items) {
     const li = document.createElement('li');
-    const load = document.createElement('button'); load.textContent = plainName(it.name) || 'document'; load.title = new Date(it.savedAt).toLocaleString();
+    const load = document.createElement('button'); load.dataset.id = it.id; load.textContent = plainName(it.name) || 'document'; load.title = new Date(it.savedAt).toLocaleString();
     load.addEventListener('click', async () => {
       const gen = loadGen; // (New while it is read: not wanted)
       let rec; try { rec = await shelfLoad(it.id); } catch (err) { tell('shelf: ' + err.message); return; }
@@ -1709,7 +1723,7 @@ async function refreshShelf() {
       if (!rec) { tell('that document is no longer on the shelf'); refreshShelf(); return; }
       loadText(rec.text, { name: rec.name, yaml: rec.kind === 'yaml', bom: !!rec.bom }); $('shelfpanel').hidden = true; syncPressed(); $('tree').focus();
     });
-    const del = document.createElement('button'); del.textContent = '×'; del.className = 'x'; del.setAttribute('aria-label', 'Delete ' + (plainName(it.name) || 'document'));
+    const del = document.createElement('button'); del.dataset.id = it.id; del.textContent = '×'; del.className = 'x'; del.setAttribute('aria-label', 'Delete ' + (plainName(it.name) || 'document'));
     del.addEventListener('click', async () => { try { await shelfDelete(it.id); } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); ($('shelflist').querySelector('button') || $('shelfname')).focus(); }); // (the focus was on the row deleted)
     li.append(load, del); box.append(li);
   }
@@ -2001,6 +2015,17 @@ document.addEventListener('visibilitychange', checkVersion);
 setInterval(checkVersion, 30 * 60 * 1000);
 boot();
 window.__jpStarted = true; // (js/boot-check.js: the modules linked and ran)
+// print: the document's text, whole (css/style.css @media print), up to 2 MB
+// -- the views drew only the rows in sight, one page of them, under the
+// toolbar. No document: the page as it is
+const PRINT_MAX = 2 * 1048576;
+addEventListener('beforeprint', () => {
+  const t = state.rootDesc || state.len ? currentText() : '';
+  if (!t) return;
+  $('printdoc').textContent = t.length > PRINT_MAX ? t.slice(0, PRINT_MAX) + `\n\n… (the first ${fmtBytes(PRINT_MAX)} of ${fmtBytes(t.length)} printed — Download for the whole document)` : t;
+  document.documentElement.classList.add('printing-doc');
+});
+addEventListener('afterprint', () => { document.documentElement.classList.remove('printing-doc'); $('printdoc').textContent = ''; });
 function updateNote() {
   if ($('updatenote')) return;
   const p = document.createElement('p');
