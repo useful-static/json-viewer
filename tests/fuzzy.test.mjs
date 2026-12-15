@@ -40,6 +40,7 @@ test('a match place in a text whose fold has another length is the longest start
     ['bello', 'Die Straße, wo der Hund namens Bello wartet'], ['hund', 'ßßßß Hund ß'], ['wartet', 'Straße\u00df Größe wartet'],
     ['bello', 'Cafe\u0301 und Bello'], ['hund', 'İstanbul İzmir Hund'], ['x', 'ẞ große ß x'], ['ss', 'ßa'], ['a', 'ßa'],
     ['hund', 'ＪＳＯＮ ß hund'], ['hund', '한글 ß 한글 hund'],
+    ['b', 'a\u1100\u1161\u11a8b'], ['x', '\u0958\u0915\u093c x'], ['x', '\u09c7\u09be ß x'], ['x', '\u0f73 ß x'], ['x', '\ufb1d ß x'],
   ]) {
     const sc = fuzzyScorer(q);
     assert.notEqual(sc(text), null, text);

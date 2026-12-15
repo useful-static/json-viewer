@@ -67,6 +67,28 @@ export function cutText(s, n) {
 // string -- by a walk over the quotes before each match, not a replace of
 // every string (that overflowed the stack on a 10 M string, and took 2 s
 // and 300 MB on 100 MB of text)
+// Which of NaN / Infinity / -Infinity and undefined stand bare in a text
+// Repair is given: outside "..." and '...' strings (a line break does not end
+// one: "x\nNaN y" is text) and // or /* */ comments -- what a repair turns
+// into strings or null. (Its note said so for 'NaN' quoted, a comment's
+// "undefined behaviour", a word in a string.)
+export function bareWords(t) {
+  let nan = false, undef = false;
+  const word = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36;
+  for (let i = 0; i < t.length; i++) {
+    const c = t.charCodeAt(i);
+    if (c === 34 || c === 39) { for (i++; i < t.length && t.charCodeAt(i) !== c; i++) if (t.charCodeAt(i) === 92) i++; continue; }
+    if (c === 47 && t.charCodeAt(i + 1) === 47) { const e = t.indexOf('\n', i); i = e < 0 ? t.length : e; continue; }
+    if (c === 47 && t.charCodeAt(i + 1) === 42) { const e = t.indexOf('*/', i + 2); i = e < 0 ? t.length : e + 1; continue; }
+    if (!word(c) || (i > 0 && word(t.charCodeAt(i - 1)))) continue;
+    let e = i; while (e < t.length && word(t.charCodeAt(e))) e++;
+    const n = e - i; // (only a word of 3, 8 or 9 letters sliced: a 10 MB text has many)
+    if (n === 3 || n === 8 || n === 9) { const w = t.slice(i, e); if (w === 'NaN' || w === 'Infinity') nan = true; else if (w === 'undefined') undef = true; }
+    if (nan && undef) break;
+    i = e - 1;
+  }
+  return { nan, undef };
+}
 export function matchOutsideStrings(t, re) {
   re.lastIndex = 0;
   let p = 0, inStr = false, m;

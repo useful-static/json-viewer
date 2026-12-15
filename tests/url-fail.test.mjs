@@ -58,7 +58,8 @@ test('a host whose redirect leads nowhere fetchable is no host that did not answ
   const text = await urlFailText('https://files.example/redir', new TypeError('Failed to fetch'), env({
     fetch: async (u) => { asked.push(String(u)); if (u === 'https://files.example/') return {}; throw new TypeError('Failed to fetch'); },
   }));
-  assert.match(text, /answered with a redirect, and where it leads could not be fetched/);
+  assert.match(text, /files\.example answers, but this address failed — the connection was dropped, or it redirected/);
+  assert.equal(/answered with a redirect/.test(text), false);
   assert.ok(asked.includes('https://files.example/'));
 });
 
@@ -71,10 +72,12 @@ test('a link at this device or its network is named; a public one, or this page 
     ['http://[fe80::1]/a', '[fe80::1]'], ['http://[::ffff:127.0.0.1]/a', '[::ffff:7f00:1]'], ['http://2130706433/a', '127.0.0.1'],
     ['http://0x7f.1/a', '127.0.0.1'], ['http://printer.local/a', 'printer.local'], ['http://intranet/a', 'intranet'],
     ['http://router.home.arpa./a', 'router.home.arpa.'], ['http://api.localhost/a', 'api.localhost'],
+    ['http://localhost.localdomain/a', 'localhost.localdomain'], ['http://localhost../a', 'localhost..'],
+    ['http://[::7f00:1]/a', '[::7f00:1]'], ['http://[fec0::1]/a', '[fec0::1]'], ['http://[64:ff9b::a00:1]/a', '[64:ff9b::a00:1]'],
   ]) assert.equal(localTarget(u, pub), host, u);
   // (the shared CGNAT range, RFC 6598, by its first and last addresses as integers)
   for (const n of [0x64400000 + 1, 0x647fffff - 1]) assert.notEqual(localTarget(`http://${n}/a`, pub), null, String(n));
-  for (const u of ['https://files.example/a.json', 'http://172.32.0.1/a', 'http://100.128.0.1/a', 'http://8.8.8.8/a', 'data:application/json,1', 'sample.json', 'not a url', 'http://[2001:db8::1]/a'])
+  for (const u of ['https://files.example/a.json', 'http://172.32.0.1/a', 'http://100.128.0.1/a', 'http://8.8.8.8/a', 'data:application/json,1', 'sample.json', 'not a url', 'http://[2001:db8::1]/a', 'http://[fc::1]/a', 'http://[fe8::1]/a', 'http://[64:ff9b::808:808]/a'])
     assert.equal(localTarget(u, pub), null, u);
   assert.equal(localTarget('http://localhost:8080/a.json', 'http://localhost:8000/'), null);
   assert.equal(localTarget('http://192.168.1.5/a.json', 'http://192.168.1.4:8000/'), null);

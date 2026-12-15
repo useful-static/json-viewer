@@ -14,16 +14,19 @@ function v4Private(a) {
   return V4_PRIVATE.some(([x, y, bits]) => (n >>> (32 - bits)) === ((((x << 24) >>> 0) + (y << 16)) >>> (32 - bits)));
 }
 function privateName(h) {
-  h = h.toLowerCase().replace(/\.$/, '');
+  h = h.toLowerCase().replace(/\.+$/, ''); // ("localhost.." too)
   const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(h);
   if (v4) return v4Private(v4.slice(1).map(Number));
   if (h.startsWith('[')) {
     const a = h.slice(1, -1);
-    const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(a);
-    if (mapped) { const hi = parseInt(mapped[1], 16), lo = parseInt(mapped[2], 16); return v4Private([hi >> 8, hi & 255, lo >> 8, lo & 255]); }
-    return a === '::1' || a === '::' || /^f[cd][0-9a-f]{0,2}:/.test(a) || /^fe[89ab][0-9a-f]?:/.test(a);
+    // (an IPv4 address inside: mapped ::ffff:, the old compatible ::, NAT64 64:ff9b::)
+    const in4 = /^(?:::ffff:|::|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(a);
+    if (in4) { const hi = parseInt(in4[1], 16), lo = parseInt(in4[2], 16); return v4Private([hi >> 8, hi & 255, lo >> 8, lo & 255]); }
+    // (by the first group's 4 digits: fc::1 is 00fc::, not fc00::/7; fe80::/10
+    // link-local, fec0::/10 the old site-local)
+    return a === '::1' || a === '::' || /^f[cd][0-9a-f]{2}:/.test(a) || /^fe[89a-f][0-9a-f]:/.test(a);
   }
-  return !h.includes('.') || /(?:^|\.)(?:localhost|local|internal|lan|home\.arpa)$/.test(h);
+  return !h.includes('.') || /(?:^|\.)(?:localhost|localdomain|local|internal|lan|home\.arpa)$/.test(h);
 }
 export function localTarget(url, pageHref) {
   let u, page;
@@ -102,7 +105,8 @@ export async function urlFailText(url, err, env = globalThis) {
       await env.fetch(new URL(full, loc.href).origin + '/', { method: 'HEAD', mode: 'no-cors', cache: 'no-store', credentials: 'omit', ...timeout });
       up = true;
     } catch { /* (down) */ }
-    if (up) return loop;
+    // (not known to be a redirect: a dropped connection fails the same way)
+    if (up) return `could not fetch ${url}: ${host} answers, but this address failed — the connection was dropped, or it redirected to an address the browser does not fetch. Check the address.`;
   }
   return answered
     ? `Warning: ${host} answered but would not let this page read the file (no CORS: it — or an address it redirected to — must send Access-Control-Allow-Origin). The file may also not be there. ${drop}`

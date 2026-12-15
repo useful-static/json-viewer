@@ -88,15 +88,23 @@ export function fuzzyScorer(query) {
 // Hangul jamo) folded together, ß as 2, any other as 1; otherwise searched
 // among starts near it (a fold at most triples or halves a length) -- not
 // prefixes of the whole text: 150 ms for one 4 MB string, 400% on NFD prose.
+// (not where NFC composes what isMark does not hold, or a lone character
+// grows: Indic nukta forms and vowel signs, Tibetan, Myanmar, Balinese, Hebrew
+// presentation forms, leading Hangul jamo, musical symbols -- searched)
+const COMPOSES = /[ऀ-෿ༀ-႟ᄀ-ᅟᬀ-᭿⫝̸יִ-ﭏ\ud834]/;
 function placeIn(text, t, at) {
-  if (text.toLowerCase().length === text.length) {
+  if (text.toLowerCase().length === text.length && !COMPOSES.test(text)) {
     let k = 0, f = 0;
     while (k < text.length) {
       let e = k + 1;
       while (e < text.length && isMark(text.charCodeAt(e))) e++;
       const c = text.charCodeAt(k);
       const w = e === k + 1 ? (c === 0xdf || c === 0x1e9e ? 2 : 1) : fold(text.slice(k, e)).length; // (ẞ lower is ß)
-      if (f + w > at) break;
+      if (f + w > at) {
+        // (part of it may still fit: x + a mark that does not compose)
+        for (let j = e - 1; j > k; j--) if (f + fold(text.slice(k, j)).length <= at) return j;
+        break;
+      }
       f += w; k = e;
     }
     return k;

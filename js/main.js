@@ -5,7 +5,7 @@
 import { parsePath, formatPath, jsonPath, partsKey } from './path.js';
 import { shownText, jsonShown } from './fuzzy.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP } from './share.js';
-import { MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, tooLarge, firstProblems, cutText, matchOutsideStrings } from './limits.js';
+import { MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, tooLarge, firstProblems, cutText, bareWords } from './limits.js';
 import { createTree } from './tree-view.js';
 import { createCode } from './code-view.js';
 import { createTable } from './table-view.js';
@@ -494,6 +494,18 @@ function applyParsed(res, text, opts = {}) {
       const li = fineLi(words); li.classList.add('stale'); tb.prepend(li); if (id === 'transformresults') announce(li.textContent);
     }
   }
+  // (Validate's list, the inferred schema and the Share link followed no
+  // load or Repair/Format/jq Replace: "✓ valid" over a document never
+  // validated, an object's schema over an array, a link to the text before)
+  if (!opts.fromEdit) {
+    const vb = $('validateerrors');
+    if (!opts.keepTree) vb.replaceChildren();
+    else if (vb.children.length && !vb.querySelector('.stale')) { const li = fineLi('the document changed since — validate it again'); li.classList.add('stale'); vb.prepend(li); }
+  }
+  if (!opts.sameText) {
+    schemaFollows(!!opts.fromEdit);
+    if (!$('share').hidden) { const inShare = $('share').contains(document.activeElement); $('share').hidden = true; syncPressed(); if (inShare) $('tree').focus(); }
+  }
   // after an edit the selected node moved or changed: its desc read again
   // (copy-node takes its range from it) and the table it shows read again --
   // after every edit: one that took the selected node away leaves the table
@@ -661,6 +673,12 @@ async function loadBytes1(src, opts, failed) {
   Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps), readMs: res.readMs, yamlMs: res.yamlMs ? JSON.stringify(res.yamlMs) : '' });
   // (the host it came from, not the one asked: a redirect from a trusted host's open redirect read as that host's)
   if (res.finalUrl && opts.nameUrl) { try { if (new URL(res.finalUrl).host !== new URL(opts.name, location.href).host) opts = { ...opts, name: res.finalUrl }; } catch { /* (not one) */ } }
+  // (a link's public address redirected into this device's network: not
+  // shown unasked -- an open redirect anywhere walked past the ask-first card)
+  if (res.finalUrl && opts.fromLink) {
+    const host = localTarget(res.finalUrl, location.href);
+    if (host) { hideTell('fetching…'); askLocal(host, res.finalUrl, opts.path, true); return false; }
+  }
   applyParsed(res, res.text, opts);
   if (res.from) toldFrom(res.from);
   else if (res.encoding === 'utf-8') tell(`not valid UTF-8: ${res.badBytes.toLocaleString()} bad byte${res.badBytes === 1 ? '' : 's'} shown as �`, 8000);
@@ -682,7 +700,8 @@ function openFile(file) {
     .then((ok) => { if (ok) pageUrl(null); });
 }
 // selectPath: ?path=, the node to select once it is open
-function loadUrl(url, selectPath = null) {
+// fromLink: the page's own ?src= (asked first if it leads into this network)
+function loadUrl(url, selectPath = null, fromLink = false) {
   const nav = navLoad; // (Back's: the address is this one's -- read before the load takes it)
   if (!url) { navLoad = false; return; }
   tell('fetching…');
@@ -700,7 +719,7 @@ function loadUrl(url, selectPath = null) {
   }
   const path = new URL(abs).pathname.replace(/\.gz$/i, ''), yaml = isYamlName(path), csv = !yaml && csvDelimiterOfName(path);
   // (a path that says nothing of its kind: the server's type, else the text)
-  return loadBytes({ url: abs, yaml, csv, sniff: !yaml && !csv && !/\.(json|jsonc|json5|geojson)$/i.test(path) }, { name: url, nameUrl: true, path: selectPath }, async (err) => {
+  return loadBytes({ url: abs, yaml, csv, sniff: !yaml && !csv && !/\.(json|jsonc|json5|geojson)$/i.test(path) }, { name: url, nameUrl: true, path: selectPath, fromLink }, async (err) => {
     if (/^cancelled:/.test(err.message)) return null; // (another document opened: no failure card for this one)
     if (/^(YAML|CSV|JSON Lines|not a text file)/.test(err.message)) return err.message;
     // A blocked read stays on the empty card. The status line hides after 4 s.
@@ -721,18 +740,30 @@ function loadUrl(url, selectPath = null) {
 // GET to their own router or intranet; the Load URL box, typed here, is not a link.)
 function openSrc(url, selectPath = null) {
   const host = localTarget(url, location.href);
-  if (!host) return loadUrl(url, selectPath);
+  if (!host) return loadUrl(url, selectPath, true);
+  // (a load still going is cancelled: landing after, it replaced the card,
+  // and this entry's address became its)
+  worker.postMessage({ cmd: 'abortFetch' }); worker.postMessage({ cmd: 'abortValidate' });
+  if (jqStop) jqStop();
+  loadGen++;
+  askLocal(host, url, selectPath, false);
+  return Promise.resolve(false);
+}
+// the ask-first card, on the empty page (a document shown is cleared, the
+// entry's address kept)
+function askLocal(host, url, selectPath, redirected) {
   navLoad = false;
   if (state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); }
   $('empty').hidden = false;
   const card = $('urlwarn');
-  card.textContent = `This link opens a document from ${host}, an address on this device or its local network. Nothing has been fetched yet. Open it only if you expected that. `;
+  card.textContent = redirected
+    ? `This link was redirected to ${host}, an address on this device or its local network. Its document was not shown. Open it only if you expected that. `
+    : `This link opens a document from ${host}, an address on this device or its local network. Nothing has been fetched yet. Open it only if you expected that. `;
   const go = document.createElement('button');
-  go.type = 'button'; go.textContent = `Fetch from ${host}`;
+  go.type = 'button'; go.textContent = `${redirected ? 'Open' : 'Fetch'} from ${host}`;
   go.addEventListener('click', () => { card.hidden = true; loadUrl(url, selectPath); });
   card.append(go);
   card.hidden = false;
-  return Promise.resolve(false);
 }
 // a shared document (#data=...): on opening the page, and when a share link
 // is pasted into this tab's address bar (only its fragment changes: no reload)
@@ -930,8 +961,12 @@ function copyNode() {
   // columns past its entry's -- a key's column, or a "- " item's dash. Kept
   // where they were, alone they read as more indented: "  a" came back "    a")
   if (state.kind === 'yaml' && /^[|>](?:[-+]?[1-9]|[1-9][-+]?)[ \t]*(?:#.*)?\n/.test(t)) {
-    const all = currentText(), lead = all.slice(all.lastIndexOf('\n', d.start - 1) + 1, d.start);
-    const dash = /^(.*)-\s+$/.exec(lead);
+    // (an anchor or tag before it, "- &x |2", is not its entry; on a line of
+    // its own under "k:", the entry is the line before's)
+    const all = currentText(), ls = all.lastIndexOf('\n', d.start - 1) + 1;
+    let lead = all.slice(ls, d.start).replace(/(?:[&!]\S*\s+)+$/, '');
+    if (!lead.trim() && ls > 0) lead = all.slice(all.lastIndexOf('\n', ls - 2) + 1, ls - 1).replace(/\r$/, '').replace(/\s*(?:#.*)?$/, '').replace(/(?:\s+[&!]\S*)+$/, '');
+    const dash = /^(.*)-\s*$/.exec(lead);
     const p = dash ? dash[1].length : /^(?:\s*-\s+)*\s*/.exec(lead)[0].length;
     if (p > 0) { copyText(t.replace(new RegExp('\\n {1,' + p + '}', 'g'), '\n'), 'value'); return true; }
   }
@@ -1314,14 +1349,28 @@ function renderPreview(p, value) {
   return wrap;
 }
 function toggleInsight() { const p = $('insightpanel'); p.hidden = !p.hidden; if (!p.hidden) { updateInsight(state.selectedParts); focusPanel('insightpanel'); } syncPressed(); }
+// (the inferred schema follows the document: inferred again while its panel
+// is open -- an edit's after a pause -- else emptied, so Download schema asks
+// the worker for this document's)
+let schemaTimer = 0, schemaSeq = 0;
+function schemaFollows(fromEdit) {
+  clearTimeout(schemaTimer); schemaSeq++;
+  $('schematext').value = '';
+  if ($('schemapanel').hidden || !state.rootDesc) return;
+  schemaTimer = setTimeout(() => { if (!$('schemapanel').hidden) inferSchema(false); }, fromEdit ? 400 : 0);
+}
 async function toggleSchema() {
   const p = $('schemapanel'); p.hidden = !p.hidden;
-  // (a recovered tree's schema is a guess -- a key "]" made up, members lost)
-  if (!p.hidden && state.rootDesc && state.hasError) { $('schematext').value = ''; tell('fix the syntax errors before inferring a schema'); }
-  else if (!p.hidden && state.rootDesc) { const gen = loadGen; try { const r = await work('inferring the schema…', 'schema', { parts: [] }); if (gen === loadGen) $('schematext').value = r.text; } catch (err) { if (gen === loadGen) $('schematext').value = ''; tell(err.message); } } // (refused: the last document's schema stayed in the box)
-  else if (!p.hidden) $('schematext').value = '';
+  await inferSchema(true);
   if (!p.hidden) focusPanel('schemapanel');
   syncPressed();
+}
+async function inferSchema(asked) {
+  const p = $('schemapanel');
+  // (a recovered tree's schema is a guess -- a key "]" made up, members lost)
+  if (!p.hidden && state.rootDesc && state.hasError) { $('schematext').value = ''; if (asked) tell('fix the syntax errors before inferring a schema'); }
+  else if (!p.hidden && state.rootDesc) { const gen = loadGen, seq = schemaSeq; try { const r = await work('inferring the schema…', 'schema', { parts: [] }); if (gen === loadGen && seq === schemaSeq) $('schematext').value = r.text; } catch (err) { if (gen === loadGen && seq === schemaSeq) $('schematext').value = ''; tell(err.message); } } // (refused: the last document's schema stayed in the box; an edit since: its own is coming)
+  else if (!p.hidden) $('schematext').value = '';
 }
 async function downloadSchema() {
   // (the box empty -- the schema too large to show: the whole of it, from the
@@ -1393,7 +1442,7 @@ async function doRepair() {
   if (!state.hasError) { tell(state.errorsTotal ? 'nothing to repair — the JSON parses; the problems listed are warnings' : 'nothing to repair — the document is valid'); return; }
   // (values JSON has not, turned into others by the repair: said)
   const orig0 = currentText();
-  const odd = !!matchOutsideStrings(orig0, /(?:^|[\s,[:])(?:NaN|-?Infinity|undefined)(?=[\s,\]}]|$)/g); // (not in a string: "say NaN now"; a walk, not a replace -- that overflowed on a 10 M string)
+  const bare = bareWords(orig0); // (a walk, not a replace -- that overflowed on a 10 M string)
   const before = code.isEditor ? null : { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind }; // (its line ends as it came)
   const sent0 = editsSent;
   let res;
@@ -1414,13 +1463,8 @@ async function doRepair() {
   }
   applyParsed(res, res.text, { keepTree: true, undoable: true });
   preRepair = before; if (before) before.after = currentText();
-  // (said only when the repair made them strings: in a string with a line break in it -- left as text -- it was said too)
-  const quoted = (t) => { let n = 0; for (const w of ['"NaN"', '"Infinity"', '"-Infinity"']) for (let i = t.indexOf(w); i >= 0; i = t.indexOf(w, i + 1)) n++; return n; };
-  // (a bare undefined outside a string cannot survive into JSON: it went --
-  // the word in a string after, "undefined behaviour", hid that it had)
-  const strs = odd && quoted(currentText()) > quoted(orig0);
-  const undef = odd && !!matchOutsideStrings(orig0, /(?:^|[\s,[:])undefined(?=[\s,\]}]|$)/g);
-  const made = [strs && 'NaN and Infinity became strings', undef && 'undefined became null'].filter(Boolean).join(', ');
+  // (bare -- outside strings and comments -- none survives into JSON: each went)
+  const made = [bare.nan && 'NaN and Infinity became strings', bare.undef && 'undefined became null'].filter(Boolean).join(', ');
   tell((before ? 'repaired — Ctrl+Z puts the original back' : 'repaired') + (made ? ` (${made})` : ''));
 }
 const isTextControl = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
