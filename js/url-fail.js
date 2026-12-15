@@ -2,6 +2,36 @@
 // the host sent CORS, so that failure is not described as a missing header.
 // (an address or message of 100 KB: the card printed all of it, twice)
 const short = (s, n = 200) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+
+// The host of an address on this device or its local network (loopback,
+// private and link-local ranges, CGNAT, .local/.internal/.lan/.home.arpa, a
+// name with no dot), else null; null too when the page is itself served from
+// such an address. A link's ?src= there made the visitor's browser send a GET
+// into their own network on page open, unasked.
+const V4_PRIVATE = [[127, 0, 8], [10, 0, 8], [172, 16, 12], [192, 168, 16], [169, 254, 16], [100, 64, 10], [0, 0, 8]];
+function v4Private(a) {
+  const n = ((a[0] << 24) >>> 0) + (a[1] << 16) + (a[2] << 8) + a[3];
+  return V4_PRIVATE.some(([x, y, bits]) => (n >>> (32 - bits)) === ((((x << 24) >>> 0) + (y << 16)) >>> (32 - bits)));
+}
+function privateName(h) {
+  h = h.toLowerCase().replace(/\.$/, '');
+  const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(h);
+  if (v4) return v4Private(v4.slice(1).map(Number));
+  if (h.startsWith('[')) {
+    const a = h.slice(1, -1);
+    const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(a);
+    if (mapped) { const hi = parseInt(mapped[1], 16), lo = parseInt(mapped[2], 16); return v4Private([hi >> 8, hi & 255, lo >> 8, lo & 255]); }
+    return a === '::1' || a === '::' || /^f[cd][0-9a-f]{0,2}:/.test(a) || /^fe[89ab][0-9a-f]?:/.test(a);
+  }
+  return !h.includes('.') || /(?:^|\.)(?:localhost|local|internal|lan|home\.arpa)$/.test(h);
+}
+export function localTarget(url, pageHref) {
+  let u, page;
+  try { u = new URL(url, pageHref); page = new URL(pageHref); } catch { return null; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+  if (u.origin === page.origin || privateName(page.hostname)) return null;
+  return privateName(u.hostname) ? u.host : null;
+}
 export async function urlFailText(url, err, env = globalThis) {
   const msg = String(err && err.message || err);
   const net = msg === 'Failed to fetch' || /NetworkError|Load failed/i.test(msg);
@@ -62,6 +92,18 @@ export async function urlFailText(url, err, env = globalThis) {
   }
   const answered = await followed();
   if (!answered && (await redirected())) return loop;
+  // (a redirect to data: or another scheme fails both probes -- the manual one
+  // too -- and read as "did not answer" from a host that had answered; the
+  // host's own root answering says the address, not the host, led nowhere)
+  if (!answered) {
+    let up = false;
+    try {
+      const timeout = typeof env.AbortSignal?.timeout === 'function' ? { signal: env.AbortSignal.timeout(8000) } : {};
+      await env.fetch(new URL(full, loc.href).origin + '/', { method: 'HEAD', mode: 'no-cors', cache: 'no-store', credentials: 'omit', ...timeout });
+      up = true;
+    } catch { /* (down) */ }
+    if (up) return loop;
+  }
   return answered
     ? `Warning: ${host} answered but would not let this page read the file (no CORS: it — or an address it redirected to — must send Access-Control-Allow-Origin). The file may also not be there. ${drop}`
     : `could not fetch ${url}: ${host} did not answer (it may be down, or the address is wrong).`;

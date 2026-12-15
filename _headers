@@ -4,3 +4,15 @@
   Content-Security-Policy: frame-ancestors 'self'
   X-Frame-Options: SAMEORIGIN
   Cross-Origin-Opener-Policy: same-origin
+
+# (the module workers hold the document and fetch ?src=: a page's meta policy
+# does not reach them. Ajv compiles schemas with new Function -- eval stays for
+# the two that validate; jq's worker gets none)
+/js/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; connect-src 'self' http: https: data: blob:; img-src 'none'; object-src 'none'; base-uri 'none'
+
+/js/jq-worker.js
+  Content-Security-Policy: script-src 'self' 'wasm-unsafe-eval'
+
+/help/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://known.name; object-src 'none'; base-uri 'self'; form-action 'none'

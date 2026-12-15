@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { urlFailText } from '../js/url-fail.js';
+import { urlFailText, localTarget } from '../js/url-fail.js';
 
 const page = { href: 'https://json.place/', origin: 'https://json.place' };
 
@@ -51,4 +51,31 @@ test('a file: or data: link is no site that did not answer', async () => {
   const env = { location: new URL('https://json.place/'), navigator: { onLine: true } };
   assert.match(await urlFailText('file:///x.json', new Error('Failed to fetch'), env), /cannot read files by a file: link/);
   assert.match(await urlFailText('data:application/json,1', new Error('Failed to fetch'), env), /would not read this data: link/);
+});
+
+test('a host whose redirect leads nowhere fetchable is no host that did not answer', async () => {
+  const asked = [];
+  const text = await urlFailText('https://files.example/redir', new TypeError('Failed to fetch'), env({
+    fetch: async (u) => { asked.push(String(u)); if (u === 'https://files.example/') return {}; throw new TypeError('Failed to fetch'); },
+  }));
+  assert.match(text, /answered with a redirect, and where it leads could not be fetched/);
+  assert.ok(asked.includes('https://files.example/'));
+});
+
+test('a link at this device or its network is named; a public one, or this page on one, is not', () => {
+  const pub = 'https://json.place/';
+  for (const [u, host] of [
+    ['http://localhost:8080/a.json', 'localhost:8080'], ['http://127.0.0.2/a', '127.0.0.2'], ['http://10.1.2.3/a', '10.1.2.3'],
+    ['http://172.31.0.1/a', '172.31.0.1'], ['http://192.168.1.1/a', '192.168.1.1'], ['http://169.254.169.254/latest', '169.254.169.254'],
+    ['http://[::1]/a', '[::1]'], ['http://[fd00::1]/a', '[fd00::1]'],
+    ['http://[fe80::1]/a', '[fe80::1]'], ['http://[::ffff:127.0.0.1]/a', '[::ffff:7f00:1]'], ['http://2130706433/a', '127.0.0.1'],
+    ['http://0x7f.1/a', '127.0.0.1'], ['http://printer.local/a', 'printer.local'], ['http://intranet/a', 'intranet'],
+    ['http://router.home.arpa./a', 'router.home.arpa.'], ['http://api.localhost/a', 'api.localhost'],
+  ]) assert.equal(localTarget(u, pub), host, u);
+  // (the shared CGNAT range, RFC 6598, by its first and last addresses as integers)
+  for (const n of [0x64400000 + 1, 0x647fffff - 1]) assert.notEqual(localTarget(`http://${n}/a`, pub), null, String(n));
+  for (const u of ['https://files.example/a.json', 'http://172.32.0.1/a', 'http://100.128.0.1/a', 'http://8.8.8.8/a', 'data:application/json,1', 'sample.json', 'not a url', 'http://[2001:db8::1]/a'])
+    assert.equal(localTarget(u, pub), null, u);
+  assert.equal(localTarget('http://localhost:8080/a.json', 'http://localhost:8000/'), null);
+  assert.equal(localTarget('http://192.168.1.5/a.json', 'http://192.168.1.4:8000/'), null);
 });

@@ -20,7 +20,7 @@ import { looksLikeYaml, isYamlName } from './yaml.js';
 import { maybeStartYamlHelpers } from './yaml-helpers.js';
 import { looksLikeCsv, csvDelimiterOfName } from './csv-import.js';
 import { busyAfter } from './busy.js';
-import { urlFailText } from './url-fail.js';
+import { urlFailText, localTarget } from './url-fail.js';
 
 // Framed by another site (a host that does not send frame-ancestors): the
 // page is hidden, a link to open it in its own tab shown, and the rest of
@@ -658,6 +658,8 @@ async function loadBytes1(src, opts, failed) {
   mark('jp:load-parsed');
   // for the tests: which parser ran in the worker (wasm | js), and its ms
   Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps), readMs: res.readMs, yamlMs: res.yamlMs ? JSON.stringify(res.yamlMs) : '' });
+  // (the host it came from, not the one asked: a redirect from a trusted host's open redirect read as that host's)
+  if (res.finalUrl && opts.nameUrl) { try { if (new URL(res.finalUrl).host !== new URL(opts.name, location.href).host) opts = { ...opts, name: res.finalUrl }; } catch { /* (not one) */ } }
   applyParsed(res, res.text, opts);
   if (res.from) toldFrom(res.from);
   else if (res.encoding === 'utf-8') tell(`not valid UTF-8: ${res.badBytes.toLocaleString()} bad byte${res.badBytes === 1 ? '' : 's'} shown as �`, 8000);
@@ -713,6 +715,24 @@ function loadUrl(url, selectPath = null) {
     return '';
   }).then((ok) => { if (ok) { pageUrl(url, selectPath); hideTell('fetching…'); } return ok; }); // (the toast hidden on success too: it stayed 4 s over the opened document)
 }
+// A link's ?src= at this device or its local network: asked first, on the
+// empty page's card. (Opened unasked, a link made the visitor's browser send a
+// GET to their own router or intranet; the Load URL box, typed here, is not a link.)
+function openSrc(url, selectPath = null) {
+  const host = localTarget(url, location.href);
+  if (!host) return loadUrl(url, selectPath);
+  navLoad = false;
+  if (state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); }
+  $('empty').hidden = false;
+  const card = $('urlwarn');
+  card.textContent = `This link opens a document from ${host}, an address on this device or its local network. Nothing has been fetched yet. Open it only if you expected that. `;
+  const go = document.createElement('button');
+  go.type = 'button'; go.textContent = `Fetch from ${host}`;
+  go.addEventListener('click', () => { card.hidden = true; loadUrl(url, selectPath); });
+  card.append(go);
+  card.hidden = false;
+  return Promise.resolve(false);
+}
 // a shared document (#data=...): on opening the page, and when a share link
 // is pasted into this tab's address bar (only its fragment changes: no reload)
 function openShare(frag, path) {
@@ -763,7 +783,7 @@ async function onNav1() {
   } else if (frag) {
     navLoad = true;
     if (await openShare(frag, frag.path ?? params.get('path'))) { shownEntry = nextEntry(); history.replaceState({ jp: shownEntry }, '', fragOnly(frag, params)); }
-  } else if (params.get('src') || params.get('url')) { navLoad = true; await loadUrl(params.get('src') || params.get('url'), params.get('path')); }
+  } else if (params.get('src') || params.get('url')) { navLoad = true; await openSrc(params.get('src') || params.get('url'), params.get('path')); }
   else if (state.rootDesc || loading) {
     newDoc(); shownEntry = 0;
     // (an entry that had a document no longer kept -- past the last 8: said,
@@ -804,7 +824,7 @@ async function boot() {
   if (frag) { if (await openShare(frag, frag.path ?? params.get('path'))) { shownEntry = nextEntry(); history.replaceState({ jp: shownEntry }, '', fragOnly(frag, params)); } return; }
   // src is the name, as on cad.place. url still opens a link already shared.
   const url = params.get('src') || params.get('url');
-  if (url) { loadUrl(url, params.get('path')); return; }
+  if (url) { openSrc(url, params.get('path')); return; }
   $('empty').hidden = false;
 }
 

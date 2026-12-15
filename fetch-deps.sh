@@ -8,8 +8,10 @@
 #                     beside it, is fetched when jq first runs.
 #   ajv2020.mjs     - Ajv (MIT), M2 schema validation (kept from M2).
 #   yaml.mjs        - yaml (ISC), YAML import (js/yaml.js).
-# Downloads are pinned by sha256 (npm packages by version and npm's integrity
-# check, the jq wasm by sha256 too); a mismatch stages nothing. The viewer runs
+# Downloads are pinned by sha256; npm packages, indirect ones too (@lezer/*,
+# style-mod, ...), by the committed package-lock.json -- version and integrity
+# hash, installed by `npm ci` -- and the jq wasm by sha256 too; a mismatch
+# stages nothing. (Unlocked, each deploy re-resolved the indirect ones.) The viewer runs
 # without these: each feature lazy-imports its dependency.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -26,12 +28,8 @@ fetch_sha() { # url sha dest
   echo "staged vendor/$3"
 }
 
-# 1. CodeMirror 6 via esbuild (pinned packages + esbuild).
-npm install --no-save --no-audit --no-fund --silent \
-  codemirror@6.0.2 @codemirror/lang-json@6.0.2 @codemirror/lang-yaml@6.1.3 @codemirror/lint@6.9.8 \
-  @codemirror/state@6.7.6 @codemirror/view@6.44.3 @codemirror/commands@6.11.2 \
-  @codemirror/language@6.13.1 @codemirror/search@6.7.3 @codemirror/autocomplete@6.20.4 \
-  jq-web@0.6.2 esbuild@0.28.2
+# 1. CodeMirror 6 via esbuild (package.json devDependencies, exact; package-lock.json).
+npm ci --no-audit --no-fund --silent
 ./node_modules/.bin/esbuild deps/cm-entry.mjs --bundle --format=esm --target=es2022 \
   --outfile="$DEST/codemirror.mjs" --log-level=warning
 echo "staged vendor/codemirror.mjs (CodeMirror 6, esbuild)"

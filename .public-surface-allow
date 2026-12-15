@@ -1,0 +1,3 @@
+# Reviewed exceptions for tools/check-public-surface.py (<relpath>:<rule-id>).
+# url-fail tests: generic RFC 1918 sample addresses for localTarget's private-range check (no host of ours).
+tests/url-fail.test.mjs:private-ip

@@ -127,7 +127,7 @@ function takeCompact(c) {
 // fetch, so a URL that never answered held every later command for good.
 const STALL_MS = 30000;
 let fetching = null; // the running fetch's AbortController
-let fetchCharset = null, fetchType = ''; // the last response's charset, if it named one, and its type
+let fetchCharset = null, fetchType = '', fetchFinal = null; // the last response's charset, if it named one, its type, and where a redirect ended
 async function fetchBytes(url) {
   const ac = new AbortController();
   fetching = ac;
@@ -145,6 +145,7 @@ async function fetchBytes(url) {
     const refuse = (m) => { refused = true; ac.abort(); return new Error(m); };
     if (!res.ok) throw refuse(`HTTP ${res.status}`);
     const ct = /charset\s*=\s*"?([^";\s]+)/i.exec(res.headers.get('Content-Type') || '');
+    fetchFinal = res.redirected && res.url ? res.url : null;
     fetchCharset = ct ? ct[1] : null; fetchType = (res.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
     const cl = res.headers.get('Content-Length');
     if (cl && Number(cl) > MAX_TEXT) throw refuse(tooLarge(Number(cl)));
@@ -555,7 +556,7 @@ const handle = async (e) => {
       // they are (no decode on the page, no encode here), and the text, decoded
       // once, goes back with the tree
       const t0 = performance.now();
-      fetchCharset = null; fetchType = '';
+      fetchCharset = null; fetchType = ''; fetchFinal = null;
       let bytes = e.data.file ? new Uint8Array(await e.data.file.arrayBuffer()) : await fetchBytes(e.data.url);
       // (JSON Lines by its name or type: application/x-ndjson, a .jsonl served as JSON)
       const lname = e.data.file ? e.data.file.name : (() => { try { return new URL(e.data.url).pathname; } catch { return ''; } })();
@@ -584,7 +585,7 @@ const handle = async (e) => {
       const runs = wasmParse.runs, t1 = performance.now();
       const res = parseResult(t, { utf8 });
       const wasm = wasmParse.runs > runs;
-      send({ id, text: t, encoding, badBytes, bom, ...(y ? { from: y.from } : null), ...res, parser: wasm ? 'wasm' : 'js', readMs: Math.round(t1 - t0), parseMs: Math.round(performance.now() - t1), parseSteps: wasm ? wasmParse.steps : null });
+      send({ id, text: t, encoding, badBytes, bom, ...(y ? { from: y.from } : null), ...(fetchFinal ? { finalUrl: fetchFinal } : null), ...res, parser: wasm ? 'wasm' : 'js', readMs: Math.round(t1 - t0), parseMs: Math.round(performance.now() - t1), parseSteps: wasm ? wasmParse.steps : null });
     } else if (cmd === 'edit') {
       // the editor's changes against the text held here: applied back to front
       // (positions are in the base text), then parsed. A base or result length
