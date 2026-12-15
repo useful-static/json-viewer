@@ -24,13 +24,17 @@ shopt -s nullglob
 # (files only: a directory among them stopped the build under pipefail)
 # (and inside vendor/'s subdirectories: a file there changed alone was the
 # same version)
-# (each file's name before its bytes: content moved from one file to the
-# next was the same version; vendor/'s symlinks to files followed)
-emit() { printf '%s\0' "$1"; cat -- "$1"; }
+# (each file's name and length before its bytes: content moved from one
+# file to the next was the same version; vendor/'s symlinks to files
+# followed -- -xtype, not -L: a link loop stopped the build)
+# (a file it cannot read stops the build: inside $( ) set -e is off, and the
+# version was printed without it)
+emit() { local n; n=$(wc -c < "$1") || exit 1; printf '%s\0%s\0' "$1" "$n"; cat -- "$1" || exit 1; }
 ver=$( {
     for f in index.html sw.js manifest.webmanifest theme.* switcher.* llms.txt css/*.css js/*.js wasm/*.wasm help/*.html; do if [[ -f $f ]]; then emit "$f"; fi; done
-    if [[ -d vendor ]]; then find -L vendor -type f -print0 | sort -z | while IFS= read -r -d '' f; do emit "$f"; done; fi
+    if [[ -d vendor ]]; then find vendor -xtype f -print0 | sort -z | while IFS= read -r -d '' f; do emit "$f"; done; fi
   } | sha256sum | cut -c1-16)
+[[ $ver =~ ^[0-9a-f]{16}$ ]] || die 'no version: a file could not be read'
 printf '%s\n' "$ver" > version.txt
 sed -i "s|<meta name=\"jp-version\" content=\"dev\">|<meta name=\"jp-version\" content=\"$ver\">|" index.html
 log "stamped $ver"

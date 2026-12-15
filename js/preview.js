@@ -47,7 +47,8 @@ function isoDate(v) {
 const isObj = (x) => typeof x === 'object' && x !== null && !Array.isArray(x);
 function tryJwt(v) {
   const parts = v.split('.');
-  if (parts.length !== 3 || !parts.every((p) => p.length > 0 && B64URL.test(p))) return null;
+  // (an unsigned token -- alg "none" -- has an empty signature: "h.p.")
+  if (parts.length !== 3 || !parts.every((p, i) => (p.length > 0 || i === 2) && (!p || B64URL.test(p)))) return null;
   try {
     const header = JSON.parse(b64urlDecode(parts[0]));
     const payload = JSON.parse(b64urlDecode(parts[1]));

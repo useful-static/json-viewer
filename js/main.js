@@ -719,7 +719,8 @@ async function loadBytes1(src, opts, failed) {
   return true;
 }
 // (the installed app, opened on a file: manifest file_handlers)
-if ('launchQueue' in window) window.launchQueue.setConsumer(async (p) => { if (!p.files || !p.files.length) return; const f = await p.files[0].getFile(); if (p.files.length > 1) tell(`${p.files.length} files opened: ${f.name} shown (one at a time)`, 8000); openFile(f); }); // (the rest went unsaid)
+if ('launchQueue' in window) window.launchQueue.setConsumer(async (p) => { if (!p.files || !p.files.length) return; let f; try { f = await p.files[0].getFile(); } catch { tell(p.files[0].kind === 'directory' ? 'a folder cannot be opened — open a file' : 'could not read the file'); return; } // (a folder, or access refused: nothing was said)
+   if (p.files.length > 1) tell(`${p.files.length} files opened: ${f.name} shown (one at a time)`, 8000); openFile(f); }); // (the rest went unsaid)
 function openFile(file) {
   if (!file) return;
   if (file.size > MAX_TEXT) { tell(tooLarge(file.size)); return; }
@@ -966,8 +967,12 @@ async function formatOnce(minify) {
     try { res = await format({ minify, indent: 2 }); } catch (err) { tell(err.message); return; }
     if (gen !== loadGen) return;
   }
+  // (read-only -- past the editor's size: its text before kept, as a
+  // Repair's, for Ctrl+Z; nothing could undo a 12 MB Format)
+  const before = code.isEditor ? null : { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind };
   applyParsed(res, res.text, { keepTree: true, parts: keepParts, undoable: true });
-  tell(minify ? 'minified' : 'formatted');
+  if (before) { preRepair = before; before.after = currentText(); }
+  tell((minify ? 'minified' : 'formatted') + (before ? ' — Ctrl+Z puts the original back' : ''));
 }
 // the selected node: its path (the status bar's button), or its JSON exactly
 // as written (Ctrl/Cmd+C in the tree, when no text is selected)
@@ -1081,6 +1086,13 @@ const readableEscapes = (t) => t.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run, at) => {
   }
   return cs.map((ch, i) => (shown[i] ? ch : encodeURIComponent(ch).replace(/[!'()*~]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase()))).join('');
 });
+function cutLink(href) {
+  const t = linkText(href);
+  if (t.length <= 300) return t;
+  let host = '';
+  try { const u = new URL(href); host = `${u.protocol}//${u.host}`; } catch { return cutText(t, 300) + '…'; }
+  return `${host} ${cutText(t, 300)}…`;
+}
 function linkText(href) {
   let t = href;
   try { t = readableEscapes(new URL(href).href); } catch { /* (as written) */ } // (the path read: 東京, not %E6%9D%B1...; the host stays punycode)
@@ -1329,6 +1341,7 @@ async function updateInsight(parts) {
     // (the values past the first ones said: 50 listed of a million read as all;
     // null is among the values, not listed again)
     if (cen.census.distinct > cen.census.values.length) ul.append(fineLi(`${(cen.census.distinct - cen.census.values.length).toLocaleString()} more distinct values not listed`));
+    if (cen.census.bySize) ul.append(fineLi('objects and arrays counted by their size: too many to compare by content'));
     if (cen.census.missing) ul.append(fineLi(`missing × ${cen.census.missing.toLocaleString()}`));
     cs.append(ul); body.append(cs);
   }
@@ -1408,11 +1421,13 @@ function renderPreview(p, value) {
   }
   else if (p.kind === 'date') { const t = document.createElement('span'); t.textContent = p.text; wrap.append(t); }
   // (its text cut: a 300,000-character link held the page 37 s laying it out)
-  else if (p.kind === 'url') { const a = document.createElement('a'); a.href = p.href; a.target = '_blank'; a.rel = 'noopener'; const t = linkText(p.href); a.textContent = t.length > 300 ? cutText(t, 300) + '…' : t; wrap.append(a); }
+  // (cut after its host, never in it: "https://good.example" + 290 a's +
+  // "@evil/x" read as good.example's while it went to evil)
+  else if (p.kind === 'url') { const a = document.createElement('a'); a.href = p.href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = cutLink(p.href); wrap.append(a); }
   else if (p.kind === 'jwt') {
     const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = JSON.stringify({ header: p.header, payload: p.payload }, null, 2);
     // (decoded, not checked: said, and alg "none" -- a token anyone can make)
-    const note = fineText(p.header && String(p.header.alg).toLowerCase() === 'none' ? 'decoded only — alg "none": this token is unsigned, anyone can make one' : 'decoded only — the signature is not checked');
+    const note = fineText(typeof p.header.alg === 'string' && p.header.alg.toLowerCase() === 'none' ? 'decoded only — alg "none": this token is unsigned, anyone can make one' : 'decoded only — the signature is not checked');
     wrap.append(pre, note);
   }
   else { const t = document.createElement('span'); t.textContent = String(value ?? ''); wrap.append(t); }
@@ -1749,7 +1764,7 @@ async function refreshShelf() {
       loadText(rec.text, { name: rec.name, yaml: rec.kind === 'yaml', bom: !!rec.bom }); $('shelfpanel').hidden = true; syncPressed(); $('tree').focus();
     });
     const del = document.createElement('button'); del.dataset.id = it.id; del.textContent = '×'; del.className = 'x'; del.setAttribute('aria-label', 'Delete ' + (plainName(it.name) || 'document'));
-    del.addEventListener('click', async () => { try { await shelfDelete(it.id); } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); const box = $('shelflist'); box.tabIndex = -1; box.focus(); }); // (the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
+    del.addEventListener('click', async () => { try { await shelfDelete(it.id); } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); const box = $('shelflist'); if (box.querySelector('button')) { box.tabIndex = -1; box.focus(); } else $('shelfname').focus(); }); // (none left: the name field, not an empty list; the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
     li.append(load, del); box.append(li);
   }
 }
@@ -1906,7 +1921,10 @@ window.addEventListener('pointerdown', (e) => { if (e.isTrusted) dragInside = fa
 // whose source left the page -- the tree rebuilt its rows mid-drag -- sent
 // no dragend, and every file dropped after was ignored)
 const fromPage = (e) => dragInside && !(e.dataTransfer && [...e.dataTransfer.types].includes('Files'));
-window.addEventListener('dragover', (e) => { if (fromPage(e)) return; dragInside = false; e.preventDefault(); $('drop').hidden = false; });
+// (hidden when the drag-overs stop: a drag cancelled sent no dragleave, and
+// the overlay stayed over the page, taking every click)
+let dropTimer = 0;
+window.addEventListener('dragover', (e) => { if (fromPage(e)) return; dragInside = false; e.preventDefault(); $('drop').hidden = false; clearTimeout(dropTimer); dropTimer = setTimeout(() => { $('drop').hidden = true; }, 600); });
 window.addEventListener('dragleave', (e) => { if (e.relatedTarget === null) $('drop').hidden = true; });
 window.addEventListener('drop', (e) => {
   if (fromPage(e)) { dragInside = false; return; }
@@ -1914,7 +1932,15 @@ window.addEventListener('drop', (e) => {
   const files = e.dataTransfer.files;
   // (text or a link dragged in: no file -- said, it did nothing; several
   // files: the first opened, and said)
-  if (!files.length) { const t = e.dataTransfer.getData('text/plain'); if (t && t.trim()) loadPasted(t); else tell('nothing to open — drop a file'); return; }
+  // (a link dragged in: opened as Load URL does -- its address was read as a
+  // document, "0 nodes · 2 problems", over the one shown)
+  if (!files.length) {
+    const t = e.dataTransfer.getData('text/plain'), u = (e.dataTransfer.getData('text/uri-list') || '').split(/\r?\n/).find((l) => l && !l.startsWith('#'));
+    const link = u || (t && /^https?:\/\/\S+$/i.test(t.trim()) ? t.trim() : '');
+    if (link && /^https?:/i.test(link)) loadUrl(link);
+    else if (t && t.trim()) loadPasted(t); else tell('nothing to open — drop a file');
+    return;
+  }
   // (a folder is no file to read: the first file is -- a folder first gave
   // "could not read the file", and nothing opened)
   const items = e.dataTransfer.items ? [...e.dataTransfer.items] : [];

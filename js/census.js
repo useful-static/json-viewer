@@ -26,7 +26,8 @@ export function relatedValues(root, parts) {
   for (let i = 0; i < parts.length; i++) if (parts[i].index !== undefined) k = i;
   if (k < 0) {
     const node = resolvePath(root, parts);
-    return { arrayPath: null, fieldPath: formatPath(parts), total: node ? 1 : 0, missing: node ? 0 : 1, nulls: 0, values: node ? [{ value: shown(cellKey(node)), count: 1 }] : [] };
+    // (by its size: written out whole it was the document, 10 s for one never shown)
+    return { arrayPath: null, fieldPath: formatPath(parts), total: node ? 1 : 0, missing: node ? 0 : 1, nulls: 0, values: node ? [{ value: sizeKey(node), count: 1 }] : [] };
   }
   const arrayParts = parts.slice(0, k);
   const fieldParts = parts.slice(k + 1);
@@ -36,6 +37,11 @@ export function relatedValues(root, parts) {
   // held twice -- and the others by their text)
   const strings = new Map(), others = new Map();
   let missing = 0, nulls = 0, order = 0;
+  // (objects and arrays by what they hold, read as values -- member order,
+  // 1.0 and 1, a repeated key's last -- within a budget of nodes read; past
+  // it, by their size, and said: 1.5 million items written out took 8 s)
+  const budget = { left: KEY_BUDGET };
+  let coarse = false;
   const selIndex = parts[k].index;
   for (let ix = 0; ix < arr.children.length; ix++) {
     const el = arr.children[ix];
@@ -46,48 +52,74 @@ export function relatedValues(root, parts) {
     if (!node) { missing++; continue; }
     if (node.type === 'null') nulls++;
     // (a number by its value: -0 and 0, 1.0 and 1, 1E5 and 1e5 one value, shown as first written)
-    const [m, key] = node.type === 'string' ? [strings, node.value] : [others, node.type === 'number' ? 'n' + numberKey(node.raw) : cellKey(node)];
+    let key;
+    if (node.type === 'string') key = node.value;
+    else if (node.type === 'object' || node.type === 'array') {
+      if (!coarse) { try { key = canon(node, budget); } catch { coarse = true; } }
+      if (coarse) key = sizeKey(node);
+    } else key = valueKey(node);
+    const m = node.type === 'string' ? strings : others;
     const e = m.get(key);
-    if (e) e.count++; else m.set(key, { count: 1, first: order++, text: node.type === 'string' ? null : cellKey(node) });
+    if (e) e.count++; else m.set(key, { count: 1, first: order++, node: node.type === 'string' ? null : node });
+  }
+  if (coarse) { // (the containers counted by size from the first one: content and size keys never mixed)
+    for (const [k, e] of [...others]) if (e.node.type === 'object' || e.node.type === 'array') {
+      others.delete(k); const sk = sizeKey(e.node), x = others.get(sk);
+      if (x) { x.count += e.count; x.first = Math.min(x.first, e.first); } else others.set(sk, e);
+    }
   }
   // (most first; a tie in the order the values first appear)
-  const all = [...[...strings].map(([v, e]) => ({ v, s: true, ...e })), ...[...others].map(([, e]) => ({ v: e.text, s: false, ...e }))];
+  const all = [...[...strings].map(([v, e]) => ({ v, s: true, ...e })), ...[...others].map(([, e]) => ({ s: false, ...e }))];
   all.sort((a, b) => b.count - a.count || a.first - b.first);
-  // (the first DISTINCT_CAP, each cut as a table cell is)
-  const values = all.slice(0, DISTINCT_CAP).map(({ v, s, count }) => ({ value: s ? (v.length > SHOWN ? JSON.stringify(cutText(v, SHOWN)) + '…' : JSON.stringify(v)) : shown(v), count }));
+  // (the first DISTINCT_CAP, each cut as a table cell is -- written only for these)
+  const values = all.slice(0, DISTINCT_CAP).map(({ v, s, node, count }) => ({ value: s ? (v.length > SHOWN ? JSON.stringify(cutText(v, SHOWN)) + '…' : JSON.stringify(v)) : coarse && (node.type === 'object' || node.type === 'array') ? sizeKey(node) : shown(written(node)), count }));
   return {
     arrayPath: formatPath(arrayParts), fieldPath: formatPath(fieldParts),
     total: arr.size, missing, nulls,
-    values, distinct: all.length,
+    values, distinct: all.length, bySize: coarse,
   };
 }
 
 function shown(t) { return t.length > SHOWN + 3 ? cutText(t, SHOWN) + '…' : t; }
 
-function cellKey(node) {
-  switch (node.type) {
-    case 'string': return JSON.stringify(node.value);
-    case 'number': return node.raw;
-    case 'boolean': return String(node.value);
+const KEY_BUDGET = 200000;
+const sizeKey = (n) => (n.type === 'object' ? `{${n.size}}` : n.type === 'array' ? `[${n.size}]` : written(n));
+function valueKey(n) {
+  switch (n.type) {
+    case 'number': return 'n' + numberKey(n.raw);
+    case 'boolean': return String(n.value);
     case 'null': return 'null';
-    // (a container by what it holds, compactly -- by its size alone, 150,000
-    // distinct objects were one value "{2} × 150000"; past 1,000 members or
-    // nested too deep, still by its size)
-    case 'object': case 'array': return contentKey(node) ?? (node.type === 'object' ? `{${node.size}}` : `[${node.size}]`);
+    case 'string': return JSON.stringify(n.value);
     default: return 'invalid';
   }
 }
-function contentKey(node) {
-  if (node.size > 1000) return null;
-  try { return compact(node); } catch { return null; } // (RangeError: too deep)
-}
-function compact(n) {
-  switch (n.type) {
-    case 'object': return '{' + n.children.map((c) => JSON.stringify(c.key ?? '') + ':' + compact(c.node)).join(',') + '}';
-    case 'array': return '[' + n.children.map(compact).join(',') + ']';
-    case 'string': return JSON.stringify(n.value);
-    case 'number': return n.raw;
-    case 'boolean': return String(n.value);
-    default: return 'null';
+// (a container's key: members by name, each name's last, numbers by value;
+// RangeError -- nested too deep -- or the budget spent: thrown, by size then)
+function canon(n, b) {
+  if (--b.left < 0) throw new RangeError('budget');
+  if (n.type === 'array') return '[' + n.children.map((c) => canon(c, b)).join(',') + ']';
+  if (n.type === 'object') {
+    const m = new Map();
+    for (const c of n.children) m.set(c.key ?? '', c.node);
+    return '{' + [...m.keys()].sort().map((k) => JSON.stringify(k) + ':' + canon(m.get(k), b)).join(',') + '}';
   }
+  return valueKey(n);
+}
+// (as first written, compact, stopped past what is shown)
+function written(n) {
+  const out = []; let len = 0;
+  const put = (t) => { out.push(t); len += t.length; return len > SHOWN + 3; };
+  const walk = (x) => {
+    switch (x.type) {
+      case 'object': if (put('{')) return true; for (let i = 0; i < x.children.length; i++) { const c = x.children[i]; if ((i && put(',')) || put(JSON.stringify(c.key ?? '') + ':') || walk(c.node)) return true; } return put('}');
+      case 'array': if (put('[')) return true; for (let i = 0; i < x.children.length; i++) if ((i && put(',')) || walk(x.children[i])) return true; return put(']');
+      case 'string': return put(JSON.stringify(x.value));
+      case 'number': return put(x.raw);
+      case 'boolean': return put(String(x.value));
+      case 'null': return put('null');
+      default: return put('invalid');
+    }
+  };
+  try { walk(n); } catch { /* (too deep: what was written) */ }
+  return out.join('');
 }
