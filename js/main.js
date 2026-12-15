@@ -188,7 +188,7 @@ function dropEdits() {
 async function asLoad(fn) {
   // (a fetch still going for an earlier load is cancelled: the worker's queue
   // waits on it; and a jq run on the document being replaced is stopped)
-  worker.postMessage({ cmd: 'abortFetch' });
+  worker.postMessage({ cmd: 'abortFetch' }); worker.postMessage({ cmd: 'abortValidate' });
   preRepair = null;
   if (jqStop) jqStop();
   const nav = navLoad; navLoad = false;
@@ -574,7 +574,7 @@ async function loadText1(text, opts) {
   mark('jp:load-asked');
   const gen = loadGen; // (New since: this load is not wanted)
   const done = busyAfter($('status'), `reading ${fmtBytes(text.length)}…`, 150, $('loadbar'));
-  try { res = await ask('parse', { text, yaml: !!opts.yaml, csv: opts.csv || false }); } catch (err) { done(); tell(err.message); return; }
+  try { res = await ask('parse', { text, yaml: !!opts.yaml, csv: opts.csv || false, jsonl: !!opts.jsonl }); } catch (err) { done(); tell(err.message); return; }
   done();
   if (gen !== loadGen) return;
   mark('jp:load-parsed');
@@ -592,11 +592,12 @@ const loadPasted = (text) => {
   const typed = pasteTyped && text === $('paste').value; pasteTyped = false; // (the box's own text: a document pasted on the page is the clipboard's)
   // (by the load's own number: a CSV's original is the JSON it became, and
   // "the original is the typed text" missed it)
-  const p = loadText(text, { yaml, csv: !yaml && looksLikeCsv(text) }), g = loadGen;
+  const p = loadText(text, { yaml, csv: !yaml && looksLikeCsv(text), jsonl: !yaml }), g = loadGen;
   return Promise.resolve(p).then((r) => { if (typed && r && loadGen === g) typedDoc = true; return r; });
 };
 // (a table converted to JSON says so)
 function toldFrom(f) {
+  if (f.kind === 'JSON Lines') { tell(`JSON Lines: ${f.rows.toLocaleString()} line${f.rows === 1 ? '' : 's'} read as an array`); return; }
   tell(`converted from CSV: ${f.rows.toLocaleString()} row${f.rows === 1 ? '' : 's'}, ${f.columns} column${f.columns === 1 ? '' : 's'}`);
 }
 
@@ -663,7 +664,7 @@ function openFile(file) {
   const csv = !yaml && (csvDelimiterOfName(nm) || /^text\/(csv|tab-separated-values)$/i.test(file.type));
   // (a name that says nothing of its kind -- no extension, .txt: its text tells, as a paste's)
   const sniff = !yaml && !csv && !/\.(json|jsonc|json5|geojson)$/i.test(nm);
-  loadBytes({ file, yaml, csv, sniff }, { name: file.name }, (err) => (/^(YAML|CSV)|too large|gzip|could not be loaded/.test(err.message) ? err.message : 'could not read the file'))
+  loadBytes({ file, yaml, csv, sniff }, { name: file.name }, (err) => (/^(YAML|CSV|JSON Lines|not a text file)|too large|gzip|could not be loaded/.test(err.message) ? err.message : 'could not read the file'))
     .then((ok) => { if (ok) pageUrl(null); });
 }
 // selectPath: ?path=, the node to select once it is open
@@ -687,7 +688,7 @@ function loadUrl(url, selectPath = null) {
   // (a path that says nothing of its kind: the server's type, else the text)
   return loadBytes({ url: abs, yaml, csv, sniff: !yaml && !csv && !/\.(json|jsonc|json5|geojson)$/i.test(path) }, { name: url, nameUrl: true, path: selectPath }, async (err) => {
     if (/^cancelled:/.test(err.message)) return null; // (another document opened: no failure card for this one)
-    if (/^(YAML|CSV)/.test(err.message)) return err.message;
+    if (/^(YAML|CSV|JSON Lines|not a text file)/.test(err.message)) return err.message;
     // A blocked read stays on the empty card. The status line hides after 4 s.
     // (a document open: asked for over it, it stays, and the failure is said;
     // Back to this address, it was another entry's -- the card alone, as the
@@ -699,7 +700,7 @@ function loadUrl(url, selectPath = null) {
     $('urlwarn').textContent = await urlFailText(abs, err);
     hideTell('fetching…'); // (said on the card: the toast stayed past 60 s)
     return '';
-  }).then((ok) => { if (ok) pageUrl(url, selectPath); return ok; });
+  }).then((ok) => { if (ok) { pageUrl(url, selectPath); hideTell('fetching…'); } return ok; }); // (the toast hidden on success too: it stayed 4 s over the opened document)
 }
 // a shared document (#data=...): on opening the page, and when a share link
 // is pasted into this tab's address bar (only its fragment changes: no reload)
@@ -1105,7 +1106,7 @@ function newDoc() {
   // put that document back; nor may Share/Schema/Validate read it)
   const push = !navigating && !!state.rootDesc;
   if (push) keepShown(); // (Back brings it back)
-  worker.postMessage({ cmd: 'abortFetch' }); // (a fetch still going: its bar and its bytes stopped)
+  worker.postMessage({ cmd: 'abortFetch' }); worker.postMessage({ cmd: 'abortValidate' }); // (a fetch still going: its bar and its bytes stopped)
   worker.postMessage({ cmd: 'drop' });
   loadGen++; newGen++; dropEdits(); if (jqStop) jqStop(); state.name = null; preRepair = null; ranOn = null; state.orig = null; // (a 20 MB text was held past New)
   $('schematext').value = ''; $('validateerrors').replaceChildren(); $('transformresults').replaceChildren();
@@ -1284,8 +1285,10 @@ async function downloadSchema() {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'schema.json'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+let validateSeq = 0;
 async function doValidate() {
   const box = $('validateerrors'); box.replaceChildren();
+  const seq = ++validateSeq; // (clicked twice: the list once, the last one's)
   const schemaText = $('validatetext').value.trim();
   if (!schemaText) { tell('paste a JSON Schema to validate against'); return; }
   if (!haveDoc()) return;
@@ -1295,8 +1298,8 @@ async function doValidate() {
   // it -- a guess: "{"a": , "b": 1}" said "$.a must be integer", as Schema says)
   if (state.hasError) { const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = 'fix the syntax errors before validating — the tree is a guess at what was meant'; box.append(li); return; } // (in the list, where its verdict goes: a passing message went unseen)
   let r;
-  try { r = await work('validating…', 'validate', { schemaText }); if (gen !== loadGen) return; } // (New or another document since: not its answer)
-  catch (err) { if (gen !== loadGen) return; const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = err.message; box.append(li); return; }
+  try { r = await work('validating…', 'validate', { schemaText }); if (gen !== loadGen || seq !== validateSeq) return; } // (New or another document since: not its answer)
+  catch (err) { if (gen !== loadGen || seq !== validateSeq) return; const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = err.message; box.append(li); return; }
   // (what the validator does not check, said beside its verdict)
   const notes = () => {
     if (r.inexact) box.append(fineLi('numbers of 16 digits or more are compared as doubles here: maximum, minimum, const, enum and uniqueItems on them may be wrong'));
@@ -1339,9 +1342,9 @@ async function doRepair() {
   const gen = loadGen;
   await flushEdits(); // the worker repairs its copy: give it the last keystrokes
   // (valid JSON: nothing to repair -- "repaired" was said for a no-op)
-  if (!state.hasError) { tell('nothing to repair — the document is valid'); return; }
+  if (!state.hasError) { tell(state.errorsTotal ? 'nothing to repair — the JSON parses; the problems listed are warnings' : 'nothing to repair — the document is valid'); return; }
   // (values JSON has not, turned into others by the repair: said)
-  const odd = /(?:^|[\s,[:])(?:NaN|-?Infinity|undefined)(?=[\s,\]}]|$)/.test(currentText());
+  const odd = /(?:^|[\s,[:])(?:NaN|-?Infinity|undefined)(?=[\s,\]}]|$)/.test(currentText().replace(/"(?:[^"\\\n]|\\.)*"/g, '""')); // (not in a string: "say NaN now")
   const before = code.isEditor ? null : { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind }; // (its line ends as it came)
   const sent0 = editsSent;
   let res;
@@ -1443,8 +1446,8 @@ async function runJq() {
     if (r.partialSkipped) box.append(fineLi('(outputs before the error are not shown for a document this large)'));
     return;
   }
-  // (a JSONPath run since took the list: the jq result replaces it, as a group)
-  if (box.getAttribute('role') !== 'group') { box.replaceChildren(); box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'jq result'); box.removeAttribute('aria-activedescendant'); }
+  // (a JSONPath run since took the list: the later ask's -- the jq result dropped, not over it)
+  if (box.getAttribute('role') !== 'group') return;
   const text = r.out ?? '';
   if (!text.trim()) { box.append(fineLi('jq: no output')); announce('jq: no output'); return; } // (`empty`, `select(false)`)
   // (typed into while it ran: its result is of the text before -- said, as an
@@ -1738,7 +1741,7 @@ let escMenu = false;
 window.addEventListener('keydown', (e) => {
   // (a menu's own Escape only when the focus is in it or on its button: the
   // site switcher's, left open with the focus gone, held Escape everywhere)
-  if (e.key === 'Escape') { const m = document.querySelector('[role="menu"]:not([hidden])'); escMenu = !!m && !!e.target && (m.contains(e.target) || (!!m.id && !!e.target.getAttribute && e.target.getAttribute('aria-controls') === m.id)); }
+  if (e.key === 'Escape') { const m = document.querySelector('[role="menu"]:not([hidden])'); escMenu = !!m && !!e.target && (m.contains(e.target) || (!!m.parentElement && m.parentElement.contains(e.target)) || (!!m.id && !!e.target.getAttribute && e.target.getAttribute('aria-controls') === m.id)); }
   if ((e.key === 'Enter' || e.key === 'Escape' || e.keyCode === 229) && (e.isComposing || e.keyCode === 229) && !(e.target && e.target.closest && e.target.closest('.cm-editor'))) e.stopImmediatePropagation();
 }, true);
 window.addEventListener('keydown', (e) => {

@@ -253,11 +253,15 @@ function tableCell(el, col) {
 // Cut first: a 1 MB "1000…" quoted whole took 12 s to draw; the cut part
 // tested, so 200 digits are quoted as the tree quotes them)
 const LOOKS_TYPED = /^(?:|null|true|false|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?(?:NaN|Infinity))$/;
-const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff]/g;
 const cellString = (v) => {
   const long = v.length > 120, t = long ? cutText(v, 120) : v;
   if (LOOKS_TYPED.test(t.trim())) { const q = JSON.stringify(t); return long ? q.slice(0, -1) + '…' : q; }
-  return t.replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>') + (long ? '…' : '');
+  // (the code points counted in the cut: 120 NULs drew 961 characters)
+  const r = t.replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
+  if (r.length <= 120) return r + (long ? '…' : '');
+  let cut = r.slice(0, 120); const lt = cut.lastIndexOf('<U+'); if (lt >= 0 && cut.indexOf('>', lt) < 0) cut = cut.slice(0, lt);
+  return cutText(cut, cut.length) + '…';
 };
 function cellText(n) {
   switch (n.type) {

@@ -17,7 +17,21 @@ function placed(e) {
   return { message: e.message, path: e.instancePath };
 }
 
-export async function runValidate(schemaText, doc) {
+// (a "format" keyword or a "__proto__" property in the schema -- not a
+// property named "format": walked as a schema, its maps' keys as names)
+const MAPS = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas']);
+function scan(s, out, depth = 0) {
+  if (!s || typeof s !== 'object' || depth > 200) return out;
+  if (Array.isArray(s)) { for (const x of s) scan(x, out, depth + 1); return out; }
+  if (typeof s.format === 'string') out.formats = true;
+  for (const [k, v] of Object.entries(s)) {
+    if (MAPS.has(k) && v && typeof v === 'object' && !Array.isArray(v)) { if (k === 'properties' && Object.prototype.hasOwnProperty.call(v, '__proto__')) out.proto = true; for (const x of Object.values(v)) scan(x, out, depth + 1); }
+    else if (k !== 'enum' && k !== 'const' && k !== 'examples' && k !== 'default') scan(v, out, depth + 1);
+  }
+  return out;
+}
+
+export async function runValidate(schemaText, doc, ready) {
   const Ajv = (await loadLib(new URL('../vendor/ajv2020.mjs', import.meta.url), 'the schema validator')).default;
   // (ownProperties: a document member only -- not an object's inherited
   // "constructor"; multipleOfPrecision: 0.3 is a multiple of 0.1, which a
@@ -41,14 +55,15 @@ export async function runValidate(schemaText, doc) {
     const old = parts.some((p) => /items must be object,boolean/.test(p)) && Array.isArray(schema.items);
     throw new Error(`schema is invalid: ${parts.join('; ')}${old ? ' — "items" as an array is draft-07\'s form: 2020-12 calls it "prefixItems"' : ''}`);
   }
+  if (ready) ready();
   const valid = validateFn(doc);
   const all = validateFn.errors || [];
-  return { valid, errors: all.slice(0, SHOWN_ERRORS).map(placed), total: all.length, formats: /"format"\s*:/.test(schemaText), proto: /"__proto__"\s*:/.test(schemaText) };
+  return { valid, errors: all.slice(0, SHOWN_ERRORS).map(placed), total: all.length, ...scan(schema, { formats: false, proto: false }) };
 }
 
 if (typeof WorkerGlobalScope !== 'undefined' && typeof self !== 'undefined' && !self.__jpDocWorker) {
   self.onmessage = async (e) => {
-    try { self.postMessage(await runValidate(e.data.schemaText, e.data.doc)); } catch (err) {
+    try { self.postMessage(await runValidate(e.data.schemaText, e.data.doc, () => self.postMessage({ ready: true }))); } catch (err) {
       // (a schema's $ref loop or a schema nested past the stack: the schema's, not the document's)
       if (err instanceof RangeError && /call stack/i.test(err.message)) self.postMessage({ error: 'validation ran out of stack — the schema refers to itself in a loop or nests too deeply, or the document nests too deeply' });
       else self.postMessage({ error: String((err && err.message) || err) });
