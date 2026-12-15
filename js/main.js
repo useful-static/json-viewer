@@ -5,7 +5,7 @@
 import { parsePath, formatPath, jsonPath, partsKey } from './path.js';
 import { shownText, jsonShown } from './fuzzy.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP } from './share.js';
-import { MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, tooLarge, firstProblems, cutText, bareWords } from './limits.js';
+import { MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, tooLarge, firstProblems, cutText, repairNote } from './limits.js';
 import { createTree } from './tree-view.js';
 import { createCode } from './code-view.js';
 import { createTable } from './table-view.js';
@@ -13,7 +13,7 @@ import { createGraph } from './graph-view.js';
 import { collectTexts, resultDocument } from './tree-query.js';
 import { createEditor } from './editor.js';
 import { previewLabel } from './preview.js';
-import { shelfSave, shelfList, shelfLoad, shelfDelete } from './shelf.js';
+import { shelfSave, shelfList, shelfLoad, shelfDelete, onShelfChange } from './shelf.js';
 import { createFold } from './fold.js';
 import { createMenus } from './menus.js';
 import { looksLikeYaml, isYamlName } from './yaml.js';
@@ -437,6 +437,9 @@ function applyParsed(res, text, opts = {}) {
   // (null: the editor holds it -- but an edit's reply that comes after Done,
   // or while a text fills the editor, keeps the text held: it was the
   // document's, and Download, Copy and Edit read it)
+  // (the same text back -- a read-only Format of a formatted document: nothing
+  // changed, as the editor's sameText says)
+  const unchanged = opts.sameText || (text != null && text === state.text);
   if (text != null || (code.isEditor && !code.isFilling())) state.text = text;
   state.len = text != null ? text.length : opts.len; state.rootDesc = res.root; state.errors = res.errors; state.stats = res.stats;
   // (the worker sends the first problems: how many, and whether any is an error)
@@ -500,11 +503,11 @@ function applyParsed(res, text, opts = {}) {
   if (!opts.fromEdit) {
     const vb = $('validateerrors');
     if (!opts.keepTree) vb.replaceChildren();
-    else if (vb.children.length && !vb.querySelector('.stale')) { const li = fineLi('the document changed since — validate it again'); li.classList.add('stale'); vb.prepend(li); }
+    else if (!unchanged && vb.children.length && !vb.querySelector('.stale')) { const li = fineLi('the document changed since — validate it again'); li.classList.add('stale'); vb.prepend(li); }
   }
-  if (!opts.sameText) {
+  if (!unchanged) {
     schemaFollows(!!opts.fromEdit);
-    if (!$('share').hidden) { const inShare = $('share').contains(document.activeElement); $('share').hidden = true; syncPressed(); if (inShare) $('tree').focus(); }
+    if (!$('share').hidden) closePanel('share'); // (the focus, if inside, to its button or the view shown)
   }
   // after an edit the selected node moved or changed: its desc read again
   // (copy-node takes its range from it) and the table it shows read again --
@@ -590,7 +593,10 @@ function keepShown() {
   if (!shownEntry || !state.rootDesc) return;
   const text = String(asLoaded(currentText() ?? '')); // (its line ends as it came: Back gave its \n copy)
   entryDocs.delete(shownEntry);
-  if (text && text.length <= ENTRY_MAX) entryDocs.set(shownEntry, { text, bom: state.bom, kind: state.kind, name: state.name, nameUrl: state.nameUrl, parts: state.selectedParts ? [...state.selectedParts] : [] }); // (and the node selected)
+  // (its edits, if none is saved anywhere, kept as edits: Back brought the
+  // text back as if loaded so, and a reload lost it unasked)
+  const dirty = docUnsaved(), orig = dirty ? (typedDoc ? '' : state.orig ?? '') : undefined;
+  if (text && text.length <= ENTRY_MAX) entryDocs.set(shownEntry, { text, bom: state.bom, kind: state.kind, name: state.name, nameUrl: state.nameUrl, parts: state.selectedParts ? [...state.selectedParts] : [], dirty, orig }); // (and the node selected)
   while (entryDocs.size > ENTRY_KEEP) entryDocs.delete(entryDocs.keys().next().value);
 }
 async function loadText1(text, opts) {
@@ -811,7 +817,10 @@ async function onNav1() {
   if (kept) {
     // (as it was left; the address stays the entry's own)
     navLoad = true;
-    if (await asLoad(() => loadText1(kept.text, { yaml: kept.kind === 'yaml', name: kept.name ?? undefined, nameUrl: kept.nameUrl, parts: kept.parts, bom: kept.bom }))) shownEntry = id;
+    if (await asLoad(() => loadText1(kept.text, { yaml: kept.kind === 'yaml', name: kept.name ?? undefined, nameUrl: kept.nameUrl, parts: kept.parts, bom: kept.bom }))) {
+      shownEntry = id;
+      if (kept.dirty) { state.orig = kept.orig; typedDoc = false; keptText = null; } // (still edited: leaving asks)
+    }
   } else if (frag) {
     navLoad = true;
     if (await openShare(frag, frag.path ?? params.get('path'))) { shownEntry = nextEntry(); history.replaceState({ jp: shownEntry }, '', fragOnly(frag, params)); }
@@ -965,7 +974,12 @@ function copyNode() {
     // its own under "k:", the entry is the line before's)
     const all = currentText(), ls = all.lastIndexOf('\n', d.start - 1) + 1;
     let lead = all.slice(ls, d.start).replace(/(?:[&!]\S*\s+)+$/, '');
-    if (!lead.trim() && ls > 0) lead = all.slice(all.lastIndexOf('\n', ls - 2) + 1, ls - 1).replace(/\r$/, '').replace(/\s*(?:#.*)?$/, '').replace(/(?:\s+[&!]\S*)+$/, '');
+    // (blank and comment-only lines between them passed over)
+    for (let e = ls; !lead.trim() && e > 0;) {
+      const s = all.lastIndexOf('\n', e - 2) + 1;
+      lead = all.slice(s, e - 1).replace(/\r$/, '').replace(/\s*(?:#.*)?$/, '').replace(/(?:\s+[&!]\S*)+$/, '');
+      e = s;
+    }
     const dash = /^(.*)-\s*$/.exec(lead);
     const p = dash ? dash[1].length : /^(?:\s*-\s+)*\s*/.exec(lead)[0].length;
     if (p > 0) { copyText(t.replace(new RegExp('\\n {1,' + p + '}', 'g'), '\n'), 'value'); return true; }
@@ -1088,6 +1102,11 @@ function wellFormed(text, type) {
 // asks from the start; one pasted is on the clipboard still, a file's in it)
 function unsaved() {
   if (pasteTyped && $('paste').value.trim() && $('paste').getClientRects().length) return true;
+  // (another entry's edits, kept for Back only: in memory, nowhere else)
+  for (const [id, e] of entryDocs) if (e.dirty && id !== shownEntry) return true;
+  return docUnsaved();
+}
+function docUnsaved() {
   const t = currentText();
   if (!t || t === keptText) return false;
   const base = typedDoc ? '' : state.orig ?? '';
@@ -1442,7 +1461,6 @@ async function doRepair() {
   if (!state.hasError) { tell(state.errorsTotal ? 'nothing to repair — the JSON parses; the problems listed are warnings' : 'nothing to repair — the document is valid'); return; }
   // (values JSON has not, turned into others by the repair: said)
   const orig0 = currentText();
-  const bare = bareWords(orig0); // (a walk, not a replace -- that overflowed on a 10 M string)
   const before = code.isEditor ? null : { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind }; // (its line ends as it came)
   const sent0 = editsSent;
   let res;
@@ -1463,7 +1481,8 @@ async function doRepair() {
   }
   applyParsed(res, res.text, { keepTree: true, undoable: true });
   preRepair = before; if (before) before.after = currentText();
-  // (bare -- outside strings and comments -- none survives into JSON: each went)
+  // (said by the text before and after: limits.js repairNote)
+  const bare = repairNote(orig0, currentText()); // (walks, not replaces -- that overflowed on a 10 M string)
   const made = [bare.nan && 'NaN and Infinity became strings', bare.undef && 'undefined became null'].filter(Boolean).join(', ');
   tell((before ? 'repaired — Ctrl+Z puts the original back' : 'repaired') + (made ? ` (${made})` : ''));
 }
@@ -1648,6 +1667,7 @@ async function refreshGraph() {
   graph.setModel(r);
   if (r.truncated) tell('graph truncated to 200 nodes');
 }
+onShelfChange(() => { if (!$('shelfpanel').hidden) refreshShelf(); }); // (a save or delete in another tab: this list shown again)
 function toggleShelf() { const p = $('shelfpanel'); p.hidden = !p.hidden; if (!p.hidden) { refreshShelf(); focusPanel('shelfpanel'); } syncPressed(); }
 async function refreshShelf() {
   const box = $('shelflist'); box.replaceChildren();
@@ -1680,7 +1700,7 @@ function doSaveShelf() {
 // (the browser's own words, where it has some: a quota error's message is
 // empty -- "shelf: " was all that was said)
 function shelfError(err) {
-  if (err && err.name === 'QuotaExceededError') return 'not saved: the browser’s storage for this site is full';
+  if (err && err.name === 'QuotaExceededError') return 'not saved: the browser’s storage for this site is full — Download saves it as a file instead (a deleted document may not free its room until the browser compacts its storage)';
   return (err && err.message) || 'the browser refused it';
 }
 async function doShelfSave() {
@@ -1904,7 +1924,15 @@ function closePanel(id) {
   p.hidden = true; syncPressed();
   if (!inside) return;
   const back = opener.get(id) || openerOf($(PANEL_BUTTON[id]));
-  if (back && back.isConnected && back.getClientRects().length > 0) back.focus(); else $('tree').focus();
+  if (back && back.isConnected && back.getClientRects().length > 0) back.focus(); else focusShownView();
+}
+// (the view shown, focusable: the tree hidden under the table, its focus()
+// did nothing -- and the focus fell to <body>)
+function focusShownView() {
+  for (const id of ['tree', 'tablepane', 'graphpane', 'code', 'sharebtn']) {
+    const el = $(id); if (!el || el.getClientRects().length === 0) continue;
+    el.focus(); if (document.activeElement === el || el.contains(document.activeElement)) return;
+  }
 }
 function closePanels() { $('search').hidden = true; $('helpbox').hidden = true; $('share').hidden = true; $('insightpanel').hidden = true; $('schemapanel').hidden = true; $('transformpanel').hidden = true; $('diffpanel').hidden = true; $('shelfpanel').hidden = true; }
 
@@ -1922,8 +1950,34 @@ createMenus(document.querySelector('#tb .tools'));
 createFold({ row: document.querySelector('#tb .tools'), more: $('more'), btn: $('morebtn'), panel: $('morepanel') });
 initA11y();
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js').catch(() => {});
+  // (a tab left open asks for a new version when it is shown again, and each
+  // half hour: the browser asks only on a navigation, and a tab open for a
+  // day ran its later files from the next version unaware)
+  navigator.serviceWorker.register('./sw.js').then((reg) => {
+    const ask = () => { if (navigator.onLine) reg.update().catch(() => {}); };
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') ask(); });
+    setInterval(ask, 30 * 60 * 1000);
+  }).catch(() => {});
+  // (a new version took over while this tab was open: its later files -- a
+  // worker, a library loaded on first use -- come from that version; said,
+  // not left to break. Not on the first install: no version before it)
+  // (the first install's own claim of this tab is no update: the next one is)
+  let hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) updateNote(); hadController = true; });
   // (online: the offline copy brought to this version, once the page is up)
   if (navigator.onLine) setTimeout(() => navigator.serviceWorker.ready.then((r) => r.active && r.active.postMessage('refresh')).catch(() => {}), 1000);
 }
 boot();
+window.__jpStarted = true; // (js/boot-check.js: the modules linked and ran)
+function updateNote() {
+  if ($('updatenote')) return;
+  const p = document.createElement('p');
+  p.id = 'updatenote'; p.className = 'updatenote'; p.setAttribute('role', 'status');
+  p.textContent = 'json.place was updated. Reload this tab to use the new version' + (unsaved() ? ' — save or download your edits first. ' : '. ');
+  const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Reload';
+  b.addEventListener('click', () => location.reload());
+  const x = document.createElement('button'); x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label', 'Dismiss');
+  x.addEventListener('click', () => p.remove());
+  p.append(b, x);
+  document.body.append(p);
+}

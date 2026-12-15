@@ -13,8 +13,11 @@ function open() {
   let settled = false;
   return new Promise((res, rej) => {
     // (none: a private window, or storage turned off -- said, not "reading 'open'")
-    if (!globalThis.indexedDB) { rej(new Error('the shelf needs the browser’s storage for this site, which is off here (a private window?)')); return; }
-    const r = indexedDB.open(DB, 2);
+    // (blocked, its getter throws -- cookies off for the site: the browser's
+    // "Access is denied for this document" said nothing of the shelf)
+    let idb = null; try { idb = globalThis.indexedDB; } catch { /* (blocked) */ }
+    if (!idb) { rej(new Error(OFF)); return; }
+    let r; try { r = idb.open(DB, 2); } catch (err) { rej(said(err)); return; }
     r.onupgradeneeded = () => {
       const db = r.result;
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' });
@@ -34,11 +37,24 @@ function open() {
       r.result.onversionchange = () => r.result.close(); // (a newer version in another tab: this one's let go)
       res(r.result);
     };
-    r.onerror = () => { if (settled) blocked = null; rej(r.error); };
+    r.onerror = () => { if (settled) blocked = null; rej(said(r.error)); };
     // (another tab holds an older version open: it waited, saying nothing)
     r.onblocked = () => { settled = true; rej(blocked = new Error('the shelf is open in another tab of an older json.place — reload that tab')); };
   });
 }
+const OFF = 'the shelf needs the browser’s storage for this site, which is off or blocked here (a private window, or cookies blocked for this site) — viewing, editing and sharing still work';
+// (the browser's words for a database it will not open, said as what to do)
+function said(err) {
+  if (err && err.name === 'VersionError') return new Error('a newer json.place changed the saved documents — reload this tab');
+  if (err && (err.name === 'SecurityError' || /denied/i.test(err.message || ''))) return new Error(OFF);
+  if (err && err.name === 'UnknownError') return new Error('the browser could not open its storage for this site — viewing, editing and sharing still work'); // ("Internal error opening backing store")
+  return err || new Error('the shelf could not be opened');
+}
+// (the other tabs' shelf lists told of a save or a delete here: an open list
+// in another tab said "no saved documents" after one was saved)
+const chan = typeof BroadcastChannel === 'function' ? new BroadcastChannel('jp-shelf') : null;
+export function onShelfChange(fn) { if (chan) chan.onmessage = () => fn(); }
+const changed = () => { try { if (chan) chan.postMessage('changed'); } catch { /* (closed) */ } };
 const metaOf = (d) => ({ id: d.id, name: d.name, kind: d.kind || 'json', savedAt: d.savedAt, size: (d.text || '').length });
 // one transaction: its request's result once it commits. A transaction that
 // aborts -- the disk full (QuotaExceededError aborts it, firing no error
@@ -64,6 +80,7 @@ export async function shelfSave(name, text, kind = 'json', { bom = false } = {})
   const id = (name || 'document') + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
   const doc = { id, name: name || 'document', text, kind, savedAt: Date.now(), ...(bom ? { bom: true } : {}) }; // (a BOM file's mark kept: reopened, Download wrote it without)
   await tx('readwrite', ([d, m]) => { m.put(metaOf(doc)); return d.put(doc); }, [STORE, META]);
+  changed();
   return id;
 }
 // (names, kinds, dates: no text read)
@@ -73,4 +90,4 @@ export async function shelfList() {
 }
 // (undefined: no such document -- deleted, in another tab perhaps)
 export function shelfLoad(id) { return tx('readonly', (s) => s.get(id)); }
-export function shelfDelete(id) { return tx('readwrite', ([d, m]) => { m.delete(id); return d.delete(id); }, [STORE, META]); }
+export async function shelfDelete(id) { await tx('readwrite', ([d, m]) => { m.delete(id); return d.delete(id); }, [STORE, META]); changed(); }

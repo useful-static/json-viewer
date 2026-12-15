@@ -94,25 +94,31 @@ export function fuzzyScorer(query) {
 const COMPOSES = /[ऀ-෿ༀ-႟ᄀ-ᅟᬀ-᭿⫝̸יִ-ﭏ\ud834]/;
 function placeIn(text, t, at) {
   if (text.toLowerCase().length === text.length && !COMPOSES.test(text)) {
-    let k = 0, f = 0;
-    while (k < text.length) {
-      let e = k + 1;
-      while (e < text.length && isMark(text.charCodeAt(e))) e++;
-      const c = text.charCodeAt(k);
-      const w = e === k + 1 ? (c === 0xdf || c === 0x1e9e ? 2 : 1) : fold(text.slice(k, e)).length; // (ẞ lower is ß)
-      if (f + w > at) {
-        // (part of it may still fit: x + a mark that does not compose)
-        for (let j = e - 1; j > k; j--) if (f + fold(text.slice(k, j)).length <= at) return j;
-        break;
-      }
-      f += w; k = e;
-    }
-    return k;
+    const k = walkTo(text, at);
+    // (checked: a composition the walk does not know of -- Arabic hamza
+    // marks, CJK compatibility forms -- put the preview 300 places early)
+    if (fold(text.slice(0, k)).length <= at && (k === text.length || fold(text.slice(0, k + 1)).length > at)) return k;
   }
   let lo = 0, hi = Math.min(text.length, 3 * at + 64);
   if (hi < text.length && fold(text.slice(0, hi)).length <= at) hi = text.length;
   while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (fold(text.slice(0, mid)).length <= at) lo = mid; else hi = mid - 1; }
   return lo;
+}
+function walkTo(text, at) {
+  let k = 0, f = 0;
+  while (k < text.length) {
+    let e = k + 1;
+    while (e < text.length && isMark(text.charCodeAt(e))) e++;
+    const c = text.charCodeAt(k);
+    const w = e === k + 1 ? (c === 0xdf || c === 0x1e9e ? 2 : 1) : fold(text.slice(k, e)).length; // (ẞ lower is ß)
+    if (f + w > at) {
+      // (part of it may still fit: x + a mark that does not compose)
+      for (let j = e - 1; j > k; j--) if (f + fold(text.slice(k, j)).length <= at) return j;
+      break;
+    }
+    f += w; k = e;
+  }
+  return k;
 }
 // A match's preview: the text from a little before where it matched (a
 // "NEEDLE" after 5,000 z's showed z's only), hidden characters by code point
