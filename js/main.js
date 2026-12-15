@@ -454,7 +454,7 @@ function applyParsed(res, text, opts = {}) {
   renderLint();
   // (written only when it changes: a live region says each write -- ten edits
   // said the same line ten times)
-  const st = (state.kind === 'yaml' ? 'YAML · ' : '') + `${fmtBytes(res.stats.bytes)} · ${res.stats.nodes.toLocaleString()} nodes · depth ${res.stats.depth}` +
+  const st = (state.kind === 'yaml' ? 'YAML · ' : '') + `${fmtBytes(res.stats.bytes)} · ${res.stats.nodes.toLocaleString()} node${res.stats.nodes === 1 ? '' : 's'} · depth ${res.stats.depth}` +
     (state.errorsTotal ? ` · ${state.errorsTotal.toLocaleString()} problem${state.errorsTotal > 1 ? 's' : ''}` : ' · valid');
   if ($('status').textContent !== st) $('status').textContent = st;
   // (the document's name: kept across a Format, a Repair or an edit -- it
@@ -566,8 +566,8 @@ function pageUrl(src, path = null) {
   // (?path= kept with ?src=: the link still selects that node -- README)
   const want = location.pathname + (src ? '?src=' + encodeURIComponent(src) + (path ? '&path=' + encodeURIComponent(path) : '') : '');
   shownEntry = nextEntry();
-  if (pushFor && pushFor === loadGen) history.pushState({ jp: shownEntry }, '', want);
-  else history.replaceState({ jp: shownEntry }, '', want);
+  if (pushFor && pushFor === loadGen) { pushed(); history.pushState(hstate(), '', want); }
+  else history.replaceState(hstate(), '', want);
   pushFor = 0;
 }
 // (before a load replaces the document shown: it kept, the next address a new entry)
@@ -584,6 +584,15 @@ function leaving() {
 // An entry with neither shows what its address names, or the empty page.
 const entryDocs = new Map();
 let shownEntry = 0, entrySeq = 0;
+// (each entry's place in the history, in its state: a new entry pushed cuts
+// the ones after it from the history, and their edits can no longer be
+// reached -- "leave?" asked over them still)
+let shownPos = (history.state && history.state.pos) || 0;
+const hstate = () => ({ jp: shownEntry, pos: shownPos });
+function pushed() {
+  for (const [id, e] of [...entryDocs]) if (e.pos > shownPos) entryDocs.delete(id);
+  shownPos++;
+}
 // (an id is this page load's: entries from before a reload keep theirs,
 // which must name nothing kept now)
 const ENTRY_RUN = Math.random().toString(36).slice(2, 10);
@@ -596,8 +605,15 @@ function keepShown() {
   // (its edits, if none is saved anywhere, kept as edits: Back brought the
   // text back as if loaded so, and a reload lost it unasked)
   const dirty = docUnsaved(), orig = dirty ? (typedDoc ? '' : state.orig ?? '') : undefined;
-  if (text && text.length <= ENTRY_MAX) entryDocs.set(shownEntry, { text, bom: state.bom, kind: state.kind, name: state.name, nameUrl: state.nameUrl, parts: state.selectedParts ? [...state.selectedParts] : [], dirty, orig }); // (and the node selected)
-  while (entryDocs.size > ENTRY_KEEP) entryDocs.delete(entryDocs.keys().next().value);
+  // (an edited one kept whatever its size, and dropped last: a 9 MB edit, or
+  // one under 8 pastes after it, went unasked)
+  if (text && (dirty || text.length <= ENTRY_MAX)) entryDocs.set(shownEntry, { text, bom: state.bom, kind: state.kind, name: state.name, nameUrl: state.nameUrl, parts: state.selectedParts ? [...state.selectedParts] : [], dirty, orig, pos: shownPos }); // (and the node selected)
+  while (entryDocs.size > ENTRY_KEEP) {
+    let drop = null;
+    for (const [id, e] of entryDocs) if (!e.dirty) { drop = id; break; }
+    if (drop == null) break;
+    entryDocs.delete(drop);
+  }
 }
 async function loadText1(text, opts) {
   let res;
@@ -794,7 +810,7 @@ addEventListener('hashchange', () => {
   const seen = navSeen === location.href; navSeen = null;
   if (seen) return;
   // (#notes, a link within the page: no document's -- it closed the one open)
-  if (!readShareFragment(location.hash) && state.rootDesc && !(history.state && history.state.jp)) { history.replaceState({ jp: shownEntry }, ''); return; }
+  if (!readShareFragment(location.hash) && state.rootDesc && !(history.state && history.state.jp)) { history.replaceState(hstate(), ''); return; }
   onNav();
 });
 async function onNav() {
@@ -807,9 +823,10 @@ async function onNav1() {
   // document, popstate coming before hashchange)
   // (a bare '#' too: location.hash is '' for it)
   if (state.rootDesc && !(history.state && history.state.jp) && (location.hash || location.href.endsWith('#')) && !readShareFragment(location.hash)) {
-    history.replaceState({ jp: shownEntry }, ''); keepShown(); return;
+    keepShown(); pushed(); history.replaceState(hstate(), ''); return; // (a link within the page: an entry of its own, after the one left)
   }
   keepShown();
+  if (history.state && history.state.pos != null) shownPos = history.state.pos;
   const id = history.state && history.state.jp;
   const kept = id ? entryDocs.get(id) : null;
   const frag = readShareFragment(location.hash);
@@ -823,7 +840,7 @@ async function onNav1() {
     }
   } else if (frag) {
     navLoad = true;
-    if (await openShare(frag, frag.path ?? params.get('path'))) { shownEntry = nextEntry(); history.replaceState({ jp: shownEntry }, '', fragOnly(frag, params)); }
+    if (await openShare(frag, frag.path ?? params.get('path'))) { shownEntry = nextEntry(); history.replaceState(hstate(), '', fragOnly(frag, params)); }
   } else if (params.get('src') || params.get('url')) { navLoad = true; await openSrc(params.get('src') || params.get('url'), params.get('path')); }
   else if (state.rootDesc || loading) {
     newDoc(); shownEntry = 0;
@@ -862,7 +879,7 @@ async function boot() {
   await initCode();
   const frag = readShareFragment(location.hash);
   const params = new URLSearchParams(location.search);
-  if (frag) { if (await openShare(frag, frag.path ?? params.get('path'))) { shownEntry = nextEntry(); history.replaceState({ jp: shownEntry }, '', fragOnly(frag, params)); } return; }
+  if (frag) { if (await openShare(frag, frag.path ?? params.get('path'))) { shownEntry = nextEntry(); history.replaceState(hstate(), '', fragOnly(frag, params)); } return; }
   // src is the name, as on cad.place. url still opens a link already shared.
   const url = params.get('src') || params.get('url');
   if (url) { openSrc(url, params.get('path')); return; }
@@ -976,7 +993,7 @@ function copyNode() {
     let lead = all.slice(ls, d.start).replace(/(?:[&!]\S*\s+)+$/, '');
     // (blank and comment-only lines between them passed over)
     for (let e = ls; !lead.trim() && e > 0;) {
-      const s = all.lastIndexOf('\n', e - 2) + 1;
+      const s = e >= 2 ? all.lastIndexOf('\n', e - 2) + 1 : 0; // (lastIndexOf at -1 is at 0: a blank first line kept e at 1, the tab hung)
       lead = all.slice(s, e - 1).replace(/\r$/, '').replace(/\s*(?:#.*)?$/, '').replace(/(?:\s+[&!]\S*)+$/, '');
       e = s;
     }
@@ -990,7 +1007,7 @@ function copyNode() {
 // an action on the open document: none, and it says so (it downloaded an
 // empty file, "copied" nothing, shared an empty link)
 function haveDoc() { if (state.rootDesc || state.len || (code && code.isEditor && code.getText().trim())) return true; // (the editor's text: typing not yet parsed counts)
-  tell('no document open — open, paste or drop one first'); return false; }
+  tell($('viewer').hidden ? 'no document open — open, paste or drop one first' : 'the document is empty — nothing in it to use'); return false; } // (an empty file open: "no document open" under its status)
 // the downloads' name: the opened file's, its extension replaced
 // (a URL's last path part, decoded -- never its query, a token in it; a
 // file's name as it is -- "report #3.json")
@@ -1062,7 +1079,8 @@ function docTitle() {
 }
 function docBase() {
   let n = docName();
-  n = n.replace(/\.(json|jsonc|json5|geojson|ndjson|jsonl|ya?ml|csv|tsv|txt)(\.gz)?$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
+  // (a bare .gz too: "data.gz" downloaded as data.gz.json)
+  n = n.replace(/\.gz$/i, '').replace(/\.(json|jsonc|json5|geojson|ndjson|jsonl|ya?ml|csv|tsv|txt)$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
     .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/[\u034f\u2060-\u2065\u200b\ufeff\u115f\u1160\u3164\uffa0]/g, '') // (invisible: the title drops them too; a ZWJ as there -- direction controls: "photo\u202Egpj.json" read as another extension)
     .replace(/^[.\s]+/, '').trim(); // (leading dots: a hidden file, or "..")
@@ -1141,7 +1159,7 @@ function asLoaded(t, { bom = false } = {}) {
   else out = state.crlf && !t.includes('\r') ? t.replace(/\n/g, '\r\n') : t;
   return bom && state.bom ? '\uFEFF' + out : out;
 }
-function doDownload() { if (!haveDoc()) return; keptText = currentText(); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + '.yaml'); else saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.json'); }
+function doDownload() { if (!haveDoc()) return; keptText = currentText(); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + '.yaml'); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.json'); }
 // the document in the other language: a JSON one as YAML (worker: yaml.js
 // jsonToYaml; numbers as written, an exponent as YAML 1.1 reads it too), a YAML one as the JSON it converts to
 async function doExportYaml() {
@@ -1222,7 +1240,7 @@ function newDoc() {
   $('viewer').hidden = true; $('empty').hidden = false; $('lint').hidden = true;
   $('paste').value = ''; $('status').textContent = ''; $('selpath').textContent = '$';
   document.title = 'json.place';
-  if (push) history.pushState(null, '', location.pathname); else history.replaceState(null, '', location.pathname);
+  if (push) { pushed(); history.pushState({ pos: shownPos }, '', location.pathname); } else history.replaceState({ pos: shownPos }, '', location.pathname);
   shownEntry = 0;
 }
 
@@ -1669,9 +1687,17 @@ async function refreshGraph() {
 }
 onShelfChange(() => { if (!$('shelfpanel').hidden) refreshShelf(); }); // (a save or delete in another tab: this list shown again)
 function toggleShelf() { const p = $('shelfpanel'); p.hidden = !p.hidden; if (!p.hidden) { refreshShelf(); focusPanel('shelfpanel'); } syncPressed(); }
+// (one list at a time, built after it is read: three saves in another tab
+// at once listed 18 rows for 6; the row focused kept focused)
+let shelfGen = 0;
 async function refreshShelf() {
-  const box = $('shelflist'); box.replaceChildren();
-  let items; try { items = await shelfList(); } catch (err) { box.append(fineLi('shelf: ' + err.message)); return; }
+  const box = $('shelflist'), g = ++shelfGen;
+  const had = box.contains(document.activeElement) ? [...box.querySelectorAll('button')].indexOf(document.activeElement) : -1;
+  let items, fail = null; try { items = await shelfList(); } catch (err) { fail = err; }
+  if (g !== shelfGen) return;
+  box.replaceChildren();
+  if (had >= 0) queueMicrotask(() => { const bs = box.querySelectorAll('button'); if (bs.length) bs[Math.min(had, bs.length - 1)].focus(); else $('shelfname').focus(); });
+  if (fail) { box.append(fineLi('shelf: ' + fail.message)); return; }
   if (!items.length) { box.append(fineLi('no saved documents')); return; }
   for (const it of items) {
     const li = document.createElement('li');
@@ -1950,23 +1976,29 @@ createMenus(document.querySelector('#tb .tools'));
 createFold({ row: document.querySelector('#tb .tools'), more: $('more'), btn: $('morebtn'), panel: $('morepanel') });
 initA11y();
 if ('serviceWorker' in navigator) {
-  // (a tab left open asks for a new version when it is shown again, and each
-  // half hour: the browser asks only on a navigation, and a tab open for a
-  // day ran its later files from the next version unaware)
-  navigator.serviceWorker.register('./sw.js').then((reg) => {
-    const ask = () => { if (navigator.onLine) reg.update().catch(() => {}); };
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') ask(); });
-    setInterval(ask, 30 * 60 * 1000);
-  }).catch(() => {});
-  // (a new version took over while this tab was open: its later files -- a
-  // worker, a library loaded on first use -- come from that version; said,
-  // not left to break. Not on the first install: no version before it)
-  // (the first install's own claim of this tab is no update: the next one is)
-  let hadController = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) updateNote(); hadController = true; });
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
   // (online: the offline copy brought to this version, once the page is up)
   if (navigator.onLine) setTimeout(() => navigator.serviceWorker.ready.then((r) => r.active && r.active.postMessage('refresh')).catch(() => {}), 1000);
 }
+// (a tab left open, a newer json.place live: said when the tab is shown again
+// and each half hour, at most once in 10 minutes -- its later files, a
+// worker or a library loaded on first use, come from the newer one. By the
+// build's name (stamp-version.sh), not by the service worker's taking over:
+// that was said to a tab already on the new version, and not at all when
+// sw.js was the same. The offline copy brought up to date with it)
+const myVersion = document.querySelector('meta[name="jp-version"]')?.content || 'dev';
+let versionAsked = 0;
+async function checkVersion() {
+  if (myVersion === 'dev' || !navigator.onLine || document.visibilityState !== 'visible' || $('updatenote')) return;
+  if (Date.now() - versionAsked < 10 * 60 * 1000) return;
+  versionAsked = Date.now();
+  let live; try { const r = await fetch('./version.txt', { cache: 'no-store' }); if (!r.ok) return; live = (await r.text()).trim(); } catch { return; }
+  if (!/^[0-9a-f]{16}$/.test(live) || live === myVersion) return;
+  updateNote();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistration().then((reg) => reg && reg.update()).catch(() => {});
+}
+document.addEventListener('visibilitychange', checkVersion);
+setInterval(checkVersion, 30 * 60 * 1000);
 boot();
 window.__jpStarted = true; // (js/boot-check.js: the modules linked and ran)
 function updateNote() {

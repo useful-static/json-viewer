@@ -8,6 +8,7 @@ package-lock.json
 deps
 fetch-deps.sh
 build-wasm.sh
+stamp-version.sh
 wasm/*.c
 tests
 wrangler.jsonc

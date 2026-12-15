@@ -4,11 +4,12 @@
   // jq, Ajv); build-wasm.sh compiles wasm/parse.c into the gitignored
   // wasm/parse.wasm (clang + wasm-ld). Deployed after a push from a clean
   // export of the pushed commit, which runs the build command, then uploads
-  // the root minus .assetsignore.
+  // the root minus .assetsignore. stamp-version.sh, last, names the build
+  // (version.txt, index.html's jp-version meta) for open tabs to compare.
   "name": "json-viewer",
   "compatibility_date": "2026-12-10",
   "build": {
-    "command": "./fetch-deps.sh && ./build-wasm.sh"
+    "command": "./fetch-deps.sh && ./build-wasm.sh && ./stamp-version.sh"
   },
   "assets": {
     "directory": "."

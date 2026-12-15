@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="referrer" content="no-referrer">
+<meta name="jp-version" content="dev">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>json.place — private JSON viewer</title>
 <meta name="description" content="A private, fast JSON and YAML viewer. Paste or drop JSON or YAML, read it as code or a tree, edit, search, format, convert between JSON and YAML, and share a link that never uploads your document. Everything runs in your browser.">
@@ -212,7 +213,7 @@
   <textarea id="difftext" class="schemata" placeholder="Paste the second document (JSON or YAML)…" spellcheck="false"></textarea>
   <p id="diffsource" class="fine" hidden></p>
   <div class="emptyrow"><button id="diffgo" class="primary">Diff</button><button id="difffile">Compare with a file…</button></div>
-  <input id="difffilein" type="file" accept=".json,.yaml,.yml,application/json,application/yaml,text/yaml,text/plain" hidden>
+  <input id="difffilein" type="file" accept=".json,.geojson,.jsonl,.ndjson,.gz,.yaml,.yml,.csv,.tsv,application/json,application/geo+json,application/gzip,application/yaml,text/yaml,text/csv,text/tab-separated-values,text/plain" hidden>
   <ul id="diffresults" class="results"></ul>
 </div>
 

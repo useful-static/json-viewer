@@ -85,8 +85,9 @@ export function createGraph(container, opts = {}) {
       text.setAttribute('x', 8); text.setAttribute('y', 17);
       // a container: its label and size; a scalar: its label, then its value
       // in the value's colour -- MAX_CHARS fit the box, the rest is an ellipsis
-      const label = n.label + (n.type === 'object' ? ` {${n.size}}` : n.type === 'array' ? ` [${n.size}]` : '');
-      const head = cutCells(label, MAX_CHARS);
+      // (the size whole, the key cut before it: "coordinates [5000…" read as 5000)
+      const size = n.type === 'object' ? ` {${n.size}}` : n.type === 'array' ? ` [${n.size}]` : '';
+      const head = cutCells(n.label, Math.max(4, MAX_CHARS - cellsOf(size))) + size;
       const k = document.createElementNS('http://www.w3.org/2000/svg', 'tspan'); k.setAttribute('class', 'graph-key'); k.textContent = head; text.append(k); // (a span of its own: isolated from the value)
       if (n.preview !== undefined && cellsOf(head) < MAX_CHARS - 2) {
         const v = document.createElementNS('http://www.w3.org/2000/svg', 'tspan');
@@ -95,7 +96,7 @@ export function createGraph(container, opts = {}) {
         text.append(v);
       }
       const tip = document.createElementNS('http://www.w3.org/2000/svg', 'title');
-      tip.textContent = n.preview !== undefined ? `${n.label}: ${n.preview}` : label;
+      tip.textContent = n.preview !== undefined ? `${n.label}: ${n.preview}` : n.label + size;
       g.append(rect, text, tip);
       g.addEventListener('click', () => onSelect(n.parts));
       // (by keyboard too: one Tab stop for the graph -- every node was one,

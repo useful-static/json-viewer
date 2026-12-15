@@ -206,11 +206,47 @@ async function gunzip(bytes) {
       if (crc === null) { let c = 0xffffffff; for (let q = first; q < chunks.length; q++) { const v = chunks[q]; for (let x = 0; x < v.length; x++) c = CRC_T[(c ^ v[x]) & 0xff] ^ (c >>> 8); } crc = (c ^ 0xffffffff) >>> 0; }
       return crc;
     };
-    const next = nextMember(bytes, off, size, crcOf);
-    if (next < 0) throw new Error('not a gzip file it could unpack');
+    let next = nextMember(bytes, off, size, crcOf);
+    if (next < 0) {
+      // (Chromium drops what it had unpacked but not yet handed over when the
+      // next member's bytes error it: a first member of 256 KB came out as
+      // 128 KB, its length matched no trailer, and cat a.gz b.gz was "not a
+      // gzip file". Each later header tried as the member's end instead: only
+      // the member's own bytes, whole, unpack with no error)
+      total -= size; chunks.length = first;
+      next = -1;
+      for (const k of heads(bytes, off + 18)) {
+        const got = await whole(bytes.subarray(off, k), total);
+        if (got) { for (const v of got) { chunks.push(v); total += v.length; } next = k; break; }
+      }
+      if (next < 0) throw new Error(off > 0 ? 'the gzip file is cut short or damaged after its first part' : bytes[0] === 0x1f && bytes[1] === 0x8b && bytes[2] === 8 ? 'the gzip file is cut short or damaged (or has bytes after its end)' : 'not a gzip file it could unpack');
+    }
     off = next;
   }
   return join(chunks, total);
+}
+// (the starts of later members, then the end of the data before any zero
+// fill: where a member might end)
+function* heads(b, from) {
+  let last = b.length - 1;
+  while (last >= 0 && b[last] === 0) last--;
+  for (let k = from; k + 3 <= last + 1; k++) if (b[k] === 0x1f && b[k + 1] === 0x8b && b[k + 2] === 8) yield k;
+  yield last + 1;
+}
+// (one member's bytes unpacked: its pieces, or null where they are not one
+// whole member)
+async function whole(part, before) {
+  const r = chunked(part, 0).pipeThrough(new DecompressionStream('gzip')).getReader();
+  const out = []; let n = before;
+  try {
+    for (;;) {
+      const { done, value } = await r.read();
+      if (done) return out;
+      n += value.length;
+      if (n > MAX_TEXT) { r.cancel().catch(() => {}); throw new Error(`document is too large (over ${MAX_TEXT / 1048576} MB unpacked); the limit is ${MAX_TEXT / 1048576} MB`); }
+      out.push(value);
+    }
+  } catch (err) { if (/too large/.test(err.message)) throw err; return null; }
 }
 const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
 const u32 = (b, k) => (b[k] | (b[k + 1] << 8) | (b[k + 2] << 16) | (b[k + 3] << 24)) >>> 0;
@@ -447,6 +483,12 @@ function binaryKind(b) {
   for (const [m, name] of MAGIC) if (b.length >= m.length && m.every((x, i) => (x < 0 ? FREE[x](b[i]) : b[i] === x))) return name;
   // (RIFF: a size in binary, then its form -- WEBP, WAVE, AVI)
   if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && /^(WEBP|WAVE|AVI )$/.test(String.fromCharCode(b[8], b[9], b[10], b[11]))) return 'a RIFF file (WebP, WAV, AVI)';
+  // (other compressors -- only gzip is unpacked here: their bytes were shown
+  // as Windows-1252 noise; a zlib stream's 2-byte header too)
+  if (b.length >= 4 && b[0] === 0x42 && b[1] === 0x5a && b[2] === 0x68 && b[3] >= 0x31 && b[3] <= 0x39) return 'bzip2-compressed (only gzip is unpacked here)';
+  if (b.length >= 6 && b[0] === 0xfd && b[1] === 0x37 && b[2] === 0x7a && b[3] === 0x58 && b[4] === 0x5a && b[5] === 0) return 'xz-compressed (only gzip is unpacked here)';
+  if (b.length >= 4 && b[0] === 0x28 && b[1] === 0xb5 && b[2] === 0x2f && b[3] === 0xfd) return 'zstd-compressed (only gzip is unpacked here)';
+  if (b.length >= 2 && b[0] === 0x78 && [0x01, 0x5e, 0x9c, 0xda].includes(b[1]) && b.length > 2 && b.subarray(0, 64).some((x) => x < 9 || x > 0x7e && x < 0xa0)) return 'zlib-compressed (only gzip is unpacked here)';
   return null;
 }
 async function convertIn(data, t) {
@@ -568,7 +610,12 @@ const handle = async (e) => {
       // (a gzip file -- x.json.gz, or served as application/gzip: read as
       // its bytes it was Windows-1252 noise; a Content-Encoding gzip the
       // browser already undid)
-      if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = await gunzip(bytes);
+      if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+        bytes = await gunzip(bytes);
+        // (what it held checked too: a gzip of a PNG, or of a gzip, was noise)
+        if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) { send({ id, error: 'not a text file — it is a gzip file inside a gzip file; unpack it once first' }); return; }
+        const kind = binaryKind(bytes); if (kind) { send({ id, error: `not a text file — unpacked, it looks like ${kind}, not JSON` }); return; }
+      }
       let { text: t, utf8, encoding, badBytes, bom } = utf8Text(bytes, fetchCharset);
       if (t.length > MAX_TEXT) { send({ id, error: tooLarge(t.length) }); return; }
       // (YAML by the type a server gave -- a path with no extension -- or, for
@@ -792,15 +839,21 @@ const handle = async (e) => {
       // straight to a plain value (plainC); one with errors through parse()'s recovery
       let otherPlain, otherOk = true;
       // (a picked file: read here, as a load reads one)
-      const otherText = e.data.otherFile ? utf8Text(new Uint8Array(await e.data.otherFile.arrayBuffer())).text : e.data.otherText;
+      // (a .gz unpacked, as opening it does: its bytes were compared, "1 change")
+      let otherBytes = e.data.otherFile ? new Uint8Array(await e.data.otherFile.arrayBuffer()) : null;
+      if (otherBytes && otherBytes.length >= 2 && otherBytes[0] === 0x1f && otherBytes[1] === 0x8b) otherBytes = await gunzip(otherBytes);
+      if (otherBytes) { const kind = binaryKind(otherBytes); if (kind) { send({ id, error: `the other file is not text — it looks like ${kind}` }); return; } }
+      const otherText = otherBytes ? utf8Text(otherBytes).text : e.data.otherText;
+      otherBytes = null;
       if (otherText.length > MAX_TEXT) { send({ id, error: tooLarge(otherText.length) }); return; }
-      if (e.data.otherFile ? isYamlName(e.data.otherFile.name) : looksLikeYaml(otherText)) {
+      const otherName = e.data.otherFile ? e.data.otherFile.name.replace(/\.gz$/i, '') : '';
+      if (e.data.otherFile ? isYamlName(otherName) : looksLikeYaml(otherText)) {
         const y = yamlDocument(await loadYaml(), otherText, MAX_TEXT);
         otherPlain = plainC(parseFast(y.text), 0, true); otherOk = !y.errors.some((x) => x.severity === 'error');
       } else {
         // (JSON Lines and CSV read as a load reads them: a file against
         // itself said "1 change ~ $: [2] → {1}")
-        const oname = e.data.otherFile ? e.data.otherFile.name : ''; // (a .csv as CSV, as opening it reads it, whatever it holds)
+        const oname = otherName; // (a .csv as CSV, as opening it reads it, whatever it holds)
         const conv = await convertIn({ jsonl: true, csv: /\.(csv|tsv)$/i.test(oname) ? (/\.tsv$/i.test(oname) ? '\t' : true) : !startsAsJson(otherText) && looksLikeCsv(otherText) }, otherText);
         const ot = conv ? conv.text : otherText;
         try { otherPlain = plainC(parseFast(ot), 0, true); }

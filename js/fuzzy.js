@@ -90,19 +90,34 @@ export function fuzzyScorer(query) {
 // prefixes of the whole text: 150 ms for one 4 MB string, 400% on NFD prose.
 // (not where NFC composes what isMark does not hold, or a lone character
 // grows: Indic nukta forms and vowel signs, Tibetan, Myanmar, Balinese, Hebrew
-// presentation forms, leading Hangul jamo, musical symbols -- searched)
-const COMPOSES = /[ऀ-෿ༀ-႟ᄀ-ᅟᬀ-᭿⫝̸יִ-ﭏ\ud834]/;
+// presentation forms, leading Hangul jamo, musical symbols, the astral Brahmic
+// scripts U+11000-11BFF (Kaithi, Chakma, Grantha, Tirhuta...) -- searched)
+const COMPOSES = /[ऀ-෿ༀ-႟ᄀ-ᅟᬀ-᭿⫝̸יִ-ﭏ\ud804-\ud806\ud834]/;
 function placeIn(text, t, at) {
   if (text.toLowerCase().length === text.length && !COMPOSES.test(text)) {
     const k = walkTo(text, at);
     // (checked: a composition the walk does not know of -- Arabic hamza
     // marks, CJK compatibility forms -- put the preview 300 places early)
-    if (fold(text.slice(0, k)).length <= at && (k === text.length || fold(text.slice(0, k + 1)).length > at)) return k;
+    if (fold(text.slice(0, k)).length <= at && (k === text.length || fold(text.slice(0, k + 1)).length > at)) return past(text, k, at);
   }
   let lo = 0, hi = Math.min(text.length, 3 * at + 64);
   if (hi < text.length && fold(text.slice(0, hi)).length <= at) hi = text.length;
   while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (fold(text.slice(0, mid)).length <= at) lo = mid; else hi = mid - 1; }
-  return lo;
+  // (a prefix's fold is not monotone: a sign that composes with the letter
+  // before it -- Kaithi, Chakma -- makes the longer prefix fold shorter; the
+  // few starts past the search's are tried too)
+  return past(text, lo, at);
+}
+// (only in a text that holds what composes or shrinks outside the walk's
+// groups -- Arabic signs, the astral Brahmic scripts, CJK compatibility
+// forms: elsewhere the walk and the search are right, and the four folds
+// cost 160% on NFD prose, 220% with one 中 or dash in it. The whole text,
+// not the next few: an accent at its end normalizes all before it)
+const SHRINKS = /[\u0600-\u06ff\ud804-\ud806\ud87e]/;
+function past(text, k, at) {
+  if (!SHRINKS.test(text)) return k;
+  for (let j = k + 2, end = Math.min(text.length, k + 6); j <= end; j++) if (fold(text.slice(0, j)).length <= at) k = j;
+  return k;
 }
 function walkTo(text, at) {
   let k = 0, f = 0;

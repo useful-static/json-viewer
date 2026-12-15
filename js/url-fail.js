@@ -40,6 +40,9 @@ export async function urlFailText(url, err, env = globalThis) {
   const net = msg === 'Failed to fetch' || /NetworkError|Load failed/i.test(msg);
   const full = url;
   url = short(String(url));
+  // (fetched, then not opened -- its gzip damaged, its size past the limit:
+  // "could not fetch" said the server failed)
+  if (/^(not a gzip|the gzip file|document is too large|not a text file)/.test(msg)) return `fetched ${url}, but could not open it: ${short(msg, 300)}`;
   if (!net) return `could not fetch ${url}: ${short(msg.split(full).join('the address'), 300)}`;
   const loc = env.location;
   let host = null;

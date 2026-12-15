@@ -10,6 +10,6 @@
   "icons": [{ "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }],
   "file_handlers": [{
     "action": "./",
-    "accept": { "application/json": [".json", ".geojson"], "application/yaml": [".yaml", ".yml"], "text/csv": [".csv"], "text/tab-separated-values": [".tsv"] }
+    "accept": { "application/json": [".json", ".geojson"], "application/yaml": [".yaml", ".yml"], "text/csv": [".csv"], "text/tab-separated-values": [".tsv"], "application/gzip": [".gz"] }
   }]
 }

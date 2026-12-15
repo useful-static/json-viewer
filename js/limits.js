@@ -78,14 +78,14 @@ export function cutText(s, n) {
 const CLOSE = { 34: 34, 39: 39, 96: 96, 0x201c: 0x201d, 0x2018: 0x2019 };
 function scanRepair(t) {
   let odd = 0, nulls = 0, undef = false;
-  const word = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36 || c >= 0x80; // (é before NaN: one word)
+  const word = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36 || (c >= 0x80 && !/\s/.test(String.fromCharCode(c))); // (é before NaN: one word; a no-break space is none)
   for (let i = 0; i < t.length; i++) {
     const c = t.charCodeAt(i), q = CLOSE[c];
     if (q !== undefined) {
       const s = i + 1;
       for (i++; i < t.length && t.charCodeAt(i) !== q; i++) if (t.charCodeAt(i) === 92) i++;
-      const n = i - s; // (only a string of 3, 8 or 9 read: a 10 MB text has many)
-      if (n === 3 || n === 8 || n === 9) { const w = t.slice(s, i); if (w === 'NaN' || w === 'Infinity' || w === '-Infinity') odd++; }
+      const n = i - s; // (only a string of 3, 4, 8 or 9 read: a 10 MB text has many)
+      if (n === 3 || n === 4 || n === 8 || n === 9) { const w = t.slice(s, i); if (w === 'NaN' || w === '-NaN' || w === 'Infinity' || w === '-Infinity') odd++; } // (-NaN: as the repairer makes it)
       continue;
     }
     if (c === 47 && t.charCodeAt(i + 1) === 47) { const e = t.indexOf('\n', i); i = e < 0 ? t.length : e; continue; }
