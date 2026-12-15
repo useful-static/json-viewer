@@ -70,8 +70,24 @@ function cellKey(node) {
     case 'number': return node.raw;
     case 'boolean': return String(node.value);
     case 'null': return 'null';
-    case 'object': return `{${node.size}}`;
-    case 'array': return `[${node.size}]`;
+    // (a container by what it holds, compactly -- by its size alone, 150,000
+    // distinct objects were one value "{2} × 150000"; past 1,000 members or
+    // nested too deep, still by its size)
+    case 'object': case 'array': return contentKey(node) ?? (node.type === 'object' ? `{${node.size}}` : `[${node.size}]`);
     default: return 'invalid';
+  }
+}
+function contentKey(node) {
+  if (node.size > 1000) return null;
+  try { return compact(node); } catch { return null; } // (RangeError: too deep)
+}
+function compact(n) {
+  switch (n.type) {
+    case 'object': return '{' + n.children.map((c) => JSON.stringify(c.key ?? '') + ':' + compact(c.node)).join(',') + '}';
+    case 'array': return '[' + n.children.map(compact).join(',') + ']';
+    case 'string': return JSON.stringify(n.value);
+    case 'number': return n.raw;
+    case 'boolean': return String(n.value);
+    default: return 'null';
   }
 }

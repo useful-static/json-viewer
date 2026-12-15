@@ -94,9 +94,10 @@ export function csvString(s) {
 }
 // (a spreadsheet runs a cell that starts = + - @ -- or TAB or CR before
 // one -- as a formula: =HYPERLINK(...) from a document. A ' first is text.)
-// (only these: a space first -- " -5" -- a spreadsheet reads as text or a
-// number, and the ' put before it came back in the value)
-const FORMULA = /^[=+\-@\t\r]/;
+// (and the full-width ＝ ＋ － ＠, and = or @ after line breaks; not after a
+// space -- " -5" a spreadsheet reads as text or a number, and the ' put
+// before it came back in the value)
+const FORMULA = /^[=+\-@\t\r\uff1d\uff0b\uff0d\uff20]|^\n+[=@\uff1d\uff20]/;
 const defused = (s) => (FORMULA.test(s) ? "'" + s : s);
 
 function nestedJSON(n) {

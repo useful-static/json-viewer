@@ -6,7 +6,7 @@ import { parsePath, formatPath, jsonPath, partsKey } from './path.js';
 import { shownText, jsonShown } from './fuzzy.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP } from './share.js';
 import { MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, tooLarge, firstProblems, cutText, repairNote } from './limits.js';
-import { createTree } from './tree-view.js';
+import { createTree, showHidden } from './tree-view.js';
 import { createCode } from './code-view.js';
 import { createTable } from './table-view.js';
 import { createGraph } from './graph-view.js';
@@ -508,6 +508,7 @@ function applyParsed(res, text, opts = {}) {
   }
   if (!unchanged) {
     schemaFollows(!!opts.fromEdit);
+    if (opts.fromEdit) insightFollows(); // (an edit: the panel kept the value from before it)
     if (!$('share').hidden) closePanel('share'); // (the focus, if inside, to its button or the view shown)
   }
   // after an edit the selected node moved or changed: its desc read again
@@ -1298,13 +1299,20 @@ function toggleTable() {
   if (state.tableView) tableTo(state.selectedParts || []); // (its row marked again)
   syncPressed();
 }
-let insightSeq = 0;
+let insightSeq = 0, insightTimer = 0;
+function insightFollows() {
+  clearTimeout(insightTimer);
+  if ($('insightpanel').hidden) return;
+  insightTimer = setTimeout(() => { if (!$('insightpanel').hidden) updateInsight(state.selectedParts); }, 400);
+}
 async function updateInsight(parts) {
   const body = $('insightbody'), my = ++insightSeq;
   body.replaceChildren();
   if (!state.rootDesc) return;
   let ins, cen, sch;
-  try { [ins, cen, sch] = await Promise.all([ask('inspect', { parts }), ask('census', { parts }), ask('schema', { parts }).catch((err) => ({ text: `(${err.message})` }))]); } // (a schema it cannot write: said in its place)
+  // (a recovered tree's schema is a guess, as the Schema panel says)
+  const schemaAsk = state.hasError ? Promise.resolve({ text: '(fix the syntax errors first — the tree is a guess)' }) : ask('schema', { parts }).catch((err) => ({ text: `(${err.message})` }));
+  try { [ins, cen, sch] = await Promise.all([ask('inspect', { parts }), ask('census', { parts }), schemaAsk]); } // (a schema it cannot write: said in its place)
   catch (err) { if (my === insightSeq) body.textContent = err.message; return; }
   if (my !== insightSeq) return; // (a later selection's sections are the ones shown: two quick moves stacked both)
   const pv = document.createElement('div'); pv.className = 'insight-sec';
@@ -1313,9 +1321,11 @@ async function updateInsight(parts) {
   body.append(pv);
   if (cen.census && cen.census.arrayPath !== null && cen.census.total > 1) {
     const cs = document.createElement('div'); cs.className = 'insight-sec';
-    const ch = document.createElement('h3'); ch.textContent = `Related values · ${cen.census.fieldPath || '(item)'} across ${cen.census.total}`; cs.append(ch);
+    const ch = document.createElement('h3'); ch.append('Related values · '); const fp = document.createElement('bdi'); fp.className = 'asis'; fp.textContent = cen.census.fieldPath || '(item)'; ch.append(fp, ` across ${cen.census.total}`); cs.append(ch); // (the key as written: the heading's capitals made status and Status one)
     const ul = document.createElement('ul'); ul.className = 'results';
-    for (const v of cen.census.values) { const li = document.createElement('li'); li.textContent = `${v.value} × ${v.count}`; ul.append(li); }
+    // (the value isolated, its hidden characters shown: "a\u202E" × 12 read
+    // "a21 × ", "admin" and "admin\u200B" as one)
+    for (const v of cen.census.values) { const li = document.createElement('li'); const b = document.createElement('bdi'); b.textContent = showHidden(String(v.value)); li.append(b, ` × ${v.count}`); ul.append(li); }
     // (the values past the first ones said: 50 listed of a million read as all;
     // null is among the values, not listed again)
     if (cen.census.distinct > cen.census.values.length) ul.append(fineLi(`${(cen.census.distinct - cen.census.values.length).toLocaleString()} more distinct values not listed`));
@@ -1381,6 +1391,7 @@ function announce(t, { key = null, ms = 60 } = {}) {
 function errLi(t) { const li = fineLi(t); li.setAttribute('role', 'alert'); return li; }
 function renderPreview(p, value) {
   const wrap = document.createElement('div'); wrap.className = 'preview';
+  if (p.kind === 'color' && !(globalThis.CSS && CSS.supports('color', p.color))) return fineText('string'); // ("rgb(garbage)": no colour, an empty swatch)
   if (p.kind === 'color') { const sw = document.createElement('span'); sw.className = 'swatch'; sw.style.background = p.color; const t = document.createElement('span'); t.textContent = p.color; wrap.append(sw, t); }
   else if (p.kind === 'image') {
     const img = document.createElement('img'); img.className = 'preview-img'; img.alt = 'image preview'; img.referrerPolicy = 'no-referrer';
@@ -1396,8 +1407,14 @@ function renderPreview(p, value) {
     }
   }
   else if (p.kind === 'date') { const t = document.createElement('span'); t.textContent = p.text; wrap.append(t); }
-  else if (p.kind === 'url') { const a = document.createElement('a'); a.href = p.href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = linkText(p.href); wrap.append(a); }
-  else if (p.kind === 'jwt') { const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = JSON.stringify({ header: p.header, payload: p.payload }, null, 2); wrap.append(pre); }
+  // (its text cut: a 300,000-character link held the page 37 s laying it out)
+  else if (p.kind === 'url') { const a = document.createElement('a'); a.href = p.href; a.target = '_blank'; a.rel = 'noopener'; const t = linkText(p.href); a.textContent = t.length > 300 ? cutText(t, 300) + '…' : t; wrap.append(a); }
+  else if (p.kind === 'jwt') {
+    const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = JSON.stringify({ header: p.header, payload: p.payload }, null, 2);
+    // (decoded, not checked: said, and alg "none" -- a token anyone can make)
+    const note = fineText(p.header && String(p.header.alg).toLowerCase() === 'none' ? 'decoded only — alg "none": this token is unsigned, anyone can make one' : 'decoded only — the signature is not checked');
+    wrap.append(pre, note);
+  }
   else { const t = document.createElement('span'); t.textContent = String(value ?? ''); wrap.append(t); }
   return wrap;
 }
@@ -1732,7 +1749,7 @@ async function refreshShelf() {
       loadText(rec.text, { name: rec.name, yaml: rec.kind === 'yaml', bom: !!rec.bom }); $('shelfpanel').hidden = true; syncPressed(); $('tree').focus();
     });
     const del = document.createElement('button'); del.dataset.id = it.id; del.textContent = '×'; del.className = 'x'; del.setAttribute('aria-label', 'Delete ' + (plainName(it.name) || 'document'));
-    del.addEventListener('click', async () => { try { await shelfDelete(it.id); } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); ($('shelflist').querySelector('button') || $('shelfname')).focus(); }); // (the focus was on the row deleted)
+    del.addEventListener('click', async () => { try { await shelfDelete(it.id); } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); const box = $('shelflist'); box.tabIndex = -1; box.focus(); }); // (the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
     li.append(load, del); box.append(li);
   }
 }

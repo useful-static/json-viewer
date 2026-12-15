@@ -41,7 +41,7 @@ A document opened from the device, from a URL, or from a share fragment is read 
 - A shelf of documents saved in this browser only.
 - Numbers stay lossless, including big integers. The app works offline after one online visit; installed, it opens .json, .geojson, .yaml, .yml, .csv, .tsv and gzip-compressed (.gz) files.
 - Opens .gz files (gzip, several members too), and a file or URL whose name says nothing of its kind by its text or its served type (YAML, CSV).
-- Limits (1 MB = 1,048,576 bytes, as the status bar counts): a document up to 100 MB; a share link up to 2 MB (long links may be cut by chat apps past 32 KB); up to 10 MB opens in the editor (a YAML one, 1 MB; no highlighting past 2 MB), larger read-only; the table shows the first 1,000 columns.
+- Limits (sizes as the status bar shows them: the text's length in characters, 1 MB = 1,048,576 of them -- a file of non-ASCII text is more bytes than that): a file up to 100 MB of bytes, a paste up to 100 MB; a share link up to 2 MB of link (long links may be cut by chat apps past 32 KB); up to 10 MB opens in the editor (a YAML one, 1 MB; no highlighting past 2 MB), larger read-only; the table shows the first 1,000 columns.
 - Back and Forward return to the earlier documents of the visit, with their edits.
 
 ## Help pages

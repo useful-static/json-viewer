@@ -16,6 +16,7 @@ log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" >&2; }
 die() { log "ERROR: $*"; exit 1; }
 
 cd "$(dirname "$0")"
+export LC_ALL=C # (one file order on every host: en_US sorted yaml.js before yaml-piece-worker.js)
 grep -q '<meta name="jp-version" content="dev">' index.html || die 'index.html has no unstamped jp-version meta'
 # (every served file the tab may load later: a library or the wasm changed
 # alone was the same version)
@@ -23,9 +24,12 @@ shopt -s nullglob
 # (files only: a directory among them stopped the build under pipefail)
 # (and inside vendor/'s subdirectories: a file there changed alone was the
 # same version)
+# (each file's name before its bytes: content moved from one file to the
+# next was the same version; vendor/'s symlinks to files followed)
+emit() { printf '%s\0' "$1"; cat -- "$1"; }
 ver=$( {
-    for f in index.html sw.js manifest.webmanifest theme.* switcher.* llms.txt css/*.css js/*.js wasm/*.wasm help/*.html; do if [[ -f $f ]]; then cat -- "$f"; fi; done
-    if [[ -d vendor ]]; then find vendor -type f -print0 | LC_ALL=C sort -z | xargs -0 -r cat --; fi
+    for f in index.html sw.js manifest.webmanifest theme.* switcher.* llms.txt css/*.css js/*.js wasm/*.wasm help/*.html; do if [[ -f $f ]]; then emit "$f"; fi; done
+    if [[ -d vendor ]]; then find -L vendor -type f -print0 | sort -z | while IFS= read -r -d '' f; do emit "$f"; done; fi
   } | sha256sum | cut -c1-16)
 printf '%s\n' "$ver" > version.txt
 sed -i "s|<meta name=\"jp-version\" content=\"dev\">|<meta name=\"jp-version\" content=\"$ver\">|" index.html

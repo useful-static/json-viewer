@@ -278,6 +278,7 @@ button.selpath:hover { text-decoration: underline; }
 /* M2: insight panel */
 .insightbody { padding: 10px 12px; overflow: auto; min-height: 0; flex: 1 1 auto; }
 .insight-sec { margin-bottom: 14px; }
+.insight-sec h3 .asis { text-transform: none; letter-spacing: normal; } /* (a key as written) */
 .insight-sec h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 6px; }
 .insight-schema { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; background: var(--pane); border: 1px solid var(--line); border-radius: 6px; padding: 8px; overflow: auto; max-height: 240px; white-space: pre; margin: 0; }
 .preview { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
