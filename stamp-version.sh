@@ -20,7 +20,8 @@ grep -q '<meta name="jp-version" content="dev">' index.html || die 'index.html h
 # (every served file the tab may load later: a library or the wasm changed
 # alone was the same version)
 shopt -s nullglob
-ver=$(cat index.html sw.js manifest.webmanifest theme.* switcher.* llms.txt css/*.css js/*.js vendor/* wasm/*.wasm help/*.html | sha256sum | cut -c1-16)
+# (files only: a directory among them stopped the build under pipefail)
+ver=$(for f in index.html sw.js manifest.webmanifest theme.* switcher.* llms.txt css/*.css js/*.js vendor/* wasm/*.wasm help/*.html; do if [[ -f $f ]]; then cat -- "$f"; fi; done | sha256sum | cut -c1-16)
 printf '%s\n' "$ver" > version.txt
 sed -i "s|<meta name=\"jp-version\" content=\"dev\">|<meta name=\"jp-version\" content=\"$ver\">|" index.html
 log "stamped $ver"

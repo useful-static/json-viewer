@@ -84,7 +84,9 @@ const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/; // (csv-import's
 // one with a BOM first quoted (a BOM at the text's start is dropped on import)
 // (a name that is a number -- "-5" -- is not guarded: a header is text, and a
 // spreadsheet reads -5 as a number, no formula; its ' came back in the name)
-export function csvHeader(k) { return k === '' ? '""' : k.charCodeAt(0) === 0xfeff ? '"' + k.replace(/"/g, '""') + '"' : csvCell(NUMBER.test(k) ? k : defused(k)); }
+// (and one "sep=..." quoted: first, unquoted, it is Excel's delimiter line --
+// read back so, a header and a row were lost)
+export function csvHeader(k) { return k === '' ? '""' : k.charCodeAt(0) === 0xfeff || /^sep=/i.test(k) ? '"' + k.replace(/"/g, '""') + '"' : csvCell(NUMBER.test(k) ? k : defused(k)); }
 // a string's cell: quoted when, unquoted, it would read back as another value
 export function csvString(s) {
   if (s === '' || s === 'true' || s === 'false' || s === 'null' || NUMBER.test(s)) return '"' + s + '"';
@@ -92,7 +94,9 @@ export function csvString(s) {
 }
 // (a spreadsheet runs a cell that starts = + - @ -- or TAB or CR before
 // one -- as a formula: =HYPERLINK(...) from a document. A ' first is text.)
-const FORMULA = /^[=+\-@\t\r]/;
+// (spaces or a line break before one too, and the full-width ＝ ＋ － ＠ some
+// spreadsheets read as the same)
+const FORMULA = /^[\t\r]|^[\s\u3000]*[=+\-@\uff1d\uff0b\uff0d\uff20]/;
 const defused = (s) => (FORMULA.test(s) ? "'" + s : s);
 
 function nestedJSON(n) {

@@ -59,12 +59,14 @@ export function createTable(container, opts = {}) {
   let measure = null;
   // (and the letter spacing the page has -- a reader's text-spacing style,
   // WCAG 1.4.12: the canvas measures without it, and headers were cut)
-  function textWidth(text, font, ls = 0) {
+  function textWidth(text, font, sp = null) {
     if (!measure) measure = document.createElement('canvas').getContext('2d');
     measure.font = font;
-    return measure.measureText(text).width + ls * [...text].length;
+    let w = measure.measureText(text).width;
+    if (sp) { w += sp.ls * [...text].length; if (sp.ws) w += sp.ws * (text.split(' ').length - 1); } // (and word spacing: "a b c d e f" was cut)
+    return w;
   }
-  const spacing = (cs) => parseFloat(cs.letterSpacing) || 0;
+  const spacing = (cs) => ({ ls: parseFloat(cs.letterSpacing) || 0, ws: parseFloat(cs.wordSpacing) || 0 });
   function sizeColumns() {
     const bcs = getComputedStyle(body), hcs = getComputedStyle(head);
     const cellFont = bcs.font || '12px sans-serif';

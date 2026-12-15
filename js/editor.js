@@ -196,9 +196,10 @@ export async function createEditor(container, opts = {}) {
       '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground': { backgroundColor: 'var(--cm-sel)' }, // (css/style.css: by theme)
       '.cm-panels': { backgroundColor: 'var(--pane)', color: 'var(--fg)' },
       // (the find bar's fields and buttons in the page's colours: CodeMirror's
-      // own were light grey under light text in the dark theme, 1.07-1.21:1)
-      '.cm-textfield': { backgroundColor: 'var(--bg)', color: 'var(--fg)', border: '1px solid var(--line)', borderRadius: '4px' },
-      '.cm-button': { backgroundImage: 'none', backgroundColor: 'var(--fill)', color: 'var(--fg)', border: '1px solid var(--line)', borderRadius: '4px' },
+      // own were light grey under light text in the dark theme, 1.07-1.21:1;
+      // the inputs' --edge border, as the page's own: --line was 1.26:1)
+      '.cm-textfield': { backgroundColor: 'var(--bg)', color: 'var(--fg)', border: '1px solid var(--edge)', borderRadius: '4px' },
+      '.cm-button': { backgroundImage: 'none', backgroundColor: 'var(--fill)', color: 'var(--fg)', border: '1px solid var(--edge)', borderRadius: '4px' },
       '.cm-panel.cm-search label, .cm-panel.cm-search [name=close]': { color: 'var(--fg)' },
       // (matches by a light tint and an outline, the text its own colour on
       // it: orange on CodeMirror's green was 1.85:1, its other match 1.08:1

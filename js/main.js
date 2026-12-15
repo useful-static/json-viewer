@@ -836,7 +836,13 @@ async function onNav1() {
   }
   keepShown();
   if (history.state && history.state.pos != null) shownPos = history.state.pos;
-  else pushed(); // (a new entry the browser made: a share link typed or followed in the page)
+  else {
+    // (a new entry the browser made: a share link typed or followed in the
+    // page. Its place written at once: one whose link failed stayed with
+    // none, and Forward onto it later cut every entry after it as if new)
+    pushed();
+    history.replaceState({ ...(history.state || {}), pos: shownPos }, '');
+  }
   const id = history.state && history.state.jp;
   const kept = id ? entryDocs.get(id) : null;
   const frag = readShareFragment(location.hash);
@@ -1470,7 +1476,9 @@ async function doCSV() {
   try { r = await work('writing CSV…', 'csv', { parts: nearestArray(state.selectedParts) }); } catch (err) { tell(err.message); return; }
   // ([{}, {}]: no column -- blank lines, read back as no rows)
   if (/^\n*$/.test(r.text)) { tell('nothing to export as CSV: the rows have no members'); return; }
-  saveAs(r.text, 'text/csv', docBase() + '.csv');
+  // (a BOM: Excel reads UTF-8 without one as its own code page -- Ünïcödé as
+  // mojibake; and "ID" first read as SYLK. json.place drops it on import)
+  saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', docBase() + '.csv');
 }
 
 // -- M3 workbench: edit / repair / transform / diff / graph / shelf ---------
@@ -1710,7 +1718,7 @@ async function refreshShelf() {
   let items, fail = null; try { items = await shelfList(); } catch (err) { fail = err; }
   if (g !== shelfGen) return;
   box.replaceChildren();
-  if (had) queueMicrotask(() => { const b = [...box.querySelectorAll('button')].find((x) => x.dataset.id === had.id && x.classList.contains('x') === had.x); (b || $('shelfname')).focus(); });
+  if (had) queueMicrotask(() => { const b = [...box.querySelectorAll('button')].find((x) => x.dataset.id === had.id && x.classList.contains('x') === had.x); (b || box.querySelector('button:not(.x)') || $('shelfname')).focus(); }); // (gone: the list's first document, never another's delete)
   if (fail) { box.append(fineLi('shelf: ' + fail.message)); return; }
   if (!items.length) { box.append(fineLi('no saved documents')); return; }
   for (const it of items) {
@@ -2021,6 +2029,7 @@ window.__jpStarted = true; // (js/boot-check.js: the modules linked and ran)
 const PRINT_MAX = 2 * 1048576;
 addEventListener('beforeprint', () => {
   const t = state.rootDesc || state.len ? currentText() : '';
+  document.documentElement.classList.remove('printing-doc'); $('printdoc').textContent = ''; // (an afterprint a browser skipped: the closed document printed)
   if (!t) return;
   $('printdoc').textContent = t.length > PRINT_MAX ? t.slice(0, PRINT_MAX) + `\n\n… (the first ${fmtBytes(PRINT_MAX)} of ${fmtBytes(t.length)} printed — Download for the whole document)` : t;
   document.documentElement.classList.add('printing-doc');

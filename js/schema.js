@@ -24,6 +24,9 @@ export function inferSchema(node, opts = {}) {
   const acc = newAcc();
   add(acc, node, run);
   const s = write(acc);
+  // (a sample: a member every item seen had may be missing from the rest --
+  // its "required" failed the document it was inferred from)
+  if (run.sampled) dropRequired(s);
   if (run.sampled) s.$comment = `inferred from a sample: past ${(opts.budget ?? NODE_BUDGET).toLocaleString('en')} values, the first ${run.sample} items of each array`;
   return s;
 }
@@ -73,6 +76,12 @@ function add(acc, node, run) {
     }
     default: slot(acc, 'other', () => ({}));
   }
+}
+function dropRequired(s) {
+  if (!s || typeof s !== 'object') return;
+  if (Array.isArray(s)) { for (const x of s) dropRequired(x); return; }
+  delete s.required;
+  for (const v of Object.values(s)) dropRequired(v);
 }
 function write(acc) {
   const out = [];
