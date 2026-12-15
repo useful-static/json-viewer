@@ -218,6 +218,13 @@ export function createTree(container, opts = {}) {
     const y = row * ROW_H, top = viewTop();
     if (y < top) tall.scrollTo(y);
     else if (y + ROW_H > top + container.clientHeight) tall.scrollTo(y + ROW_H - container.clientHeight);
+    // (and across: a row 100 levels in sits at x 1408 -- the pane looked
+    // empty, the selection off to the right)
+    requestAnimationFrame(() => {
+      const el = document.getElementById(idBase + row); if (!el) return;
+      const x = parseFloat(el.style.paddingLeft) || 0, w = container.clientWidth;
+      if (x < container.scrollLeft || x + 80 > container.scrollLeft + w) container.scrollLeft = Math.max(0, x - Math.min(40, w / 4));
+    });
   }
 
   // a row's node: { seg, childIndex, desc, parts } (desc and parts null while its window is unfetched)

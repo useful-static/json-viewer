@@ -269,7 +269,9 @@ async function toggleEdit(ev) {
       // link): a caret, not the node's range, or the first key would replace it
       const d = state.selectedDesc;
       if (d && state.selectedParts.length && !hadCR) { code.selectRange(d.start, d.start); code.scrollToOffset(d.start); }
-      code.focus(); mark('jp:edit-filled');
+      // (not on a touch screen: each document opened raised its keyboard over half of it)
+      if (!matchMedia('(pointer: coarse)').matches) code.focus();
+      mark('jp:edit-filled');
     }
   } else {
     // leaving: the editor's text becomes the loaded text now; unsent edits
