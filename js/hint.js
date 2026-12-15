@@ -4,6 +4,7 @@
 // descC): of the first HINT_SCAN members, the first whose key names it (in
 // HINT_KEYS' order), else the first scalar member; none, no hint.
 import { cutText } from './limits.js';
+const LOOKS_TYPED = /^(?:|null|true|false|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?(?:NaN|Infinity))$/;
 export const HINT_SCAN = 16;
 const HINT_KEYS = ['name', 'title', 'label', 'id', 'key', 'type'];
 const HINT_LEN = 40;
@@ -19,6 +20,9 @@ export function pickHint(members) {
     else if (!best) best = m;
   }
   if (!best) return undefined;
-  const s = `${best.key}: ${best.preview}`;
+  // (a string that reads as another type quoted, as the tree quotes it:
+  // "id: 10" was the same for the string "10" and the number)
+  const pv = String(best.preview), bare = pv.endsWith('…') ? pv.slice(0, -1) : pv;
+  const s = `${best.key}: ${best.type === 'string' && LOOKS_TYPED.test(bare.trim()) ? JSON.stringify(pv) : pv}`;
   return s.length > HINT_LEN ? cutText(s, HINT_LEN - 1) + '…' : s;
 }

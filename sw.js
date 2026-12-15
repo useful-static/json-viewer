@@ -12,7 +12,7 @@ const APP = [
   'js/json-parse.js', 'js/jsonpath.js', 'js/lib-load.js', 'js/limits.js', 'js/main.js', 'js/menus.js', 'js/path.js',
   'js/piece-text.js', 'js/preview.js', 'js/schema.js', 'js/share.js', 'js/shelf.js', 'js/table-view.js',
   'js/tall-scroll.js', 'js/tree-model.js', 'js/tree-query.js', 'js/tree-view.js', 'js/url-fail.js',
-  'js/wasm-parse.js', 'js/worker.js', 'js/yaml-fast.js', 'js/yaml-helpers.js', 'js/yaml-piece-worker.js',
+  'js/validate-worker.js', 'js/wasm-parse.js', 'js/worker.js', 'js/yaml-fast.js', 'js/yaml-helpers.js', 'js/yaml-piece-worker.js',
   'js/yaml.js',
 ];
 // staged at deploy (fetch-deps.sh, build-wasm.sh): cached at install too, each

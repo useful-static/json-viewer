@@ -45,7 +45,7 @@ export function diffPreviewPair(a, b) {
   if (typeof a === 'string' && typeof b === 'string') {
     let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++;
     let from = Math.max(0, i - 20);
-    while (from > 0 && (/\p{M}/u.test(a[from]) || (a.charCodeAt(from) >= 0xdc00 && a.charCodeAt(from) < 0xe000) || a.charCodeAt(from) === 0x200d || a.charCodeAt(from - 1) === 0x200d)) from--; // (not inside a character)
+    while (from > 0 && i - from < 32 && (/\p{M}/u.test(a[from]) || (a.charCodeAt(from) >= 0xdc00 && a.charCodeAt(from) < 0xe000) || a.charCodeAt(from) === 0x200d || a.charCodeAt(from - 1) === 0x200d)) from--; // (not inside a character)
     const win = (s) => { const t = JSON.stringify(s.slice(from)).slice(1); return (from ? '…' : '"') + (t.length > PREVIEW - 2 ? cutText(t, PREVIEW - 2) + '…' : t); };
     return [win(a), win(b)];
   }

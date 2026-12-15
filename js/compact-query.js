@@ -660,13 +660,18 @@ export function tableWindowC(c, parts, from, count) {
   }
   return { columns, columnsTotal: allColumns.length, total, rows, isTable: objCount > 0 };
 }
-// (a string that reads as another type -- "null", "", "1", "NaN", "+1" -- quoted in a cell:
-// it looked as null, a missing member, a number, a boolean; one of spaces or
-// invisible characters alone shown by their escapes. Cut first: a 1 MB "1000…"
-// quoted whole took 12 s to draw)
+// (a string that reads as another type -- "null", "", "1", "NaN", "+1" -- quoted in a cell,
+// as the tree quotes it: it looked as null, a missing member, a number. One
+// of spaces alone quoted too; invisible characters by code point, <U+200B>.
+// Cut first: a 1 MB "1000…" quoted whole took 12 s to draw; the cut part
+// tested, so 200 digits are quoted as the tree quotes them)
 const LOOKS_TYPED = /^(?:|null|true|false|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?(?:NaN|Infinity))$/;
-const BLANK = /^[\s\u200b-\u200d\u2060\ufeff]+$/;
-const cellString = (v) => (v.length > 120 ? cutText(v, 120) + '…' : BLANK.test(v) ? '"' + v.replace(/[^ ]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')) + '"' : LOOKS_TYPED.test(v.trim()) ? JSON.stringify(v) : v);
+const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+const cellString = (v) => {
+  const long = v.length > 120, t = long ? cutText(v, 120) : v;
+  if (LOOKS_TYPED.test(t.trim())) { const q = JSON.stringify(t); return long ? q.slice(0, -1) + '…' : q; }
+  return t.replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>') + (long ? '…' : '');
+};
 function cellText(c, id) {
   switch (c.type[id]) {
     case STR: return cellString(valueOf(c, id));

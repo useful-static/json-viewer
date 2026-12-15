@@ -480,7 +480,14 @@ function applyParsed(res, text, opts = {}) {
   if (!opts.fromEdit) $('transformresults').replaceChildren();
   // (an edit: the list is the text before it, said -- shown as current, a
   // match clicked selected what was gone)
-  else if (!opts.sameText) { const tb = $('transformresults'); if (tb.children.length && !tb.querySelector('.stale')) { const li = fineLi('the document changed since — run it again'); li.classList.add('stale'); tb.prepend(li); announce(li.textContent); } }
+  else if (!opts.sameText) {
+    // (Validate's errors too: an edit left "$.a must
+    // be string" about a value fixed since, unmarked)
+    for (const [id, words] of [['transformresults', 'the document changed since — run it again'], ['validateerrors', 'the document changed since — validate it again']]) {
+      const tb = $(id); if (!tb || !tb.children.length || tb.querySelector('.stale')) continue;
+      const li = fineLi(words); li.classList.add('stale'); tb.prepend(li); if (id === 'transformresults') announce(li.textContent);
+    }
+  }
   // after an edit the selected node moved or changed: its desc read again
   // (copy-node takes its range from it) and the table it shows read again --
   // after every edit: one that took the selected node away leaves the table
@@ -1076,6 +1083,7 @@ async function doShare() {
   if (state.selectedParts && state.selectedParts.length) {
     const plain = state.selectedParts.map((p) => (p.nth ? { key: p.key } : p));
     const last = await ask('lastParts', { parts: plain }).then((r) => r && r.parts, () => null);
+    if (gen !== loadGen) return; // (another document while it was asked)
     if (last && partsKey(last) === partsKey(state.selectedParts)) base.searchParams.set('path', formatPath(plain));
   }
   const url = shareUrl(base.href, payload, kind);
@@ -1084,6 +1092,7 @@ async function doShare() {
   if (url.length > URL_MAX) { tell('too large to share as a link — download the file and share that instead'); return; }
   let copied = true;
   try { await navigator.clipboard.writeText(url); } catch { copied = false; }
+  if (gen !== loadGen) return; // (the link of a document gone since: not shown over the new one)
   $('shareurl').value = url; $('share').hidden = false;
   $('sharewarn').hidden = payload.length <= SHARE_SOFT_CAP;
   // (said, and the link focused and selected: a blocked clipboard was silent)
@@ -1282,10 +1291,19 @@ async function doValidate() {
   if (!haveDoc()) return;
   const gen = loadGen;
   await flushEdits(); // the worker validates its copy: give it the last keystrokes
+  // (a verdict on a document with syntax errors is on the tree recovered from
+  // it -- a guess: "{"a": , "b": 1}" said "$.a must be integer", as Schema says)
+  if (state.hasError) { const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = 'fix the syntax errors before validating — the tree is a guess at what was meant'; box.append(li); return; } // (in the list, where its verdict goes: a passing message went unseen)
   let r;
   try { r = await work('validating…', 'validate', { schemaText }); if (gen !== loadGen) return; } // (New or another document since: not its answer)
   catch (err) { if (gen !== loadGen) return; const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = err.message; box.append(li); return; }
-  if (r.valid) { box.append(fineLi('✓ valid against the schema')); announce('valid against the schema'); return; }
+  // (what the validator does not check, said beside its verdict)
+  const notes = () => {
+    if (r.inexact) box.append(fineLi('numbers of 16 digits or more are compared as doubles here: maximum, minimum, const, enum and uniqueItems on them may be wrong'));
+    if (r.formats) box.append(fineLi('"format" is not checked — draft 2020-12 makes it an annotation'));
+    if (r.proto) box.append(fineLi('a schema property named "__proto__" is not checked by this validator'));
+  };
+  if (r.valid) { box.append(fineLi('✓ valid against the schema')); notes(); announce('valid against the schema'); return; }
   box.append(fineLi(`${r.total.toLocaleString()} error${r.total === 1 ? '' : 's'}${r.total > r.errors.length ? ` (the first ${r.errors.length} shown)` : ''}`)); announce(box.lastChild.textContent);
   for (const e of r.errors) {
     const li = document.createElement('li'); li.className = 'lint-error';
@@ -1294,6 +1312,7 @@ async function doValidate() {
     actionable(li, () => tree.select(e.parts)); // (by keyboard too)
     box.append(li);
   }
+  notes();
 }
 async function doCSV() {
   if (!haveDoc()) return;
@@ -1319,10 +1338,18 @@ async function doRepair() {
   if (!haveDoc()) return;
   const gen = loadGen;
   await flushEdits(); // the worker repairs its copy: give it the last keystrokes
+  // (valid JSON: nothing to repair -- "repaired" was said for a no-op)
+  if (!state.hasError) { tell('nothing to repair — the document is valid'); return; }
+  // (values JSON has not, turned into others by the repair: said)
+  const odd = /(?:^|[\s,[:])(?:NaN|-?Infinity|undefined)(?=[\s,\]}]|$)/.test(currentText());
   const before = code.isEditor ? null : { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind }; // (its line ends as it came)
   const sent0 = editsSent;
   let res;
-  try { res = await work('repairing…', 'repair'); } catch (err) { tell('repair failed: ' + err.message); return; }
+  try { res = await work('repairing…', 'repair'); } catch (err) {
+    // (the repairer slows with size squared: "worker timeout" said nothing of why)
+    tell(/timeout/.test(err.message) ? 'repair did not finish in 2 minutes — it slows sharply with size (about 10 s for 1 MB with many problems): repair a smaller part' : 'repair failed: ' + err.message);
+    return;
+  }
   if (gen !== loadGen) return; // (New, or another document, since: not this one's)
   if (code.isEditor && !code.isFilling() && (code.hasChanges() || editsSent !== sent0)) {
     // (typed while it repaired -- still in the editor, or sent behind it: the repair is of the text before, and the
@@ -1335,7 +1362,7 @@ async function doRepair() {
   }
   applyParsed(res, res.text, { keepTree: true, undoable: true });
   preRepair = before; if (before) before.after = currentText();
-  tell(before ? 'repaired — Ctrl+Z puts the original back' : 'repaired');
+  tell((before ? 'repaired — Ctrl+Z puts the original back' : 'repaired') + (odd ? ' (NaN and Infinity became strings, undefined null)' : ''));
 }
 const isTextControl = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
 function undoRepair() {
@@ -1416,6 +1443,8 @@ async function runJq() {
     if (r.partialSkipped) box.append(fineLi('(outputs before the error are not shown for a document this large)'));
     return;
   }
+  // (a JSONPath run since took the list: the jq result replaces it, as a group)
+  if (box.getAttribute('role') !== 'group') { box.replaceChildren(); box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'jq result'); box.removeAttribute('aria-activedescendant'); }
   const text = r.out ?? '';
   if (!text.trim()) { box.append(fineLi('jq: no output')); announce('jq: no output'); return; } // (`empty`, `select(false)`)
   // (typed into while it ran: its result is of the text before -- said, as an
@@ -1430,7 +1459,7 @@ async function runJq() {
   for (let i = 0, n = 0; (i = shown.indexOf('\n', i) + 1) > 0;) if (++n === JQ_LINES) { shown = shown.slice(0, i - 1); break; }
   pre.textContent = shown.length < text.length ? shown + '\n…' : text; box.append(pre);
   // (said, as JSONPath's count is: a short result itself, a long one by its size)
-  { const one = text.trim(); announce(one.length <= 120 && !one.includes('\n') ? `jq result: ${one}` : `jq result: ${(text.match(/\n/g) || []).length.toLocaleString()} lines`); }
+  { const one = text.trim(); announce(one.length <= 120 && !one.includes('\n') ? `jq result: ${one}` : (() => { const n = (text.replace(/\n+$/, '').match(/\n/g) || []).length + 1; return `jq result: ${n.toLocaleString()} line${n === 1 ? '' : 's'}`; })()); }
   if (shown.length < text.length) box.append(fineLi(`the first ${shown.length.toLocaleString()} of ${text.length.toLocaleString()} characters shown — Replace document opens all of it`));
   const apply = document.createElement('button'); apply.textContent = 'Replace document with result';
   apply.addEventListener('click', () => {
@@ -1707,7 +1736,9 @@ window.addEventListener('paste', (e) => {
 // one Escape closed the menu and the panel under it)
 let escMenu = false;
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') escMenu = !!document.querySelector('[role="menu"]:not([hidden])');
+  // (a menu's own Escape only when the focus is in it or on its button: the
+  // site switcher's, left open with the focus gone, held Escape everywhere)
+  if (e.key === 'Escape') { const m = document.querySelector('[role="menu"]:not([hidden])'); escMenu = !!m && !!e.target && (m.contains(e.target) || (!!m.id && !!e.target.getAttribute && e.target.getAttribute('aria-controls') === m.id)); }
   if ((e.key === 'Enter' || e.key === 'Escape' || e.keyCode === 229) && (e.isComposing || e.keyCode === 229) && !(e.target && e.target.closest && e.target.closest('.cm-editor'))) e.stopImmediatePropagation();
 }, true);
 window.addEventListener('keydown', (e) => {

@@ -403,21 +403,33 @@ async function convertIn(data, t) {
   return null;
 }
 
-const SHOWN_ERRORS = 200;
+// Validate runs in a worker of its own (js/validate-worker.js), ended after
+// VALIDATE_MS: a schema pattern backtracking on a long value held this one
+// -- every other step queued -- for two minutes
+const VALIDATE_MS = 15000;
+function validateApart(schemaText, doc) {
+  if (typeof Worker !== 'function') { self.__jpDocWorker = true; return import('./validate-worker.js').then((m) => m.runValidate(schemaText, doc)); }
+  return new Promise((resolve, reject) => {
+    const w = new Worker(new URL('./validate-worker.js', import.meta.url), { type: 'module' });
+    const t = setTimeout(() => { w.terminate(); reject(new Error(`validation stopped after ${VALIDATE_MS / 1000} s — a "pattern" in the schema is too costly on a value here (it backtracks): simplify it`)); }, VALIDATE_MS);
+    w.onmessage = (e) => { clearTimeout(t); w.terminate(); if (e.data && e.data.error) reject(new Error(e.data.error)); else resolve(e.data); };
+    w.onerror = (e) => { clearTimeout(t); w.terminate(); e.preventDefault(); reject(new Error('the schema validator could not be started' + (e.message ? ` (${e.message})` : ''))); };
+    w.postMessage({ schemaText, doc });
+  });
+}
+// (numbers past a double's precision are compared as doubles by the
+// validator: 9007199254740993 passed maximum 9007199254740992, said valid)
+const LONG_NUMBER = /(?<![\w."\\])-?\d{16,}/;
 async function validate(schemaText) {
-  const Ajv = (await loadLib(new URL('../vendor/ajv2020.mjs', import.meta.url), 'the schema validator')).default;
-  const ajv = new Ajv({ allErrors: true, strict: false, ownProperties: true }); // (ownProperties: a document member only -- not an object's inherited "constructor")
-  const validateFn = ajv.compile(JSON.parse(schemaText));
   if (!compact && !root) throw new Error('no document to validate'); // (dropped: New -- null was validated)
   const doc = plainDoc();
-  const valid = validateFn(doc);
-  // the first SHOWN_ERRORS, each with its node's parts; the rest only counted
-  // (a schema every row of a big array fails has hundreds of thousands)
-  const all = validateFn.errors || [];
+  const r = await validateApart(schemaText, doc);
   // (a repeated key: the member the value has -- the last -- as JSONPath and
   // Diff say it; the first was selected, the error about the other)
-  const errors = all.slice(0, SHOWN_ERRORS).map((e) => ({ message: e.message, parts: lastOfDoc(pointerParts(doc, e.instancePath)) }));
-  return { valid, errors, total: all.length };
+  const errors = r.errors.map((e) => ({ message: e.message, parts: lastOfDoc(pointerParts(doc, e.path)) }));
+  let inexact = false;
+  try { const t = compact ? flat() : null; inexact = t != null && LONG_NUMBER.test(t); } catch { /* (no text at hand: not said) */ }
+  return { valid: r.valid, errors, total: r.total, inexact, formats: r.formats, proto: r.proto };
 }
 
 // One message at a time, in order: a command waiting on something (a file's
@@ -631,7 +643,7 @@ const handle = async (e) => {
       // JSON.stringify's stack -- an error said, not a RangeError in the page)
       let text;
       try { text = JSON.stringify(schema, null, 2); } catch (err) { if (!(err instanceof RangeError)) throw err; send({ id, error: 'the schema nests too deeply to write out' }); return; }
-      if (text.length > (e.data.whole ? MAX_TEXT : SCHEMA_MAX)) { send({ id, error: `the schema is ${(text.length / 1048576).toFixed(1)} MB — too large to show (it lists every member: a document of many keys)` }); return; }
+      if (text.length > (e.data.whole ? MAX_TEXT : SCHEMA_MAX)) { send({ id, error: `the schema is ${(text.length / 1048576).toFixed(1)} MB — too large to show (it lists every member, and nests as deep as the document)` }); return; }
       send({ id, text });
     } else if (cmd === 'census') {
       send({ id, census: relatedValues(R(), e.data.parts) });
@@ -714,7 +726,7 @@ const handle = async (e) => {
   } catch (err) {
     // (a document nested past what a step can recurse -- Validate's, Diff's:
     // said as that, not as the engine's "Maximum call stack size exceeded")
-    if (err instanceof RangeError && /call stack/i.test(err.message)) { send({ id, error: cmd === 'validate' ? 'validation ran out of stack — the document nests too deeply, or a schema pattern is too costly on a long value' : `the document nests too deeply for ${cmd === 'diff' ? 'a diff' : 'this'}` }); return; }
+    if (err instanceof RangeError && /call stack/i.test(err.message)) { send({ id, error: cmd === 'validate' ? 'validation ran out of stack — the schema refers to itself in a loop or nests too deeply, or the document nests too deeply' : `the document nests too deeply for ${cmd === 'diff' ? 'a diff' : 'this'}` }); return; }
     send({ id, error: String(err && err.message || err) });
   }
 };

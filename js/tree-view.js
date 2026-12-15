@@ -121,7 +121,7 @@ export function createTree(container, opts = {}) {
     // (a string that reads as another type -- "10", "true", "null", "" --
     // quoted, as in the table: "s 10" and "n 10" were the same row to a
     // reader, and apart only by colour on the screen)
-    if (desc.type === 'string') { const t = String(desc.preview); return LOOKS_TYPED.test(t.trim()) ? JSON.stringify(t) : t.replace(/\r\n|[\n\r]/g, '⏎'); }
+    if (desc.type === 'string') { const t = String(desc.preview); return LOOKS_TYPED.test((t.endsWith('…') ? t.slice(0, -1) : t).trim()) ? JSON.stringify(t) : t.replace(/\r\n|[\n\r]/g, '⏎'); }
     return desc.preview;
   }
 
