@@ -14,3 +14,4 @@ wrangler.jsonc
 README.md
 CNAME
 .gitignore
+.public-surface-allow
