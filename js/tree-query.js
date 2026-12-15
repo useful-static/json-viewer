@@ -247,9 +247,13 @@ function tableCell(el, col) {
   return c ? cellText(c.node) : '';
 }
 
+// (a string that reads as another type -- "null", "", "1", "true" -- quoted in a cell:
+// it looked as null, a missing member, a number, a boolean)
+const LOOKS_TYPED = /^(?:|null|true|false|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)$/;
+const cellString = (v) => (LOOKS_TYPED.test(v.trim()) || v !== v.trim() && !v.trim() ? JSON.stringify(v) : v.length > 120 ? cutText(v, 120) + '…' : v);
 function cellText(n) {
   switch (n.type) {
-    case 'string': return n.value.length > 120 ? cutText(n.value, 120) + '…' : n.value;
+    case 'string': return cellString(n.value);
     case 'number': return n.raw;
     case 'boolean': return String(n.value);
     case 'null': return 'null';

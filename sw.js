@@ -44,7 +44,15 @@ self.addEventListener('install', (e) => {
     // out; the network failing fails the install, tried again next visit: it
     // activated with 49 of 62 files, the editor, jq and help missing offline
     // for good. A 503 failing it never installed at all)
-    await Promise.all(OPTIONAL.map(async (f) => { const res = await fetch(f); if (keepable(res)) await c.put(keyOf(new URL(f, self.location.href)), await plain(res)); }));
+    // (one failing -- a 500 -- keeps the copy an earlier install has: an
+    // update with the editor's library answering 500 dropped it offline)
+    await Promise.all(OPTIONAL.map(async (f) => {
+      const key = keyOf(new URL(f, self.location.href));
+      const res = await fetch(f);
+      if (keepable(res)) { await c.put(key, await plain(res)); return; }
+      if (res.status === 404 || res.status === 410) return;
+      for (const name of await caches.keys()) { if (name === CACHE + '~') continue; const old = await (await caches.open(name)).match(key); if (old) { await c.put(key, old); return; } }
+    }));
       const live = await caches.open(CACHE);
       for (const k of await c.keys()) await live.put(k, await c.match(k));
     } catch (err) {

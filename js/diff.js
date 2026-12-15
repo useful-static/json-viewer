@@ -29,8 +29,24 @@ export function diffPreview(v) {
   if (k === 'object') return `{${Object.keys(v).length}}`;
   // (an integer of many trailing zeros -- 1e400 read exactly -- in its short
   // form, the same value: 401 digits filled the line)
-  const s = k === 'bigint' ? shortInt(v) : k === 'decimal' ? String(v) : JSON.stringify(v);
+  const s = k === 'bigint' ? shortInt(v) : k === 'decimal' ? String(v) : Object.is(v, -0) ? '-0' : JSON.stringify(v); // (-0 as written: "0 → 1")
   return s.length > PREVIEW ? cutText(s, PREVIEW - 1) + '…' : s;
+}
+
+// a changed value's two previews: when cut alike -- a 100-digit number, a long
+// string, changed past the cut -- each shown around its first difference
+// (both sides read the same, the change not seen)
+export function diffPreviewPair(a, b) {
+  const pa = diffPreview(a), pb = diffPreview(b);
+  if (pa !== pb) return [pa, pb];
+  const full = (v) => { const k = kind(v); return k === 'bigint' || k === 'decimal' ? String(v) : JSON.stringify(v); };
+  const fa = full(a), fb = full(b);
+  if (typeof fa !== 'string' || typeof fb !== 'string' || fa === fb) return [pa, pb];
+  let i = 0; while (i < fa.length && i < fb.length && fa[i] === fb[i]) i++;
+  let from = Math.max(0, i - 20);
+  if (from && fa.charCodeAt(from) >= 0xdc00 && fa.charCodeAt(from) < 0xe000) from--; // (not inside a surrogate pair)
+  const win = (s) => { let t = s.slice(from); t = t.length > PREVIEW - 2 ? cutText(t, PREVIEW - 2) + '…' : t; return (from ? '…' : '') + t; };
+  return [win(fa), win(fb)];
 }
 
 // (one pass: a container is walked, not first compared whole -- that was

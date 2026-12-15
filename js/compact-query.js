@@ -660,9 +660,13 @@ export function tableWindowC(c, parts, from, count) {
   }
   return { columns, columnsTotal: allColumns.length, total, rows, isTable: objCount > 0 };
 }
+// (a string that reads as another type -- "null", "", "1", "true" -- quoted in a cell:
+// it looked as null, a missing member, a number, a boolean)
+const LOOKS_TYPED = /^(?:|null|true|false|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)$/;
+const cellString = (v) => (LOOKS_TYPED.test(v.trim()) || v !== v.trim() && !v.trim() ? JSON.stringify(v) : v.length > 120 ? cutText(v, 120) + '…' : v);
 function cellText(c, id) {
   switch (c.type[id]) {
-    case STR: { const v = valueOf(c, id); return v.length > 120 ? cutText(v, 120) + '…' : v; }
+    case STR: return cellString(valueOf(c, id));
     case NUM: return rawOf(c, id);
     case TRUE: return 'true';
     case FALSE: return 'false';

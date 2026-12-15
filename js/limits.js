@@ -56,7 +56,9 @@ export function cutText(s, n) {
     const from = Math.max(0, at - 64);
     let last = from;
     for (const g of SEG.segment(s.slice(from, Math.min(s.length, at + 64)))) { const end = from + g.index + g.segment.length; if (end > at) break; last = end; }
-    if (last > from || from === 0) at = last;
+    // (only a short step back: a cluster longer than the cut -- e + 200 marks
+    // -- gave '' where 50 units were kept)
+    if ((last > from || from === 0) && last > 0 && at - last <= 8) at = last;
   }
   return s.slice(0, at);
 }

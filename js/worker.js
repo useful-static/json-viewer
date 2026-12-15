@@ -13,7 +13,7 @@ import { relatedValues } from './census.js';
 import { toCSV } from './csv.js';
 import { detectKind } from './preview.js';
 import { jsonPath, previewJSON } from './jsonpath.js';
-import { diff, diffPreview } from './diff.js';
+import { diff, diffPreview, diffPreviewPair } from './diff.js';
 import { MAX_TEXT, SHARE_HARD_CAP, SCHEMA_MAX, tooLarge, firstProblems, cutText } from './limits.js';
 import { parseCompact, parseLoose, editCompact, lineCol, settle, BAIL, INVALID, startC, endC } from './json-compact.js';
 import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, searchC, csvC, jsonToYamlC, plainC, lastPartsC, graphModelC, dropCaches } from './compact-query.js';
@@ -635,6 +635,8 @@ const handle = async (e) => {
       send({ id, text });
     } else if (cmd === 'census') {
       send({ id, census: relatedValues(R(), e.data.parts) });
+    } else if (cmd === 'lastParts') {
+      send({ id, parts: lastOfDoc(e.data.parts) }); // (a link's path: a repeated key as JSON reads it, the last)
     } else if (cmd === 'nodeJson') {
       // one value as JSON (a YAML document's under an alias: its YAML range is
       // the alias's "*b", what Copy gave)
@@ -701,7 +703,7 @@ const handle = async (e) => {
       const all = diff(plainDoc(true), otherPlain);
       const changes = all.map((c) => ({
         kind: c.kind, path: c.path, parts: c.kind === 'added' ? [...lastOfDoc(c.parts.slice(0, -1)), ...c.parts.slice(-1)] : lastOfDoc(c.parts), // (this document's node, or an added one's parent: a repeated key's last)
-        ...('old' in c ? { old: diffPreview(c.old) } : {}), ...('new' in c ? { new: diffPreview(c.new) } : {}),
+        ...('old' in c && 'new' in c ? (([o, n]) => ({ old: o, new: n }))(diffPreviewPair(c.old, c.new)) : 'old' in c ? { old: diffPreview(c.old) } : 'new' in c ? { new: diffPreview(c.new) } : {}),
       }));
       send({ id, changes, more: !!all.truncated, otherOk });
     } else if (cmd === 'graph') {

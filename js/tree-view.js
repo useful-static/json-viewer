@@ -6,6 +6,11 @@
 import { partsKey } from './path.js';
 import { tallScroll } from './tall-scroll.js';
 import { buildModel, segmentAt, rowIndexForPath, parentPathOf } from './tree-model.js';
+// (a character that draws nothing -- NUL, a zero-width space, a BOM, a bidi
+// control -- as its escape: keys "k", "k\u0000" and "k\u200b" were three rows
+// called k; the joiners an emoji is made of are left as they are)
+const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+const showHidden = (t) => (HIDDEN.test(t) ? (HIDDEN.lastIndex = 0, t.replace(HIDDEN, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))) : t);
 
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 const ROW_H = COARSE ? 44 : 24;
@@ -158,8 +163,8 @@ export function createTree(container, opts = {}) {
       toggle.className = 'tree-toggle' + (hasChildren ? '' : ' leaf');
       toggle.setAttribute('aria-hidden', 'true'); // (aria-expanded says it; "▸" was read in every name)
       toggle.textContent = hasChildren ? (isOpen ? '▾' : '▸') : '';
-      const key = document.createElement('span'); key.className = 'tree-key'; key.textContent = capLabel(String(label)).replace(/\r\n|[\n\r\u2028\u2029]/g, '⏎'); // (one line, as a value's; cut as a value is -- 8 keys of 1 MiB froze the page 4 s)
-      const val = document.createElement('span'); val.className = 'tree-val t-' + (desc ? desc.type : 'pending'); val.textContent = summary(desc);
+      const key = document.createElement('span'); key.className = 'tree-key'; key.textContent = showHidden(capLabel(String(label)).replace(/\r\n|[\n\r\u2028\u2029]/g, '⏎')); // (one line, as a value's; cut as a value is -- 8 keys of 1 MiB froze the page 4 s)
+      const val = document.createElement('span'); val.className = 'tree-val t-' + (desc ? desc.type : 'pending'); val.textContent = desc && desc.type === 'string' ? showHidden(summary(desc)) : summary(desc);
       el.append(toggle, key, val);
       // a collapsed object says which one it is (its name, id...: hint.js)
       if (desc && desc.hint && !isOpen) { const h = document.createElement('span'); h.className = 'tree-hint'; h.textContent = desc.hint; el.append(h); }

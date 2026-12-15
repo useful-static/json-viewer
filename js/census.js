@@ -2,7 +2,18 @@
 // (e.g. items[0].status), show the distribution of that field across ALL the
 // array's elements — value counts, nulls and missing — to surface edge cases.
 // Pure; operates on the parsed tree. (JSON Hero's "related values".)
-import { resolvePath, formatPath } from './path.js';
+import { resolvePath, formatPath, lastMember } from './path.js';
+const resolveLast = (node, parts) => {
+  for (const p of parts) {
+    if (!node) return null;
+    if (p.index !== undefined) { if (node.type !== 'array' || p.index >= node.children.length) return null; node = node.children[p.index]; continue; }
+    if (node.type !== 'object') return null;
+    const m = lastMember(node.children, p.key);
+    if (!m) return null;
+    node = node.children[m.i].node;
+  }
+  return node ?? null;
+};
 import { cutText } from './limits.js';
 import { numberKey } from './tree-query.js';
 
@@ -26,7 +37,9 @@ export function relatedValues(root, parts) {
   const strings = new Map(), others = new Map();
   let missing = 0, nulls = 0, order = 0;
   for (const el of arr.children) {
-    const node = fieldParts.length ? resolvePath(el, fieldParts) : el;
+    // (a repeated key's last member in each item, as JSONPath, the table and
+    // jq read it: the first was counted -- 1 where they had 2)
+    const node = fieldParts.length ? resolveLast(el, fieldParts) : el;
     if (!node) { missing++; continue; }
     if (node.type === 'null') nulls++;
     // (a number by its value: -0 and 0, 1.0 and 1, 1E5 and 1e5 one value, shown as first written)

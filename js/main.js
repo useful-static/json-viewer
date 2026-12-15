@@ -413,7 +413,7 @@ function applyParsed(res, text, opts = {}) {
   // Ctrl+Z -- comes as opts.bom)
   // (an undoable change in the editor -- Repair, Format -- keeps them: its own
   // Ctrl+Z gives back the original, which then went out as LF, no BOM)
-  if (!opts.fromEdit && !opts.lfCopy && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = text.includes('\r\n'); state.orig = text; typedDoc = false; keptText = null; state.bom = !!(res.bom || opts.bom || (opts.undoable && state.bom)) && !res.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
+  if (!opts.fromEdit && !opts.lfCopy && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = text.includes('\r\n'); state.orig = text; typedDoc = false; keptText = null; pasteTyped = false; /* (what the box held is not this document) */ state.bom = !!(res.bom || opts.bom || (opts.undoable && state.bom)) && !res.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
   if (!opts.fromEdit && code.isEditor && text.includes('\r')) {
     const lf = toLF(text);
     // (a load still, to its end: an edit to the old text meanwhile is dropped,
@@ -461,7 +461,11 @@ function applyParsed(res, text, opts = {}) {
     if (!opts.parts && opts.path) { try { sel = parsePath(opts.path); } catch { sel = []; setTimeout(() => tell('the link’s path is not one this document has: the top is shown'), 0); } } // (not echoed: a link's text in the page's voice)
     // (a path this document has not: the top, said -- nothing was selected,
     // and the last document's path stayed shown)
-    tree.select(sel).then((d) => { if (!d && sel.length) { tree.select([]); tell('the link’s path is not one this document has: the top is shown'); } }, () => {});
+    // (a link's path names a repeated key's last member, as JSONPath and jq
+    // read it: the first was selected, "$.a" one member here and the other there)
+    const gen0 = loadGen;
+    const want = !opts.parts && opts.path && sel.length ? ask('lastParts', { parts: sel }).then((r) => (r && r.parts) || sel, () => sel) : Promise.resolve(sel);
+    want.then((p) => { if (gen0 !== loadGen) return; tree.select(p).then((d) => { if (!d && p.length) { tree.select([]); tell('the link’s path is not one this document has: the top is shown'); } }, () => {}); });
   }
   if (state.graphView) refreshGraph();
   // (the search list is this document's: run again on a load or an edit --
@@ -578,8 +582,11 @@ async function loadText1(text, opts) {
 // looksLikeYaml), else a table when it reads as one (csv-import looksLikeCsv)
 const loadPasted = (text) => {
   const yaml = looksLikeYaml(text);
-  const typed = pasteTyped; pasteTyped = false;
-  return Promise.resolve(loadText(text, { yaml, csv: !yaml && looksLikeCsv(text) })).then((r) => { if (typed && state.orig === text) typedDoc = true; return r; });
+  const typed = pasteTyped && text === $('paste').value; pasteTyped = false; // (the box's own text: a document pasted on the page is the clipboard's)
+  // (by the load's own number: a CSV's original is the JSON it became, and
+  // "the original is the typed text" missed it)
+  const p = loadText(text, { yaml, csv: !yaml && looksLikeCsv(text) }), g = loadGen;
+  return Promise.resolve(p).then((r) => { if (typed && r && loadGen === g) typedDoc = true; return r; });
 };
 // (a table converted to JSON says so)
 function toldFrom(f) {
@@ -1074,6 +1081,7 @@ async function doShare() {
   $('shareurl').focus(); $('shareurl').select();
 }
 function newDoc() {
+  pasteTyped = false;
   // (a Format or Repair still running is of the document cleared: it must not
   // put that document back; nor may Share/Schema/Validate read it)
   const push = !navigating && !!state.rootDesc;
@@ -1152,8 +1160,10 @@ async function updateInsight(parts) {
     const ch = document.createElement('h3'); ch.textContent = `Related values · ${cen.census.fieldPath || '(item)'} across ${cen.census.total}`; cs.append(ch);
     const ul = document.createElement('ul'); ul.className = 'results';
     for (const v of cen.census.values) { const li = document.createElement('li'); li.textContent = `${v.value} × ${v.count}`; ul.append(li); }
-    if (cen.census.missing) ul.append(fineLi(`missing × ${cen.census.missing}`));
-    if (cen.census.nulls) ul.append(fineLi(`null × ${cen.census.nulls}`));
+    // (the values past the first ones said: 50 listed of a million read as all;
+    // null is among the values, not listed again)
+    if (cen.census.distinct > cen.census.values.length) ul.append(fineLi(`${(cen.census.distinct - cen.census.values.length).toLocaleString()} more distinct values not listed`));
+    if (cen.census.missing) ul.append(fineLi(`missing × ${cen.census.missing.toLocaleString()}`));
     cs.append(ul); body.append(cs);
   }
   const ss = document.createElement('div'); ss.className = 'insight-sec';
@@ -1419,7 +1429,8 @@ async function runJq() {
     // typing went, silently)
     if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { tell('the document changed since jq ran — run it again'); return; }
     const before = { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind };
-    loadText(resultDocument(vals), { name: 'jq result' }).then((ok) => { if (ok) { preRepair = before; preRepair.after = currentText(); tell('replaced — Ctrl+Z puts the document back'); } }); // (numbers as jq wrote them)
+    const wasUnsaved = unsaved(); // (a typed document replaced: the typed one is nowhere -- still asks)
+    loadText(resultDocument(vals), { name: 'jq result' }).then((ok) => { if (ok) { if (wasUnsaved) typedDoc = true; preRepair = before; preRepair.after = currentText(); tell('replaced — Ctrl+Z puts the document back'); } }); // (numbers as jq wrote them)
     $('tree').focus(); // (the button goes with the results it replaced)
   });
   box.append(apply);

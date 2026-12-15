@@ -24,7 +24,7 @@ export function fold(x) {
   if (x.indexOf('ß') >= 0) x = x.replace(/ß/g, 'ss');
   return MARK.test(x) ? x.normalize('NFC') : x;
 }
-export const isMark = (code) => (code >= 0x300 && code <= 0x36f) || (code >= 0x1ab0 && code <= 0x1aff) || (code >= 0x1dc0 && code <= 0x1dff) || (code >= 0x20d0 && code <= 0x20ff) || (code >= 0xfe20 && code <= 0xfe2f);
+export const isMark = (code) => (code >= 0x300 && code <= 0x36f) || (code >= 0x1ab0 && code <= 0x1aff) || (code >= 0x1dc0 && code <= 0x1dff) || (code >= 0x20d0 && code <= 0x20ff) || (code >= 0xfe20 && code <= 0xfe2f) || code === 0x3099 || code === 0x309a || (code >= 0x1100 && code <= 0x11ff); // (as MARK: the compact search's pre-filter skipped them)
 export function fuzzyScorer(query) {
   if (!query) return () => 0;
   const q = fold(query), m = q.length;
