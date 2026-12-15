@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../js/json-parse.js';
-import { fuzzyScore, searchTree } from '../js/fuzzy.js';
+import { fuzzyScore, searchTree, fuzzyScorer, fold } from '../js/fuzzy.js';
 
 test('fuzzyScore matches subsequences and rejects non-matches', () => {
   assert.ok(fuzzyScore('abc', 'aXbXc') > 0);
@@ -32,4 +32,19 @@ test('searchTree caps results', () => {
 test('fuzzyScore: a final sigma matches either way (toLowerCase makes it ς at a word end)', async () => {
   const { fuzzyScore } = await import('../js/fuzzy.js');
   for (const [q, t] of [['Σ', 'ΑΣ'], ['ΥΣ', 'ΟΔΥΣΣΕΥΣ'], ['σ', 'ΑΣ'], ['ς', 'σοφία']]) assert.notEqual(fuzzyScore(q, t), null, q + ' in ' + t);
+});
+
+test('a match place in a text whose fold has another length is the longest start whose fold reaches it', () => {
+  const brute = (text, at) => { let k = 0; for (let i = 0; i <= text.length; i++) if (fold(text.slice(0, i)).length <= at) k = i; return k; };
+  for (const [q, text] of [
+    ['bello', 'Die Straße, wo der Hund namens Bello wartet'], ['hund', 'ßßßß Hund ß'], ['wartet', 'Straße\u00df Größe wartet'],
+    ['bello', 'Cafe\u0301 und Bello'], ['hund', 'İstanbul İzmir Hund'], ['x', 'ẞ große ß x'], ['ss', 'ßa'], ['a', 'ßa'],
+    ['hund', 'ＪＳＯＮ ß hund'], ['hund', '한글 ß 한글 hund'],
+  ]) {
+    const sc = fuzzyScorer(q);
+    assert.notEqual(sc(text), null, text);
+    const t = fold(text), at = t.indexOf(fold(q)) >= 0 ? t.indexOf(fold(q)) : null;
+    if (at === null) continue;
+    assert.equal(sc.at, brute(text, at), text);
+  }
 });

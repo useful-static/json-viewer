@@ -46,11 +46,18 @@ export function fuzzyScorer(query) {
     // (where it matched, in the text's own units: a fold of another length
     // -- ß as ss, NFD accents -- found by the longest start whose fold is no
     // longer than the place: "Bello" after a ß was cut from the preview)
-    if (t.length === text.length) scorer.at = at;
-    else { let lo = 0, hi = text.length; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (fold(text.slice(0, mid)).length <= at) lo = mid; else hi = mid - 1; } scorer.at = lo; }
+    // (found only when read -- a kept match's preview: a search of 8 MB of
+    // German prose ran at 140% of its time before, folding prefixes for
+    // matches it then dropped)
+    if (t.length === text.length) { atNow = at; pendT = null; } else { pendT = text; pendF = t; pendAt = at; }
     return bs + (t === q ? 10 : 0) - Math.floor(t.length / 8); // (the exact key first: "foo" over "fooBar")
   };
   let rFirst = -1, rLast = -1;
+  let atNow = 0, pendT = null, pendF = '', pendAt = 0;
+  Object.defineProperty(scorer, 'at', {
+    get() { if (pendT !== null) { atNow = placeIn(pendT, pendF, pendAt); pendT = null; } return atNow; },
+    set(v) { atNow = v; pendT = null; },
+  });
   return scorer;
   function scoreFrom(t, text, from) {
     let qi = 0, score = 0, run = 0, prev = -2, first = -1, want = q.charCodeAt(0);
@@ -74,6 +81,30 @@ export function fuzzyScorer(query) {
     rFirst = first; rLast = prev;
     return score;
   }
+}
+// Where a place in the fold t of text is in text itself: the longest start
+// whose fold is no longer than the place. When lower case keeps the length,
+// one walk to it -- a character with the marks after it (é as e + its accent,
+// Hangul jamo) folded together, ß as 2, any other as 1; otherwise searched
+// among starts near it (a fold at most triples or halves a length) -- not
+// prefixes of the whole text: 150 ms for one 4 MB string, 400% on NFD prose.
+function placeIn(text, t, at) {
+  if (text.toLowerCase().length === text.length) {
+    let k = 0, f = 0;
+    while (k < text.length) {
+      let e = k + 1;
+      while (e < text.length && isMark(text.charCodeAt(e))) e++;
+      const c = text.charCodeAt(k);
+      const w = e === k + 1 ? (c === 0xdf || c === 0x1e9e ? 2 : 1) : fold(text.slice(k, e)).length; // (ẞ lower is ß)
+      if (f + w > at) break;
+      f += w; k = e;
+    }
+    return k;
+  }
+  let lo = 0, hi = Math.min(text.length, 3 * at + 64);
+  if (hi < text.length && fold(text.slice(0, hi)).length <= at) hi = text.length;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (fold(text.slice(0, mid)).length <= at) lo = mid; else hi = mid - 1; }
+  return lo;
 }
 // A match's preview: the text from a little before where it matched (a
 // "NEEDLE" after 5,000 z's showed z's only), hidden characters by code point

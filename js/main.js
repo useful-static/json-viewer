@@ -269,8 +269,9 @@ async function toggleEdit(ev) {
       // link): a caret, not the node's range, or the first key would replace it
       const d = state.selectedDesc;
       if (d && state.selectedParts.length && !hadCR) { code.selectRange(d.start, d.start); code.scrollToOffset(d.start); }
-      // (not on a touch screen: each document opened raised its keyboard over half of it)
-      if (!matchMedia('(pointer: coarse)').matches) code.focus();
+      // (not on a touch screen when a document opens: each raised its keyboard
+      // over half of it; Edit pressed is asked for, and focused)
+      if (ev || !matchMedia('(pointer: coarse)').matches) code.focus();
       mark('jp:edit-filled');
     }
   } else {
@@ -925,6 +926,15 @@ function copyNode() {
     const all = currentText(), col = d.start - (all.lastIndexOf('\n', d.start - 1) + 1);
     if (col > 0) { const re = new RegExp('\\n {1,' + col + '}', 'g'); copyText(t.replace(re, '\n'), 'value'); return true; }
   }
+  // (a block scalar with an indentation digit, |2: its lines sit that many
+  // columns past its entry's -- a key's column, or a "- " item's dash. Kept
+  // where they were, alone they read as more indented: "  a" came back "    a")
+  if (state.kind === 'yaml' && /^[|>](?:[-+]?[1-9]|[1-9][-+]?)[ \t]*(?:#.*)?\n/.test(t)) {
+    const all = currentText(), lead = all.slice(all.lastIndexOf('\n', d.start - 1) + 1, d.start);
+    const dash = /^(.*)-\s+$/.exec(lead);
+    const p = dash ? dash[1].length : /^(?:\s*-\s+)*\s*/.exec(lead)[0].length;
+    if (p > 0) { copyText(t.replace(new RegExp('\\n {1,' + p + '}', 'g'), '\n'), 'value'); return true; }
+  }
   copyText(t, 'value');
   return true;
 }
@@ -1406,8 +1416,12 @@ async function doRepair() {
   preRepair = before; if (before) before.after = currentText();
   // (said only when the repair made them strings: in a string with a line break in it -- left as text -- it was said too)
   const quoted = (t) => { let n = 0; for (const w of ['"NaN"', '"Infinity"', '"-Infinity"']) for (let i = t.indexOf(w); i >= 0; i = t.indexOf(w, i + 1)) n++; return n; };
-  const made = odd && (quoted(currentText()) > quoted(orig0) || /\bundefined\b/.test(orig0) && !/\bundefined\b/.test(currentText()));
-  tell((before ? 'repaired — Ctrl+Z puts the original back' : 'repaired') + (made ? ' (NaN and Infinity became strings, undefined null)' : ''));
+  // (a bare undefined outside a string cannot survive into JSON: it went --
+  // the word in a string after, "undefined behaviour", hid that it had)
+  const strs = odd && quoted(currentText()) > quoted(orig0);
+  const undef = odd && !!matchOutsideStrings(orig0, /(?:^|[\s,[:])undefined(?=[\s,\]}]|$)/g);
+  const made = [strs && 'NaN and Infinity became strings', undef && 'undefined became null'].filter(Boolean).join(', ');
+  tell((before ? 'repaired — Ctrl+Z puts the original back' : 'repaired') + (made ? ` (${made})` : ''));
 }
 const isTextControl = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
 function undoRepair() {
@@ -1556,7 +1570,9 @@ async function runDiff() {
   if (r.changes.some((c) => c.parts.length && c.parts[c.parts.length - 1].index !== undefined)) box.append(fineLi('arrays are compared item by item, by position'));
   // (a value that looks the same on both sides -- é composed and not, a
   // no-break space -- shown by its escapes: "café" → "café" said nothing)
-  const esc = (v) => String(v).replace(/[^\x20-\x7e]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
+  // (the preview's own cut mark, …, kept: "…xxx" read as in the value; a
+  // value's own … is the same on both sides, so says nothing of the difference)
+  const esc = (v) => String(v).replace(/[^\x20-\x7e…]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
   for (const c of r.changes.slice(0, 300)) {
     const li = document.createElement('li');
     li.className = 'diff-' + c.kind;

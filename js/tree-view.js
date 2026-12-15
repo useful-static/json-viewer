@@ -156,6 +156,9 @@ export function createTree(container, opts = {}) {
       el.style.top = row * ROW_H + shift + 'px';
       el.style.height = ROW_H + 'px';
       el.style.paddingLeft = 8 + depth * 14 + 'px';
+      // (room past its indent: 100 levels in, the row's box was the pane's
+      // width, its highlight left of its content, the key cut to "l…")
+      el.style.minWidth = 8 + depth * 14 + 240 + 'px';
       el.setAttribute('role', 'treeitem');
       el.id = idBase + row;
       el.setAttribute('aria-level', String(depth + 1));
