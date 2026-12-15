@@ -62,3 +62,18 @@ export function cutText(s, n) {
   }
   return s.slice(0, at);
 }
+
+// The first match of a global re in t that is not inside a double-quoted
+// string -- by a walk over the quotes before each match, not a replace of
+// every string (that overflowed the stack on a 10 M string, and took 2 s
+// and 300 MB on 100 MB of text)
+export function matchOutsideStrings(t, re) {
+  re.lastIndex = 0;
+  let p = 0, inStr = false, m;
+  while ((m = re.exec(t))) {
+    for (; p < m.index; p++) { const c = t.charCodeAt(p); if (inStr) { if (c === 92) p++; else if (c === 34) inStr = false; } else if (c === 34) inStr = true; }
+    if (p > m.index) { re.lastIndex = Math.max(re.lastIndex, p); continue; } // (an escape skipped past the match's start: inside a string)
+    if (!inStr) return m;
+  }
+  return null;
+}

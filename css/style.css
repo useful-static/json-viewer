@@ -257,6 +257,7 @@ button.selpath:hover { text-decoration: underline; }
 .table-layer { position: absolute; top: 0; left: 0; right: 0; }
 .table-row { position: absolute; left: 0; right: 0; display: grid; height: 24px; font-size: 12px; overflow: hidden; }
 .table-row.pending { opacity: 0.4; }
+.table-row.selected { background: var(--sel); }
 .table-td { padding: 2px 8px; border-right: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* M2: insight panel */

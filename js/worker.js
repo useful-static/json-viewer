@@ -14,7 +14,7 @@ import { toCSV } from './csv.js';
 import { detectKind } from './preview.js';
 import { jsonPath, previewJSON } from './jsonpath.js';
 import { diff, diffPreview, diffPreviewPair } from './diff.js';
-import { MAX_TEXT, SHARE_HARD_CAP, SCHEMA_MAX, tooLarge, firstProblems, cutText } from './limits.js';
+import { MAX_TEXT, SHARE_HARD_CAP, SCHEMA_MAX, tooLarge, firstProblems, cutText, matchOutsideStrings } from './limits.js';
 import { parseCompact, parseLoose, editCompact, lineCol, settle, BAIL, INVALID, startC, endC } from './json-compact.js';
 import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, searchC, csvC, jsonToYamlC, plainC, lastPartsC, graphModelC, dropCaches } from './compact-query.js';
 import { commonEnds } from './common-ends.js';
@@ -131,9 +131,9 @@ let fetchCharset = null, fetchType = ''; // the last response's charset, if it n
 async function fetchBytes(url) {
   const ac = new AbortController();
   fetching = ac;
-  let timer = null, stalled = false, slow = null;
+  let timer = null, stalled = false, slow = null, refused = false;
   const arm = () => { clearTimeout(timer); timer = setTimeout(() => { stalled = true; ac.abort(); }, STALL_MS); };
-  const why = (err) => (slow ? new Error(slow) : stalled ? new Error(`the server stopped answering (nothing for ${STALL_MS / 1000} s)`) : ac.signal.aborted ? new Error('cancelled: another document was opened') : err);
+  const why = (err) => (refused ? err : slow ? new Error(slow) : stalled ? new Error(`the server stopped answering (nothing for ${STALL_MS / 1000} s)`) : ac.signal.aborted ? new Error('cancelled: another document was opened') : err);
   try {
     arm();
     // (the origin alone as the Referer -- some hosts refuse a fetch with
@@ -142,7 +142,7 @@ async function fetchBytes(url) {
     const res = await fetch(url, { signal: ac.signal, referrerPolicy: 'strict-origin-when-cross-origin', cache: 'no-store' }); // (not kept on the device: a ?src= document opened offline after a restart, from the browser's HTTP cache)
     // (refused: the body stopped too -- a 404's or a too-large one's 69 MB still
     // arriving 43 s later)
-    const refuse = (m) => { ac.abort(); return new Error(m); };
+    const refuse = (m) => { refused = true; ac.abort(); return new Error(m); };
     if (!res.ok) throw refuse(`HTTP ${res.status}`);
     const ct = /charset\s*=\s*"?([^";\s]+)/i.exec(res.headers.get('Content-Type') || '');
     fetchCharset = ct ? ct[1] : null; fetchType = (res.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
@@ -410,8 +410,19 @@ function looksLikeJsonl(t) {
     if (line) lines.push(line);
   }
   if (lines.length < 2 || !lines.every((l) => /^[[{]/.test(l))) return false;
-  try { JSON.parse(lines[0].replace(/^\uFEFF/, '')); return true; } catch { return false; }
+  try { JSON.parse(lines[0].replace(/^\uFEFF/, '')); } catch { return false; }
+  // (every line one value's shape -- opened and closed on it, or a scalar:
+  // two pretty-printed objects one after the other were read as lines, the
+  // commas put in made errors of their own)
+  for (let i = 0; i < t.length;) {
+    let j = t.indexOf('\n', i); if (j < 0) j = t.length;
+    const l = t.slice(i, j).trim().replace(/^\uFEFF/, ''); i = j + 1;
+    if (!l) continue;
+    if (/^[[{]/.test(l) ? !/[\]}]$/.test(l) : l.length > 1000 || !isJsonScalar(l)) return false;
+  }
+  return true;
 }
+function isJsonScalar(l) { try { const v = JSON.parse(l); return v === null || typeof v !== 'object'; } catch { return false; } }
 function jsonlToJson(t) {
   // (the comma at the end of the value before: a problem's column is the file's too)
   const out = t.split('\n'); let n = 0, last = -1;
@@ -420,12 +431,17 @@ function jsonlToJson(t) {
     if (last < 0) out[i] = '[' + out[i]; else out[last] = out[last].replace(/(\r?)$/, ',$1');
     last = i; n++;
   }
-  const text = out.join('\n') + '\n]';
+  const text = out.join('\n') + (t.includes('\r\n') ? '\r\n]' : '\n]'); // (its line ends kept)
   return { text, values: n };
 }
-const MAGIC = [[[0x89, 0x50, 0x4e, 0x47], 'a PNG image'], [[0xff, 0xd8, 0xff], 'a JPEG image'], [[0x47, 0x49, 0x46, 0x38], 'a GIF image'], [[0x25, 0x50, 0x44, 0x46], 'a PDF'], [[0x50, 0x4b, 0x03, 0x04], 'a ZIP archive'], [[0x52, 0x49, 0x46, 0x46], 'a RIFF file (WebP, WAV)'], [[0x7f, 0x45, 0x4c, 0x46], 'a program (ELF)']];
+// (whole signatures, with the bytes no text has: "RIFF,size" and "GIF8,x"
+// were CSV, "%PDF is…" text)
+const MAGIC = [[[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 'a PNG image'], [[0xff, 0xd8, 0xff], 'a JPEG image'], [[0x47, 0x49, 0x46, 0x38, -1, 0x61, -2], 'a GIF image'], [[0x25, 0x50, 0x44, 0x46, 0x2d, -3], 'a PDF'], [[0x50, 0x4b, 0x03, 0x04], 'a ZIP archive'], [[0x7f, 0x45, 0x4c, 0x46], 'a program (ELF)']];
+const FREE = { [-1]: (x) => x === 0x37 || x === 0x39, [-2]: () => true, [-3]: (x) => x >= 0x30 && x <= 0x39 };
 function binaryKind(b) {
-  for (const [m, name] of MAGIC) if (b.length >= m.length && m.every((x, i) => b[i] === x)) return name;
+  for (const [m, name] of MAGIC) if (b.length >= m.length && m.every((x, i) => (x < 0 ? FREE[x](b[i]) : b[i] === x))) return name;
+  // (RIFF: a size in binary, then its form -- WEBP, WAVE, AVI)
+  if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && /^(WEBP|WAVE|AVI )$/.test(String.fromCharCode(b[8], b[9], b[10], b[11]))) return 'a RIFF file (WebP, WAV, AVI)';
   return null;
 }
 async function convertIn(data, t) {
@@ -448,11 +464,16 @@ async function convertIn(data, t) {
 // minutes. Any other schema here, as before: copying a 95 MB document to
 // another worker took 185% of the time, and a slow uniqueItems on 30,000
 // items was stopped, blamed on a pattern it had not
-const VALIDATE_MS = 30000;
+const VALIDATE_MS = 30000, SMALL_DOC = 20 * 1048576;
+let abortGen = 0; // (a validation asked before a new load: not run on the document gone)
 let validating = null; // (the running one's stop: a new load ends it)
 function validateApart(schemaText, doc) {
-  const risky = /"(?:pattern|patternProperties)"\s*:/.test(schemaText);
-  if (!risky || typeof Worker !== 'function') { self.__jpDocWorker = true; return import('./validate-worker.js').then((m) => m.runValidate(schemaText, doc)); }
+  // (by the schema's keys as parsed: "pat\u0074ern" passed the text's test.
+  // And any schema on a document under SMALL_DOC: its copy is cheap, and a
+  // slow uniqueItems on 60,000 items could then be stopped by a new load)
+  let risky = true; try { risky = /"(?:pattern|patternProperties)"\s*:/.test(JSON.stringify(JSON.parse(schemaText))); } catch { /* (the validator says what is wrong with it) */ }
+  const small = (compact ? compact.text.length : text.length) < SMALL_DOC;
+  if ((!risky && !small) || typeof Worker !== 'function') { self.__jpDocWorker = true; return import('./validate-worker.js').then((m) => m.runValidate(schemaText, doc)); }
   return new Promise((resolve, reject) => {
     const w = new Worker(new URL('./validate-worker.js', import.meta.url), { type: 'module' });
     let t = null;
@@ -461,7 +482,7 @@ function validateApart(schemaText, doc) {
     w.onmessage = (e) => {
       // (the clock from when it is ready: the validator's own load, slow on a
       // slow link, is no pattern's cost)
-      if (e.data && e.data.ready) { t = setTimeout(() => end(reject, new Error(`validation stopped after ${VALIDATE_MS / 1000} s — a "pattern" in the schema is too costly on a value here (it backtracks): simplify it`)), VALIDATE_MS); return; }
+      if (e.data && e.data.ready) { if (!risky) return; t = setTimeout(() => end(reject, new Error(`validation stopped after ${VALIDATE_MS / 1000} s — a "pattern" in the schema is too costly on a value here (it backtracks): simplify it`)), VALIDATE_MS); return; }
       if (e.data && e.data.error) end(reject, new Error(e.data.error)); else end(resolve, e.data);
     };
     w.onerror = (e) => { e.preventDefault(); end(reject, new Error('the schema validator could not be started — offline? try again once online' + (e.message ? ` (${e.message})` : ''))); };
@@ -470,9 +491,9 @@ function validateApart(schemaText, doc) {
 }
 // (numbers past a double's precision are compared as doubles by the
 // validator: 9007199254740993 passed maximum 9007199254740992, said valid)
-const LONG_NUMBER = /(?<![\w."\\])-?\d{16,}/;
-const STRINGS = /"(?:[^"\\]|\\.)*"/g; // (digits in a string are no number: a card number in text said "compared as doubles")
-async function validate(schemaText) {
+const LONG_NUMBER_G = /(?<![\w."\\])-?\d{16,}/g;
+async function validate(schemaText, ag) {
+  if (ag !== undefined && ag !== abortGen) throw new Error('validation stopped — another document');
   if (!compact && !root) throw new Error('no document to validate'); // (dropped: New -- null was validated)
   const doc = plainDoc();
   const r = await validateApart(schemaText, doc);
@@ -480,7 +501,8 @@ async function validate(schemaText) {
   // Diff say it; the first was selected, the error about the other)
   const errors = r.errors.map((e) => ({ message: e.message, parts: lastOfDoc(pointerParts(doc, e.path)) }));
   let inexact = false;
-  try { const t = compact ? flat() : null; inexact = t != null && /\d{16}/.test(t) && LONG_NUMBER.test(t.replace(STRINGS, '""')); } catch { /* (no text at hand: not said) */ }
+  // (digits in a string are no number)
+  try { const t = compact ? flat() : null; inexact = t != null && /\d{16}/.test(t) && !!matchOutsideStrings(t, LONG_NUMBER_G); } catch { /* (no text at hand: not said) */ }
   return { valid: r.valid, errors, total: r.total, inexact, formats: r.formats, proto: r.proto };
 }
 
@@ -496,7 +518,8 @@ self.onmessage = (e) => {
   // that this worker is alive, and a new load cancelling a fetch)
   if (e.data.cmd === 'ping') { send({ id: e.data.id, pong: true }); return; }
   if (e.data.cmd === 'abortFetch') { if (fetching) fetching.abort(); return; }
-  if (e.data.cmd === 'abortValidate') { if (validating) validating(); return; } // (a validation running: a new load ends it, not waits it out)
+  if (e.data.cmd === 'abortValidate') { abortGen++; if (validating) validating(); return; }
+  if (e.data.cmd === 'validate') e.data.ag = abortGen; // (a validation running: a new load ends it, not waits it out)
   // (New: the document let go -- a 100 MB one stayed held, 300 MB, until the
   // next load. In the queue: out of it, a load still running set it again)
   if (e.data.cmd === 'drop') { queue = queue.then(() => { compact = null; root = null; text = ''; ysrc = null; ylast = null; dropCaches(); }); return; }
@@ -523,6 +546,9 @@ const handle = async (e) => {
       const t0 = performance.now();
       fetchCharset = null; fetchType = '';
       let bytes = e.data.file ? new Uint8Array(await e.data.file.arrayBuffer()) : await fetchBytes(e.data.url);
+      // (JSON Lines by its name or type: application/x-ndjson, a .jsonl served as JSON)
+      const lname = e.data.file ? e.data.file.name : (() => { try { return new URL(e.data.url).pathname; } catch { return ''; } })();
+      e.data.jsonlHint = /\.(jsonl|ndjson)(\.gz)?$/i.test(lname) || /ndjson|jsonl|json-seq/.test(fetchType);
       if (/json/.test(fetchType)) e.data.sniff = false; // (served as JSON: JSON, broken or not)
       // (a binary file -- an image, an archive -- said as that: read as
       // windows-1252 it offered "Download saves it as UTF-8" over a PNG)
@@ -542,7 +568,7 @@ const handle = async (e) => {
       // (and a table, by its text, as a paste's)
       // (only for a path that says nothing of its kind: a .json served as text/csv is JSON)
       const asCsv = !e.data.csv && e.data.sniff && (/^text\/(csv|tab-separated-values)$/.test(fetchType) ? !startsAsJson(t) && (fetchType.endsWith('values') ? '\t' : true) : looksLikeCsv(t)); // (the delimiter last: '\t' && x was x, the tab lost)
-      const y = await convertIn(asCsv ? { ...e.data, csv: asCsv } : { ...e.data, jsonl: e.data.sniff || /\.(jsonl|ndjson)$/i.test(e.data.name || '') }, t);
+      const y = await convertIn(asCsv ? { ...e.data, csv: asCsv } : { ...e.data, jsonl: e.data.sniff || e.data.jsonlHint }, t);
       if (y) { t = y.text; utf8 = null; }
       const runs = wasmParse.runs, t1 = performance.now();
       const res = parseResult(t, { utf8 });
@@ -729,7 +755,7 @@ const handle = async (e) => {
       const { parts, from, count } = e.data;
       send({ id, ...(compact ? tableWindowC(compact, parts, from, count) : tableWindow(root, parts, from, count)) });
     } else if (cmd === 'validate') {
-      send({ id, ...(await validate(e.data.schemaText)) });
+      send({ id, ...(await validate(e.data.schemaText, e.data.ag)) });
     } else if (cmd === 'repair') {
       if (ysrc !== null) { send({ id, error: 'Repair is for JSON; YAML problems are listed in Problems' }); return; }
       const { jsonrepair } = await loadLib(new URL('../vendor/jsonrepair.mjs', import.meta.url), 'Repair (jsonrepair)');
@@ -782,7 +808,7 @@ const handle = async (e) => {
   } catch (err) {
     // (a document nested past what a step can recurse -- Validate's, Diff's:
     // said as that, not as the engine's "Maximum call stack size exceeded")
-    if (err instanceof RangeError && /call stack/i.test(err.message)) { send({ id, error: cmd === 'validate' ? 'validation ran out of stack — the schema refers to itself in a loop or nests too deeply, or the document nests too deeply' : `the document nests too deeply for ${cmd === 'diff' ? 'a diff' : 'this'}` }); return; }
+    if (err instanceof RangeError && /call stack/i.test(err.message)) { send({ id, error: cmd === 'jsonpath' ? 'the query nests too deeply — fewer parentheses or nested filters' : cmd === 'validate' ? 'validation ran out of stack — the schema refers to itself in a loop or nests too deeply, or the document nests too deeply' : `the document nests too deeply for ${cmd === 'diff' ? 'a diff' : 'this'}` }); return; }
     send({ id, error: String(err && err.message || err) });
   }
 };

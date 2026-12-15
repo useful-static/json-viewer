@@ -3,8 +3,9 @@
 // file, URL, share fragment), drives the worker, and keeps code, tree, search
 // and lint in sync. Nothing is uploaded; inputs are capped.
 import { parsePath, formatPath, jsonPath, partsKey } from './path.js';
+import { shownText } from './fuzzy.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP } from './share.js';
-import { MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, tooLarge, firstProblems, cutText } from './limits.js';
+import { MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, tooLarge, firstProblems, cutText, matchOutsideStrings } from './limits.js';
 import { createTree } from './tree-view.js';
 import { createCode } from './code-view.js';
 import { createTable } from './table-view.js';
@@ -365,7 +366,7 @@ function selectNode(parts, desc) {
   const sp = jsonPath(parts);
   $('selpath').textContent = sp;
   $('selpath').title = 'Copy this path: ' + sp;
-  if (state.tableView) table.setTarget(nearestArray(parts));
+  if (state.tableView) { const arr = nearestArray(parts), at = parts.length > arr.length ? parts[arr.length].index : undefined; table.setTarget(arr, at !== undefined ? at : -1); }
   if (!$('insightpanel').hidden) updateInsight(parts);
 }
 
@@ -1142,7 +1143,7 @@ async function runSearch(q) {
     li.innerHTML = `<span class="sr-path"></span> <span class="sr-kind"></span> <span class="sr-prev"></span>`;
     li.querySelector('.sr-path').textContent = cutLabel(jsonPath(m.parts), 1000); // (1 MiB keys: 1.2 s laying the list out)
     li.querySelector('.sr-kind').textContent = m.kind;
-    li.querySelector('.sr-prev').textContent = m.preview;
+    li.querySelector('.sr-prev').textContent = shownText(m.preview); // (as the tree shows it: a U+202E turned the preview around)
     li.addEventListener('click', () => tree.select(m.parts));
     return li;
   }));
@@ -1344,7 +1345,7 @@ async function doRepair() {
   // (valid JSON: nothing to repair -- "repaired" was said for a no-op)
   if (!state.hasError) { tell(state.errorsTotal ? 'nothing to repair — the JSON parses; the problems listed are warnings' : 'nothing to repair — the document is valid'); return; }
   // (values JSON has not, turned into others by the repair: said)
-  const odd = /(?:^|[\s,[:])(?:NaN|-?Infinity|undefined)(?=[\s,\]}]|$)/.test(currentText().replace(/"(?:[^"\\\n]|\\.)*"/g, '""')); // (not in a string: "say NaN now")
+  const odd = !!matchOutsideStrings(currentText(), /(?:^|[\s,[:])(?:NaN|-?Infinity|undefined)(?=[\s,\]}]|$)/g); // (not in a string: "say NaN now"; a walk, not a replace -- that overflowed on a 10 M string)
   const before = code.isEditor ? null : { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind }; // (its line ends as it came)
   const sent0 = editsSent;
   let res;
@@ -1386,7 +1387,7 @@ async function runJsonPath() {
   announce(box.lastChild.textContent);
   for (const m of r.matches.slice(0, 200)) {
     const li = document.createElement('li');
-    li.textContent = cutLabel(m.path, 1000) + ' = ' + m.preview; // (worker: jsonpath.js previewJSON, a big integer as its digits; a path of 1 MiB keys froze the list)
+    li.textContent = cutLabel(m.path, 1000) + ' = ' + shownText(m.preview); // (worker: jsonpath.js previewJSON, a big integer as its digits; a path of 1 MiB keys froze the list)
     actionable(li, () => tree.select(m.parts || parsePath(m.path)));
     box.append(li);
   }
@@ -1438,6 +1439,9 @@ async function runJq() {
   if (aborted) r.error = 'ran out of memory — the result is too large (try a filter that keeps less)';
   if (!r.stopped && (state.len > 8 << 20 || aborted || (r.out && r.out.length > 8 << 20))) end();
   if (r.stopped) { if (!jqStop) { box.append(fineLi('jq: stopped')); announce('jq: stopped'); } return; }
+  // (a JSONPath run since took the list: the later ask's -- the jq result,
+  // or its error, dropped, not put under it)
+  if (box.getAttribute('role') !== 'group') return;
   if (r.error != null) {
     // (the outputs before a runtime error, as jq prints them -- no Replace:
     // the run did not finish)
@@ -1446,8 +1450,6 @@ async function runJq() {
     if (r.partialSkipped) box.append(fineLi('(outputs before the error are not shown for a document this large)'));
     return;
   }
-  // (a JSONPath run since took the list: the later ask's -- the jq result dropped, not over it)
-  if (box.getAttribute('role') !== 'group') return;
   const text = r.out ?? '';
   if (!text.trim()) { box.append(fineLi('jq: no output')); announce('jq: no output'); return; } // (`empty`, `select(false)`)
   // (typed into while it ran: its result is of the text before -- said, as an

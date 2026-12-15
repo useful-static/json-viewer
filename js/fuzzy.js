@@ -17,7 +17,10 @@ const MARK = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f
 // (lower case, and one letter as one form: final sigma as σ -- toLowerCase
 // makes a word-final Σ "ς", a query's lone Σ "σ"; é composed or as e + its
 // accent; ß as ss -- 'é' did not find "e\u0301", 'strasse' "Straße")
+const WIDE = /[\uff01-\uff5e]/g; // (full-width ASCII as ASCII: "json" did not find "ＪＳＯＮ")
 export function fold(x) {
+  if (WIDE.test(x)) { WIDE.lastIndex = 0; x = x.replace(WIDE, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)); }
+  WIDE.lastIndex = 0;
   if (x.indexOf('İ') >= 0) x = x.replace(/İ/g, 'i'); // (lower case it is i + a dot above: İstanbul did not find istanbul)
   x = x.toLowerCase();
   if (x.indexOf('ς') >= 0) x = x.replace(/ς/g, 'σ');
@@ -28,11 +31,30 @@ export const isMark = (code) => (code >= 0x300 && code <= 0x36f) || (code >= 0x1
 export function fuzzyScorer(query) {
   if (!query) return () => 0;
   const q = fold(query), m = q.length;
-  return (text) => {
+  // (its letters near each other: 4 letters scattered over a sentence --
+  // "mode" in lorem ipsum -- were 500 matches, none a reason to look. From
+  // the first letter's place on, then from its next places, a few times)
+  const span = m * 3 + 4;
+  const scorer = (text) => {
     const t = fold(text);
-    let qi = 0, score = 0, run = 0, prev = -2, want = q.charCodeAt(0);
-    for (let ti = 0; ti < t.length; ti++) {
+    for (let from = 0, tries = 0; tries < 8; tries++) {
+      const r = scoreFrom(t, text, from);
+      if (r === null) return null;
+      if (r.last - r.first < span || m === 1) { scorer.at = r.first; return r.score + (t === q ? 10 : 0) - Math.floor(t.length / 8); } // (the exact key first: "foo" over "fooBar")
+      from = r.first + 1;
+    }
+    return null;
+  };
+  return scorer;
+  function scoreFrom(t, text, from) {
+    let qi = 0, score = 0, run = 0, prev = -2, first = -1, want = q.charCodeAt(0);
+    for (let ti = from; ti < t.length; ti++) {
       if (t.charCodeAt(ti) !== want) continue;
+      // (a character of two units as both: half of 😁 and half of another
+      // made 😀)
+      if (want >= 0xd800 && want < 0xdc00 && t.charCodeAt(ti + 1) !== q.charCodeAt(qi + 1)) continue;
+      if (want >= 0xdc00 && want < 0xe000 && ti !== prev + 1) continue;
+      if (first < 0) first = ti;
       let bonus = 1;
       if (ti === prev + 1) { run++; bonus += 4 + run * 2; } else { run = 0; }
       if (ti === 0 || isSep(t.charCodeAt(ti - 1), t[ti - 1])) bonus += 6;
@@ -44,8 +66,20 @@ export function fuzzyScorer(query) {
     }
     if (qi < m) return null;
     // prefer shorter targets and earlier first match
-    return score - Math.floor(t.length / 8);
-  };
+    return { score, first, last: prev };
+  }
+}
+// A match's preview: the text from a little before where it matched (a
+// "NEEDLE" after 5,000 z's showed z's only), hidden characters by code point
+// and line breaks as ⏎, as the tree shows them (a U+202E in a preview turned
+// "abc‮def" around)
+const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff]/g;
+export const shownText = (s) => s.replace(/\r\n|[\n\r]/g, '⏎').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
+export function matchPreview(text, at) {
+  let from = at > 60 ? at - 20 : 0;
+  if (from && (text.charCodeAt(from) & 0xfc00) === 0xdc00) from--;
+  const s = from ? text.slice(from) : text;
+  return (from ? '…' : '') + (s.length > 120 ? cutText(s, 120) + '…' : s);
 }
 
 // Search the tree for query over keys and primitive values. Returns the cap
@@ -61,7 +95,7 @@ export function searchTree(root, query, opts = {}) {
   function consider(node, text, kind) {
     const s = score(text);
     if (s === null || !top.wants(s)) return;
-    top.add({ node, path: parts.slice(), kind, score: s, preview: text.length > 120 ? cutText(text, 120) + '…' : text });
+    top.add({ node, path: parts.slice(), kind, score: s, preview: matchPreview(text, score.at || 0) });
   }
   function walk(node) {
     if (node.type === 'object') {

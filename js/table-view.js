@@ -118,6 +118,7 @@ export function createTable(container, opts = {}) {
       if (cache.size > 6 * WINDOW) for (const k of cache.keys()) if (k < from - 2 * WINDOW || k > from + 3 * WINDOW) cache.delete(k);
       tall.size(total * ROW_H); // (first: the header's padding reads the body's scrollbar)
       if (fresh) rebuildHead();
+      if (pendingRow >= 0 && note.hidden) { const r = pendingRow; pendingRow = -1; showRow(r); }
       if (note.hidden) { container.setAttribute('aria-rowcount', String(total + 1)); container.setAttribute('aria-colcount', String(allCols)); } else { container.removeAttribute('aria-rowcount'); container.removeAttribute('aria-colcount'); }
       render();
     }).catch(() => inflight.delete(key));
@@ -134,6 +135,11 @@ export function createTable(container, opts = {}) {
     while (c1 < n && colX[c1] < R) c1++;
     return [Math.max(0, lo - COL_PAD), Math.min(n, c1 + COL_PAD)];
   }
+  let selRow = -1, pendingRow = -1;
+  function showRow(r) {
+    const y = r * ROW_H, t = tall.top(), h = body.clientHeight;
+    if (y < t || y + ROW_H > t + h) tall.scrollTo(Math.max(0, y - Math.floor(h / 3)));
+  }
   function render() {
     if (tall.k !== 1) tall.size(total * ROW_H); // (the view's height is in k)
     const top = tall.top(), h = body.clientHeight, shift = body.scrollTop - top;
@@ -146,6 +152,7 @@ export function createTable(container, opts = {}) {
       const el = document.createElement('div');
       el.className = 'table-row';
       el.setAttribute('role', 'row'); el.setAttribute('aria-rowindex', String(i + 2));
+      if (i === selRow) { el.classList.add('selected'); el.setAttribute('aria-selected', 'true'); }
       el.style.top = i * ROW_H + shift + 'px';
       el.style.height = ROW_H + 'px';
       el.style.gridTemplateColumns = template;
@@ -177,7 +184,11 @@ export function createTable(container, opts = {}) {
   }
 
   return {
-    setTarget(p) {
+    // (row: the item selected -- scrolled to and marked: a search result's
+    // row 350 put the table back at row 0, no row marked)
+    setTarget(p, row = -1) {
+      if (total > 0 && JSON.stringify(p) === JSON.stringify(parts)) { selRow = row; if (row >= 0) showRow(row); render(); return; }
+      selRow = row; pendingRow = row;
       generation++; parts = p; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; note.hidden = true; container.setAttribute('role', 'table');
       head.replaceChildren(); layer.replaceChildren(); tall.size(0); spacer.style.width = '1px'; layer.style.minWidth = '';
       tall.reset(); body.scrollLeft = 0; head.scrollLeft = 0;

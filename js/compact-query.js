@@ -7,7 +7,7 @@
 // tree the compact form replaced.
 import { OBJ, ARR, STR, NUM, TRUE, FALSE, NUL, ERR, lineCol, settle, startC, endC, keyStartC } from './json-compact.js';
 import { partsKey, placeIn } from './path.js';
-import { fuzzyScorer, topMatches, fold, isMark } from './fuzzy.js';
+import { fuzzyScorer, topMatches, fold, isMark, matchPreview } from './fuzzy.js';
 import { csvCell, csvString, csvHeader } from './csv.js';
 import { yamlString, yamlNumber, LONG_KEY } from './yaml.js';
 import { setMember, numberOf, graphWalk, descOf } from './tree-query.js';
@@ -64,6 +64,7 @@ export function searchC(c, query, opts = {}) {
       if (code === 0xdf || code === 0x1e9e || isMark(code)) return true; // (ß, an accent apart: folded with their neighbours -- the scorer says)
       if (code < 128) { if ((code >= 65 && code <= 90 ? code + 32 : code) === q[qi]) qi++; continue; }
       if (code === 0x3a3 || code === 0x3c2) { if (q[qi] === 0x3c3) qi++; continue; }
+      if (code >= 0xff01 && code <= 0xff5e) { const a = code - 0xfee0; if ((a >= 65 && a <= 90 ? a + 32 : a) === q[qi]) qi++; continue; } // (full-width, folded as ASCII)
       const pair = code >= 0xd800 && code < 0xdc00 && i + 1 < to && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00;
       const l = text.slice(i, pair ? i + 2 : i + 1).toLowerCase();
       if (pair) i++;
@@ -74,7 +75,7 @@ export function searchC(c, query, opts = {}) {
   const parts = [];
   const consider = (str, kind) => {
     const sc = score(str);
-    if (sc !== null && top.wants(sc)) top.add({ path: parts.map((x) => (x.pid !== undefined ? keyPartC(c, x.pid, x.pos, x.k) : x)), kind, score: sc, preview: str.length > 120 ? cutText(str, 120) + '…' : str });
+    if (sc !== null && top.wants(sc)) top.add({ path: parts.map((x) => (x.pid !== undefined ? keyPartC(c, x.pid, x.pos, x.k) : x)), kind, score: sc, preview: matchPreview(str, score.at || 0) });
   };
   const walk = (id) => {
     const t = c.type[id];
@@ -673,7 +674,7 @@ const cellString = (v) => {
   // (the code points counted in the cut: 120 NULs drew 961 characters)
   const r = t.replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
   if (r.length <= 120) return r + (long ? '…' : '');
-  let cut = r.slice(0, 120); const lt = cut.lastIndexOf('<U+'); if (lt >= 0 && cut.indexOf('>', lt) < 0) cut = cut.slice(0, lt);
+  let cut = r.slice(0, 120); const lt = cut.lastIndexOf('<U+'); if (lt >= 0 && lt > cut.length - 9 && cut.indexOf('>', lt) < 0) cut = cut.slice(0, lt); // (a cut token only: the text's own "<U+" kept)
   return cutText(cut, cut.length) + '…';
 };
 function cellText(c, id) {

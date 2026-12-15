@@ -260,7 +260,7 @@ const cellString = (v) => {
   // (the code points counted in the cut: 120 NULs drew 961 characters)
   const r = t.replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
   if (r.length <= 120) return r + (long ? '…' : '');
-  let cut = r.slice(0, 120); const lt = cut.lastIndexOf('<U+'); if (lt >= 0 && cut.indexOf('>', lt) < 0) cut = cut.slice(0, lt);
+  let cut = r.slice(0, 120); const lt = cut.lastIndexOf('<U+'); if (lt >= 0 && lt > cut.length - 9 && cut.indexOf('>', lt) < 0) cut = cut.slice(0, lt); // (a cut token only: the text's own "<U+" kept)
   return cutText(cut, cut.length) + '…';
 };
 function cellText(n) {
