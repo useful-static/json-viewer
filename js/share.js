@@ -119,6 +119,8 @@ function unwtf8(bytes) {
 // W): one character changed in a link opened as other valid JSON -- an
 // invoice 1042 as 1043, "valid" -- 635 of 8,820 such changes. Links made
 // before (z Z r R) open as they did.
+// (cut short or a character changed: the two look alike to the check)
+const DAMAGED = 'the link is damaged: cut short or changed — copy the whole link again';
 let CRC = null;
 function crc32(b) {
   if (!CRC) { CRC = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; CRC[n] = c >>> 0; } }
@@ -172,7 +174,7 @@ export async function decodeShare(payload, maxLen = Infinity) {
   }
   if (marker === 'x' || marker === 'X') {
     if (typeof DecompressionStream !== 'function') throw new Error('this browser cannot decompress the share link');
-    try { out = await unpipe(bytes, 'deflate-raw', maxBytes, maxLen); } catch (err) { if (/too large/.test(err.message)) throw err; throw new Error('the link is damaged: it does not decode (a character changed?)'); }
+    try { out = await unpipe(bytes, 'deflate-raw', maxBytes, maxLen); } catch (err) { if (/too large/.test(err.message)) throw err; throw new Error(DAMAGED); }
   } else if (marker === 'w' || marker === 'W') {
     out = bytes;
   } else if (marker === 'z' || marker === 'Z') {
@@ -181,9 +183,9 @@ export async function decodeShare(payload, maxLen = Infinity) {
   } else if (marker === 'r' || marker === 'R') {
     out = bytes;
   } else {
-    throw new Error('unrecognized share payload marker');
+    throw new Error('this link is not one this version reads — it may be from a newer version: reload the page online'); // (said as the app's, not the link's fault)
   }
-  if (crc !== null && crc32(out) !== crc) throw new Error('the link is damaged: its check does not match (a character changed?) — ask for the link again');
+  if (crc !== null && crc32(out) !== crc) throw new Error(DAMAGED);
   const text = marker === 'Z' || marker === 'R' || marker === 'X' || marker === 'W' ? unwtf8(out) : utf8().decode(out);
   if (text.length > maxLen) throw new Error('the shared document is too large');
   return text;

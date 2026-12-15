@@ -450,12 +450,15 @@ function binaryKind(b) {
 }
 async function convertIn(data, t) {
   // (JSON text sequences, application/json-seq: each record after a U+001E -- dropped, one unit a line)
-  if (data.jsonl && !data.csv && !data.yaml && t.charCodeAt(0) === 0x1e) t = t.replace(/^\u001e/gm, '');
+  // (and one record alone, or pretty-printed ones: the marks dropped all the same)
+  const seq = !data.csv && !data.yaml && t.charCodeAt(0) === 0x1e;
+  if (seq) t = t.replace(/^\u001e/gm, '');
   if (data.jsonl && !data.csv && !data.yaml && looksLikeJsonl(t)) {
     const c = jsonlToJson(t.replace(/^\uFEFF/, ''));
     if (c.text.length > MAX_TEXT) throw new Error(`JSON Lines: as JSON, ${tooLarge(c.text.length)}`);
     return { text: c.text, from: { kind: 'JSON Lines', rows: c.values } };
   }
+  if (seq) return { text: t };
   if (data.csv) {
     const c = csvToJson(t, typeof data.csv === 'string' ? data.csv : undefined);
     if (c.text.length > MAX_TEXT) throw new Error(`CSV: as JSON, ${tooLarge(c.text.length)}`);
@@ -470,7 +473,7 @@ async function convertIn(data, t) {
 // minutes. Any other schema here, as before: copying a 95 MB document to
 // another worker took 185% of the time, and a slow uniqueItems on 30,000
 // items was stopped, blamed on a pattern it had not
-const VALIDATE_MS = 30000, SMALL_DOC = 5 * 1048576; // (a 19 MB copy took 213% of the time in place)
+const VALIDATE_MS = 30000, SMALL_DOC = 20 * 1048576; // (up to it apart, so a new load stops it -- in place, a 5.5 MB uniqueItems held a paste 4 minutes; the copy costs, the worker is kept)
 let vWorker = null; // (kept between validations: a new one and its validator loaded each time cost 60 ms)
 let abortGen = 0; // (a validation asked before a new load: not run on the document gone)
 let validating = null; // (the running one's stop: a new load ends it)
@@ -796,7 +799,8 @@ const handle = async (e) => {
       } else {
         // (JSON Lines and CSV read as a load reads them: a file against
         // itself said "1 change ~ $: [2] → {1}")
-        const conv = await convertIn({ jsonl: true, csv: !startsAsJson(otherText) && (/\.(csv|tsv)$/i.test(e.data.otherFile ? e.data.otherFile.name : '') ? (/\.tsv$/i.test(e.data.otherFile.name) ? '\t' : true) : looksLikeCsv(otherText)) }, otherText);
+        const oname = e.data.otherFile ? e.data.otherFile.name : ''; // (a .csv as CSV, as opening it reads it, whatever it holds)
+        const conv = await convertIn({ jsonl: true, csv: /\.(csv|tsv)$/i.test(oname) ? (/\.tsv$/i.test(oname) ? '\t' : true) : !startsAsJson(otherText) && looksLikeCsv(otherText) }, otherText);
         const ot = conv ? conv.text : otherText;
         try { otherPlain = plainC(parseFast(ot), 0, true); }
         catch (err) {

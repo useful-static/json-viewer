@@ -43,8 +43,11 @@ export function fuzzyScorer(query) {
     if (bs === null) return null;
     let at = rFirst;
     if (sub < 0 && rLast - rFirst >= span) bs -= Math.floor((rLast - rFirst + 1 - m) / 4); // (no second try: it cost 75% on prose)
-    // (where it matched, in the text's own units: a fold of another length -- ß as ss -- from its start)
-    scorer.at = t.length === text.length ? at : 0;
+    // (where it matched, in the text's own units: a fold of another length
+    // -- ß as ss, NFD accents -- found by the longest start whose fold is no
+    // longer than the place: "Bello" after a ß was cut from the preview)
+    if (t.length === text.length) scorer.at = at;
+    else { let lo = 0, hi = text.length; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (fold(text.slice(0, mid)).length <= at) lo = mid; else hi = mid - 1; } scorer.at = lo; }
     return bs + (t === q ? 10 : 0) - Math.floor(t.length / 8); // (the exact key first: "foo" over "fooBar")
   };
   let rFirst = -1, rLast = -1;

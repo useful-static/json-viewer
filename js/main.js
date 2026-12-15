@@ -500,7 +500,9 @@ function applyParsed(res, text, opts = {}) {
   // (the table's rows are of the document they were read from: another
   // document, or an edit while it was hidden, and they are read again --
   // the last one's rows stayed, its row 1 marked)
-  if (!opts.fromEdit || !state.tableView) table.forget();
+  // (Format, Minify, Repair -- the same document's tree kept: its rows read again where the view is)
+  if (opts.keepTree && !opts.fromEdit && state.tableView) table.refresh(nearestArray(state.selectedParts || []));
+  else if (!opts.fromEdit || !state.tableView) table.forget();
   if (opts.fromEdit) {
     const parts = state.selectedParts;
     ask('locate', { parts }).then((r) => {
@@ -899,7 +901,7 @@ function copyNode() {
   // (a YAML block value of several lines: each out-dented by its first
   // line's column -- "x: 1\n  y: [1, 2]" kept the others' indent, and
   // parsed as no YAML)
-  if (state.kind === 'yaml' && t.includes('\n')) {
+  if (state.kind === 'yaml' && t.includes('\n') && !/^[|>]/.test(t)) { // (a block scalar | or >: its lines are its text, kept)
     const all = currentText(), col = d.start - (all.lastIndexOf('\n', d.start - 1) + 1);
     if (col > 0) { const re = new RegExp('\\n {1,' + col + '}', 'g'); copyText(t.replace(re, '\n'), 'value'); return true; }
   }
@@ -1360,7 +1362,8 @@ async function doRepair() {
   // (valid JSON: nothing to repair -- "repaired" was said for a no-op)
   if (!state.hasError) { tell(state.errorsTotal ? 'nothing to repair — the JSON parses; the problems listed are warnings' : 'nothing to repair — the document is valid'); return; }
   // (values JSON has not, turned into others by the repair: said)
-  const odd = !!matchOutsideStrings(currentText(), /(?:^|[\s,[:])(?:NaN|-?Infinity|undefined)(?=[\s,\]}]|$)/g); // (not in a string: "say NaN now"; a walk, not a replace -- that overflowed on a 10 M string)
+  const orig0 = currentText();
+  const odd = !!matchOutsideStrings(orig0, /(?:^|[\s,[:])(?:NaN|-?Infinity|undefined)(?=[\s,\]}]|$)/g); // (not in a string: "say NaN now"; a walk, not a replace -- that overflowed on a 10 M string)
   const before = code.isEditor ? null : { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind }; // (its line ends as it came)
   const sent0 = editsSent;
   let res;
@@ -1381,7 +1384,10 @@ async function doRepair() {
   }
   applyParsed(res, res.text, { keepTree: true, undoable: true });
   preRepair = before; if (before) before.after = currentText();
-  tell((before ? 'repaired — Ctrl+Z puts the original back' : 'repaired') + (odd ? ' (NaN and Infinity became strings, undefined null)' : ''));
+  // (said only when the repair made them strings: in a string with a line break in it -- left as text -- it was said too)
+  const quoted = (t) => { let n = 0; for (const w of ['"NaN"', '"Infinity"', '"-Infinity"']) for (let i = t.indexOf(w); i >= 0; i = t.indexOf(w, i + 1)) n++; return n; };
+  const made = odd && (quoted(currentText()) > quoted(orig0) || /\bundefined\b/.test(orig0) && !/\bundefined\b/.test(currentText()));
+  tell((before ? 'repaired — Ctrl+Z puts the original back' : 'repaired') + (made ? ' (NaN and Infinity became strings, undefined null)' : ''));
 }
 const isTextControl = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
 function undoRepair() {
@@ -1527,7 +1533,7 @@ async function runDiff() {
   // (300 listed: say so -- 1,200 changes read as all of them listed)
   if (r.changes.length > 300) box.append(fineLi(`the first 300 listed`));
   // (arrays by position, as diff.js compares them: one item put in read as every one after it changed)
-  if (r.changes.some((c) => /\]$/.test(c.path))) box.append(fineLi('arrays are compared item by item, by position'));
+  if (r.changes.some((c) => c.parts.length && c.parts[c.parts.length - 1].index !== undefined)) box.append(fineLi('arrays are compared item by item, by position'));
   // (a value that looks the same on both sides -- é composed and not, a
   // no-break space -- shown by its escapes: "café" → "café" said nothing)
   const esc = (v) => String(v).replace(/[^\x20-\x7e]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
@@ -1535,7 +1541,8 @@ async function runDiff() {
     const li = document.createElement('li');
     li.className = 'diff-' + c.kind;
     let o = c.old, n = c.new;
-    if (c.kind === 'changed' && shownText(String(o)) === shownText(String(n))) { o = esc(o); n = esc(n); }
+    const looks = (v) => String(v).normalize('NFC').replace(/[\u00a0\u2000-\u200b\u202f\u205f\u3000]/g, ' ');
+    if (c.kind === 'changed' && looks(o) === looks(n)) { o = esc(o); n = esc(n); }
     const value = c.kind === 'changed' ? `${shownText(String(o))} → ${shownText(String(n))}` : shownText(String(c.kind === 'added' ? n : o));
     li.textContent = `${c.kind === 'added' ? '+' : c.kind === 'removed' ? '−' : '~'} ${c.path}: ${value}`;
     li.setAttribute('aria-label', `${c.kind} ${c.path}: ${value}`); // (the kind in words, not a glyph)
