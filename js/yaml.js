@@ -41,7 +41,9 @@ export function looksLikeYaml(text) {
   // being "no" in YAML 1.1 -- is YAML, pasted back; a JSON fragment -- its
   // members end in commas -- stays the repairer's)
   if (s[0] === '"') {
-    const head = s.slice(0, 4096);
+    // (4 KB past the first line, up to 64 KB: a first line of 5 KB cut at 4 KB was a string never closed -- JSON)
+    const nl = s.indexOf('\n', 0);
+    const head = s.slice(0, Math.min(Math.max(4096, (nl < 0 ? s.length : nl) + 4096), 65536));
     // (nor a line 1 whose value opens a double-quoted string it never closes
     // -- '"a": "hello' -- broken JSON, Repair's; a quote inside a value, a
     // single-quoted one or a comment is YAML's: 12" vinyl)

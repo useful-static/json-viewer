@@ -463,10 +463,16 @@ export function heroWalkC(c, parts, dotted) {
     const p = out[i];
     let k;
     if (p.index !== undefined) { if (t !== ARR || p.index >= c.count[id]) break; k = p.index; }
-    else { if (t !== OBJ) break; k = memberIndex(c, id, p.key, p.nth || 0); if (k < 0) break; }
+    else { if (t !== OBJ) break; k = p.nth !== undefined ? memberIndex(c, id, p.key, p.nth) : lastIndexC(c, id, p.key); if (k < 0) break; } // (a repeated key: its last, as lastPartsC reads it)
     id = childIds(c, id)[k];
   }
   return out;
+}
+function lastIndexC(c, id, key) {
+  if (c.count[id] > SMALL) { const a = keyPositions(c, id, true).get(key); return a === undefined ? -1 : typeof a === 'number' ? a : a[a.length - 1]; }
+  const ids = childIds(c, id); let i = -1;
+  for (let j = 0; j < ids.length; j++) if (memberKey(c, ids[j]) === key) i = j;
+  return i;
 }
 export function locateC(c, parts) {
   const ancestors = [];

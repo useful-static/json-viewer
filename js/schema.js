@@ -263,37 +263,72 @@ export function refFanOut(s) {
     if (base === undefined) return undefined;
     return frag === '' ? base : frag[0] === '/' ? pointer(base, frag) : anchors.get(frag);
   };
-  const memo = new Map(), open = new Set();
-  const cost = (v) => {
-    if (v == null || typeof v !== 'object') return 0;
+  // Two counts a schema node: here, the schema nodes checking one value
+  // there (it and what applies in place: allOf, $ref, ...); deep, the most
+  // any one value under it is checked -- here, or the in-place ones' deep
+  // summed, or one child's subschemas' deep summed. A chain of single refs
+  // stays 1-2 however long (added up a level at a time, 20,000 cyclic
+  // definitions flagged); two subschemas a level double it
+  // (a cycle -- a schema's own value checked again under it -- read as the
+  // pass before read it; passes until nothing changes: a recursion that
+  // doubles a level doubles a pass, one that does not settles in two. Deeper
+  // than DEEP refs read so too: a 20,000-long chain ran out of stack, and
+  // that was flagged)
+  let memo = new Map(), prev = new Map(), depth = 0;
+  const open = new Set(), DEEP = 1500;
+  const CAP = REF_FANOUT + 1, cap = (n) => Math.min(n, CAP);
+  const ZERO = [0, 0, 0]; // (here, an object member's most, an array item's most: one value is one kind -- a oneOf of an array of itself and a map of itself does not double)
+  const node = (v) => {
+    if (v == null || typeof v !== 'object') return ZERO;
     if (memo.has(v)) return memo.get(v);
-    if (open.has(v)) return 1;
-    open.add(v);
-    let c = 1;
-    const add = (x) => { c += cost(x); };
+    if (open.has(v) || depth > DEEP) return prev.get(v) || [1, 1, 1];
+    open.add(v); depth++;
+    let here = 1, inObj = 0, inArr = 0;
+    const add = (x) => { const [h, o, a] = node(x); here = cap(here + h); inObj = cap(inObj + o); inArr = cap(inArr + a); };
+    let objCost = 0, arrCost = 0;
     if (Array.isArray(v)) for (const x of v) add(x);
     else {
       for (const [k, x] of Object.entries(v)) {
         if (k === '$ref' || k === '$dynamicRef') add(target(x));
         else if (k === 'dependentSchemas' && x && typeof x === 'object') for (const y of Object.values(x)) add(y);
         else if (IN_PLACE.has(k)) add(x);
-        if (c > REF_FANOUT) break;
+        if (here >= CAP) break;
       }
-      // (and one child value's checks: the most of any one property or item,
-      // plus every subschema that applies to any child -- patternProperties,
-      // additionalProperties, unevaluated*, contains: properties and
-      // patternProperties both to the next, 30 deep, checked a value 2^30 times)
-      if (c <= REF_FANOUT) {
-        const obj = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.values(x) : []);
-        let one = 0; for (const x of [...obj(v.properties), ...(Array.isArray(v.prefixItems) ? v.prefixItems : []), ...(Array.isArray(v.items) ? v.items : [])]) one = Math.max(one, cost(x));
-        let every = 0; for (const x of [...obj(v.patternProperties), v.additionalProperties, v.unevaluatedProperties, v.propertyNames, Array.isArray(v.items) ? null : v.items, v.additionalItems, v.contains, v.unevaluatedItems]) every += cost(x);
-        c += one + every;
+      // (one child value's: the most of any one property or item, plus every
+      // subschema that applies to any child -- properties and
+      // patternProperties both to the next, 30 deep, checked a value 2^30
+      // times. A member: its property's and the patterns its name matches --
+      // a "^x-" beside properties it never names is not both; any other
+      // member, every pattern and additionalProperties. An array's item apart:
+      // a value is one or the other)
+      if (here < CAP) {
+        const dp = (x) => { const n = node(x); return Math.max(n[0], n[1], n[2]); };
+        const ent = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.entries(x) : []);
+        const pats = ent(v.patternProperties).map(([p, s]) => { let re = null; try { re = new RegExp(p, 'u'); } catch { /* counted for every name */ } return [re, dp(s)]; });
+        let member = 0;
+        for (const [name, s] of ent(v.properties)) { let k = dp(s); for (const [re, pc] of pats) if (!re || re.test(name)) k += pc; member = Math.max(member, k); }
+        let rest = dp(v.additionalProperties); for (const [, pc] of pats) rest += pc;
+        objCost = Math.max(member, rest) + dp(v.unevaluatedProperties) + dp(v.propertyNames);
+        let item = 0; for (const x of [...(Array.isArray(v.prefixItems) ? v.prefixItems : []), ...(Array.isArray(v.items) ? v.items : [])]) item = Math.max(item, dp(x));
+        arrCost = item + dp(Array.isArray(v.items) ? null : v.items) + dp(v.additionalItems) + dp(v.contains) + dp(v.unevaluatedItems);
       }
     }
-    open.delete(v); memo.set(v, Math.min(c, REF_FANOUT + 1));
-    return memo.get(v);
+    open.delete(v); depth--;
+    const r = [here, cap(inObj + objCost), cap(inArr + arrCost)];
+    memo.set(v, r);
+    return r;
   };
+  const cost = (v) => { const n = node(v); return Math.max(n[0], n[1], n[2]); };
   let max = 0;
-  try { for (const v of all) { if (!Array.isArray(v)) max = Math.max(max, cost(v)); if (max > REF_FANOUT) break; } } catch { return REF_FANOUT + 1; }
+  try {
+    for (let pass = 0; pass < 24; pass++) {
+      max = 0; memo = new Map(); open.clear(); depth = 0;
+      for (const v of all) { if (!Array.isArray(v)) max = Math.max(max, cost(v)); if (max > REF_FANOUT) return max; }
+      let same = memo.size === prev.size;
+      if (same) for (const [k, r] of memo) { const q = prev.get(k); if (!q || q[0] !== r[0] || q[1] !== r[1] || q[2] !== r[2]) { same = false; break; } }
+      if (same) break;
+      prev = memo;
+    }
+  } catch { return REF_FANOUT + 1; }
   return max;
 }

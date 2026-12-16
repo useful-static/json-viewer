@@ -727,6 +727,7 @@ async function loadText1(text, opts) {
   // for the tests: which parser ran in the worker (wasm | js), and its ms
   Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps) });
   applyParsed(res, res.from ? res.text : text, opts);
+  state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; // (Download writes it back as lines while unedited)
   if (res.from) toldFrom(res.from);
   mark('jp:load-applied');
   return true;
@@ -736,13 +737,16 @@ async function loadText1(text, opts) {
 // (JSON as it is often copied: in a Markdown code fence, behind an XSSI
 // guard ")]}'", or as a JSONP call -- read as CSV, as YAML, as broken; the
 // wrapping taken off and said, the JSON inside opened)
+let unwrapNote = null; // (an unwrapped paste's note, said with a conversion's: the CSV one was overwritten)
 function unwrapPasted(text) {
   if (text.length > 64 << 20) return null;
   const head = text.slice(0, 64), tail = text.slice(-64);
   let m;
-  if (/^\s*```/.test(head) && /```\s*$/.test(tail) && (m = /^\s*```[\w+-]*[ \t]*\r?\n([^]*?)\r?\n[ \t]*```\s*$/.exec(text))) return { text: m[1], what: 'the ``` code fence around it' };
+  // (one fence: a fence line inside is two blocks, text between them)
+  if (/^\s*```/.test(head) && /```\s*$/.test(tail) && (m = /^\s*```[\w+-]*[ \t]*\r?\n([^]*?)\r?\n[ \t]*```\s*$/.exec(text)) && !/^[ \t]*```/m.test(m[1])) return { text: m[1], what: 'the ``` code fence around it' };
   if ((m = /^\s*\)\]\}'?,?[ \t]*\r?\n?/.exec(head)) && /^\s*[[{]/.test(text.slice(m[0].length, m[0].length + 64))) return { text: text.slice(m[0].length), what: `the ${m[0].trim()} prefix before it` };
-  if (/^\s*[A-Za-z_$][\w$.]*\s*\(\s*[[{]/.test(head) && /[\]}]\s*\)\s*;?\s*$/.test(tail)) { const a = text.indexOf('('), b = text.lastIndexOf(')'); return { text: text.slice(a + 1, b).trim(), what: `the ${text.slice(0, a).trim()}( … ) call around it` }; }
+  // (a call around JSON: what is inside must be JSON -- "Results ([a] and [b])" and two calls were cut into broken JSON)
+  if (/^\s*[A-Za-z_$][\w$.]*\s*\(\s*[[{]/.test(head) && /[\]}]\s*\)\s*;?\s*$/.test(tail)) { const a = text.indexOf('('), b = text.lastIndexOf(')'); try { JSON.parse(text.slice(a + 1, b)); } catch { return null; } return { text: text.slice(a + 1, b).trim(), what: `the ${text.slice(0, a).trim()}( … ) call around it` }; }
   return null;
 }
 const loadPasted = (text) => {
@@ -750,16 +754,18 @@ const loadPasted = (text) => {
   if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1); // (a byte order mark, as an opened file's: pasted, it was "unexpected character")
   const un = unwrapPasted(text);
   if (un) text = un.text;
+  unwrapNote = un ? `${un.what} left out` : null;
   const yaml = looksLikeYaml(text); // (the box's own text: a document pasted on the page is the clipboard's)
   // (by the load's own number: a CSV's original is the JSON it became, and
   // "the original is the typed text" missed it)
   const p = loadText(text, { yaml, csv: !yaml && looksLikeCsv(text), jsonl: !yaml }), g = loadGen;
-  return Promise.resolve(p).then((r) => { if (typed && r && loadGen === g) typedDoc = true; if (un && r && loadGen === g) tell(`opened the JSON inside — ${un.what} left out`, 8000); return r; });
+  return Promise.resolve(p).then((r) => { if (typed && r && loadGen === g) typedDoc = true; if (un && r && loadGen === g && unwrapNote) tell(`opened what was inside — ${unwrapNote}`, 8000); unwrapNote = null; return r; });
 };
 // (a table converted to JSON says so)
 function toldFrom(f) {
-  if (f.kind === 'JSON Lines') { tell(`JSON Lines: ${f.rows.toLocaleString()} line${f.rows === 1 ? '' : 's'} read as an array`); return; }
-  tell(`converted from CSV: ${f.rows.toLocaleString()} row${f.rows === 1 ? '' : 's'}, ${f.columns} column${f.columns === 1 ? '' : 's'}`);
+  const also = unwrapNote ? ` — ${unwrapNote}` : ''; unwrapNote = null;
+  if (f.kind === 'JSON Lines') { tell(`JSON Lines: ${f.rows.toLocaleString()} line${f.rows === 1 ? '' : 's'} read as an array${also}`); return; }
+  tell(`converted from CSV: ${f.rows.toLocaleString()} row${f.rows === 1 ? '' : 's'}, ${f.columns} column${f.columns === 1 ? '' : 's'}${also}`);
 }
 
 function renderLint() {
@@ -817,7 +823,7 @@ async function loadBytes1(src, opts, failed) {
     if (host) { hideTell('fetching…'); askLocal(host, res.finalUrl, opts.path, true); return false; }
   }
   applyParsed(res, res.text, opts);
-  if (res.from) toldFrom(res.from);
+  state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; if (res.from) toldFrom(res.from);
   else if (res.encoding === 'utf-8') tell(`not valid UTF-8: ${res.badBytes.toLocaleString()} bad byte${res.badBytes === 1 ? '' : 's'} shown as �`, 8000);
   else if (res.encoding) tell(`not UTF-8: read as ${res.encoding} — Download saves it as UTF-8`, 8000);
   mark('jp:load-applied');
@@ -842,7 +848,7 @@ function openFile(file) {
 function loadUrl(url, selectPath = null, fromLink = false) {
   const nav = navLoad; // (Back's: the address is this one's -- read before the load takes it)
   if (!url) { navLoad = false; return; }
-  tell('fetching…');
+  if ($('empty').hidden) tell('fetching…'); // (the start page says it beside Stop)
   // (absolute: the worker resolves a relative URL against its own script)
   let abs;
   try { abs = new URL(url, location.href).href; } catch {
@@ -859,6 +865,7 @@ function loadUrl(url, selectPath = null, fromLink = false) {
   // (a path that says nothing of its kind: the server's type, else the text)
   return loadBytes({ url: abs, yaml, csv, sniff: !yaml && !csv && !/\.(json|jsonc|json5|geojson)$/i.test(path) }, { name: url, nameUrl: true, path: selectPath, fromLink }, async (err) => {
     if (/^cancelled:/.test(err.message)) return null; // (another document opened: no failure card for this one)
+    if (err.message === 'stopped') { hideTell('fetching…'); tell('stopped — nothing was opened'); return ''; } // (Stop pressed: no failure card)
     if (/^(YAML|CSV|JSON Lines|not a text file)/.test(err.message)) return err.message;
     // A blocked read stays on the empty card. The status line hides after 4 s.
     // (a document open: asked for over it, it stays, and the failure is said;
@@ -1028,13 +1035,19 @@ async function doFormat(minify) {
   try { await run; } finally { if (formatRun === run) formatRun = null; }
   if (clean && !(code && code.isEditor && code.hasChanges())) keptText = currentText();
 }
+// (a nesting past the parser's limit is no problem to fix: said as the limit)
+function fixFirst() {
+  const deep = (state.errors || []).find((e) => /^nesting deeper than/.test(e.message));
+  const n = deep && /\d+/.exec(deep.message);
+  return n ? `cannot format: the document nests deeper than ${n[0]} levels, the most this page reads` : 'fix the problems listed before formatting';
+}
 async function formatOnce(minify) {
   await sendEdits(); // format the text as typed, and judge its errors, not the last pause's
   // (a load under way: hasError is still the old document's, and the worker
   // would format the new one -- a text with syntax errors, its values lost)
   if (loading) { tell('wait for the document to load'); return; }
   if (!state.rootDesc) return;
-  if (state.hasError) { tell('fix the problems listed before formatting'); return; }
+  if (state.hasError) { tell(fixFirst()); return; }
   // (its parts, not its path: which of a repeated key is selected)
   const keepParts = state.selectedPath !== null ? state.selectedParts : null;
   const what = minify ? 'minifying…' : 'formatting…';
@@ -1076,7 +1089,7 @@ async function formatOnce(minify) {
     if (tries === 3) { tell('the text changed while formatting; format again'); await sendEdits(); return; }
     await sendEdits();
     if (gen !== loadGen) return;
-    if (state.hasError) { tell('fix the problems listed before formatting'); return; }
+    if (state.hasError) { tell(fixFirst()); return; }
     try { res = await format({ minify, indent: 2 }); } catch (err) { tell(err.message); return; }
     if (gen !== loadGen) return;
   }
@@ -1317,7 +1330,15 @@ function asLoaded(t, { bom = false } = {}) {
   else out = state.crlf && !t.includes('\r') ? t.replace(/\n/g, '\r\n') : state.crOnly && !t.includes('\r') ? t.replace(/\n/g, '\r') : t; // (CR alone too: an old Mac file's edits came out LF)
   return bom && state.bom ? '\uFEFF' + out : out;
 }
-function doDownload() { if (!haveDoc()) return; keptText = currentText(); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + '.yaml'); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else { const ext = (/\.(jsonc|json5)(\.gz)?$/i.exec(docName() || '') || [])[1]; saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.' + (ext && state.hasError ? ext.toLowerCase() : 'json')); } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
+// (a JSON Lines file unedited: its lines back, as opened -- it went out as a .json array; the brackets and commas jsonlToJson added taken off)
+function jsonlBack(t) {
+  const crlf = t.includes('\r\n'), lines = t.replace(/\r?\n\]$/, '').replace(/\]$/, '').split(/\r?\n/);
+  let last = -1;
+  for (let i = 0; i < lines.length; i++) if (lines[i].trim()) { if (last < 0) lines[i] = lines[i].replace(/^(\s*)\[/, '$1'); last = i; }
+  for (let i = 0; i < last; i++) if (lines[i].trim()) lines[i] = lines[i].replace(/,(\s*)$/, '$1');
+  return lines.join(crlf ? '\r\n' : '\n') + (crlf ? '\r\n' : '\n');
+}
+function doDownload() { if (!haveDoc()) return; keptText = currentText(); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs))) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.bom ? '\ufeff' : '') + jsonlBack(state.jsonlAs), 'application/x-ndjson', `${docBase()}.${ext}`); return; } if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + (/\.yml(?:\.gz)?$/i.test(docName() || '') ? '.yml' : '.yaml')); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else { const ext = (/\.(jsonc|json5)(\.gz)?$/i.exec(docName() || '') || [])[1]; saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.' + (ext && state.hasError ? ext.toLowerCase() : 'json')); } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
 // the document in the other language: a JSON one as YAML (worker: yaml.js
 // jsonToYaml; numbers as written, an exponent as YAML 1.1 reads it too), a YAML one as the JSON it converts to
 async function doExportYaml() {
@@ -1386,8 +1407,9 @@ function newDoc() {
   if (push) keepShown(); // (Back brings it back)
   worker.postMessage({ cmd: 'abortFetch' }); worker.postMessage({ cmd: 'abortValidate' }); // (a fetch still going: its bar and its bytes stopped)
   worker.postMessage({ cmd: 'drop' });
+  shownParts = null;
   if (loadDone) loadDone();
-  loadGen++; newGen++; transformSeq++; dropEdits(); if (jqStop) jqStop(); state.name = null; preRepair = null; ranOn = null; state.orig = null; // (a 20 MB text was held past New)
+  loadGen++; newGen++; transformSeq++; dropEdits(); if (jqStop) jqStop(); state.name = null; preRepair = null; ranOn = null; state.orig = null; state.jsonlAs = null; // (a 20 MB text was held past New)
   searchSeq++; dropQueued(); clearTimeout(searchTimer); $('searchresults').replaceChildren(); $('searchresults').dataset.q = ''; $('searchinput').value = ''; $('search').hidden = true; // (the last document's matches -- its values -- were shown over New's empty page)
   $('schematext').value = ''; $('validateerrors').replaceChildren(); $('transformresults').replaceChildren(); $('diffresults').replaceChildren();
   setDiffOther(null); $('difftext').value = ''; // (the second document too: the next one was diffed against it, a pasted secret kept)
@@ -1755,6 +1777,7 @@ async function doRepair() {
     return;
   }
   applyParsed(res, rep.text, { keepTree: true, undoable: true }); // (the parse's reply has no text: the repairer's)
+  if (!code.isEditor) typedDoc = true; // (read-only, the repaired text is nowhere else: leaving asks, as in the editor -- Ctrl+Z's reload clears it)
   preRepair = before; if (before) before.after = currentText();
   // (said by the text before and after: limits.js repairNote)
   const bare = repairNote(orig0, currentText()); // (walks, not replaces -- that overflowed on a 10 M string)
@@ -1846,7 +1869,7 @@ let jqWorker = null, jqSeq = 0, jqStop = null, transformSeq = 0;
 // (a YAML document whose every error is of a value -- a repeated key, a .inf,
 // a map as a key, an alias JSON cannot hold -- read as the converter reads it;
 // a syntax error's guess ("c": null for "{c") refused, as JSON's is)
-const YAML_VALUE_ERR = /^(?:Map keys must be unique|\.(?:inf|nan)\b|.* has no JSON form|a merge source|merges too many|a node JSON cannot hold)/i;
+const YAML_VALUE_ERR = /^(?:Map keys must be unique|\.(?:inf|nan)\b|.* has no JSON form|a merge source|merges too many|a node JSON cannot hold|an alias to no anchor|a recursive alias|a map or list as a key)/i;
 function yamlValuesOnly() {
   if (state.kind !== 'yaml' || (state.errorsTotal ?? 0) > state.errors.length) return false;
   return state.errors.every((e) => e.severity !== 'error' || YAML_VALUE_ERR.test(String(e.message)));
@@ -1956,8 +1979,9 @@ async function runJq(retried = null) {
     // typing went, silently)
     if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { tell('the document changed since jq ran — run it again'); return; }
     const before = { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind };
-    const wasUnsaved = unsaved(); // (a typed document replaced: the typed one is nowhere -- still asks)
-    loadText(resultDocument(vals), { name: 'jq result' }).then((ok) => { if (ok) { if (wasUnsaved) typedDoc = true; preRepair = before; preRepair.after = currentText(); tell('replaced' + (before.kind === 'yaml' ? ' (as JSON: jq writes JSON)' : '') + (vals.length > 1 ? ` (its ${vals.length.toLocaleString()} outputs as one array)` : '') + ' — Ctrl+Z puts the document back', 8000); } }); // (numbers as jq wrote them)
+    // (the document's name and line ends: saved as "jq result.json", LF, from a CRLF file; and the result is nowhere else -- leaving asks)
+    const crlf = state.crlf && before.kind !== 'yaml', out = resultDocument(vals);
+    loadText(crlf ? out.replace(/\r?\n/g, '\r\n') : out, { name: before.name ?? 'jq result', nameUrl: before.nameUrl }).then((ok) => { if (ok) { typedDoc = true; preRepair = before; preRepair.after = currentText(); tell('replaced' + (before.kind === 'yaml' ? ' (as JSON: jq writes JSON)' : '') + (vals.length > 1 ? ` (its ${vals.length.toLocaleString()} outputs as one array)` : '') + ' — Ctrl+Z puts the document back', 8000); } }); // (numbers as jq wrote them)
     $('tree').focus(); // (the button goes with the results it replaced)
   });
   box.append(apply);

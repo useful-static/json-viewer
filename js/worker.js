@@ -166,7 +166,7 @@ async function fetchBytes(url) {
       if (res.body && !(Number(res.headers.get('Content-Length')) > 65536)) {
         try {
           const rd = res.body.getReader(), parts = []; let got = 0;
-          const stop = setTimeout(() => rd.cancel().catch(() => {}), 3000);
+          const stop = setTimeout(() => rd.cancel().catch(() => {}), 1500); // (the status waits no longer: a body hanging held the card 3 s)
           while (got < 4096) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; }
           clearTimeout(stop); rd.cancel().catch(() => {});
           const all = new Uint8Array(got); let o = 0; for (const p of parts) { all.set(p, o); o += p.length; }
@@ -174,6 +174,9 @@ async function fetchBytes(url) {
         } catch { /* the status alone */ }
       }
       if (/^\s*</.test(said)) said = ''; // (an HTML error page: its markup no help)
+      said = said.replace(/\ufffd+$/, ''); if (/[\ufffd\u0000]/.test(said)) said = ''; // (bytes no text: an image's, not words -- a cut last character aside)
+      // (its hidden characters shown as escapes: a right-to-left override turned the card's words around)
+      said = said.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\ufff9-\ufffb]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
       throw refuse(`HTTP ${res.status}${res.statusText ? ' ' + res.statusText : ''}${said ? ' — the server said: ' + (said.length > 200 ? said.slice(0, 199) + '…' : said) : ''}`);
     }
     const ct = /charset\s*=\s*"?([^";\s]+)/i.exec(res.headers.get('Content-Type') || '');
@@ -198,7 +201,14 @@ async function fetchBytes(url) {
       while (marks.length > 1 && now - marks[1][0] >= 60000) marks.shift();
       if (now - t0 > 60000 && now - marks[0][0] >= 60000 && total - marks[0][1] < 4096) { slow = `the server is sending too slowly (${(total - marks[0][1]).toLocaleString()} bytes in the last minute)`; reader.cancel().catch(() => {}); ac.abort(); throw new Error(slow); }
       marks.push([now, total]);
-      const { done, value } = await reader.read();
+      let got;
+      try { got = await reader.read(); } catch (err) {
+        // (a body the browser could not unpack: "network error" said nothing of why)
+        const enc = (res.headers.get('Content-Encoding') || '').trim().toLowerCase();
+        if (enc && enc !== 'identity' && !ac.signal.aborted && err && err.name === 'TypeError') throw refuse(`the server's ${enc} compression is broken — the browser could not unpack what it sent${total ? ` (stopped after ${total.toLocaleString('en-US')} bytes)` : ''}`);
+        throw err;
+      }
+      const { done, value } = got;
       if (done) break;
       total += value.length;
       if (total > MAX_TEXT) { reader.cancel().catch(() => {}); throw new Error(`document is too large (over ${MAX_TEXT / 1048576} MB — the server gave no size, reading stopped there); the limit is ${MAX_TEXT / 1048576} MB`); } // ("100.2 MB": where it stopped, not its size)

@@ -60,7 +60,7 @@ export function heroWalk(root, parts, dotted) {
     if (out[i].index !== undefined && node.type === 'object' && dotted[i]) out[i] = { key: String(out[i].index) };
     const p = out[i];
     if (p.index !== undefined) { if (node.type !== 'array' || p.index >= node.size) break; node = node.children[p.index]; }
-    else { if (node.type !== 'object') break; const k = memberAt(node.children, p.key, p.nth || 0); if (k < 0) break; node = node.children[k].node; }
+    else { if (node.type !== 'object') break; const m = p.nth !== undefined ? memberAt(node.children, p.key, p.nth) : (lastMember(node.children, p.key) || { i: -1 }).i; if (m < 0) break; node = node.children[m].node; } // (a repeated key: its last)
   }
   return out;
 }
