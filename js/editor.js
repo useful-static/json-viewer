@@ -357,6 +357,21 @@ export async function createEditor(container, opts = {}) {
     },
     setDiagnostics(errors) { if (filling) wantDiags = errors || []; else applyDiags(errors); },
     selectRange(start, end) { if (filling) wantSel = [start, end]; else applySel([start, end]); },
+    // (the offset of the first line in sight: Done opens the read-only view there)
+    // (a drop's point as the caret: dropped text went in at the caret)
+    // (the browser's caret at the point first: posAtCoords, its measure stale
+    // after a whole-text change, gave the text's end)
+    caretAt(x, y) {
+      let pos = null;
+      const r = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+      const cp = !r && document.caretPositionFromPoint ? document.caretPositionFromPoint(x, y) : null;
+      const node = r ? r.startContainer : cp && cp.offsetNode, off = r ? r.startOffset : cp && cp.offset;
+      if (node && view.contentDOM.contains(node)) { try { pos = view.posAtDOM(node, off); } catch { pos = null; } }
+      if (pos == null) pos = view.posAtCoords({ x, y });
+      if (pos == null) return false;
+      view.dispatch({ selection: { anchor: pos } }); return true;
+    },
+    topOffset() { try { return view.lineBlockAtHeight(Math.max(0, view.scrollDOM.scrollTop)).from; } catch { return 0; } },
     scrollToOffset(off) { if (!filling) view.dispatch({ effects: EditorView.scrollIntoView(clamp(off), { y: 'center' }) }); },
     cursorOffset() { return view.state.selection.main.head; },
     undo() { return undo(view) || undoBig(); }, // (false: nothing to undo)

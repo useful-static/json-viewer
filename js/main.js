@@ -293,6 +293,7 @@ async function toggleEdit(ev) {
     // leaving: the editor's text becomes the loaded text now; unsent edits
     // re-parse from it in the background (the switch does not wait)
     clearTimeout(editTimer);
+    const top = code.topOffset ? code.topOffset() : 0; // (where the editor was: Done after typing, or with the selected node deleted, went to line 1)
     const unsent = code.takeChanges();
     if (!code.isFilling()) state.text = code.getText(); // mid-fill, state.text is the incoming text
     if (unsent) {
@@ -303,7 +304,7 @@ async function toggleEdit(ev) {
     $('code').replaceChildren();
     code = makeReadOnly(); code.setSource(state.text, state.errors); state.editMode = false;
     // (at the selected node: Done went back to line 1, the path bar naming a node at line 400,000)
-    { const d = state.selectedDesc; if (d && state.selectedParts.length && !unsent && code.selectAndScroll) code.selectAndScroll(d.start, d.end); }
+    { const d = state.selectedDesc; if (d && state.selectedParts.length && !unsent && d.end <= state.text.length && code.selectAndScroll) code.selectAndScroll(d.start, d.end); else if (top > 0 && code.scrollToOffset) code.scrollToOffset(top); }
   }
   $('edit').setAttribute('aria-pressed', String(state.editMode));
   setEditLabel();
@@ -888,6 +889,10 @@ async function onNav1() {
   } else if (frag) {
     navLoad = true;
     if (await openShare(frag, frag.path ?? params.get('path'))) { shownEntry = nextEntry(); history.replaceState(hstate(), '', fragOnly(frag, params)); }
+    // (a link that opened nothing, the document before still shown: the entry
+    // made its -- left as "#data=", the Back from the next document landed on
+    // it, that document still shown and the link refused again; A a Back later)
+    else if (state.rootDesc && shownEntry && entryDocs.has(shownEntry)) history.replaceState(hstate(), '', location.pathname + location.search);
   } else if (params.get('src') || params.get('url')) { navLoad = true; await openSrc(params.get('src') || params.get('url'), params.get('path')); }
   else if (state.rootDesc || loading) {
     newDoc(); shownEntry = 0;
@@ -1392,7 +1397,9 @@ async function updateInsight(parts) {
   body.replaceChildren();
   const pv = document.createElement('div'); pv.className = 'insight-sec';
   const h = document.createElement('h3'); h.textContent = 'Value'; pv.append(h);
-  pv.append(ins.preview && ins.preview.kind !== 'none' ? renderPreview(ins.preview, ins.value) : fineText(ins.desc ? ins.desc.type : 'no value'));
+  // (a plain value shown, not its type alone: "number" was all a number said)
+  const plain = () => { const t = ins.desc ? ins.desc.type : 'no value'; if (ins.value == null || !ins.desc) return fineText(t); const p = fineText(`${t}: `); const b = document.createElement('bdi'); b.className = 'asis'; const v = ins.desc.type === 'string' ? JSON.stringify(String(ins.value)) : String(ins.value); b.textContent = showHidden(v.length > 300 ? cutText(v, 299) + '…' : v); p.append(b); return p; };
+  pv.append(ins.preview && ins.preview.kind !== 'none' ? renderPreview(ins.preview, ins.value) : plain());
   body.append(pv);
   if (cen.census && cen.census.arrayPath !== null && cen.census.total > 1) {
     const cs = document.createElement('div'); cs.className = 'insight-sec';
@@ -1418,6 +1425,16 @@ function actionable(li, fn) {
   li.tabIndex = 0; li.setAttribute('role', 'button');
   li.addEventListener('click', fn);
   li.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } });
+}
+function rovingRows(rows) {
+  rows.forEach((li, i) => {
+    li.tabIndex = i === 0 ? 0 : -1;
+    li.addEventListener('keydown', (e) => {
+      const j = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : null;
+      if (j == null || j < 0 || j >= rows.length || e.altKey || e.ctrlKey || e.metaKey) return;
+      e.preventDefault(); li.tabIndex = -1; rows[j].tabIndex = 0; rows[j].focus();
+    });
+  });
 }
 function fineText(t) { const p = document.createElement('p'); p.className = 'fine'; p.textContent = t; return p; }
 // a results list driven from its input: Up/Down move the active row (shown
@@ -1491,7 +1508,12 @@ function renderPreview(p, value) {
   // (its text cut: a 300,000-character link held the page 37 s laying it out)
   // (cut after its host, never in it: "https://good.example" + 290 a's +
   // "@evil/x" read as good.example's while it went to evil)
-  else if (p.kind === 'url') { const a = document.createElement('a'); a.href = p.href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = cutLink(p.href); wrap.append(a); }
+  else if (p.kind === 'url') {
+    const a = document.createElement('a'); a.href = p.href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = cutLink(p.href); wrap.append(a);
+    // (a name before an @ -- https://paypal.com@evil.example/ -- is a sign-in,
+    // not the site: the site said, as the browser goes to it)
+    try { const u = new URL(p.href); if (u.username || u.password) wrap.append(fineText(`goes to ${u.host} — the “${plainName(decodeURIComponent(u.username))}${u.password ? ':…' : ''}@” before it is a sign-in name, not the site`)); } catch { /* (no URL: as before) */ }
+  }
   else if (p.kind === 'jwt') {
     const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = JSON.stringify({ header: p.header, payload: p.payload }, null, 2);
     // (decoded, not checked: said, and alg "none" -- a token anyone can make)
@@ -1540,10 +1562,20 @@ let validateSeq = 0;
 // the first, and the page's 2-minute clock, started at the click, ran out
 // first -- "worker timeout", not the validator's own words)
 let validateBusy = false;
+// (a click with the schema edited since: run again with it once this one
+// ends -- refused, the old schema's verdict stood beside the new schema)
+let validateAgain = false, validatedSchema = null;
 async function doValidate() {
-  if (validateBusy) { tell('validating — wait for it, or open another document to stop it'); return; }
+  if (validateBusy) {
+    if ($('validatetext').value.trim() !== validatedSchema) { validateAgain = true; tell('validating — the edited schema is checked when this ends'); }
+    else tell('validating — wait for it, or open another document to stop it');
+    return;
+  }
   validateBusy = true;
-  try { await validateOnce(); } finally { validateBusy = false; }
+  const gen = loadGen;
+  try {
+    do { validateAgain = false; validatedSchema = $('validatetext').value.trim(); await validateOnce(); } while (validateAgain && gen === loadGen);
+  } finally { validateBusy = false; validateAgain = false; }
 }
 async function validateOnce() {
   const box = $('validateerrors'); box.replaceChildren();
@@ -1718,6 +1750,7 @@ async function runJsonPath() {
 // the current run AND undoes its busy state at once, so a run replacing it
 // starts clean; the ended run then writes nothing.
 let jqWorker = null, jqSeq = 0, jqStop = null, transformSeq = 0;
+const JQ_MS = 120000; // (a run's longest)
 const JQ_SHOWN = 1 << 18; const JQ_LINES = 5000;
 let ranOn = null; // (the text jq ran on)
 async function runJq(retried = null) {
@@ -1737,12 +1770,19 @@ async function runJq(retried = null) {
   const result = new Promise((res) => { settle = res; });
   const finish = (r) => {
     if (jqStop !== stop) return; // (already ended)
+    clearTimeout(limit);
     jqStop = null; btn.textContent = 'jq'; done(); settle(r);
   };
+  // (a run past JQ_MS ended, said: repeat(1) ran on, 1.1 to 1.7 GB, until Stop.
+  // The page's other waits -- Validate's -- are as long)
+  const limit = setTimeout(() => { if (jqStop === stop) { end(); finish({ error: `stopped after ${JQ_MS / 60000} minutes — the filter may not end (repeat, a recursion with no base case); a run that long is ended` }); } }, JQ_MS);
   const end = () => { w.terminate(); if (jqWorker === w) jqWorker = null; };
   const stop = () => { end(); finish({ stopped: true }); };
   jqStop = stop;
-  w.onmessage = (e) => { if (e.data.id !== id) return; if (e.data.loadFailed) end(); finish(e.data); }; // (jq not loaded: a fresh worker next time -- this one keeps the failure)
+  // (the worker's own file not come in 20 s -- lib-load's LIB_WAIT -- a network that hangs --
+  // said, the worker ended: no message ever came, the run waited on it)
+  const hello = w.alive ? null : setTimeout(() => { if (!w.alive && jqStop === stop) { end(); finish({ error: 'jq could not be loaded — the network did not answer; try again' }); } }, 20000);
+  w.onmessage = (e) => { w.alive = true; clearTimeout(hello); if (e.data.hello || e.data.id !== id) return; if (e.data.loadFailed) end(); finish(e.data); }; // (jq not loaded: a fresh worker next time -- this one keeps the failure)
   w.onerror = (e) => { e.preventDefault(); end(); finish({ error: e.message || (navigator.onLine === false ? 'jq is not available offline — it was not kept from an earlier visit' : 'jq did not load') }); };
   // (jq reads JSON: a YAML document's is the worker's)
   // (after the last keystrokes reach it)
@@ -1776,6 +1816,8 @@ async function runJq(retried = null) {
     // the run did not finish)
     if (r.out) { const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = r.out.length > JQ_SHOWN ? cutText(r.out, JQ_SHOWN) + '\n…' : r.out; box.append(pre); }
     box.append(errLi('jq: ' + r.error));
+    // (said: the last run's "jq result" stood for a screen reader)
+    announce('jq: ' + cutText(String(r.error), 200));
     if (r.partialSkipped) box.append(fineLi('(outputs before the error are not shown for a document this large)'));
     return;
   }
@@ -1844,7 +1886,7 @@ async function runDiff() {
   if (gen !== loadGen || my !== diffSeq) return; // (another document, or another run, since: not its diff)
   box.replaceChildren();
   // (its tree a guess, as this document's is refused: "~ $.b: 2 → null" was in neither)
-  if (!r.otherOk) { box.append(errLi('the second document has syntax errors — fix them before diffing; its tree is a guess at what was meant')); announce(box.lastChild.textContent); return; }
+  if (!r.otherOk) { box.append(errLi(`the second document has a problem${r.otherWhy ? ' — ' + cutText(r.otherWhy, 200) : ''}; fix it before diffing (its tree is a guess at what was meant)`)); announce(box.lastChild.textContent); return; }
   box.append(fineLi(r.more ? `more than ${r.changes.length.toLocaleString()} changes (the first ${r.changes.length.toLocaleString()} found)` : `${r.changes.length} change${r.changes.length === 1 ? '' : 's'}`));
   announce(box.lastChild.textContent);
   // (300 listed: say so -- 1,200 changes read as all of them listed)
@@ -1879,6 +1921,8 @@ async function runDiff() {
     actionable(li, () => tree.select(at));
     box.append(li);
   }
+  // (one Tab stop for the list, the arrows within it: 300 rows were 300 Tabs to the next control)
+  rovingRows([...box.querySelectorAll('li[role="button"]')]);
   if (diffOther !== askedOther || $('difftext').value !== askedText) markDiffStale();
 }
 function toggleGraph() {
@@ -1908,6 +1952,7 @@ function toggleShelf() { const p = $('shelfpanel'); p.hidden = !p.hidden; if (!p
 // (one list at a time, built after it is read: three saves in another tab
 // at once listed 18 rows for 6; the row focused kept focused)
 let shelfGen = 0;
+let shelfUndo = null;
 async function refreshShelf() {
   const box = $('shelflist'), g = ++shelfGen;
   // (by the document and the button, not the place in the list: a save in
@@ -1920,6 +1965,13 @@ async function refreshShelf() {
   box.replaceChildren();
   if (had) queueMicrotask(() => { const b = [...box.querySelectorAll('button')].find((x) => x.dataset.id === had.id && x.classList.contains('x') === had.x); if (b) b.focus(); else { box.tabIndex = -1; box.focus(); } }); // (gone: the list itself -- Enter on another's button opened or deleted it)
   if (fail) { box.append(fineLi('shelf: ' + fail.message)); return; }
+  // (the last one deleted, put back by Undo: a slip of × lost a document)
+  if (shelfUndo) {
+    const li = document.createElement('li'), u = document.createElement('button'), rec = shelfUndo;
+    u.textContent = `Undo delete of ${plainName(rec.name) || 'document'}`; u.dataset.id = 'undo';
+    u.addEventListener('click', async () => { shelfUndo = null; try { await shelfSave(rec.name, rec.text, rec.kind || 'json', { bom: !!rec.bom }); tell(`put back ${plainName(rec.name) || 'document'}`); } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); });
+    li.append(u); box.append(li);
+  }
   if (!items.length) { box.append(fineLi('no saved documents')); return; }
   for (const it of items) {
     const li = document.createElement('li');
@@ -1933,7 +1985,7 @@ async function refreshShelf() {
       loadText(rec.text, { name: rec.name ?? undefined, yaml: rec.kind === 'yaml', bom: !!rec.bom }); $('shelfpanel').hidden = true; syncPressed(); $('tree').focus();
     });
     const del = document.createElement('button'); del.dataset.id = it.id; del.textContent = '×'; del.className = 'x'; del.setAttribute('aria-label', 'Delete ' + (plainName(it.name) || 'document'));
-    del.addEventListener('click', async () => { try { await shelfDelete(it.id); tell(`deleted ${plainName(it.name) || 'document'} from the shelf`); } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); const box = $('shelflist'); if (box.querySelector('button')) { box.tabIndex = -1; box.focus(); } else $('shelfname').focus(); }); // (none left: the name field, not an empty list; the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
+    del.addEventListener('click', async () => { try { const rec = await shelfLoad(it.id).catch(() => null); await shelfDelete(it.id); shelfUndo = rec && typeof rec.text === 'string' ? rec : null; tell(`deleted ${plainName(it.name) || 'document'} from the shelf${shelfUndo ? ' — Undo at the top of the list' : ''}`); } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); const box = $('shelflist'); if (box.querySelector('button')) { box.tabIndex = -1; box.focus(); } else $('shelfname').focus(); }); // (none left: the name field, not an empty list; the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
     li.append(load, del); box.append(li);
   }
 }
@@ -2039,7 +2091,16 @@ $('help').addEventListener('click', () => { $('helpbox').hidden = !$('helpbox').
 $('helpclose').addEventListener('click', () => closePanel('helpbox'));
 $('searchtoggle').addEventListener('click', () => { const p = $('search'); p.hidden = !p.hidden; if (!p.hidden) { $('searchinput').focus(); const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q); } syncPressed(); });
 $('searchclose').addEventListener('click', () => closePanel('search'));
-$('selpath').addEventListener('click', () => copyText($('selpath').dataset.path || $('selpath').textContent, 'path')); // (the whole, not the shown end)
+// (a repeated key's path reads its last member -- as JSON readers keep it --
+// said when the key is one the document repeats: the earlier one selected,
+// the copy named the other, unsaid)
+$('selpath').addEventListener('click', () => {
+  const last = state.selectedParts.length ? state.selectedParts[state.selectedParts.length - 1] : null;
+  // (a repeated key's member is a part { key, nth }; the first one may be a plain key)
+  const key = last && typeof last === 'object' ? last.key : last;
+  const rep = (last && typeof last === 'object' && 'key' in last) || (typeof key === 'string' && (state.errors || []).some((e) => e.message === `duplicate key "${key}"`));
+  copyText($('selpath').dataset.path || $('selpath').textContent, rep ? 'path — the document repeats this key; a path to it reads its last one' : 'path'); // (the whole, not the shown end)
+});
 $('tree').addEventListener('keydown', (e) => {
   // (a selection that is the selected node's own text -- the code view selects
   // it -- copies as the node: under a YAML alias that is its value, not "*b")
@@ -2074,7 +2135,9 @@ $('linttoggle').addEventListener('click', () => { $('lintlist').hidden = !$('lin
 $('emptyopen').addEventListener('click', () => $('file').click());
 $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sample.json' }));
 // ("example.com/data.json": https:// before it -- read as a path on this page's site, "HTTP 404")
-$('emptyurlgo').addEventListener('click', () => { const v = $('emptyurl').value.trim(); loadUrl(/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) || /^[./]/.test(v) || !/^[^/\s:?#]+\.[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(v) || /^[^/\s:?#]+\.(?:json[c5l]?|geojson|ndjson|ya?ml|csv|tsv|txt|webmanifest|xml|html?|m?js|toml|png|gz)(?:[?#]|$)/i.test(v) ? v : 'https://' + v); }); // (a bare file name -- robots.txt, data.json -- stays this site's file; example.com is a site)
+// (a local server -- localhost:8080/x.json, 127.0.0.1:5000 -- by http://: read
+// as a scheme "localhost:", it failed as no address)
+$('emptyurlgo').addEventListener('click', () => { const v0 = $('emptyurl').value.trim(); const v = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(v0) ? 'http://' + v0 : v0; loadUrl(/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) || /^[./]/.test(v) || !/^[^/\s:?#]+\.[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(v) || /^[^/\s:?#]+\.(?:json[c5l]?|geojson|ndjson|ya?ml|csv|tsv|txt|webmanifest|xml|html?|m?js|toml|png|gz)(?:[?#]|$)/i.test(v) ? v : 'https://' + v); }); // (a bare file name -- robots.txt, data.json -- stays this site's file; example.com is a site)
 $('paste').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); loadPasted($('paste').value); } });
 $('pastego').addEventListener('click', () => loadPasted($('paste').value));
 $('paste').addEventListener('input', (e) => { if (!$('paste').value) pasteTyped = false; else if (e.inputType && !/^insertFrom(?:Paste|Drop)/.test(e.inputType)) pasteTyped = true; });
@@ -2110,6 +2173,8 @@ for (const t of ['pointermove', 'pointerdown', 'keydown']) window.addEventListen
 window.addEventListener('dragleave', (e) => { if (e.relatedTarget === null) $('drop').hidden = true; });
 window.addEventListener('drop', (e) => {
   if (fromPage(e)) { dragInside = false; return; }
+  // (onto the editor itself, the cover not up: the editor put it in -- in twice, this too)
+  if (e.defaultPrevented && e.target && e.target.closest && e.target.closest('#code .cm-editor')) { $('drop').hidden = true; return; }
   $('drop').hidden = true;
   // (text onto a box other than the schema's -- jq's, JSONPath's, search: the
   // box's, as the browser puts it; it opened as the document, over the one shown)
@@ -2123,6 +2188,11 @@ window.addEventListener('drop', (e) => {
     if (box0 && (box0.readOnly || box0.disabled)) { tell('that box cannot be typed in — nothing was put in it'); return; } // (not opened over the document either)
     const box = box0;
     const dropped = e.dataTransfer.getData('text/plain');
+    // (the editor: at the point dropped on, as a drop into text goes -- it went in at the caret)
+    if (box && box.id !== 'validatetext' && dropped && box.isContentEditable) {
+      box.focus();
+      if (code.caretAt && box.closest('#code')) code.caretAt(e.clientX, e.clientY);
+    }
     if (box && box.id !== 'validatetext' && dropped) { box.focus(); if (!document.execCommand('insertText', false, dropped) && 'setRangeText' in box) { box.setRangeText(dropped, box.selectionStart, box.selectionEnd, 'end'); box.dispatchEvent(new Event('input', { bubbles: true })); } return; }
   }
   // (onto the schema box: into it -- it opened as the document, over the one shown)
@@ -2275,7 +2345,13 @@ createMenus(document.querySelector('#tb .tools'));
 createFold({ row: document.querySelector('#tb .tools'), more: $('more'), btn: $('morebtn'), panel: $('morepanel') });
 initA11y();
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js').catch(() => {});
+  // (a copy that could not be kept -- no room, the install refused -- said
+  // where the page promised one: "works offline" stood, and offline it was not)
+  const noOffline = (why) => { const o = $('offlineword'); if (o) o.textContent = `not kept for offline use here (${why})`; };
+  navigator.serviceWorker.register('./sw.js').then((reg) => {
+    const w = reg.installing;
+    if (w && !reg.active) w.addEventListener('statechange', () => { if (w.state === 'redundant' && !reg.active && !reg.installing && !reg.waiting) noOffline('no room, or the files did not load — tried again next visit'); });
+  }).catch(() => noOffline('this browser refused it'));
   // (online: the offline copy brought to this version, once the page is up)
   if (navigator.onLine) setTimeout(() => navigator.serviceWorker.ready.then((r) => r.active && r.active.postMessage('refresh')).catch(() => {}), 1000);
 }

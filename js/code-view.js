@@ -176,6 +176,42 @@ export function createCode(container, opts = {}) {
   const sizeSpacer = () => tall.size(lineCount * ROW_H);
   const viewTop = tall.top, scrollToY = tall.scrollTo;
   let cursorLine = 0;
+  // Copy: the text the selection spans, from the source -- its rows past the
+  // screen are not in the page (only what was drawn was copied), a box's
+  // label not the character, a cut line's tail missing. Ctrl+A: all of it
+  // (it selected the page's buttons and the rows on screen).
+  let selectAll = false;
+  const offsetAt = (node, off) => {
+    const el = node && (node.nodeType === 1 ? node : node.parentElement);
+    const row = el && el.closest && el.closest('.code-row');
+    if (!row || row.parentNode !== layer || !row.id.startsWith(idBase)) return null;
+    const i = Number(row.id.slice(idBase.length)), text = row.querySelector('.code-text');
+    let col = 0;
+    if (text && text.contains(node)) { const r = document.createRange(); r.setStart(text, 0); try { r.setEnd(node, off); col = r.toString().length; } catch { col = 0; } }
+    else if (text && !row.querySelector('.code-gutter').contains(node)) col = Infinity; // (past the text: the line's end)
+    const len = (i + 1 < lineCount ? lineStarts[i + 1] : src.length) - lineStarts[i];
+    return lineStarts[i] + Math.min(col, len, LINE_CAP);
+  };
+  container.addEventListener('copy', (e) => {
+    const sel = document.getSelection();
+    let text = null;
+    if (selectAll) text = src;
+    else if (sel && sel.rangeCount && !sel.isCollapsed) {
+      const a = offsetAt(sel.anchorNode, sel.anchorOffset), b = offsetAt(sel.focusNode, sel.focusOffset);
+      if (a != null && b != null) text = src.slice(Math.min(a, b), Math.max(a, b));
+    }
+    if (text == null || !e.clipboardData) return;
+    e.clipboardData.setData('text/plain', text); e.preventDefault();
+  }, live);
+  container.addEventListener('pointerdown', () => { selectAll = false; }, live);
+  container.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'a') {
+      e.preventDefault(); selectAll = true;
+      const r = document.createRange(); r.selectNodeContents(layer); const sel = document.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+      return;
+    }
+    if (!(e.ctrlKey || e.metaKey) && !['Shift', 'Control', 'Meta', 'Alt'].includes(e.key)) selectAll = false;
+  }, live);
   container.addEventListener('keydown', (e) => {
     // (Home, End and the page keys move the cursor line too, as in the tree:
     // End scrolled the page alone, the next ArrowDown jumped back to line 2)
@@ -292,6 +328,14 @@ export function createCode(container, opts = {}) {
     // (rows kept stay in place, the gone ones taken out, new ones put in line
     // order: all taken out and put back each frame, a selection of lines was
     // gone at the first scroll)
+    // (the rows holding the page selection's ends kept, scrolled out or not:
+    // taken out, a selection of lines shrank to what was on screen)
+    { const sel = document.getSelection(), lineOf = new Map([...rows].map(([i, el]) => [el, i]));
+      for (const nd of sel && sel.rangeCount ? [sel.anchorNode, sel.focusNode] : []) {
+        const r = nd && (nd.nodeType === 1 ? nd : nd.parentElement); const row = r && r.closest && r.closest('.code-row');
+        if (row && row.parentNode === layer && lineOf.has(row) && !kept.has(lineOf.get(row))) kept.set(lineOf.get(row), row);
+      }
+      const sorted = [...kept].sort((x, y) => x[0] - y[0]); kept.clear(); for (const [i, el] of sorted) kept.set(i, el); }
     { const keep = new Set(kept.values()); for (const el of [...layer.children]) if (!keep.has(el)) el.remove(); } // (any not kept: a new text's view reset the map, its rows stayed)
     let at = layer.firstChild;
     for (const el of kept.values()) { if (el === at) at = at.nextSibling; else layer.insertBefore(el, at); }

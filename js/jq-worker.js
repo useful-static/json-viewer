@@ -11,6 +11,8 @@ let jq = null;
 // said as the run's failure, not left uncaught)
 let running = null;
 if (typeof WorkerGlobalScope !== 'undefined') self.onunhandledrejection = (e) => { e.preventDefault(); if (running != null) { self.postMessage({ id: running, error: 'could not be loaded — try again (' + String((e.reason && e.reason.message) || e.reason).split('\n')[0] + ')', loadFailed: true }); running = null; } };
+// (said once it runs: the page knows its file came)
+if (typeof WorkerGlobalScope !== 'undefined') self.postMessage({ hello: true });
 if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { // (imported elsewhere, for the tests: jqMessage)
   const { id, text, filter } = e.data;
   running = id;

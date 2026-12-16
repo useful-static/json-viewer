@@ -128,13 +128,14 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; position: relative
 .code-spacer, .tree-spacer { width: 1px; }
 .code-layer, .tree-layer { position: absolute; top: 0; left: 0; right: 0; }
 .code-row, .tree-row { position: absolute; left: 0; right: 0; display: flex; align-items: center; white-space: pre; }
-.code-row { height: 20px; }
+.code-row { height: 20px; right: auto; min-width: 100%; width: max-content; } /* (as wide as its text: the gutter's sticky needs the row to scroll within) */
 .code-row.selected, .tree-row.selected { background: var(--sel); }
+.code-row.selected .code-gutter { background: linear-gradient(var(--sel), var(--sel)), var(--pane); }
 /* (the keyboard's row: the tint alone was 1.14-1.18:1 against the pane) */
 .tree-row.selected, .code-row[aria-current="true"], .table-row.selected { box-shadow: inset 3px 0 0 var(--accent); } /* (the table's mark too: its tint alone was 1.14:1) */
 .code:focus-visible .code-row[aria-current="true"], .tree:focus-visible .tree-row.selected { box-shadow: inset 3px 0 0 var(--accent), inset 0 0 0 1px var(--accent); }
 .code-row.has-error .code-gutter { color: var(--err); font-weight: 700; }
-.code-gutter { flex: 0 0 52px; text-align: right; padding-right: 10px; color: var(--muted); user-select: none; }
+.code-gutter { position: sticky; left: 0; z-index: 1; background: var(--pane); flex: 0 0 52px; /* (the line numbers stay on a sideways scroll) */ text-align: right; padding-right: 10px; color: var(--muted); user-select: none; }
 .code-gutter.err { cursor: help; }
 .code-text { padding-right: 16px; }
 .tk-key { color: var(--tk-key); } .tk-str { color: var(--tk-str); } .tk-num { color: var(--tk-num); }

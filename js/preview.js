@@ -53,6 +53,7 @@ function tryJwt(v) {
     const header = JSON.parse(b64urlDecode(parts[0]));
     const payload = JSON.parse(b64urlDecode(parts[1]));
     if (!isObj(header) || !isObj(payload)) return null; // (a JWT's header and claims are objects: "W10" is [])
+    if (!Object.hasOwn(header, 'alg')) return null; // (and its header names its algorithm: "e30.e30.x", {} and {}, read as a token)
     return { header, payload };
   } catch { return null; }
 }
