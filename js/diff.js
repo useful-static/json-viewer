@@ -124,7 +124,7 @@ function align(a, b, out) {
   // 999 "changed" for one put in and one taken out)
   if (n === m && n > 1000) {
     const few = Math.max(16, n >> 6); let u = 0, shift = false;
-    for (let k = 0; k < n && u <= few && !shift; k++) if (!deepEqual(a[s + k], b[s + k])) { u++; if ((k + 1 < n && deepEqual(a[s + k], b[s + k + 1])) || (k > 0 && deepEqual(a[s + k], b[s + k - 1]))) shift = true; }
+    for (let k = 0; k < n && u <= few && !shift; k++) if (!deepEqual(a[s + k], b[s + k])) { u++; if (k > 0 && k + 1 < n && ((deepEqual(b[s + k], a[s + k - 1]) && runs(a, s + k, b, s + k + 1)) || (deepEqual(a[s + k], b[s + k - 1]) && runs(b, s + k, a, s + k + 1)))) shift = true; } // (both ways: an item changed in place among repeated ones equals a neighbour one way only)
     if (u <= few && !shift) n0 = true;
   }
   // (more items put in or taken out than MAX_D: no alignment could finish -- said by position at once)
@@ -158,6 +158,10 @@ function align(a, b, out) {
   return pairs;
 }
 // (a value's form as deepEqual sees it: an object's keys sorted, a number by its value)
+// (x from i equals y from j for 8 items: a shift goes on; a coincidence among
+// few values -- ints 0..3, one changed in place -- seldom does, and sent 2,000
+// in-place changes to alignment at 600% of the time)
+function runs(x, i, y, j) { for (let q = 0; q < 8; q++) { if (i + q >= x.length || j + q >= y.length) return q > 0; if (!deepEqual(x[i + q], y[j + q])) return false; } return true; }
 function canon(v) {
   const k = kind(v);
   if (k === 'array') return '[' + v.map(canon).join(',') + ']';

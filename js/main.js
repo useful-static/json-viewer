@@ -384,19 +384,17 @@ function setEditLabel() {
 // it was read as an index only, "obj.0" not found)
 async function heroParts(parts) {
   if (!parts.some((p) => p.dotted)) return parts;
-  const out = [];
-  for (const p of parts) {
-    out.push(p);
-    if (!p.dotted) continue;
-    const r = await ask('locate', { parts: out.map(plainPart) }).catch(() => null);
-    if (!(r && r.loc)) out[out.length - 1] = { key: String(p.index) };
-  }
-  return out.map(plainPart);
+  const r = await ask('heroParts', { parts: parts.map(plainPart), dotted: parts.map((p) => !!p.dotted) }).catch(() => null);
+  return r && r.parts ? r.parts : parts.map(plainPart);
 }
 const plainPart = (p) => (p.index !== undefined ? { index: p.index } : p.nth ? { key: p.key, nth: p.nth } : { key: p.key });
 const BAD_LINK_PATH = 'the link’s path is not one this document has: the top is shown';
-let capTold = -1;
+const BASE_TITLE = document.title;
+let capTold = -1, shownParts = null;
+// (the window narrowed: the path fitted again -- its leaf hidden by the end-ellipsis)
+if (typeof ResizeObserver === 'function') { let w0 = 0; new ResizeObserver((es) => { const w = Math.round(es[0].contentRect.width); if (w !== w0) { w0 = w; if (shownParts) showPath(shownParts); } }).observe(document.querySelector('.statusbar') || document.body); }
 function showPath(parts) {
+  shownParts = parts;
   const sp = jsonPath(parts);
   // (a long one by its end -- the node selected -- the whole in its name and
   // title; cut at its end it hid the leaf, and squeezed the status to "2…")
@@ -617,6 +615,18 @@ function applyParsed(res, text, opts = {}) {
   else if (!opts.fromEdit && !state.editMode && state.kind === 'yaml' && state.len > YAML_EDIT_DEFAULT_MAX && state.len <= EDIT_DEFAULT_MAX && editByDefault() && yamlNoted !== loadGen) { yamlNoted = loadGen; tell(yamlSlowText(), 8000); }
 }
 
+// a load's busy line: the status bar's, and the empty card's while it shows --
+// the status bar is in the hidden viewer there: a 30 s hang said nothing
+// (New while one loads: its busy line and bar gone with it -- they stayed until the worker finished)
+let loadDone = null;
+function loadBusy(label, stoppable = false) {
+  const d1 = busyAfter($('status'), label, 150, $('loadbar'));
+  const d2 = !$('empty') || $('empty').hidden ? () => {} : ($('emptystop').hidden = !stoppable, busyAfter($('emptybusytext'), label, 150));
+  const done = () => { d1(); d2(); $('emptystop').hidden = true; if (loadDone === done) loadDone = null; };
+  loadDone = done;
+  return done;
+}
+$('emptystop').addEventListener('click', () => { worker.postMessage({ cmd: 'abortFetch', why: 'stopped' }); $('emptystop').hidden = true; });
 // a worker request the user waits on: the loader (busy.js) if it runs long
 async function work(label, cmd, data) {
   const done = busyAfter($('status'), label, 150, $('loadbar'));
@@ -709,7 +719,7 @@ async function loadText1(text, opts) {
   let res;
   mark('jp:load-asked');
   const gen = loadGen; // (New since: this load is not wanted)
-  const done = busyAfter($('status'), `reading ${fmtBytes(text.length)}…`, 150, $('loadbar'));
+  const done = loadBusy(`reading ${fmtBytes(text.length)}…`);
   try { res = await ask('parse', { text, yaml: !!opts.yaml, csv: opts.csv || false, jsonl: !!opts.jsonl }); } catch (err) { done(); tell(err.message); return; }
   done();
   if (gen !== loadGen) return;
@@ -723,14 +733,28 @@ async function loadText1(text, opts) {
 }
 // pasted text: YAML when it reads as YAML and not as JSON (yaml.js
 // looksLikeYaml), else a table when it reads as one (csv-import looksLikeCsv)
+// (JSON as it is often copied: in a Markdown code fence, behind an XSSI
+// guard ")]}'", or as a JSONP call -- read as CSV, as YAML, as broken; the
+// wrapping taken off and said, the JSON inside opened)
+function unwrapPasted(text) {
+  if (text.length > 64 << 20) return null;
+  const head = text.slice(0, 64), tail = text.slice(-64);
+  let m;
+  if (/^\s*```/.test(head) && /```\s*$/.test(tail) && (m = /^\s*```[\w+-]*[ \t]*\r?\n([^]*?)\r?\n[ \t]*```\s*$/.exec(text))) return { text: m[1], what: 'the ``` code fence around it' };
+  if ((m = /^\s*\)\]\}'?,?[ \t]*\r?\n?/.exec(head)) && /^\s*[[{]/.test(text.slice(m[0].length, m[0].length + 64))) return { text: text.slice(m[0].length), what: `the ${m[0].trim()} prefix before it` };
+  if (/^\s*[A-Za-z_$][\w$.]*\s*\(\s*[[{]/.test(head) && /[\]}]\s*\)\s*;?\s*$/.test(tail)) { const a = text.indexOf('('), b = text.lastIndexOf(')'); return { text: text.slice(a + 1, b).trim(), what: `the ${text.slice(0, a).trim()}( … ) call around it` }; }
+  return null;
+}
 const loadPasted = (text) => {
   const typed = pasteTyped && text === $('paste').value; pasteTyped = false;
   if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1); // (a byte order mark, as an opened file's: pasted, it was "unexpected character")
+  const un = unwrapPasted(text);
+  if (un) text = un.text;
   const yaml = looksLikeYaml(text); // (the box's own text: a document pasted on the page is the clipboard's)
   // (by the load's own number: a CSV's original is the JSON it became, and
   // "the original is the typed text" missed it)
   const p = loadText(text, { yaml, csv: !yaml && looksLikeCsv(text), jsonl: !yaml }), g = loadGen;
-  return Promise.resolve(p).then((r) => { if (typed && r && loadGen === g) typedDoc = true; return r; });
+  return Promise.resolve(p).then((r) => { if (typed && r && loadGen === g) typedDoc = true; if (un && r && loadGen === g) tell(`opened the JSON inside — ${un.what} left out`, 8000); return r; });
 };
 // (a table converted to JSON says so)
 function toldFrom(f) {
@@ -771,7 +795,7 @@ async function loadBytes1(src, opts, failed) {
   mark('jp:load-asked');
   const gen = loadGen; // (New since: this load is not wanted)
   const what = src.file ? `opening ${src.file.name} · ${fmtBytes(src.file.size)}…` : `fetching ${opts.name}…`;
-  const done = busyAfter($('status'), what, 150, $('loadbar'));
+  const done = loadBusy(what, !src.file); // (a fetch: Stop beside it)
   try { res = await ask('load', src); } catch (err) {
     done();
     if (gen !== loadGen) return;
@@ -1362,6 +1386,7 @@ function newDoc() {
   if (push) keepShown(); // (Back brings it back)
   worker.postMessage({ cmd: 'abortFetch' }); worker.postMessage({ cmd: 'abortValidate' }); // (a fetch still going: its bar and its bytes stopped)
   worker.postMessage({ cmd: 'drop' });
+  if (loadDone) loadDone();
   loadGen++; newGen++; transformSeq++; dropEdits(); if (jqStop) jqStop(); state.name = null; preRepair = null; ranOn = null; state.orig = null; // (a 20 MB text was held past New)
   searchSeq++; dropQueued(); clearTimeout(searchTimer); $('searchresults').replaceChildren(); $('searchresults').dataset.q = ''; $('searchinput').value = ''; $('search').hidden = true; // (the last document's matches -- its values -- were shown over New's empty page)
   $('schematext').value = ''; $('validateerrors').replaceChildren(); $('transformresults').replaceChildren(); $('diffresults').replaceChildren();
@@ -1378,7 +1403,7 @@ function newDoc() {
   $('insightpanel').hidden = true; $('schemapanel').hidden = true; $('transformpanel').hidden = true; $('diffpanel').hidden = true; $('shelfpanel').hidden = true;
   $('viewer').hidden = true; $('empty').hidden = false; $('lint').hidden = true;
   $('paste').value = ''; $('status').textContent = ''; $('selpath').textContent = '$'; $('selpath').dataset.path = '$'; $('selpath').title = 'Copy this path: $'; $('selpath').setAttribute('aria-label', 'Copy this path: $'); // (the last document's path stayed in its title)
-  document.title = 'json.place';
+  document.title = BASE_TITLE; // (as the page starts: "json.place" after New, the full title on load)
   if (push && !(history.state && history.state.dup)) { pushed(); history.pushState({ pos: shownPos }, '', location.pathname); } else history.replaceState({ pos: shownPos }, '', location.pathname);
   shownEntry = 0;
 }
@@ -1797,7 +1822,7 @@ async function runJsonPath() {
   await flushEdits(); // (the worker queries its copy)
   if (!state.rootDesc || my !== transformSeq) return;
   // (a broken document's tree is a guess: "$.b = null" was invented, a comment read as a key -- refused, as Diff does)
-  if (state.hasError && state.kind !== 'yaml') { box.append(errLi(QUERY_GUESS)); announce(QUERY_GUESS); return; } // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
+  if (state.hasError && !yamlValuesOnly()) { box.append(errLi(QUERY_GUESS)); announce(QUERY_GUESS); return; } // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
   const gen = loadGen; // (another document since -- New, a paste -- its answer dropped)
   let r; try { r = await work('querying…', 'jsonpath', { expr }); } catch (err) { if (my === transformSeq && gen === loadGen) box.append(errLi(err.message)); return; }
   if (my !== transformSeq || gen !== loadGen) return;
@@ -1818,6 +1843,14 @@ async function runJsonPath() {
 // the current run AND undoes its busy state at once, so a run replacing it
 // starts clean; the ended run then writes nothing.
 let jqWorker = null, jqSeq = 0, jqStop = null, transformSeq = 0;
+// (a YAML document whose every error is of a value -- a repeated key, a .inf,
+// a map as a key, an alias JSON cannot hold -- read as the converter reads it;
+// a syntax error's guess ("c": null for "{c") refused, as JSON's is)
+const YAML_VALUE_ERR = /^(?:Map keys must be unique|\.(?:inf|nan)\b|.* has no JSON form|a merge source|merges too many|a node JSON cannot hold)/i;
+function yamlValuesOnly() {
+  if (state.kind !== 'yaml' || (state.errorsTotal ?? 0) > state.errors.length) return false;
+  return state.errors.every((e) => e.severity !== 'error' || YAML_VALUE_ERR.test(String(e.message)));
+}
 const YAML_GUESS = '(the problems listed are read as the converter reads them: a value JSON cannot hold is null, a repeated key its last)';
 const QUERY_GUESS = 'fix the problems listed before querying — the tree is a guess at what was meant';
 const JQ_MS = 120000; // (a run's longest)
@@ -1833,7 +1866,7 @@ async function runJq(retried = null) {
   if (!filter || !state.rootDesc) return;
   if (loading) { box.append(fineLi('jq: a document is still opening — run it again once it is open')); return; } // (it read the document being replaced)
   // (a YAML .inf or .nan went to jq as null, unsaid; a broken JSON one gave jq's parse error)
-  if (state.hasError && state.kind !== 'yaml') { box.append(errLi(QUERY_GUESS)); announce(QUERY_GUESS); return; } // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
+  if (state.hasError && !yamlValuesOnly()) { box.append(errLi(QUERY_GUESS)); announce(QUERY_GUESS); return; } // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
   if (!jqWorker) jqWorker = new Worker(new URL('./jq-worker.js', import.meta.url), { type: 'module' });
   const w = jqWorker, id = ++jqSeq, btn = $('jqgo');
   const done = busyAfter($('status'), 'running jq…', 150, $('loadbar'));
@@ -2320,7 +2353,7 @@ window.addEventListener('drop', (e) => {
     // (one on this device or its local network: not fetched -- a page's drag
     // carries any address, as a link does, and Load URL is the asking)
     const local = link && localTarget(link, location.href);
-    if (local) tell(`the dropped link is an address on this device or its local network (${local}) — nothing was fetched; use Load URL to open it`, 8000);
+    if (local) tell(`the dropped link is an address on this device or its local network (${local}) — nothing was fetched; to open it, press New and use Load URL there`, 8000);
     else if (link) loadUrl(link);
     else if (t && t.trim()) loadPasted(t); else tell('nothing to open — drop a file');
     return;
@@ -2330,6 +2363,8 @@ window.addEventListener('drop', (e) => {
   const items = e.dataTransfer.items ? [...e.dataTransfer.items] : [];
   let at = 0;
   if (items.length === files.length) { const i = items.findIndex((it) => { const en = it.webkitGetAsEntry && it.webkitGetAsEntry(); return !en || en.isFile; }); if (i < 0) { tell('a folder cannot be opened — drop a file'); return; } at = i; }
+  // (and of several, the first that may be text: an image first was refused, the JSON after it not opened)
+  if (files.length > 1) { const notText = (f) => /^(image|video|audio|font)\//.test(f.type) || /\.(png|jpe?g|gif|webp|bmp|ico|zip|7z|rar|pdf|exe|mp[34]|wav)$/i.test(f.name); if (notText(files[at])) { const j = [...files].findIndex((f, k) => k >= at && !notText(f)); if (j >= 0) at = j; } }
   if (files.length > 1) tell(`${files.length} items dropped: ${files[at].name} opened (one at a time)`, 8000);
   openFile(files[at]);
 });
@@ -2345,7 +2380,7 @@ window.addEventListener('paste', (e) => {
   if (text && /^https?:\/\/\S+$/i.test(text.trim())) {
     e.preventDefault();
     const link = text.trim(), local = localTarget(link, location.href);
-    if (local) tell(`the pasted link is an address on this device or its local network (${local}) — nothing was fetched; use Load URL to open it`, 8000); else loadUrl(link);
+    if (local) tell(`the pasted link is an address on this device or its local network (${local}) — nothing was fetched; to open it, press New and use Load URL there`, 8000); else loadUrl(link);
     return;
   }
   if (text && text.trim()) { e.preventDefault(); loadPasted(text); return; }

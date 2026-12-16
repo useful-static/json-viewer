@@ -6,7 +6,7 @@ import { parse } from './json-parse.js';
 import { searchTree } from './fuzzy.js';
 import { format, formatParsed } from './format.js';
 import { encodeShare, decodeShare } from './share.js';
-import { descOf, childrenWindow, locate, atOffset, toPlain, tableWindow, graphModel, lastParts } from './tree-query.js';
+import { descOf, childrenWindow, locate, heroWalk, atOffset, toPlain, tableWindow, graphModel, lastParts } from './tree-query.js';
 import { resolvePath, pointerParts, parsePath } from './path.js';
 import { inferSchema, inferDocumentSchema, refFanOut, REF_FANOUT } from './schema.js';
 import { relatedValues } from './census.js';
@@ -16,7 +16,7 @@ import { jsonPath, previewJSON } from './jsonpath.js';
 import { diff, diffPreview, diffPreviewPair } from './diff.js';
 import { MAX_TEXT, SHARE_HARD_CAP, SCHEMA_MAX, tooLarge, firstProblems, cutText, matchOutsideStrings } from './limits.js';
 import { parseCompact, parseLoose, editCompact, lineCol, settle, BAIL, INVALID, startC, endC } from './json-compact.js';
-import { view, descC, resolveC, childrenWindowC, locateC, atOffsetC, tableWindowC, searchC, csvC, jsonToYamlC, plainC, lastPartsC, graphModelC, dropCaches } from './compact-query.js';
+import { view, descC, resolveC, childrenWindowC, locateC, heroWalkC, atOffsetC, tableWindowC, searchC, csvC, jsonToYamlC, plainC, lastPartsC, graphModelC, dropCaches } from './compact-query.js';
 import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
@@ -149,7 +149,7 @@ async function fetchBytes(url) {
   fetching = ac;
   let timer = null, stalled = false, slow = null, refused = false;
   const arm = () => { clearTimeout(timer); timer = setTimeout(() => { stalled = true; ac.abort(); }, STALL_MS); };
-  const why = (err) => (refused ? err : slow ? new Error(slow) : stalled ? new Error(`the server stopped answering (nothing for ${STALL_MS / 1000} s)`) : ac.signal.aborted ? new Error('cancelled: another document was opened') : err);
+  const why = (err) => (refused ? err : slow ? new Error(slow) : stalled ? new Error(`the server stopped answering (nothing for ${STALL_MS / 1000} s)`) : ac.signal.aborted ? new Error(ac.why || 'cancelled: another document was opened') : err);
   try {
     arm();
     // (the origin alone as the Referer -- some hosts refuse a fetch with
@@ -159,7 +159,23 @@ async function fetchBytes(url) {
     // (refused: the body stopped too -- a 404's or a too-large one's 69 MB still
     // arriving 43 s later)
     const refuse = (m) => { refused = true; ac.abort(); return new Error(m); };
-    if (!res.ok) throw refuse(`HTTP ${res.status}`);
+    // (its words too, when short: "HTTP 404" alone dropped the server's {"error":"not found"})
+    if (!res.ok) {
+      // (its first 4 KB, for 3 s at most: a chunked one has no length to go by)
+      let said = '';
+      if (res.body && !(Number(res.headers.get('Content-Length')) > 65536)) {
+        try {
+          const rd = res.body.getReader(), parts = []; let got = 0;
+          const stop = setTimeout(() => rd.cancel().catch(() => {}), 3000);
+          while (got < 4096) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; }
+          clearTimeout(stop); rd.cancel().catch(() => {});
+          const all = new Uint8Array(got); let o = 0; for (const p of parts) { all.set(p, o); o += p.length; }
+          said = new TextDecoder().decode(all.subarray(0, 4096)).replace(/\s+/g, ' ').trim();
+        } catch { /* the status alone */ }
+      }
+      if (/^\s*</.test(said)) said = ''; // (an HTML error page: its markup no help)
+      throw refuse(`HTTP ${res.status}${res.statusText ? ' ' + res.statusText : ''}${said ? ' — the server said: ' + (said.length > 200 ? said.slice(0, 199) + '…' : said) : ''}`);
+    }
     const ct = /charset\s*=\s*"?([^";\s]+)/i.exec(res.headers.get('Content-Type') || '');
     fetchFinal = res.redirected && res.url ? res.url : null;
     fetchCharset = ct ? ct[1] : null; fetchType = (res.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
@@ -495,7 +511,9 @@ function jsonlToJson(t) {
     if (last < 0) out[i] = '[' + out[i]; else out[last] = out[last].replace(/(\r?)$/, ',$1');
     last = i; n++;
   }
-  const text = out.join('\n') + (t.includes('\r\n') ? '\r\n]' : '\n]'); // (its line ends kept)
+  // (its line ends kept; a file ending in one: "]" on the line after, not after a blank line)
+  const joined = out.join('\n');
+  const text = /\n$/.test(joined) ? joined + ']' : joined + (t.includes('\r\n') ? '\r\n]' : '\n]');
   return { text, values: n };
 }
 // (whole signatures, with the bytes no text has: "RIFF,size" and "GIF8,x"
@@ -673,7 +691,7 @@ self.onmessage = (e) => {
   // (out of the queue: answered while a command runs -- the page's check
   // that this worker is alive, and a new load cancelling a fetch)
   if (e.data.cmd === 'ping') { send({ id: e.data.id, pong: true }); return; }
-  if (e.data.cmd === 'abortFetch') { if (fetching) fetching.abort(); return; }
+  if (e.data.cmd === 'abortFetch') { if (fetching) { fetching.why = e.data.why; fetching.abort(); } return; }
   if (e.data.cmd === 'abortValidate') { abortGen++; if (validating) validating(); return; }
   if (e.data.cmd === 'validate') e.data.ag = abortGen; // (a validation running: a new load ends it, not waits it out)
   // (New: the document let go -- a 100 MB one stayed held, 300 MB, until the
@@ -720,6 +738,8 @@ const handle = async (e) => {
       }
       let { text: t, utf8, encoding, badBytes, bom } = utf8Text(bytes, fetchCharset);
       if (t.length > MAX_TEXT) { send({ id, error: tooLarge(t.length) }); return; }
+      // (a web page -- a login, an error page served 200 -- said as one: it opened as "0 nodes · 2 problems")
+      if (!e.data.file && /^(text\/html|application\/xhtml\+xml)$/.test(fetchType) && /^\s*</.test(t.slice(0, 1024))) { send({ id, error: `the server sent a web page (${fetchType}), not JSON — the address may need a sign-in, or lead to a page about the file rather than the file` }); return; }
       // (bytes no encoding reads as text -- random, or a format with no known
       // signature: control characters throughout. Read as windows-1252 they
       // were "0 nodes", and Download offered to save them as UTF-8)
@@ -812,6 +832,11 @@ const handle = async (e) => {
     } else if (cmd === 'children') {
       const { parts, from, count } = e.data;
       send({ id, ...(compact ? childrenWindowC(compact, parts, from, count) : childrenWindow(root, parts, from, count)) });
+    } else if (cmd === 'heroParts') {
+      // (a link's "a.0.b": each dotted number a key where the document has an
+      // object there -- here, in one walk: one ask a part from the page took 80 s for 700)
+      const out = compact ? heroWalkC(compact, e.data.parts, e.data.dotted) : heroWalk(root, e.data.parts, e.data.dotted);
+      send({ id, parts: out });
     } else if (cmd === 'locate') {
       send({ id, loc: compact ? locateC(compact, e.data.parts) : locate(root, e.data.parts) });
     } else if (cmd === 'atOffset') {

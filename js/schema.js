@@ -250,13 +250,16 @@ const IN_PLACE = new Set(['allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else'
 export function refFanOut(s) {
   if (s == null || typeof s !== 'object') return 0;
   const anchors = new Map(), ids = new Map(), all = [];
-  const walk = (v) => { if (v == null || typeof v !== 'object') return; all.push(v); if (!Array.isArray(v)) { if (typeof v.$anchor === 'string') anchors.set(v.$anchor, v); if (typeof v.$dynamicAnchor === 'string') anchors.set(v.$dynamicAnchor, v); if (typeof v.$id === 'string') ids.set(v.$id.replace(/#$/, ''), v); } for (const x of Object.values(v)) walk(x); };
+  // ($id resolved against the root's: "root.json#/$defs/d1" under $id "https://x/root.json" was not found)
+  const rootId = typeof s.$id === 'string' ? s.$id : null;
+  const abs = (u) => { try { return rootId ? new URL(u, rootId).href.replace(/#$/, '') : u; } catch { return u; } };
+  const walk = (v) => { if (v == null || typeof v !== 'object') return; all.push(v); if (!Array.isArray(v)) { if (typeof v.$anchor === 'string') anchors.set(v.$anchor, v); if (typeof v.$dynamicAnchor === 'string') anchors.set(v.$dynamicAnchor, v); if (typeof v.$id === 'string') { ids.set(v.$id.replace(/#$/, ''), v); ids.set(abs(v.$id), v); } } for (const x of Object.values(v)) walk(x); };
   try { walk(s); } catch { return REF_FANOUT + 1; } // (nested past the stack: no telling)
   const pointer = (base, frag) => { let v = base; for (const seg of frag.split('/').slice(1)) { let k = seg; try { k = decodeURIComponent(seg); } catch { /* as written */ } k = k.replace(/~1/g, '/').replace(/~0/g, '~'); if (v == null || typeof v !== 'object' || !Object.hasOwn(v, k)) return undefined; v = v[k]; } return v; };
   const target = (ref) => {
     if (typeof ref !== 'string') return undefined;
     const h = ref.indexOf('#'), b = h < 0 ? ref : ref.slice(0, h), frag = h < 0 ? '' : ref.slice(h + 1);
-    const base = b === '' ? s : ids.get(b);
+    const base = b === '' ? s : ids.get(b) ?? ids.get(abs(b));
     if (base === undefined) return undefined;
     return frag === '' ? base : frag[0] === '/' ? pointer(base, frag) : anchors.get(frag);
   };
@@ -269,11 +272,23 @@ export function refFanOut(s) {
     let c = 1;
     const add = (x) => { c += cost(x); };
     if (Array.isArray(v)) for (const x of v) add(x);
-    else for (const [k, x] of Object.entries(v)) {
-      if (k === '$ref' || k === '$dynamicRef') add(target(x));
-      else if (k === 'dependentSchemas' && x && typeof x === 'object') for (const y of Object.values(x)) add(y);
-      else if (IN_PLACE.has(k)) add(x);
-      if (c > REF_FANOUT) break;
+    else {
+      for (const [k, x] of Object.entries(v)) {
+        if (k === '$ref' || k === '$dynamicRef') add(target(x));
+        else if (k === 'dependentSchemas' && x && typeof x === 'object') for (const y of Object.values(x)) add(y);
+        else if (IN_PLACE.has(k)) add(x);
+        if (c > REF_FANOUT) break;
+      }
+      // (and one child value's checks: the most of any one property or item,
+      // plus every subschema that applies to any child -- patternProperties,
+      // additionalProperties, unevaluated*, contains: properties and
+      // patternProperties both to the next, 30 deep, checked a value 2^30 times)
+      if (c <= REF_FANOUT) {
+        const obj = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.values(x) : []);
+        let one = 0; for (const x of [...obj(v.properties), ...(Array.isArray(v.prefixItems) ? v.prefixItems : []), ...(Array.isArray(v.items) ? v.items : [])]) one = Math.max(one, cost(x));
+        let every = 0; for (const x of [...obj(v.patternProperties), v.additionalProperties, v.unevaluatedProperties, v.propertyNames, Array.isArray(v.items) ? null : v.items, v.additionalItems, v.contains, v.unevaluatedItems]) every += cost(x);
+        c += one + every;
+      }
     }
     open.delete(v); memo.set(v, Math.min(c, REF_FANOUT + 1));
     return memo.get(v);

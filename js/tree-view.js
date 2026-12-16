@@ -173,7 +173,7 @@ export function createTree(container, opts = {}) {
       toggle.className = 'tree-toggle' + (hasChildren ? '' : ' leaf');
       toggle.setAttribute('aria-hidden', 'true'); // (aria-expanded says it; "▸" was read in every name)
       toggle.textContent = hasChildren ? (isOpen ? '▾' : '▸') : '';
-      const key = document.createElement('span'); key.className = 'tree-key'; if (label === '') { key.classList.add('tree-empty'); label = '""'; } // (an empty key: nothing was shown before the value)
+      const key = document.createElement('span'); key.className = 'tree-key'; if (label === '') { key.classList.add('tree-empty'); label = '""'; } else if (label === '""') label = '"\\"\\""'; // (a key that is two quotes, told from the empty one) // (an empty key: nothing was shown before the value)
       key.textContent = showHidden(capLabel(String(label)).replace(/\r\n|[\n\r\u2028\u2029]/g, '⏎')); // (one line, as a value's; cut as a value is -- 8 keys of 1 MiB froze the page 4 s)
       const val = document.createElement('span'); val.className = 'tree-val t-' + (desc ? desc.type : 'pending'); val.textContent = desc && desc.type === 'string' ? showHidden(summary(desc)) : summary(desc);
       el.append(toggle, key, val);
@@ -285,7 +285,8 @@ export function createTree(container, opts = {}) {
     if (step !== undefined) { e.preventDefault(); goTo(cursorRow + step); return; }
     if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); goTo(e.key === 'Home' ? 0 : model.totalRows - 1); return; }
     // (type-ahead, as the ARIA tree pattern has it: the next row whose key starts with what was typed)
-    if ([...e.key].length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); typeAhead(e.key); return; }
+    // (letters and digits only: "?" is the page's help, taken here it never opened)
+    if (/^[\p{L}\p{N}_$-]$/u.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); typeAhead(e.key); return; }
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
     const r = rowInfo(cursorRow);
     if (!r || !r.desc || !r.parts) return;

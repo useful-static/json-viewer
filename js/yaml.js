@@ -45,8 +45,10 @@ export function looksLikeYaml(text) {
     // (nor a line 1 whose value opens a double-quoted string it never closes
     // -- '"a": "hello' -- broken JSON, Repair's; a quote inside a value, a
     // single-quoted one or a comment is YAML's: 12" vinyl)
-    const openValue = /^"(?:[^"\\\n]|\\.)*"[ \t]*:[ \t]*"(?:[^"\\\n]|\\.)*$/m.test(/^[^\n]*/.exec(s)[0]);
-    return /^"(?:[^"\\\n]|\\.)*"[ \t]*:(?:[ \t]|\r?\n|$)/.test(s) && !/,[ \t]*(?:\r?\n|$)/.test(head) && !/^[^\n]*,[ \t]*"/.test(head) && !openValue;
+    // (on the first 4 KB only: a 13-million-character quoted string ran the
+    // regex out of stack, and nothing opened)
+    const openValue = /^"(?:[^"\\\n]|\\.)*"[ \t]*:[ \t]*"(?:[^"\\\n]|\\.)*$/m.test(/^[^\n]*/.exec(head)[0]);
+    return /^"(?:[^"\\\n]|\\.)*"[ \t]*:(?:[ \t]|\r?\n|$)/.test(head) && !/,[ \t]*(?:\r?\n|$)/.test(head) && !/^[^\n]*,[ \t]*"/.test(head) && !openValue;
   }
   // ("? key" then ": value": an explicit-key map, taken for broken JSON)
   return /^---(\s|$)/.test(s) || /^[^\s#{[\]},][^\n]*?:(\s|$)/m.test(s) || /^\s*- \S/m.test(s) || /^(?:(?:#[^\n]*|%[^\n]*|---[ \t]*)?\r?\n)*(?:---[ \t]+)?\?[ \t][^\n]*\r?\n[ \t]*:(\s|$)/.test(s); // (at the start only -- after comments, directives, "---": a JS ternary, a "? " line of prose was YAML)

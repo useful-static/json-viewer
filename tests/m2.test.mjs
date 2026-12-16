@@ -193,5 +193,11 @@ test('refFanOut: refs that multiply are told from a recursive one', () => {
   assert.ok(refFanOut({ $defs: an }) > REF_FANOUT);
   assert.ok(refFanOut({ $defs: { x: { $id: 'urn:x', allOf: [{ $ref: 'urn:y' }, { $ref: 'urn:y' }] }, y: { $id: 'urn:y', allOf: Array.from({ length: 2 }, () => ({ $ref: 'urn:z' })) }, z: { $id: 'urn:z' } } }) >= 7);
   const wide = {}; for (let i = 0; i < 600; i++) wide['d' + i] = { type: 'object', properties: Object.fromEntries(Array.from({ length: 8 }, (_, j) => ['p' + j, { $ref: '#/definitions/d' + ((i * 7 + j) % 600) }])) };
-  assert.ok(refFanOut({ definitions: wide, $ref: '#/definitions/d0' }) < 100);
+  assert.ok(refFanOut({ definitions: wide, $ref: '#/definitions/d0' }) <= REF_FANOUT); // (a path through many definitions, not their product)
+  // (two subschemas for one child, at every level: properties and patternProperties, items and contains)
+  for (const two of [(n) => ({ properties: { x: { $ref: n } }, patternProperties: { '^x$': { $ref: n } } }), (n) => ({ items: { $ref: n }, contains: { $ref: n } })]) {
+    const d = {}; for (let i = 0; i < 30; i++) d['d' + i] = two('#/$defs/d' + (i + 1)); d.d30 = {};
+    assert.ok(refFanOut({ $defs: d }) > REF_FANOUT);
+  }
+  assert.ok(refFanOut({ $id: 'https://x.example/root.json', $defs: Object.fromEntries([...Array.from({ length: 30 }, (_, i) => ['d' + i, { allOf: [{ $ref: 'root.json#/$defs/d' + (i + 1) }, { $ref: 'root.json#/$defs/d' + (i + 1) }] }]), ['d30', {}]]) }) > REF_FANOUT);
 });

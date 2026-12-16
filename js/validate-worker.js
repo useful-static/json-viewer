@@ -18,14 +18,14 @@ function noComments(s) {
     const c = s[i];
     if (c === '"') { let j = i + 1; while (j < s.length && s[j] !== '"') j += s[j] === '\\' ? 2 : 1; o += s.slice(i, j + 1); i = j + 1; }
     else if (c === '/' && s[i + 1] === '/') { while (i < s.length && s[i] !== '\n') i++; }
-    else if (c === '/' && s[i + 1] === '*') { const j = s.indexOf('*/', i + 2); i = j < 0 ? s.length : j + 2; o += ' '; }
+    else if (c === '/' && s[i + 1] === '*') { const j = s.indexOf('*/', i + 2); if (j < 0) return s; i = j + 2; o += ' '; } // (one never closed: not a comment, the text refused as it is)
     else { o += c; i++; }
   }
   return o;
 }
 // (a joiner kept where it joins a letter of a script that uses it -- Persian, Devanagari, an emoji --
 // escaped elsewhere: "a\u200cb" read "ab")
-const JOINER_SHOWN = /(?<=(?!\p{Script=Latin})(?:\p{L}|\p{M}|\p{Extended_Pictographic}))[\u200c\u200d](?=(?!\p{Script=Latin})(?:\p{L}|\p{M}|\p{Extended_Pictographic}))/u;
+const JOINER_SHOWN = /(?<=(?!\p{Script=Latin})(?:\p{L}|\p{M}|\p{Extended_Pictographic}|\p{Emoji_Modifier}|\ufe0f))[\u200c\u200d](?=(?!\p{Script=Latin})(?:\p{L}|\p{M}|\p{Extended_Pictographic}))/u;
 const shownName = (k) => JSON.stringify(String(k)).replace(/[\u200c\u200d]/g, (c, at, s) => (JOINER_SHOWN.test(s.slice(Math.max(0, at - 2), at + 3)) ? c : '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))).replace(/[\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 function placed(e) {
   const p = e.params || {};
@@ -34,7 +34,7 @@ function placed(e) {
   if (e.keyword === 'propertyNames') return null;
   const extra = p.additionalProperty ?? p.unevaluatedProperty;
   // (the key's hidden characters escaped, as the path's are: a U+200B was in the message unseen)
-  if (extra != null) return { message: `${e.message}: ${JSON.stringify(String(extra)).replace(/[\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))}`, path: `${e.instancePath}/${escPtr(extra)}` };
+  if (extra != null) return { message: `${e.message}: ${shownName(extra)}`, path: `${e.instancePath}/${escPtr(extra)}` }; // (as a propertyNames key is: a joiner between Latin letters escaped)
   return { message: e.message, path: e.instancePath };
 }
 

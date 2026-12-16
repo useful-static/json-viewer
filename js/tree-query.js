@@ -52,6 +52,18 @@ export function childrenWindow(root, parts, from, count) {
 
 // locate: the descriptor at a path plus every ancestor's index/size/type, so
 // the main thread can expand the chain and compute the row without searching.
+// (as heroWalkC, on the tree)
+export function heroWalk(root, parts, dotted) {
+  const out = parts.slice();
+  let node = root;
+  for (let i = 0; i < out.length && node; i++) {
+    if (out[i].index !== undefined && node.type === 'object' && dotted[i]) out[i] = { key: String(out[i].index) };
+    const p = out[i];
+    if (p.index !== undefined) { if (node.type !== 'array' || p.index >= node.size) break; node = node.children[p.index]; }
+    else { if (node.type !== 'object') break; const k = memberAt(node.children, p.key, p.nth || 0); if (k < 0) break; node = node.children[k].node; }
+  }
+  return out;
+}
 export function locate(root, parts) {
   if (!root) return null;
   const ancestors = [];

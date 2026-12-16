@@ -452,6 +452,22 @@ export function childrenWindowC(c, parts, from, count) {
   return { total, items };
 }
 
+// a link's "a.0.b" in one walk: a dotted number is a key where the walk
+// meets an object (locateC per prefix built every ancestor's path: 700 parts took 23 s)
+export function heroWalkC(c, parts, dotted) {
+  const out = parts.slice();
+  let id = 0;
+  for (let i = 0; i < out.length; i++) {
+    const t = c.type[id];
+    if (out[i].index !== undefined && t === OBJ && dotted[i]) out[i] = { key: String(out[i].index) };
+    const p = out[i];
+    let k;
+    if (p.index !== undefined) { if (t !== ARR || p.index >= c.count[id]) break; k = p.index; }
+    else { if (t !== OBJ) break; k = memberIndex(c, id, p.key, p.nth || 0); if (k < 0) break; }
+    id = childIds(c, id)[k];
+  }
+  return out;
+}
 export function locateC(c, parts) {
   const ancestors = [];
   let id = 0;
