@@ -21,8 +21,18 @@ const TOKEN = /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)
 // editor mark them: "abc\u202Edef" drew as "abc"fed, a closed string and a
 // word. Kept as the one character it is -- in a box of its own, so its
 // direction stays in it -- the click's offset counts it as one)
-const HID = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
-function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(HID, (c) => `<span class="code-hid" data-u="${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}">${c}</span>`); }
+// (not U+200C/U+200D, the joiners of an emoji family or a Persian word --
+// the tree leaves them, and they were broken up here)
+// (a box each for the first HID_MAX of a line; past them a "·" of the same
+// length, offsets kept: 9,990 on a line were 9,990 boxes, 12 s to draw.
+// A NUL as U+FFFD, one unit too: the HTML parser drops it, and a click
+// past it landed one short)
+const HID = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+const HID_MAX = 64;
+function esc(s) {
+  let n = 0;
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(HID, (c) => (++n > HID_MAX ? '\u00b7' : `<span class="code-hid" data-u="${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}">${c === '\0' ? '\ufffd' : c}</span>`));
+}
 
 let codeViews = 0; // (row ids unique across views)
 export function highlightLine(line) {

@@ -445,14 +445,15 @@ async function yamlResult(src, converted, res) {
 // it read as record 1 and "unexpected trailing content", a bad line at
 // 500,000 never said. Each line kept on its line: a problem's line number
 // is the file's
-function looksLikeJsonl(t) {
+function looksLikeJsonl(t, named = false) {
   const lines = [];
   for (let i = 0, n = 0; i < t.length && lines.length < 2 && n < 1e6; n++) {
     let j = t.indexOf('\n', i); if (j < 0) j = t.length;
     const line = t.slice(i, j).trim(); i = j + 1;
     if (line) lines.push(line);
   }
-  if (lines.length < 2 || !lines.every((l) => /^[[{]/.test(l))) return false;
+  // (named JSON Lines -- .jsonl, application/x-ndjson: a line a number or a string too)
+  if (lines.length < 2 || !(named || lines.every((l) => /^[[{]/.test(l)))) return false;
   try { JSON.parse(lines[0].replace(/^\uFEFF/, '')); } catch { return false; }
   // (its lines one value's shape each -- opened and closed on it, or a
   // scalar: two pretty-printed objects one after the other were read as
@@ -564,7 +565,7 @@ async function convertIn(data, t) {
   // (and one record alone, or pretty-printed ones: the marks dropped all the same)
   const seq = !data.csv && !data.yaml && t.charCodeAt(0) === 0x1e;
   if (seq) t = t.replace(/^\u001e/gm, '');
-  if (data.jsonl && !data.csv && !data.yaml && looksLikeJsonl(t)) {
+  if (data.jsonl && !data.csv && !data.yaml && looksLikeJsonl(t, !!data.jsonlHint)) {
     const c = jsonlToJson(t.replace(/^\uFEFF/, ''));
     if (c.text.length > MAX_TEXT) throw new Error(`JSON Lines: as JSON, ${tooLarge(c.text.length)}`);
     return { text: c.text, from: { kind: 'JSON Lines', rows: c.values } };

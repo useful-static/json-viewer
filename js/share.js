@@ -212,7 +212,7 @@ export function shareUrl(base, payload, kind = 'json') {
 // -> { payload, kind } or null
 // (and path: the fragment's path=, before the data -- or null)
 export function readShareFragment(hash) {
-  const m = /^#?(?:path=([^&]*)&)?(data|yaml)=(.+)$/.exec(hash || '');
+  const m = /^#?(?:path=([^&]*)&)?(data|yaml)=(.*)$/.exec(hash || ''); // ("#data=" too: a link cut short, said -- an empty page, unsaid)
   if (!m) return null;
   let path = null;
   if (m[1] != null) { try { path = decodeURIComponent(m[1]); } catch { path = m[1]; } }

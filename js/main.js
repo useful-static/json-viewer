@@ -375,6 +375,7 @@ function setEditLabel() {
   $('edit').querySelector('.lbl').textContent = state.editMode ? 'Done' : 'Edit';
 }
 
+let capTold = -1;
 function selectNode(parts, desc) {
   state.selectedPath = formatPath(parts);
   state.selectedParts = parts; state.selectedDesc = desc;
@@ -384,7 +385,8 @@ function selectNode(parts, desc) {
   if (desc && parts.length) { if (code.selectAndScroll) code.selectAndScroll(desc.start, desc.end); else { code.selectRange(desc.start, desc.end); code.scrollToOffset(desc.start); } }
   else if (desc) { if (code.clearSelection) code.clearSelection(); else code.selectRange(desc.start, desc.start); }
   // (past the part of a long line shown: said where -- line 1 was marked, the node 19 MB along it, unsaid)
-  if (desc && parts.length && !code.isEditor && code.lineCol) { const lc = code.lineCol(desc.start); if (lc.col > CODE_LINE_CAP) tell(`it is at line ${lc.line.toLocaleString()}, column ${lc.col.toLocaleString()} — past the ${CODE_LINE_CAP.toLocaleString()} characters of the line shown: Format splits the line`, 8000); }
+  // (once a line, not at each key: ten arrow moves were ten messages, each read out)
+  if (desc && parts.length && !code.isEditor && code.lineCol) { const lc = code.lineCol(desc.start); if (lc.col > CODE_LINE_CAP && capTold !== lc.line) { capTold = lc.line; tell(`it is at line ${lc.line.toLocaleString()}, column ${lc.col.toLocaleString()} — past the ${CODE_LINE_CAP.toLocaleString()} characters of the line shown` + (state.kind === 'yaml' ? '' : ': Format splits the line'), 8000); } else if (lc.col <= CODE_LINE_CAP) capTold = -1; }
   const sp = jsonPath(parts);
   $('selpath').textContent = sp;
   $('selpath').title = 'Copy this path: ' + sp;
@@ -665,8 +667,9 @@ async function loadText1(text, opts) {
 // pasted text: YAML when it reads as YAML and not as JSON (yaml.js
 // looksLikeYaml), else a table when it reads as one (csv-import looksLikeCsv)
 const loadPasted = (text) => {
-  const yaml = looksLikeYaml(text);
-  const typed = pasteTyped && text === $('paste').value; pasteTyped = false; // (the box's own text: a document pasted on the page is the clipboard's)
+  const typed = pasteTyped && text === $('paste').value; pasteTyped = false;
+  if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1); // (a byte order mark, as an opened file's: pasted, it was "unexpected character")
+  const yaml = looksLikeYaml(text); // (the box's own text: a document pasted on the page is the clipboard's)
   // (by the load's own number: a CSV's original is the JSON it became, and
   // "the original is the typed text" missed it)
   const p = loadText(text, { yaml, csv: !yaml && looksLikeCsv(text), jsonl: !yaml }), g = loadGen;
@@ -822,6 +825,7 @@ function askLocal(host, url, selectPath, redirected) {
 // a shared document (#data=...): on opening the page, and when a share link
 // is pasted into this tab's address bar (only its fragment changes: no reload)
 function openShare(frag, path) {
+  if (!frag.payload) { tell('bad share link: it holds no document — the link was cut short'); $('empty').hidden = false; return Promise.resolve(false); }
   return asLoad(async () => {
     try {
       const gen = loadGen;
@@ -1736,7 +1740,7 @@ async function runJq(retried = null) {
   // (the engine's own words only: "Aborted(by user)" in a value jq quoted in
   // its error read as out of memory, the worker ended)
   const aborted = r.error != null && (/^Aborted\(\)(?:\. Build with -sASSERTIONS[^]*)?$|^Aborted\([^)]*\)\. Build with -sASSERTIONS/.test(r.error.trim()) || /^(?:RangeError: )?(?:Invalid array length|Array buffer allocation failed)$/.test(r.error.trim()));
-  if (aborted) r.error = 'ran out of memory — the result is too large (try a filter that keeps less)';
+  if (aborted) r.error = 'ran out of memory — the result is too large, or the filter calls itself without end (try a filter that keeps less)';
   // (the engine failed: this worker ended. On one that had run before, an
   // earlier run may have left it broken -- run once more, afresh)
   if (r.crashed && !aborted) {
@@ -2034,7 +2038,8 @@ $('lintlist').addEventListener('keydown', (e) => {
 $('linttoggle').addEventListener('click', () => { $('lintlist').hidden = !$('lintlist').hidden; $('linttoggle').setAttribute('aria-expanded', String(!$('lintlist').hidden)); });
 $('emptyopen').addEventListener('click', () => $('file').click());
 $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sample.json' }));
-$('emptyurlgo').addEventListener('click', () => loadUrl($('emptyurl').value.trim()));
+// ("example.com/data.json": https:// before it -- read as a path on this page's site, "HTTP 404")
+$('emptyurlgo').addEventListener('click', () => { const v = $('emptyurl').value.trim(); loadUrl(/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) || /^[./]/.test(v) || !/^[^/\s]+\.[a-z]{2,}(?:[:/?#]|$)/i.test(v) ? v : 'https://' + v); });
 $('paste').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); loadPasted($('paste').value); } });
 $('pastego').addEventListener('click', () => loadPasted($('paste').value));
 $('paste').addEventListener('input', (e) => { if (!$('paste').value) pasteTyped = false; else if (e.inputType && !/^insertFrom(?:Paste|Drop)/.test(e.inputType)) pasteTyped = true; });
@@ -2070,7 +2075,11 @@ for (const t of ['pointermove', 'pointerdown', 'keydown']) window.addEventListen
 window.addEventListener('dragleave', (e) => { if (e.relatedTarget === null) $('drop').hidden = true; });
 window.addEventListener('drop', (e) => {
   if (fromPage(e)) { dragInside = false; return; }
-  e.preventDefault(); $('drop').hidden = true;
+  $('drop').hidden = true;
+  // (text onto a box other than the schema's -- jq's, JSONPath's, search: the
+  // box's, as the browser puts it; it opened as the document, over the one shown)
+  { const box = e.target instanceof Element && e.target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])'); if (box && box.id !== 'validatetext' && !e.dataTransfer.files.length) return; }
+  e.preventDefault();
   // (onto the schema box: into it -- it opened as the document, over the one shown)
   const sb = $('validatetext');
   if (sb && !sb.closest('[hidden]') && document.elementsFromPoint(e.clientX, e.clientY).includes(sb)) {
@@ -2118,7 +2127,22 @@ window.addEventListener('paste', (e) => {
   if (tag === 'INPUT' || tag === 'TEXTAREA' || (el && el.isContentEditable)) return;
   if (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])')) return;
   const text = e.clipboardData.getData('text');
-  if (text && text.trim()) { e.preventDefault(); loadPasted(text); }
+  // (a link alone: fetched, as a dropped one is -- its address opened as a document)
+  if (text && /^https?:\/\/\S+$/i.test(text.trim())) {
+    e.preventDefault();
+    const link = text.trim(), local = localTarget(link, location.href);
+    if (local) tell(`the pasted link is an address on this device or its local network (${local}) — nothing was fetched; use Load URL to open it`, 8000); else loadUrl(link);
+    return;
+  }
+  if (text && text.trim()) { e.preventDefault(); loadPasted(text); return; }
+  // (nothing as text -- an image, a file, a page's HTML alone: said; nothing happened)
+  if (e.clipboardData.files && e.clipboardData.files.length) {
+    e.preventDefault(); const f = e.clipboardData.files[0];
+    // (an image copied: no document -- read as windows-1252 it was "2 problems")
+    if (f.type && !/^text\/|json|yaml|csv|ndjson|gzip/i.test(f.type)) tell(`nothing to open in what was pasted — it is ${f.type}, not text`); else openFile(f);
+    return;
+  }
+  if (e.clipboardData.types && e.clipboardData.types.length) tell('nothing to open in what was pasted — copy the text itself');
 });
 // (an IME's Enter or Escape -- committing or cancelling a composition -- is
 // the IME's: it saved the shelf entry, ran jq, closed the panel mid-word.
