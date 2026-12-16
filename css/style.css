@@ -354,6 +354,7 @@ button.selpath:hover { text-decoration: underline; }
 #printdoc { display: none; }
 @media print {
   html, body { height: auto; display: block; background: #fff; color: #000; }
+  :root { color-scheme: light !important; } /* (the dark theme's scheme painted every page's margins black) */
   html.printing-doc body > :not(#printdoc) { display: none !important; }
   #tell { display: none !important; } /* (a toast printed over the page) */
   html:not(.printing-doc) body * { background: transparent !important; color: #000 !important; border-color: #888 !important; } /* (no document: the dark theme's bar and boxes printed dark, its headings white on white) */

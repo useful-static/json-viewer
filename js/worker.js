@@ -796,9 +796,11 @@ const handle = async (e) => {
       const r = parseResult(t);
       send({ id, ...r, editMs: ms() });
     } else if (cmd === 'parseShare') {
-      const t = await decodeShare(e.data.payload, MAX_TEXT);
+      const t0 = await decodeShare(e.data.payload, MAX_TEXT);
+      // (a document with a BOM: read without it, said as a file's is -- kept for Download)
+      const bom = t0.charCodeAt(0) === 0xfeff, t = bom ? t0.slice(1) : t0;
       if (t.length > MAX_TEXT) { send({ id, error: tooLarge(t.length) }); return; }
-      send({ id, text: t, ...(e.data.kind === 'yaml' ? await yamlResult(t) : parseResult(t)) });
+      send({ id, text: t, ...(e.data.kind === 'yaml' ? await yamlResult(t) : parseResult(t)), ...(bom ? { bom: true } : {}) });
     } else if (cmd === 'children') {
       const { parts, from, count } = e.data;
       send({ id, ...(compact ? childrenWindowC(compact, parts, from, count) : childrenWindow(root, parts, from, count)) });

@@ -451,7 +451,7 @@ function applyParsed(res, text, opts = {}) {
   // Ctrl+Z -- comes as opts.bom)
   // (an undoable change in the editor -- Repair, Format -- keeps them: its own
   // Ctrl+Z gives back the original, which then went out as LF, no BOM)
-  if (!opts.fromEdit && !opts.lfCopy && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : text.includes('\r\n'); state.orig = opts.keepCrlf && state.crlf && !text.includes('\r') ? text.replace(/\n/g, '\r\n') : text; typedDoc = false; keptText = null; pasteTyped = false; /* (what the box held is not this document) */ state.bom = !!(res.bom || opts.bom || (opts.undoable && state.bom)) && !res.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
+  if (!opts.fromEdit && !opts.lfCopy && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : text.includes('\r\n'); if (!opts.keepCrlf) state.crOnly = !state.crlf && text.includes('\r') && !text.includes('\n'); state.orig = opts.keepCrlf && state.crlf && !text.includes('\r') ? text.replace(/\n/g, '\r\n') : text; typedDoc = false; keptText = null; pasteTyped = false; /* (what the box held is not this document) */ state.bom = !!(res.bom || opts.bom || (opts.undoable && state.bom)) && !res.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
   if (!opts.fromEdit && code.isEditor && text.includes('\r')) {
     const lf = toLF(text);
     // (a load still, to its end: an edit to the old text meanwhile is dropped,
@@ -1190,7 +1190,8 @@ function docBase() {
 }
 async function doCopy() {
   if (!haveDoc()) return;
-  try { await navigator.clipboard.writeText(asLoaded(currentText())); tell('copied'); }
+  // (a lone surrogate written as its escape, said, as Download does: the clipboard held U+FFFD, the text changed unsaid)
+  try { const t0 = tellCount, out = wellFormed(asLoaded(currentText()), state.kind === 'yaml' ? 'application/yaml' : 'application/json'); await navigator.clipboard.writeText(out); if (tellCount === t0) tell('copied'); }
   catch { tell('clipboard blocked — select the text and copy manually'); }
 }
 // (a lone surrogate -- "\ud800" kept by the tree, the share link -- has no
@@ -1258,7 +1259,7 @@ function sameButCR(t, o) {
 function asLoaded(t, { bom = false } = {}) {
   let out;
   if (state.orig != null && (t === state.orig || sameButCR(t, state.orig))) out = state.orig; // (unedited: as it came)
-  else out = state.crlf && !t.includes('\r') ? t.replace(/\n/g, '\r\n') : t;
+  else out = state.crlf && !t.includes('\r') ? t.replace(/\n/g, '\r\n') : state.crOnly && !t.includes('\r') ? t.replace(/\n/g, '\r') : t; // (CR alone too: an old Mac file's edits came out LF)
   return bom && state.bom ? '\uFEFF' + out : out;
 }
 function doDownload() { if (!haveDoc()) return; keptText = currentText(); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + '.yaml'); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else { const ext = (/\.(jsonc|json5)(\.gz)?$/i.exec(docName() || '') || [])[1]; saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.' + (ext && state.hasError ? ext.toLowerCase() : 'json')); } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
@@ -1288,7 +1289,7 @@ async function doShare() {
   await flushEdits(); // the worker encodes its copy: give it the last keystrokes
   let payload, kind;
   // (the file's own line ends when it is unedited: the worker holds the \n copy)
-  const asCame = asLoaded(currentText()), held = currentText();
+  const asCame = asLoaded(currentText(), { bom: true }), held = currentText(); // (its BOM too: a download from the link had none)
   try { ({ payload, kind } = await work('making the link…', 'share', asCame !== held ? { text: asCame } : {})); } catch (err) { tell(err.message); return; }
   if (payload.length > SHARE_HARD_CAP) { tell('too large to share as a link — download the file and share that instead'); return; } // (the worker refuses one as it deflates: share.js)
   if (gen !== loadGen) return; // (New, or another document, since)
@@ -1339,6 +1340,8 @@ function newDoc() {
   setKind('json');
   state.text = ''; state.len = 0; state.rootDesc = null; state.errors = []; state.errorsTotal = 0; state.hasError = false; state.selectedPath = null; state.selectedParts = []; state.selectedDesc = null; state.tableView = false; state.graphView = false;
   renderLint(); // (the last document's "Problems 1" stood on the empty page)
+  // (the share panel with it: the closed document's link stood over the empty page, selected)
+  if (!$('share').hidden) { $('share').hidden = true; $('shareurl').value = ''; syncPressed(); }
   code.clear(); tree.clear(); table.clear(); graph.clear();
   $('tablepane').hidden = true; $('graphpane').hidden = true; $('tree').hidden = false;
   $('insightpanel').hidden = true; $('schemapanel').hidden = true; $('transformpanel').hidden = true; $('diffpanel').hidden = true; $('shelfpanel').hidden = true;
@@ -1387,9 +1390,10 @@ async function runSearch(q) {
   }));
   if (!res.matches.length) { box.innerHTML = '<li class="sr-none" role="none">no match</li>'; } // (no option of the listbox)
   // (a document with syntax errors: its results are of the tree recovered -- said, as Insight says it)
-  if (state.hasError) box.prepend(fineLi('the document has syntax errors — these results are from a guess at what was meant'));
   // (cut, said -- as JSONPath's list says it)
   else if (res.matches.length > 200) box.append(fineLi(`the best 200 matches shown${res.matches.length >= 500 ? ' (of 500 or more)' : ` of ${res.matches.length}`} — a longer query narrows them`));
+  // (after the list's own note: prepended, the note above was taken by its else)
+  if (state.hasError) box.prepend(fineLi('the document has syntax errors — these results are from a guess at what was meant'));
   announce(res.matches.length > 200 ? box.lastChild.textContent : res.matches.length ? `${res.matches.length} match${res.matches.length === 1 ? '' : 'es'}` : 'no match', { key: 'search', ms: 900 }); // (the list's own words when it is cut)
 }
 
@@ -1646,6 +1650,7 @@ async function doCSV() {
   try { r = await work('writing CSV…', 'csv', { parts: nearestArray(state.selectedParts) }); } catch (err) { tell(err.message); return; }
   // ([{}, {}]: no column -- blank lines, read back as no rows)
   if (/^\n*$/.test(r.text)) { tell('nothing to export as CSV: the rows have no members'); return; }
+  if (/^[^\n]*\n?$/.test(r.text)) { tell('nothing to export as CSV: the array is empty'); return; } // (a header alone: [] gave a file of "value")
   // (a BOM: Excel reads UTF-8 without one as its own code page -- Ünïcödé as
   // mojibake; and "ID" first read as SYLK. json.place drops it on import)
   saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', docBase() + '.csv');
@@ -2118,7 +2123,9 @@ $('shelfsave').addEventListener('click', doShelfSave);
 $('shelfname').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doShelfSave(); } });
 $('help').addEventListener('click', () => { $('helpbox').hidden = !$('helpbox').hidden; if (!$('helpbox').hidden) focusPanel('helpbox'); });
 $('helpclose').addEventListener('click', () => closePanel('helpbox'));
-$('searchtoggle').addEventListener('click', () => { const p = $('search'); p.hidden = !p.hidden; if (!p.hidden) { $('searchinput').focus(); const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q); } syncPressed(); });
+// (open again over the list it had: expanded again -- closing said it collapsed, nothing said it was back)
+const searchShown = () => $('searchinput').setAttribute('aria-expanded', String([...$('searchresults').children].some((li) => li.tagName === 'LI' && !li.classList.contains('sr-none'))));
+$('searchtoggle').addEventListener('click', () => { const p = $('search'); p.hidden = !p.hidden; if (!p.hidden) { searchShown(); $('searchinput').focus(); const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q); } syncPressed(); });
 $('searchclose').addEventListener('click', () => closePanel('search'));
 // (a repeated key's path reads its last member -- as JSON readers keep it --
 // said when the key is one the document repeats: the earlier one selected,
@@ -2323,7 +2330,7 @@ window.addEventListener('keydown', (e) => {
   else if (mod && e.key.toLowerCase() === 'f' && (state.rootDesc || state.len)) {
     e.preventDefault();
     if (document.activeElement && document.activeElement !== document.body && !$('search').contains(document.activeElement)) opener.set('search', document.activeElement);
-    $('search').hidden = false; $('searchinput').focus();
+    $('search').hidden = false; searchShown(); $('searchinput').focus();
     // (results left out while it was closed: this document's, now)
     const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q);
   }
@@ -2422,7 +2429,10 @@ addEventListener('beforeprint', () => {
   const t = state.rootDesc || state.len ? currentText() : '';
   document.documentElement.classList.remove('printing-doc'); $('printdoc').textContent = ''; // (an afterprint a browser skipped: the closed document printed)
   if (!t) return;
-  $('printdoc').textContent = t.length > PRINT_MAX ? t.slice(0, PRINT_MAX) + `\n\n… (the first ${fmtBytes(PRINT_MAX)} of ${fmtBytes(t.length)} printed — Download for the whole document)` : t;
+  // (direction controls shown by code point, as the tree shows them: U+202E printed
+  // the rest of the line backwards, "USD 0001" as 1000 -- the paper said another thing)
+  const p = (t.length > PRINT_MAX ? t.slice(0, PRINT_MAX) : t).replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
+  $('printdoc').textContent = t.length > PRINT_MAX ? p + `\n\n… (the first ${fmtBytes(PRINT_MAX)} of ${fmtBytes(t.length)} printed — Download for the whole document)` : p;
   document.documentElement.classList.add('printing-doc');
 });
 addEventListener('afterprint', () => { document.documentElement.classList.remove('printing-doc'); $('printdoc').textContent = ''; });

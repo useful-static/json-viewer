@@ -220,7 +220,7 @@ export function createCode(container, opts = {}) {
       const r = document.createRange(); r.selectNodeContents(layer); const sel = document.getSelection(); sel.removeAllRanges(); sel.addRange(r);
       return;
     }
-    if (!(e.ctrlKey || e.metaKey) && !['Shift', 'Control', 'Meta', 'Alt'].includes(e.key)) selectAll = false;
+    if (!(e.ctrlKey || e.metaKey) && !['Shift', 'Control', 'Meta', 'Alt', 'Tab'].includes(e.key)) selectAll = false; // (Tab away and back: still all)
   }, live);
   container.addEventListener('keydown', (e) => {
     // (Home, End and the page keys move the cursor line too, as in the tree:
@@ -249,6 +249,7 @@ export function createCode(container, opts = {}) {
   // (keep: the same text, its problems new -- an edit's reply after Done:
   // the scroll and the selection stay)
   function setSource(text, errors, { keep = false } = {}) {
+    if (!keep) selectAll = false; // (Ctrl+A was the text before: a Copy took the new one whole)
     const same = keep && text === src;
     src = text;
     if (!same) { lineStarts = lineStartsOf(text); lineCount = lineStarts.length; }
