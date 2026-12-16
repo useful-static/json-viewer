@@ -49,7 +49,7 @@ export function looksLikeYaml(text) {
     return /^"(?:[^"\\\n]|\\.)*"[ \t]*:(?:[ \t]|\r?\n|$)/.test(s) && !/,[ \t]*(?:\r?\n|$)/.test(head) && !/^[^\n]*,[ \t]*"/.test(head) && !openValue;
   }
   // ("? key" then ": value": an explicit-key map, taken for broken JSON)
-  return /^---(\s|$)/.test(s) || /^[^\s#{[\]},][^\n]*?:(\s|$)/m.test(s) || /^\s*- \S/m.test(s) || /^\?[ \t][^\n]*\r?\n[ \t]*:(\s|$)/.test(s); // (at the start only: a JS ternary, a "? " line of prose was YAML)
+  return /^---(\s|$)/.test(s) || /^[^\s#{[\]},][^\n]*?:(\s|$)/m.test(s) || /^\s*- \S/m.test(s) || /^(?:(?:#[^\n]*|%[^\n]*|---[ \t]*)?\r?\n)*(?:---[ \t]+)?\?[ \t][^\n]*\r?\n[ \t]*:(\s|$)/.test(s); // (at the start only -- after comments, directives, "---": a JS ternary, a "? " line of prose was YAML)
 }
 
 export const isYamlName = (name) => /\.ya?ml$/i.test(String(name || '').replace(/[?#].*$/, ''));
@@ -86,62 +86,89 @@ const EXACT_DUPS_MAX = 65536;
 const YAML_NEST = 800;
 function nestBound(text) {
   // (a bracket counted unless it surely opens nothing: inside a quoted
-  // string opened at a value's start and closed on its line, a comment, a
-  // block-context plain scalar, a block scalar's body -- 800 "[" in quoted
-  // strings across a CI file refused it whole. Whatever is unsure -- a quote
-  // left open, a "|" not at a value's start -- counted, as before: under the
+  // string, a comment, a block-context plain scalar, a block scalar's body --
+  // 800 "[" in quoted strings across a CI file refused it whole. A quote
+  // left open at a sure value's start -- after ": ", "- ", "? ", "---", in a
+  // flow -- is read on to its close on a later line (an OpenAPI description
+  // wrapped onto "[0, 1). Clipped." counted a "[" never closed, and every
+  // "[" after it); one opening a line alone may be a plain scalar's text,
+  // and is read on as plain. Whatever is unsure is counted: under the
   // library's real depth V8 aborts inside it)
-  let max = 0, flow = 0, block = -1;
+  // (a line more indented than a plain value's key, right after it: that
+  // value's next line of text -- "[0, 1). Clipped." counted a "[" never closed)
+  let max = 0, flow = 0, block = -1, quote = 0, plainCol = -1;
   const stack = [];
   const sep = (x) => x === 32 || x === 9;
-  for (let i = 0, n = text.length; i < n;) {
+  const flowInd = (y) => y === 44 || y === 91 || y === 93 || y === 123 || y === 125;
+  // (the close of a quote from r on this line, or -1)
+  const close = (x, r, j) => { for (; r < j; r++) { const y = text.charCodeAt(r); if (x === 34 && y === 92) r++; else if (y === x) { if (x === 39 && text.charCodeAt(r + 1) === 39) r++; else return r; } } return -1; };
+  for (let i = 0, n = text.length; i < n; ) {
     let j = text.indexOf('\n', i); if (j < 0) j = n;
-    let p = i;
-    while (p < j && text.charCodeAt(p) === 32) p++;
-    const c = text.charCodeAt(p), blank = p >= j || c === 13 || (c === 9 && /^[\t \r]*$/.test(text.slice(p, j)));
-    if (block >= 0 && (blank || p - i > block)) { i = j + 1; continue; } // (a block scalar's body)
-    block = -1;
-    if (!blank && c !== 35) {
-      const ind = p - i;
-      while (stack.length && ind < stack[stack.length - 1]) stack.pop();
-      if (!stack.length || ind > stack[stack.length - 1]) stack.push(ind);
+    let p = i, d = 0, indCol = 0, keyCol = 0, start = true, sure = false;
+    if (quote) {
+      const r = close(quote, i, j);
+      if (r < 0) { i = j + 1; continue; }
+      quote = 0; p = r + 1; start = false;
+    } else {
+      while (p < j && text.charCodeAt(p) === 32) p++;
+      const c = text.charCodeAt(p), blank = p >= j || c === 13 || (c === 9 && /^[\t \r]*$/.test(text.slice(p, j)));
+      if (block >= 0 && (blank || p - i > block)) { i = j + 1; continue; } // (a block scalar's body)
+      block = -1;
+      if (blank) { i = j + 1; continue; }
+      if (c === 35) plainCol = -1; // (a comment ends a plain value)
+      if (plainCol >= 0 && !flow && c !== 35 && p - i > plainCol) start = false; // (its text: no indicators, no indent)
+      else plainCol = -1;
+      if (start && c !== 35 && !flow) { // (in a flow its lines' indents nest nothing)
+        const ind = p - i;
+        while (stack.length && ind < stack[stack.length - 1]) stack.pop();
+        if (!stack.length || ind > stack[stack.length - 1]) stack.push(ind);
+      }
+      // ("---" / "..." at the line's start: what follows is a value's start)
+      if (p === i && (text.startsWith('---', p) || text.startsWith('...', p)) && (p + 3 >= j || sep(text.charCodeAt(p + 3)) || text.charCodeAt(p + 3) === 13)) { p += 3; sure = true; }
+      indCol = p - i;
+      if (!flow && start) for (;;) { // ("- ", "? ", ": " -- an explicit key's value)
+        while (p < j && sep(text.charCodeAt(p))) p++;
+        const x = text.charCodeAt(p);
+        if ((x === 45 || x === 63 || x === 58) && (p + 1 >= j || sep(text.charCodeAt(p + 1)) || text.charCodeAt(p + 1) === 13)) { indCol = p - i; d++; p += 1; sure = true; } else break;
+      }
+      keyCol = p - i;
+      if (flow) sure = true;
     }
-    // ("---" / "..." at the line's start: what follows is a value's start)
-    if (p === i && (text.startsWith('---', p) || text.startsWith('...', p)) && (p + 3 >= j || sep(text.charCodeAt(p + 3)) || text.charCodeAt(p + 3) === 13)) p += 3;
-    let d = 0, indCol = p - i;
-    for (;;) {
-      while (p < j && sep(text.charCodeAt(p))) p++;
-      const x = text.charCodeAt(p);
-      if ((x === 45 || x === 63) && (p + 1 >= j || sep(text.charCodeAt(p + 1)) || text.charCodeAt(p + 1) === 13)) { indCol = p - i; d++; p += 1; } else break;
-    }
-    const keyCol = p - i;
-    let start = true, afterColon = false;
+    let afterColon = false, inPlain = !start && plainCol >= 0;
     for (let q = p; q < j; q++) {
       const x = text.charCodeAt(q);
       if (sep(x) || x === 13) continue;
-      if (x === 35 && (q === i || sep(text.charCodeAt(q - 1)))) break; // (a comment)
-      if ((x === 91 || x === 123) && (start || flow)) { flow++; start = true; afterColon = false; if (stack.length + d + flow > max) max = stack.length + d + flow; continue; }
+      if (x === 35 && (q === i || sep(text.charCodeAt(q - 1)))) { inPlain = false; break; } // (a comment)
+      if ((x === 91 || x === 123) && (start || flow)) { inPlain = false; flow++; start = true; sure = true; afterColon = false; if (stack.length + d + flow > max) max = stack.length + d + flow; continue; }
       if ((x === 93 || x === 125) && flow) { flow--; start = false; continue; }
-      if (flow && x === 44) { start = true; continue; }
+      if (flow && x === 44) { start = true; sure = true; continue; }
       if (x === 58) {
         const y = text.charCodeAt(q + 1);
-        if (q + 1 >= j || sep(y) || y === 13 || (flow && (y === 44 || y === 91 || y === 93 || y === 123 || y === 125))) { start = true; afterColon = true; continue; }
+        if (q + 1 >= j || sep(y) || y === 13 || (flow && flowInd(y))) { start = true; sure = true; afterColon = true; inPlain = false; continue; }
       }
-      if (start && (x === 38 || x === 33)) { // (&anchor, !tag: the value after it; it ends at a space or a flow indicator)
-        while (q + 1 < j) { const y = text.charCodeAt(q + 1); if (sep(y) || y === 13 || y === 44 || y === 91 || y === 93 || y === 123 || y === 125) break; q++; }
+      if (start && (x === 38 || x === 33)) { // (&anchor, !tag -- !<verbatim> to its ">": the value after it)
+        if (x === 33 && text.charCodeAt(q + 1) === 60) { const g = text.indexOf('>', q); q = g < 0 || g >= j ? j : g; continue; }
+        while (q + 1 < j) { const y = text.charCodeAt(q + 1); if (sep(y) || y === 13 || flowInd(y)) break; q++; }
         continue;
       }
-      if (start && (x === 34 || x === 39)) { // (a quoted string closed on its line: its text; left open, read on as plain)
-        let r = q + 1;
-        for (; r < j; r++) { const y = text.charCodeAt(r); if (x === 34 && y === 92) r++; else if (y === x) { if (x === 39 && text.charCodeAt(r + 1) === 39) r++; else break; } }
-        // (a JSON-like key: its ":" needs no space after it -- '"a":[' opens the value)
-        if (r < j) { q = r; start = false; if (text.charCodeAt(r + 1) === 58) { q = r + 1; start = true; afterColon = true; } continue; }
-        start = false; continue;
+      if (start && (x === 34 || x === 39)) {
+        const r = close(x, q + 1, j);
+        if (r >= 0) {
+          q = r; start = false;
+          // (a JSON-like key: its ":" needs no space after it -- '"a":[' opens the value)
+          if (text.charCodeAt(r + 1) === 58) { q = r + 1; start = true; sure = true; afterColon = true; }
+          continue;
+        }
+        if (sure) { quote = x; break; } // (read on to its close below)
+        start = false; continue; // (a line's own start: perhaps plain text, read on as plain)
       }
       if (start && !flow && (x === 124 || x === 62)) { block = afterColon ? keyCol : d ? indCol : p - i; break; } // (| or >: the lines more indented than its key or "-" are its text)
       if (!flow && !start) continue; // (a block plain scalar's text)
+      if (!flow) inPlain = true;
       start = false;
     }
+    // (the line ends in a plain value: lines below more indented than its key or "-" go on with it)
+    if (inPlain && !flow && !quote && block < 0) { if (plainCol < 0) plainCol = afterColon ? keyCol : d ? indCol : -1; } else plainCol = -1;
     if (stack.length + d + flow > max) max = stack.length + d + flow;
     i = j + 1;
   }

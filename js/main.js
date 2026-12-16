@@ -1918,20 +1918,20 @@ async function runDiff() {
   await flushEdits(); // (the worker compares its copy)
   // (this document with syntax errors: its tree is a guess -- "~ $.b[2]: null → 3" was of it, unsaid)
   if (my !== diffSeq) return; // (a later run since: its list, not this one's too)
-  if (state.hasError) { box.replaceChildren(errLi('fix the syntax errors before diffing — the tree is a guess at what was meant')); return; }
+  if (state.hasError) { box.replaceChildren(errLi('fix the problems listed before diffing — the tree is a guess at what was meant')); return; } // (not "syntax": a YAML .inf, which JSON cannot hold, is one)
   const gen = loadGen;
   let r; try { r = await work('comparing…', 'diff', req); } catch (err) { if (gen === loadGen && my === diffSeq) { box.replaceChildren(errLi(err.message)); announce(err.message); } return; }
   if (gen !== loadGen || my !== diffSeq) return; // (another document, or another run, since: not its diff)
   box.replaceChildren();
   // (its tree a guess, as this document's is refused: "~ $.b: 2 → null" was in neither)
   if (!r.otherOk) { box.append(errLi(`the second document has a problem${r.otherWhy ? ' — ' + cutText(r.otherWhy, 200) : ''}; fix it before diffing (its tree is a guess at what was meant)`)); announce(box.lastChild.textContent); return; }
-  box.append(fineLi(r.more ? `more than ${r.changes.length.toLocaleString()} changes (the first ${r.changes.length.toLocaleString()} found)` : `${r.changes.length} change${r.changes.length === 1 ? '' : 's'}`));
+  box.append(fineLi(r.more ? `more than ${r.changes.length.toLocaleString()} changes (the first ${r.changes.length.toLocaleString()} found)` : `${r.changes.length.toLocaleString()} change${r.changes.length === 1 ? '' : 's'}`));
   announce(box.lastChild.textContent);
   // (300 listed: say so -- 1,200 changes read as all of them listed)
   if (r.changes.length > 300) box.append(fineLi(`the first 300 listed`));
   // (arrays by position, as diff.js compares them: one item put in read as every one after it changed)
   if (r.changes.some((c) => c.parts.some((p) => p.index !== undefined))) box.append( // (an item's key too: $[0].a)
-    fineLi('arrays are compared item by item, by position'));
+    fineLi(r.positional ? 'arrays too unalike to align are compared item by item, by position' : 'arrays are aligned by their items: one put in or taken out is one change (an added item numbered as in the second document)'));
   // (a value that looks the same on both sides -- é composed and not, a
   // no-break space -- shown by its escapes: "café" → "café" said nothing)
   // (the preview's own cut mark, …, kept: "…xxx" read as in the value; a
@@ -1950,7 +1950,7 @@ async function runDiff() {
     // (the path's hidden characters shown -- a zero-width key read as "" -- and cut, as its values are)
     // (escaped as the path's own JSON string escapes, \u200b, as the worker writes \u202e: as <U+200B> it read as a key of that text)
     const alike = shownPaths.get(looksPath(c.path)).size > 1;
-    const path = cutLabel((alike ? c.path.replace(/[^\x20-\x7e]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')) : c.path).replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')), alike ? 4000 : 300); // (escaped: cut far later -- at 300 the difference, at the end, was cut off)
+    const path = cutLabel((alike || /[\u00a0\u2000-\u200b\u202f\u205f\u3000]/.test(c.path) ? c.path.replace(/[^\x20-\x7e]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')) : c.path).replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')), alike ? 4000 : 300); // (escaped: cut far later -- at 300 the difference, at the end, was cut off)
     li.textContent = `${c.kind === 'added' ? '+' : c.kind === 'removed' ? '−' : '~'} ${path}: ${value}`;
     li.setAttribute('aria-label', `${c.kind} ${path}: ${value}`); // (the kind in words, not a glyph)
     // to the node (an added one is not in this document: to its parent)
@@ -2241,6 +2241,14 @@ window.addEventListener('drop', (e) => {
     }
     if (box && box.id !== 'validatetext' && dropped) { box.focus(); if (!document.execCommand('insertText', false, dropped) && 'setRangeText' in box) { box.setRangeText(dropped, box.selectionStart, box.selectionEnd, 'end'); box.dispatchEvent(new Event('input', { bubbles: true })); } return; }
   }
+  // (onto the diff box: the second document -- it opened as the document, over the one shown)
+  const db = $('difftext');
+  if (db && !db.closest('[hidden]') && document.elementsFromPoint(e.clientX, e.clientY).includes(db)) {
+    const f = e.dataTransfer.files[0], dropped = e.dataTransfer.getData('text/plain');
+    if (f) { setDiffOther({ file: f }, `${f.name} · ${fmtBytes(f.size)}`); runDiff(); return; }
+    if (dropped) { db.value = dropped; db.dispatchEvent(new Event('input', { bubbles: true })); db.focus(); return; }
+    tell('drop a file or text on the box to compare against it'); return;
+  }
   // (onto the schema box: into it -- it opened as the document, over the one shown)
   const sb = $('validatetext');
   if (sb && !sb.closest('[hidden]') && document.elementsFromPoint(e.clientX, e.clientY).includes(sb)) {
@@ -2252,7 +2260,8 @@ window.addEventListener('drop', (e) => {
       // (said at the drop: Validate then said "not JSON" of what the drop had taken)
       if (isYamlName(f.name)) { tell(`${f.name} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; }
       const more = e.dataTransfer.files.length - 1;
-      f.text().then((t) => { sb.value = t; sb.focus(); tell('schema from ' + f.name + (more ? ` (the first of ${more + 1} files dropped)` : '')); }, () => tell('could not read ' + f.name));
+      // (by its text too: a .json or a .txt of YAML, a type of application/yaml)
+      f.text().then((t) => { if (/yaml/i.test(f.type) || (!/^\s*[{[]/.test(t.replace(/^\uFEFF/, '')) && looksLikeYaml(t))) { tell(`${f.name} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; } sb.value = t; sb.focus(); tell('schema from ' + f.name + (more ? ` (the first of ${more + 1} files dropped)` : '')); }, () => tell('could not read ' + f.name));
       return;
     }
     if (dropped) { sb.value = dropped; sb.focus(); return; }
@@ -2431,6 +2440,8 @@ window.__jpStarted = true; // (js/boot-check.js: the modules linked and ran)
 // -- the views drew only the rows in sight, one page of them, under the
 // toolbar. No document: the page as it is
 const PRINT_MAX = 2 * 1048576;
+// (characters, not UTF-16 units: an emoji is one -- 1M of them said "2,097,151 of 2,097,174")
+function chars(t, end) { let n = end; for (let k = 0; k < end; k++) { const c = t.charCodeAt(k); if (c >= 0xd800 && c < 0xdc00 && k + 1 < end) { const d = t.charCodeAt(k + 1); if (d >= 0xdc00 && d < 0xe000) { n--; k++; } } } return n; }
 addEventListener('beforeprint', () => {
   const t = state.rootDesc || state.len ? currentText() : '';
   document.documentElement.classList.remove('printing-doc'); $('printdoc').textContent = ''; // (an afterprint a browser skipped: the closed document printed)
@@ -2439,7 +2450,7 @@ addEventListener('beforeprint', () => {
   // the rest of the line backwards, "USD 0001" as 1000 -- the paper said another thing)
   const cut = PRINT_MAX - (t.length > PRINT_MAX && /[\ud800-\udbff]/.test(t[PRINT_MAX - 1]) ? 1 : 0); // (not half an emoji)
   const p = (t.length > PRINT_MAX ? t.slice(0, cut) : t).replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
-  $('printdoc').textContent = t.length > PRINT_MAX ? p + `\n\n… (the first ${cut.toLocaleString()} of ${t.length.toLocaleString()} characters printed — Download for the whole document)` : p;
+  $('printdoc').textContent = t.length > PRINT_MAX ? p + `\n\n… (the first ${chars(t, cut).toLocaleString()} of ${chars(t, t.length).toLocaleString()} characters printed — Download for the whole document)` : p;
   document.documentElement.classList.add('printing-doc');
 });
 addEventListener('afterprint', () => { document.documentElement.classList.remove('printing-doc'); $('printdoc').textContent = ''; });

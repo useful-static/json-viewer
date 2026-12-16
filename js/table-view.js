@@ -17,9 +17,11 @@ const COL_PAD = 4; // columns drawn past each side of the view
 const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff]/g;
 // ("" and " " both a blank header, "a" and "a " both a: quoted, as the graph does)
 // (invisible characters escaped wherever they are -- "aㅤb" read "a b";
-// a joiner or variation selector after a visible character is part of it:
-// "love❤️" and a family emoji as written, a flag's tag characters too)
-const INVIS = /(?! )(?!(?<=\S)[‌‍︀-️᠋-᠍᠏\u{e0100}-\u{e01ef}])(?!(?<=[\u{1f3f4}\u{e0020}-\u{e007f}])[\u{e0020}-\u{e007f}])[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}⠀]/gu;
+// a joiner or variation selector only where it joins -- after an emoji, a
+// keycap, a virama, an ideograph, a Mongolian letter: "love❤️", a family
+// emoji, a flag as written; "a\u200d" read "a". A space inside a key as
+// written: "Prix\u00a0HT")
+const INVIS = /(?! )(?!(?<=[^\s"])\p{Zs}(?=[^\s"]))(?!(?<=[\p{Extended_Pictographic}\u{1f3fb}-\u{1f3ff}#*0-9])[︎️])(?!(?<=[\p{Extended_Pictographic}️\u{1f3fb}-\u{1f3ff}])‍(?=\p{Extended_Pictographic}))(?!(?<=\p{M})‍)(?!(?<=[\p{L}\p{M}])‌(?=\p{L}))(?!(?<=\p{Ideographic})[\u{e0100}-\u{e01ef}])(?!(?<=\p{Script=Mongolian})[᠋-᠍᠏])(?!(?<=[\u{1f3f4}\u{e0020}-\u{e007f}])[\u{e0020}-\u{e007f}])[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}⠀]/gu;
 const quoted = (k) => { INVIS.lastIndex = 0; return k === '' || /^\s|\s$/.test(k) || INVIS.test(k) ? JSON.stringify(k).replace(INVIS, (c) => [...c.split('')].map((u) => '\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join('')) : k; };
 const shownKey = (k0) => ((k) => (k.length > 200 ? cutText(String(k), 200) + '…' : String(k)).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>'))(quoted(String(k0)));
 const NOT_ARRAY = 'Not an array. Select an array (in the tree or the code) to see it as a table.';

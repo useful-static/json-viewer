@@ -615,7 +615,9 @@ function validateApart(schemaText, doc) {
   // (a $ref too -- allOf of two refs to the next, 40 deep, is 2^40 checks: no limit, the page gave up at 2 minutes and the worker ran on)
   let risky = true, uniq = false, refs = true; try { const st = JSON.stringify(JSON.parse(schemaText)); uniq = /"uniqueItems"\s*:\s*true/.test(st); risky = /"(?:pattern|patternProperties)"\s*:/.test(st); refs = /"\$(?:ref|dynamicRef)"\s*:/.test(st); } catch { /* (the validator says what is wrong with it) */ }
   const small = (compact ? compact.text.length : text.length) < SMALL_DOC;
-  if ((!risky && !uniq && !refs && !small) || typeof Worker !== 'function') { self.__jpDocWorker = true; return import('./validate-worker.js').then((m) => m.runValidate(schemaText, doc)); }
+  // (a large document with only refs: in place, as before -- apart, its copy
+  // doubled the time of a 54 MB one; a small one apart, its limit below)
+  if ((!risky && !uniq && !small) || typeof Worker !== 'function') { self.__jpDocWorker = true; return import('./validate-worker.js').then((m) => m.runValidate(schemaText, doc)); }
   return new Promise((resolve, reject) => {
     const w = vWorker || (vWorker = new Worker(new URL('./validate-worker.js', import.meta.url), { type: 'module' }));
     let t = null;
@@ -630,7 +632,8 @@ function validateApart(schemaText, doc) {
         if (risky && uniq) t = setTimeout(() => end(reject, new Error(`validation stopped after ${UNIQUE_MS / 1000} s — a "pattern" (one that backtracks) or "uniqueItems" (every pair compared) in the schema is too costly here`)), UNIQUE_MS);
         else if (risky) t = setTimeout(() => end(reject, new Error(`validation stopped after ${VALIDATE_MS / 1000} s — a "pattern" in the schema is too costly on a value here (it backtracks): simplify it`)), VALIDATE_MS);
         else if (uniq) t = setTimeout(() => end(reject, new Error(`validation stopped after ${UNIQUE_MS / 1000} s — "uniqueItems" compares every pair of items, too many here; giving "items" a type (a string, a number) makes it fast`)), UNIQUE_MS);
-        else t = setTimeout(() => end(reject, new Error(`validation stopped after ${VALIDATE_MS / 1000} s — the schema takes too long on this document${refs ? ' (its "$ref"s, through allOf / anyOf / oneOf, multiply into too many checks)' : ''}`)), VALIDATE_MS);
+        // (any other: under the page's own limit, as uniqueItems -- at 30 s, 200 anyOf branches over 1.8M items were stopped 7 s short of "valid")
+        else t = setTimeout(() => end(reject, new Error(`validation stopped after ${UNIQUE_MS / 1000} s — the schema takes too long on this document${refs ? ' ("$ref"s or anyOf / oneOf branches that each check the same values again multiply the work)' : ''}`)), UNIQUE_MS);
         return;
       }
       if (e.data && e.data.error) end(reject, new Error(e.data.error), true); else end(resolve, e.data, true);
@@ -944,7 +947,8 @@ const handle = async (e) => {
       otherBytes = null;
       if (otherText.length > MAX_TEXT) { send({ id, error: tooLarge(otherText.length) }); return; }
       const otherName = e.data.otherFile ? e.data.otherFile.name.replace(/\.gz$/i, '') : '';
-      if (e.data.otherFile ? isYamlName(otherName) : looksLikeYaml(otherText)) {
+      // (a file by its name, and one whose name says nothing by its text, as opening it reads it: y.txt of YAML against itself was "a problem")
+      if (e.data.otherFile ? isYamlName(otherName) || (!/\.(json|jsonc|json5|geojson|jsonl|ndjson|csv|tsv)$/i.test(otherName) && looksLikeYaml(otherText)) : looksLikeYaml(otherText)) {
         const y = yamlDocument(await loadYaml(), otherText, MAX_TEXT);
         otherPlain = plainC(parseFast(y.text), 0, true); otherOk = !y.errors.some((x) => x.severity === 'error'); if (!otherOk) otherWhy = (y.errors.find((x) => x.severity === 'error') || {}).message || '';
       } else {
@@ -968,7 +972,7 @@ const handle = async (e) => {
         kind: c.kind, path: c.path, parts: c.kind === 'added' ? [...lastOfDoc(c.parts.slice(0, -1)), ...c.parts.slice(-1)] : lastOfDoc(c.parts), // (this document's node, or an added one's parent: a repeated key's last)
         ...('old' in c && 'new' in c ? (([o, n]) => ({ old: o, new: n }))(diffPreviewPair(c.old, c.new)) : 'old' in c ? { old: diffPreview(c.old) } : 'new' in c ? { new: diffPreview(c.new) } : {}),
       }));
-      send({ id, changes, more: !!all.truncated, otherOk, otherWhy });
+      send({ id, changes, more: !!all.truncated, positional: !!all.positional, otherOk, otherWhy });
     } else if (cmd === 'graph') {
       send({ id, ...(compact ? graphModelC(compact, e.data.parts, e.data.maxNodes ?? 200, e.data.sel || null) : graphModel(R(), e.data.parts, e.data.maxNodes ?? 200, e.data.sel || null)) });
     } else {

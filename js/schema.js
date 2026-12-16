@@ -32,7 +32,7 @@ export function inferSchema(node, opts = {}) {
   // its "required" failed the document it was inferred from)
   if (run.sampled) dropRequired(s);
   if (run.deep) s.$comment = `nested past ${INFER_DEPTH} levels: deeper values are not described`;
-  if (run.sampled) s.$comment = `inferred from a sample: past ${(opts.budget ?? NODE_BUDGET).toLocaleString('en')} values, the first ${run.sample} items of each array`;
+  if (run.sampled) s.$comment = (s.$comment ? s.$comment + '; ' : '') + `inferred from a sample: past ${(opts.budget ?? NODE_BUDGET).toLocaleString('en')} values, the first ${run.sample} items of each array`;
   return s;
 }
 

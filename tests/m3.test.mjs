@@ -58,6 +58,19 @@ test('diff array add/remove/change', () => {
   assert.equal(d2[0].kind, 'added');
 });
 
+test('diff aligns arrays: an insertion or a removal is one change', () => {
+  const big = Array.from({ length: 1000 }, (_, i) => i);
+  assert.deepEqual(diff(big, [-1, ...big]).map((x) => `${x.kind} ${x.path}`), ['added $[0]']);
+  assert.deepEqual(diff([1, 2, 3, 4], [1, 2, 9, 3, 4]).map((x) => `${x.kind} ${x.path}`), ['added $[2]']);
+  assert.deepEqual(diff([{ id: 1 }, { id: 2 }, { id: 3 }], [{ id: 3 }, { id: 1 }, { id: 2 }]).map((x) => `${x.kind} ${x.path}`), ['added $[0]', 'removed $[2]']);
+  // (fewer changes said by position: kept)
+  assert.deepEqual(diff([1, 2, 3], [3, 2, 1]).map((x) => `${x.kind} ${x.path}`), ['changed $[0]', 'changed $[2]']);
+  // (a changed item between matched ones walked into)
+  assert.deepEqual(diff([{ a: 1 }, { b: 1 }, { c: 1 }], [{ a: 1 }, { b: 2 }, { c: 1 }]).map((x) => x.path), ['$[1].b']);
+  // (equal by value, keys in another order: no change)
+  assert.deepEqual(diff([{ a: 1, b: 2 }, 5], [9, { b: 2, a: 1 }, 5]).map((x) => `${x.kind} ${x.path}`), ['added $[0]']);
+});
+
 test('diff nested and type change', () => {
   const d = diff({ a: { x: 1 } }, { a: { x: 2 } });
   assert.equal(d[0].path, '$.a.x');
@@ -182,9 +195,11 @@ test('a repeated key: JSONPath and diff name its last member, as the value they 
 });
 
 test('diff past its cap says so', () => {
-  const a = Array.from({ length: 6000 }, (_, i) => i), b = a.map((x) => x + 1);
+  // (every item different: aligned, [0..5999] against [1..6000] is 2 changes)
+  const a = Array.from({ length: 6000 }, (_, i) => i), b = a.map((x) => -x - 1);
   const d = diff(a, b);
   assert.equal(d.length, 5000); assert.equal(d.truncated, true);
+  assert.equal(diff(a, a.map((x) => x + 1)).length, 2);
   assert.equal(diff([1], [2]).truncated, undefined);
 });
 

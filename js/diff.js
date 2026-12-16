@@ -1,6 +1,6 @@
 // json.place structural diff: compare two plain JS values and list the changes
 // (added / removed / changed) with their paths. Objects diff by key, arrays by
-// index. Bounded by a change cap so a large diff stays responsive. Pure.
+// item (aligned: an insertion is one change). Bounded by a change cap so a large diff stays responsive. Pure.
 // A change: { kind, path (path.js jsonPath), parts, old?, new? }.
 import { jsonPath } from './path.js';
 import { cutText } from './limits.js';
@@ -13,7 +13,7 @@ const PREVIEW = 60;
 export function diff(a, b, cap = CAP) {
   const out = [];
   walk(a, b, [], out, cap + 1);
-  if (out.length > cap) { out.length = cap; out.truncated = true; }
+  if (out.length > cap) { const pos = out.positional; out.length = cap; out.truncated = true; if (pos) out.positional = true; }
   return out;
 }
 
@@ -88,18 +88,109 @@ function walk(a, b, parts, out, cap) {
       if (out.length >= cap) return;
     }
   } else if (ta === 'array' && tb === 'array') {
-    const n = Math.max(a.length, b.length);
-    for (let i = 0; i < n; i++) {
-      parts.push({ index: i });
-      if (i >= a.length) push(out, { parts: parts.slice(), kind: 'added', new: b[i] }, cap);
-      else if (i >= b.length) push(out, { parts: parts.slice(), kind: 'removed', old: a[i] }, cap);
-      else walk(a[i], b[i], parts, out, cap);
+    // (aligned by their items: one put in at the start of 1,000 was 1,001
+    // changes, every item after it "changed". Between two matched items the
+    // rest pair up by position -- a changed item walked into, its own change
+    // said -- and the extra ones are added or removed)
+    for (const [i, j] of align(a, b, out)) {
+      if (j < 0) { parts.push({ index: i }); push(out, { parts: parts.slice(), kind: 'removed', old: a[i] }, cap); }
+      else if (i < 0) { parts.push({ index: j }); push(out, { parts: parts.slice(), kind: 'added', new: b[j] }, cap); }
+      else { parts.push({ index: i }); walk(a[i], b[j], parts, out, cap); }
       parts.pop();
       if (out.length >= cap) return;
     }
   } else if (!deepEqual(a, b)) {
     push(out, { parts: parts.slice(), kind: 'changed', old: a, new: b }, cap);
   }
+}
+
+// the item pairs of two arrays not equal: [i, j] compared, [i, -1] removed,
+// [-1, j] added. The equal start and end are skipped; the middle aligned by
+// Myers' shortest edit on the items' canonical forms, bounded -- past
+// ALIGN_WORK steps, by position, as before (out.positional said so)
+const ALIGN_WORK = 3e7;
+function align(a, b, out) {
+  let s = 0, ea = a.length, eb = b.length;
+  while (s < ea && s < eb && deepEqual(a[s], b[s])) s++;
+  while (ea > s && eb > s && deepEqual(a[ea - 1], b[eb - 1])) { ea--; eb--; }
+  const pairs = [];
+  const n = ea - s, m = eb - s;
+  let script = null, n0 = false;
+  // (as long, and only a few items unalike by position: those are the changes -- no alignment,
+  // whose canonical forms of every item doubled the time of a 50 MB diff of 5 changes)
+  if (n === m && n > 1000) { let u = 0; for (let k = 0; k < n && u <= 16; k++) if (!deepEqual(a[s + k], b[s + k])) u++; if (u <= 16) n0 = true; }
+  if (n && m && (n !== m || n > 1) && !n0) {
+    const ha = new Array(n), hb = new Array(m);
+    for (let i = 0; i < n; i++) ha[i] = canon(a[s + i]);
+    for (let j = 0; j < m; j++) hb[j] = canon(b[s + j]);
+    script = myers(ha, hb);
+    if (!script) out.positional = true;
+    else {
+      // (whichever says fewer changes: [1,2,3] against [3,2,1] aligned is 2 removed and 2 added; by position, 2 changed)
+      let pos = Math.abs(n - m), al = 0, x0 = 0, y0 = 0;
+      for (let k = 0; k < Math.min(n, m); k++) if (ha[k] !== hb[k]) pos++;
+      for (const [x1, y1] of [...script, [n, m]]) { al += Math.max(x1 - x0, y1 - y0); x0 = x1 + 1; y0 = y1 + 1; }
+      if (pos <= al) script = null;
+    }
+  }
+  if (!script) { // (by position)
+    for (let k = 0; k < Math.max(n, m); k++) pairs.push(k < n && k < m ? [s + k, s + k] : k < n ? [s + k, -1] : [-1, s + k]);
+    return pairs;
+  }
+  // (script: the matched [x, y] pairs, in order; between two, the gap's items paired by position)
+  let x0 = 0, y0 = 0;
+  for (const [x1, y1] of [...script, [n, m]]) {
+    const gx = x1 - x0, gy = y1 - y0;
+    for (let k = 0; k < Math.max(gx, gy); k++) pairs.push(k < gx && k < gy ? [s + x0 + k, s + y0 + k] : k < gx ? [s + x0 + k, -1] : [-1, s + y0 + k]);
+    x0 = x1 + 1; y0 = y1 + 1;
+  }
+  return pairs;
+}
+// (a value's form as deepEqual sees it: an object's keys sorted, a number by its value)
+function canon(v) {
+  const k = kind(v);
+  if (k === 'array') return '[' + v.map(canon).join(',') + ']';
+  if (k === 'object') return '{' + Object.keys(v).sort().map((x) => JSON.stringify(x) + ':' + canon(v[x])).join(',') + '}';
+  if (k === 'decimal') { const d = v.digits.replace(/0+$/, '') || '0'; return 'D' + (v.neg ? '-' : '') + d + 'e' + (d === '0' ? 0 : v.e + v.digits.length - d.length + d.length); }
+  if (k === 'bigint') return 'B' + String(v);
+  if (k === 'number') return Object.is(v, -0) ? 'N0' : 'N' + String(v);
+  return k[0] + JSON.stringify(v);
+}
+// Myers' O((N+M)D) shortest edit: the matched index pairs, or null past
+// ALIGN_WORK steps or MAX_D edits (its trace is D^2 numbers)
+const MAX_D = 4000;
+function myers(A, B) {
+  const N = A.length, M = B.length, MAX = N + M, off = MAX + 1;
+  const v = new Int32Array(2 * MAX + 3);
+  const trace = [];
+  let work = 0;
+  for (let d = 0; d <= MAX; d++) {
+    if (d > MAX_D || work > ALIGN_WORK) return null;
+    trace.push(v.slice(off - d - 1, off + d + 2)); // (v before round d, k = -d-1 .. d+1)
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1;
+      let y = x - k;
+      while (x < N && y < M && A[x] === B[y]) { x++; y++; }
+      work += 1 + x - v[off + k];
+      v[off + k] = x;
+      if (x >= N && y >= M) return back(trace, d, N, M);
+    }
+  }
+  return null;
+}
+function back(trace, D, N, M) {
+  const pairs = [];
+  let x = N, y = M;
+  for (let d = D; d > 0; d--) {
+    const t = trace[d], at = (k) => t[k + d + 1];
+    const k = x - y;
+    const pk = k === -d || (k !== d && at(k - 1) < at(k + 1)) ? k + 1 : k - 1;
+    const px = at(pk), py = px - pk;
+    while (x > px && y > py) { pairs.push([x - 1, y - 1]); x--; y--; } // (the snake after the step: matched)
+    x = px; y = py;
+  }
+  while (x > 0 && y > 0) { pairs.push([x - 1, y - 1]); x--; y--; }
+  return pairs.reverse();
 }
 
 function push(out, change, cap) { if (out.length < cap) { change.path = jsonPath(change.parts); out.push(change); } }

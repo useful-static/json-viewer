@@ -10,10 +10,12 @@ const SHOWN_ERRORS = 200;
 // (a member named by the error's own params -- additionalProperties says "$
 // must NOT have additional properties", the member it means left out)
 const escPtr = (k) => String(k).replace(/~/g, '~0').replace(/\//g, '~1');
+// (a key's hidden characters escaped, as the path's are: a U+200B was in the message unseen)
+const shownName = (k) => JSON.stringify(String(k)).replace(/[\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 function placed(e) {
   const p = e.params || {};
   // (a key failing propertyNames: said and placed by its key -- "$ must match pattern" selected the root)
-  if (e.propertyName != null && e.keyword !== 'propertyNames') return { message: `key ${JSON.stringify(String(e.propertyName))} ${e.message}`, path: e.instancePath + '/' + escPtr(e.propertyName) };
+  if (e.propertyName != null && e.keyword !== 'propertyNames') return { message: `key ${shownName(e.propertyName)} ${e.message}`, path: e.instancePath + '/' + escPtr(e.propertyName) };
   if (e.keyword === 'propertyNames') return null;
   const extra = p.additionalProperty ?? p.unevaluatedProperty;
   // (the key's hidden characters escaped, as the path's are: a U+200B was in the message unseen)
@@ -81,7 +83,7 @@ export async function runValidate(schemaText, doc, ready) {
   let validateFn;
   try { validateFn = ajv.compile(schema); } catch (err) {
     // (100,000 properties: said as a loop or nesting, which it had not)
-    if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the schema is too large for the validator here to compile (it ran out of stack) — split it, or describe fewer properties one by one');
+    if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the schema is too large or nests too deeply for the validator here to compile (it ran out of stack)');
     // (a $ref elsewhere: not fetched, said so)
     // (a local one, "#/$defs/missing", is not there: no fetching to speak of)
     const ref = /can't resolve reference (\S+)/.exec(String(err && err.message));
