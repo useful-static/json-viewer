@@ -347,5 +347,7 @@ button.selpath:hover { text-decoration: underline; }
 @media print {
   html, body { height: auto; display: block; background: #fff; color: #000; }
   html.printing-doc body > :not(#printdoc) { display: none !important; }
+  #tell { display: none !important; } /* (a toast printed over the page) */
+  html:not(.printing-doc) body * { background: transparent !important; color: #000 !important; border-color: #888 !important; } /* (no document: the dark theme's bar and boxes printed dark, its headings white on white) */
   html.printing-doc #printdoc { display: block; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 9pt/1.35 ui-monospace, Menlo, Consolas, monospace; color: #000; }
 }

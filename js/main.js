@@ -129,7 +129,7 @@ const graph = createGraph($('graphpane'), { onSelect: (parts) => tree.select(par
 const reparse = (text, kind = state.kind) => ask('parse', { text, yaml: kind === 'yaml' });
 let editTimer = null, formatHold = 0;
 function scheduleEdit() {
-  { const box = $('searchresults'); if (box.children.length && box.dataset.q) box.dataset.stale = '1'; } // (stale from the key: a row clicked before the re-parse selected the text where its node was)
+  searchEdit++; { const box = $('searchresults'); if (box.children.length && box.dataset.q) box.dataset.stale = '1'; } // (stale from the key: a row clicked before the re-parse selected the text where its node was)
   clearTimeout(editTimer);
   editTimer = setTimeout(sendEdits, 300);
 }
@@ -474,7 +474,8 @@ function applyParsed(res, text, opts = {}) {
   if ($('status').textContent !== st) $('status').textContent = st;
   // (the document's name: kept across a Format, a Repair or an edit -- it
   // named the shelf entry and the downloads; a new load without one has none)
-  if (opts.name !== undefined) { state.name = opts.name; state.nameUrl = !!opts.nameUrl; } else if (!opts.keepTree && !opts.fromEdit) state.name = null;
+  if (opts.name !== undefined) { state.name = opts.nameUrl && /^data:/i.test(opts.name) ? 'data' : opts.name; // (a data: link's content was the title)
+    state.nameUrl = !!opts.nameUrl; } else if (!opts.keepTree && !opts.fromEdit) state.name = null;
   // (a URL's file name only: the whole ?src= string, its query and fragment
   // included, put a link's own words in the title)
   { const t = state.name ? docTitle() : ''; document.title = 'json.place' + (t ? ` — ${t}` : ''); } // (a name of controls alone: no dangling dash)
@@ -491,7 +492,7 @@ function applyParsed(res, text, opts = {}) {
     const want = !opts.parts && opts.path && sel.length ? ask('lastParts', { parts: sel }).then((r) => (r && r.parts) || sel, () => sel) : Promise.resolve(sel);
     want.then((p) => { if (gen0 !== loadGen) return; tree.select(p).then((d) => { if (!d && p.length) { tree.select([]); tell('the link’s path is not one this document has: the top is shown'); } }, () => {}); });
   }
-  if (state.graphView) refreshGraph([]); else graph.clear(); // ([]: the last document's selection is not this one's) // (hidden: the last document's graph was shown on reopening, until this one's came)
+  if (state.graphView) refreshGraph(opts.fromEdit ? null : []); else graph.clear(); // ([]: the last document's selection is not this one's; an edit's is) // (hidden: the last document's graph was shown on reopening, until this one's came)
   // (the search list is this document's: run again on a load or an edit --
   // the last document's matches selected the wrong node)
   // (with the box closed, no search work -- it queued ahead of each edit:
@@ -1124,11 +1125,14 @@ function docTitle() {
 function docBase() {
   let n = docName();
   // (a bare .gz too: "data.gz" downloaded as data.gz.json)
-  n = n.replace(/\.gz$/i, '').replace(/\.(json|jsonc|json5|geojson|ndjson|jsonl|ya?ml|csv|tsv|txt)$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
+  n = n.replace(/[.\s]+$/, '').replace(/\.gz$/i, '').replace(/\.(json|jsonc|json5|geojson|ndjson|jsonl|ya?ml|csv|tsv|txt)$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
     .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/[\u034f\u2060-\u2065\u200b\ufeff\u115f\u1160\u3164\uffa0]/g, '') // (invisible: the title drops them too; a ZWJ as there -- direction controls: "photo\u202Egpj.json" read as another extension)
     .replace(/^[.\s]+/, '').trim(); // (leading dots: a hidden file, or "..")
   n = stripJoiners(n);
+  // (cut: a 250-character name was cancelled by the browser, unsaid; a trailing dot made "trail.json..json")
+  if (n.length > 120) n = cutText(n, 120);
+  n = n.replace(/[.\s]+$/, '');
   return n || 'document';
 }
 async function doCopy() {
@@ -1179,6 +1183,7 @@ function saveAs(text, type, name) {
   const blob = new Blob([wellFormed(text, type)], { type });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  tell('saved as ' + name); // (said, as Copy and Share are: a download, YAML or CSV said nothing)
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 // (the file's own line breaks: the editor holds \n only -- a CRLF file came
@@ -1273,7 +1278,7 @@ function newDoc() {
   worker.postMessage({ cmd: 'abortFetch' }); worker.postMessage({ cmd: 'abortValidate' }); // (a fetch still going: its bar and its bytes stopped)
   worker.postMessage({ cmd: 'drop' });
   loadGen++; newGen++; dropEdits(); if (jqStop) jqStop(); state.name = null; preRepair = null; ranOn = null; state.orig = null; // (a 20 MB text was held past New)
-  searchSeq++; searchNext = null; clearTimeout(searchTimer); $('searchresults').replaceChildren(); $('searchresults').dataset.q = ''; $('searchinput').value = ''; $('search').hidden = true; // (the last document's matches -- its values -- were shown over New's empty page)
+  searchSeq++; dropQueued(); clearTimeout(searchTimer); $('searchresults').replaceChildren(); $('searchresults').dataset.q = ''; $('searchinput').value = ''; $('search').hidden = true; // (the last document's matches -- its values -- were shown over New's empty page)
   $('schematext').value = ''; $('validateerrors').replaceChildren(); $('transformresults').replaceChildren(); $('diffresults').replaceChildren();
   if (state.editMode) { if (code.destroy) code.destroy(); $('code').replaceChildren(); code = makeReadOnly(); state.editMode = false; $('edit').setAttribute('aria-pressed', 'false'); setEditLabel(); }
   syncEditButtons();
@@ -1297,18 +1302,25 @@ let searchSeq = 0;
 // (one search at a time in the worker: typed while one runs, the latest
 // query waits and runs after it -- each key's search ran to its end, a word
 // typed into 48 MB took 3.2 s for one search's 0.6 s)
-let searchBusy = false, searchNext = null;
+// (the queued one's promise: Enter waits for the query typed, not the one
+// running -- it clicked the old list's first row; a cleared box drops it)
+let searchBusy = false, searchNext = null, searchEdit = 0;
+function dropQueued() { if (searchNext) { const n = searchNext; searchNext = null; n.done(); } }
 async function runSearch(q) {
   const box = $('searchresults');
   const seq = ++searchSeq;
-  if (!q || !state.rootDesc) { box.replaceChildren(); box.dataset.q = q || ''; delete box.dataset.stale; return; }
-  if (searchBusy) { searchNext = q; return; }
+  if (!q || !state.rootDesc) { dropQueued(); box.replaceChildren(); box.dataset.q = q || ''; delete box.dataset.stale; return; }
+  if (searchBusy) {
+    if (!searchNext) { let done; const p = new Promise((r) => { done = r; }); searchNext = { q, p, done }; } else searchNext.q = q;
+    return searchNext.p;
+  }
   let res;
   searchBusy = true;
+  const edit0 = searchEdit; // (an edit while it ran: its list is the text before, still stale)
   try { res = await work('searching…', 'search', { query: q }); } catch (err) { if (seq === searchSeq) { box.replaceChildren(errLi('search: ' + err.message)); box.dataset.q = ''; } return; } // (uncaught, a worker timeout)
-  finally { searchBusy = false; if (searchNext !== null) { const n = searchNext; searchNext = null; runSearch(n); } }
+  finally { searchBusy = false; if (searchNext) { const n = searchNext; searchNext = null; runSearch(n.q).then(n.done, n.done); } }
   if (seq !== searchSeq) return;
-  box.dataset.q = q; delete box.dataset.stale;
+  box.dataset.q = q; if (edit0 === searchEdit) delete box.dataset.stale;
   box.replaceChildren(...res.matches.slice(0, 200).map((m) => {
     const li = document.createElement('li');
     li.innerHTML = `<span class="sr-path"></span> <span class="sr-kind"></span> <span class="sr-prev"></span>`;

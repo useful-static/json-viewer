@@ -48,7 +48,8 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     let out;
     // (a failure said with the ,, that may be its cause: "Colon expected at
     // position 11" was all of {"a":1,,"b":2})
-    try { out = jsonrepair(text); } catch (err) { const b = text.slice(0, at); throw new Error(String(err && err.message || err) + (at >= 0 ? ` — an empty element (,,) at line ${b.split('\n').length}, column ${at - b.lastIndexOf('\n')}: remove it, then Repair` : '')); }
+    // (only when the failure is at or past it: "{"x" ::: 1, "a": [1,,2]}" failed at 6, the ,, at 21)
+    try { out = jsonrepair(text); } catch (err) { const msg = String(err && err.message || err), m = /position (\d+)/.exec(msg), b = text.slice(0, at); throw new Error(msg + (at >= 0 && (!m || +m[1] >= at) ? ` — perhaps the empty element (,,) at line ${b.split('\n').length}, column ${at - b.lastIndexOf('\n')}: remove it, then Repair` : '')); }
     self.postMessage({ id, text: out, ...(at >= 0 ? { emptyAt: at } : null) });
   } catch (err) {
     self.postMessage({ id, error: String(err && err.message || err) });

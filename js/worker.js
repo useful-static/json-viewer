@@ -512,14 +512,18 @@ function jsonish(t) {
 // string) and comments passed over. Stops at the first other character
 // after a close: a 68 MB log of "[INFO] ..." lines read 334 ms, all of it.)
 function closesAtEnd(s) {
-  let depth = 0;
+  let depth = 0, prev = '';
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
+    const before = prev; // (the last character, spaces and quotes aside, before this one)
+    if (c !== ' ' && c !== '\t' && c !== '\n' && c !== '\r' && c !== "'" && c !== '"') prev = c;
     if (depth === 0) {
       if (c === ' ' || c === '\t' || c === '\n' || c === '\r') continue;
       if (c !== '[' && c !== '{') return false;
     }
-    if (c === '"') { let j = i + 1; while (j < s.length && s[j] !== '"' && s[j] !== '\n') { if (s[j] === '\\') j++; j++; } if (s[j] !== '"') return false; i = j; continue; }
+    // ('...' a string where a key or value starts -- after { [ , : -- as JSON5
+    // writes it; elsewhere an apostrophe: "[it's],b")
+    if (c === '"' || (c === "'" && /[{[,:]/.test(before))) { let j = i + 1; while (j < s.length && s[j] !== c && s[j] !== '\n') { if (s[j] === '\\') j++; j++; } if (s[j] !== c) return false; i = j; prev = c; continue; }
     if (c === '/' && s[i + 1] === '/') { const j = s.indexOf('\n', i); i = j < 0 ? s.length : j; continue; }
     if (c === '/' && s[i + 1] === '*') { const j = s.indexOf('*/', i + 2); i = j < 0 ? s.length : j + 1; continue; }
     if (c === '[' || c === '{') depth++;
@@ -542,7 +546,8 @@ function binaryKind(b) {
   // MZ alone, two letters a table's first cell may be; NULs in text are no
   // sign: NUL-separated Latin-1 records were refused by them)
   // (a DOS header: its header size, 2 paragraphs or more, and its relocation table inside the 64 bytes' range -- NULs alone took "MZ\0...Maputo")
-  if (b.length >= 64 && b[0] === 0x4d && b[1] === 0x5a) { const hdr = b[8] | (b[9] << 8), rel = b[0x18] | (b[0x19] << 8); if (hdr >= 2 && hdr <= 0x1000 && rel >= 0x1c && rel <= 0x40) return 'a DOS or Windows program'; }
+  // (and its overlay number 0, pages 1 or more, the last page's bytes under 512: UTF-16 text from U+5A4D has a character in each)
+  if (b.length >= 64 && b[0] === 0x4d && b[1] === 0x5a) { const w = (o) => b[o] | (b[o + 1] << 8), hdr = w(8), rel = w(0x18); if (hdr >= 2 && hdr <= 0x1000 && rel <= 0x400 && w(0x1a) === 0 && w(4) >= 1 && w(2) < 512) return 'a DOS or Windows program'; }
   if (b.length >= 64 && b[0] === 0x4d && b[1] === 0x5a) { const o = b[0x3c] | (b[0x3d] << 8) | (b[0x3e] << 16) | (b[0x3f] << 24); if (o > 0 && o + 4 <= b.length && b[o] === 0x50 && b[o + 1] === 0x45 && b[o + 2] === 0 && b[o + 3] === 0) return 'a Windows program'; }
   if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && /^(WEBP|WAVE|AVI )$/.test(String.fromCharCode(b[8], b[9], b[10], b[11]))) return 'a RIFF file (WebP, WAV, AVI)';
   // (other compressors -- only gzip is unpacked here: their bytes were shown

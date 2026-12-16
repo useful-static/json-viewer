@@ -47,15 +47,18 @@ export function createGraph(container, opts = {}) {
   const note = document.createElement('p'); note.className = 'graph-note'; note.hidden = true;
   container.append(note, svg);
   const byParts = new Map(); let selKey = null;
-  const pk = (parts) => JSON.stringify(parts || []);
+  // (a step as the worker writes it -- nth 0 left out: a table's pick, {key, nth: 0}, matched no node)
+  const pk = (parts) => JSON.stringify((parts || []).map((p) => (p.index !== undefined ? { index: p.index } : p.nth ? { key: p.key, nth: p.nth } : { key: p.key })));
 
   function setModel(model) {
     const { nodes, links } = model;
     const focusedKey = svg.contains(document.activeElement) ? document.activeElement.dataset.parts : null; // (kept over a redraw: it went to the page)
     svg.replaceChildren(); byParts.clear();
-    note.hidden = !model.truncated;
-    if (model.truncated) note.textContent = `${nodes.length} nodes drawn, breadth first, with the selected node and its parents — the tree shows all; nodes marked +N have more not drawn`;
-    svg.setAttribute('aria-label', model.truncated ? `Nodes of the document: ${nodes.length} drawn` : 'Nodes of the document');
+    note.hidden = !model.truncated && !model.from;
+    // (started above a deep selection: said -- its first node looked like the root)
+    const up = model.from ? `starts ${model.from} level${model.from === 1 ? '' : 's'} down, above the selection; ` : '';
+    if (!note.hidden) note.textContent = up + (model.truncated ? `${nodes.length} nodes drawn, breadth first, with the selected node and its parents — the tree shows all; nodes marked +N have more not drawn` : 'the tree shows all');
+    svg.setAttribute('aria-label', model.truncated || model.from ? `Nodes of the document: ${nodes.length} drawn${model.from ? `, from ${model.from} levels down` : ''}` : 'Nodes of the document');
     if (!nodes.length) return;
     const children = new Map();
     for (const l of links) {
