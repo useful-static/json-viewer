@@ -123,7 +123,7 @@ const gr = await askW(19, 'graph', { parts: [], maxNodes: 50 });
 ok(gr.nodes && gr.nodes.length > 0 && gr.links.length > 0, 'worker graph');
 // (Repair runs in its own worker: js/repair-worker.js)
 const rw = new Worker(new URL('../js/repair-worker.js', import.meta.url), { type: 'module' });
-const rep = await new Promise((res) => { rw.onmessage = (e) => res(e.data); rw.postMessage({ id: 1, text: '{a:1,,}' }); });
+const rep = await new Promise((res) => { rw.onmessage = (e) => { if (!e.data.ready) res(e.data); }; rw.postMessage({ id: 1, text: '{a:1,,}' }); });
 rw.terminate();
 let repOk = false; try { repOk = JSON.stringify(JSON.parse(rep.text)) === '{"a":1}'; } catch { /* (not JSON) */ }
 ok(repOk && rep.droppedEmpty === true, 'worker repair');

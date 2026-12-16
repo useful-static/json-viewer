@@ -495,7 +495,7 @@ function applyParsed(res, text, opts = {}) {
     // be string" about a value fixed since, unmarked)
     for (const [id, words] of [['transformresults', 'the document changed since — run it again'], ['validateerrors', 'the document changed since — validate it again'], ['diffresults', 'the document changed since — compare it again']]) {
       const tb = $(id); if (!tb || !tb.children.length || tb.querySelector('.stale')) continue;
-      const li = fineLi(words); li.classList.add('stale'); tb.prepend(li); if (id === 'transformresults') announce(li.textContent);
+      const li = fineLi(words); li.classList.add('stale'); tb.prepend(li); announce(li.textContent); // (each panel's, not only Transform's)
     }
   }
   // (Validate's list, the inferred schema and the Share link followed no
@@ -1537,7 +1537,7 @@ async function doRepair() {
   try { rep = await repairText(orig0, gen); } catch (err) {
     // (the repairer slows with size squared: "worker timeout" said nothing of why)
     if (gen !== loadGen) return;
-    tell(err.message === 'timeout' ? 'repair did not finish in 2 minutes — it slows sharply with size (about 10 s for 1 MB with many problems): repair a smaller part' : err.message === 'stopped' ? 'repair stopped — the document is as it was' : 'repair failed: ' + err.message);
+    tell(err.message === 'timeout' ? 'repair did not finish in 2 minutes — it slows sharply with size (about 10 s for 1 MB with many problems): repair a smaller part' : err.message === 'stopped' ? 'repair stopped — the document is as it was' : /^the repairer/.test(err.message) ? err.message : 'repair failed: ' + err.message);
     return;
   }
   if (gen !== loadGen) return; // (New, or another document, since: not this one's)
@@ -1563,18 +1563,26 @@ async function doRepair() {
 }
 // Repair runs in its own worker (js/repair-worker.js), ended on Esc, after
 // 2 minutes, or by another document: the document's worker stays free
-let repairStop = null;
+// (one worker, kept between runs -- a new one per run fetched its script
+// again, and a hung server held each Repair 2 minutes, said as the
+// document's size; it says when it has loaded, so a load that never came is
+// said as that)
+let repairStop = null, repairW = null, repairReady = false;
 function repairText(text, gen) {
   return new Promise((resolve, reject) => {
-    const w = new Worker(new URL('./repair-worker.js', import.meta.url), { type: 'module' });
+    if (!repairW) { repairW = new Worker(new URL('./repair-worker.js', import.meta.url), { type: 'module' }); repairReady = false; }
+    const w = repairW;
     let done = false;
-    const end = (err, v) => { if (done) return; done = true; clearTimeout(timer); clearInterval(watch); removeEventListener('keydown', onKey, true); repairStop = null; w.terminate(); hideTell('repairing… (Esc stops it)'); if (err) reject(new Error(err)); else resolve(v); };
+    const end = (err, v, keep) => {
+      if (done) return; done = true; clearTimeout(timer); clearInterval(watch); repairStop = null;
+      if (!keep) { w.terminate(); if (repairW === w) repairW = null; }
+      hideTell('repairing… (Esc stops it)');
+      if (err) reject(new Error(err === 'timeout' && !repairReady ? 'the repairer did not load — check the connection and try again' : err)); else resolve(v);
+    };
     const timer = setTimeout(() => end('timeout'), 120000);
     const watch = setInterval(() => { if (gen !== loadGen) end('stopped'); }, 250);
-    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); end('stopped'); } };
-    addEventListener('keydown', onKey, true);
     repairStop = () => end('stopped');
-    w.onmessage = (e) => (e.data.error ? end(e.data.error) : end(null, e.data));
+    w.onmessage = (e) => { if (e.data.ready) { repairReady = true; return; } if (e.data.error) end(e.data.error, null, true); else end(null, e.data, true); };
     w.onerror = (e) => { e.preventDefault(); end('the repairer could not start'); };
     tell('repairing… (Esc stops it)', 120000);
     w.postMessage({ id: 1, text });
@@ -1701,7 +1709,7 @@ async function runJq() {
   });
   box.append(apply);
 }
-function toggleDiff() { const p = $('diffpanel'); p.hidden = !p.hidden; if (!p.hidden) focusPanel('diffpanel'); syncPressed(); }
+function toggleDiff() { const p = $('diffpanel'); p.hidden = !p.hidden; if (!p.hidden) { focusPanel('diffpanel'); $('difftext').focus(); } syncPressed(); } // (in the box to paste into, not on ×)
 // the second document: what the box holds -- or, kept out of it, a picked
 // file or a paste too large for a textarea (a 60 MB value took the browser
 // 28 s to set and read back)
@@ -1713,17 +1721,22 @@ function setDiffOther(o, label) {
   $('diffsource').textContent = o ? `Comparing against ${label} (not shown here). Type or paste in the box to compare against that instead.` : '';
   if (o) $('difftext').value = '';
 }
+let diffSeq = 0;
 async function runDiff() {
   const box = $('diffresults'); box.replaceChildren();
+  const my = ++diffSeq; // (the last run's list only: two clicks appended both)
   const req = diffOther ? (diffOther.file ? { otherFile: diffOther.file } : { otherText: diffOther.text }) : { otherText: $('difftext').value.trim() };
+  if (loading) { tell('wait for the document to load, then diff'); return; } // (it said "paste a second document")
   if ((!req.otherFile && !req.otherText) || !state.rootDesc) { tell('paste a second document to diff against'); return; }
   await flushEdits(); // (the worker compares its copy)
   // (this document with syntax errors: its tree is a guess -- "~ $.b[2]: null → 3" was of it, unsaid)
   if (state.hasError) { box.append(errLi('fix the syntax errors before diffing — the tree is a guess at what was meant')); return; }
   const gen = loadGen;
-  let r; try { r = await work('comparing…', 'diff', req); } catch (err) { if (gen === loadGen) box.append(errLi(err.message)); return; }
-  if (gen !== loadGen) return; // (another document since: not its diff)
-  if (!r.otherOk) box.append(fineLi('the second document has syntax errors; diffing its parsed structure'));
+  let r; try { r = await work('comparing…', 'diff', req); } catch (err) { if (gen === loadGen && my === diffSeq) { box.replaceChildren(errLi(err.message)); announce(err.message); } return; }
+  if (gen !== loadGen || my !== diffSeq) return; // (another document, or another run, since: not its diff)
+  box.replaceChildren();
+  // (its tree a guess, as this document's is refused: "~ $.b: 2 → null" was in neither)
+  if (!r.otherOk) { box.append(errLi('the second document has syntax errors — fix them before diffing; its tree is a guess at what was meant')); announce(box.lastChild.textContent); return; }
   box.append(fineLi(r.more ? `more than ${r.changes.length.toLocaleString()} changes (the first ${r.changes.length.toLocaleString()} found)` : `${r.changes.length} change${r.changes.length === 1 ? '' : 's'}`));
   announce(box.lastChild.textContent);
   // (300 listed: say so -- 1,200 changes read as all of them listed)
@@ -1742,8 +1755,10 @@ async function runDiff() {
     const looks = (v) => String(v).normalize('NFC').replace(/[\u00a0\u2000-\u200b\u202f\u205f\u3000]/g, ' ');
     if (c.kind === 'changed' && looks(o) === looks(n)) { o = esc(o); n = esc(n); }
     const value = c.kind === 'changed' ? `${shownText(String(o))} → ${shownText(String(n))}` : shownText(String(c.kind === 'added' ? n : o));
-    li.textContent = `${c.kind === 'added' ? '+' : c.kind === 'removed' ? '−' : '~'} ${c.path}: ${value}`;
-    li.setAttribute('aria-label', `${c.kind} ${c.path}: ${value}`); // (the kind in words, not a glyph)
+    // (the path's hidden characters shown -- a zero-width key read as "" -- and cut, as its values are)
+    const path = cutLabel(shownText(showHidden(c.path)), 300);
+    li.textContent = `${c.kind === 'added' ? '+' : c.kind === 'removed' ? '−' : '~'} ${path}: ${value}`;
+    li.setAttribute('aria-label', `${c.kind} ${path}: ${value}`); // (the kind in words, not a glyph)
     // to the node (an added one is not in this document: to its parent)
     const at = c.kind === 'added' ? c.parts.slice(0, -1) : c.parts;
     li.title = c.kind === 'added' ? 'Show where it would be added' : 'Show in the document';
@@ -2039,6 +2054,9 @@ window.addEventListener('keydown', (e) => {
     // what opened it -- one Escape closed both, the focus to the tree)
     if (!$('helpbox').hidden) { closePanel('helpbox'); return; }
     const inPanel = Object.keys(PANEL_BUTTON).find((id) => $(id).contains(document.activeElement));
+    // (a repair stops from outside the panels -- after a menu, Help, the
+    // editor's find bar: those close first, as before it ran)
+    if (repairStop && !inPanel && !e.isComposing) { repairStop(); return; } // (an IME's own Escape: its cancel, not ours)
     // (a jq run stops with its panel: its Stop was in it)
     if (jqStop && (!inPanel || inPanel === 'transformpanel')) jqStop();
     const back = inPanel && (opener.get(inPanel) || openerOf($(PANEL_BUTTON[inPanel])));

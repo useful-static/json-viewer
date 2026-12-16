@@ -34,12 +34,27 @@ export function dropEmptyElements(t) {
   return changed ? out + t.slice(from) : t;
 }
 
+// (a string's text as jsonrepair reads it: the scanner knows " and ' only,
+// and jsonrepair takes curly quotes, backticks, an unclosed string -- a ,,
+// inside one of those was dropped from the value. The dropped text's
+// repair is taken only when every string in it is the plain repair's)
+const stringsOf = (json) => { const out = []; JSON.parse(json, function (k, v) { if (typeof v === 'string') out.push(v); if (k !== '' && !Array.isArray(this)) out.push('\u0000k' + k); return v; }); return out.sort().join('\u0000'); }; // (object keys too; an array's positions are no strings)
+export function repairWith(jsonrepair, text) {
+  const pre = dropEmptyElements(text);
+  if (pre === text) return { text: jsonrepair(text), droppedEmpty: false };
+  const dropped = jsonrepair(pre);
+  let plain = null;
+  try { plain = jsonrepair(text); } catch { /* (it failed where the dropped one did not) */ }
+  if (plain === null) return { text: dropped, droppedEmpty: true };
+  return stringsOf(dropped) === stringsOf(plain) ? { text: dropped, droppedEmpty: true } : { text: plain, droppedEmpty: false };
+}
+
+if (typeof WorkerGlobalScope !== 'undefined') self.postMessage({ ready: true });
 if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
   const { id, text } = e.data;
   try {
     const { jsonrepair } = await loadLib(new URL('../vendor/jsonrepair.mjs', import.meta.url), 'Repair (jsonrepair)');
-    const pre = dropEmptyElements(text);
-    self.postMessage({ id, text: jsonrepair(pre), droppedEmpty: pre !== text });
+    self.postMessage({ id, ...repairWith(jsonrepair, text) });
   } catch (err) {
     self.postMessage({ id, error: String(err && err.message || err) });
   }

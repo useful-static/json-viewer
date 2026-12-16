@@ -484,16 +484,24 @@ function jsonlToJson(t) {
 // (whole signatures, with the bytes no text has: "RIFF,size" and "GIF8,x"
 // were CSV, "%PDF is…" text)
 const MAGIC = [[[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 'a PNG image'], [[0xff, 0xd8, 0xff], 'a JPEG image'], [[0x47, 0x49, 0x46, 0x38, -1, 0x61, -2], 'a GIF image'], [[0x25, 0x50, 0x44, 0x46, 0x2d, -3], 'a PDF'], [[0x50, 0x4b, 0x03, 0x04], 'a ZIP archive'], [[0x7f, 0x45, 0x4c, 0x46], 'a program (ELF)']];
+// (and these, by their own signatures: read as windows-1252 they opened as
+// "0 nodes" -- jq.wasm, a program, a database. Not MZ: two letters a
+// table's first cell may be; a Windows program's NULs say it)
+MAGIC.push([[0x00, 0x61, 0x73, 0x6d], 'a WebAssembly module'], [[0x7f, 0x45, 0x4c, 0x46], 'a Linux program (ELF)'], [[0x53, 0x51, 0x4c, 0x69, 0x74, 0x65, 0x20, 0x66, 0x6f, 0x72, 0x6d, 0x61, 0x74, 0x20, 0x33, 0x00], 'an SQLite database']);
 const FREE = { [-1]: (x) => x === 0x37 || x === 0x39, [-2]: () => true, [-3]: (x) => x >= 0x30 && x <= 0x39 };
-// (a .csv holding JSON: all of it JSON -- "[INFO] start,ok" starts as JSON too)
+// (a .csv holding JSON: it parses, or it ends as it began -- "[INFO]
+// start,ok" starts as JSON too, and is a table; [{"a":1},] is JSON with a
+// problem, and as a table was "0 rows", the data gone)
 function isJson(t) { try { JSON.parse(t); return true; } catch { return false; } }
+function jsonish(t) { if (isJson(t)) return true; const s = t.trim(); const a = s.replace(/^\ufeff/, '')[0], z = s[s.length - 1]; return (a === '[' && z === ']') || (a === '{' && z === '}'); }
 // (random bytes: control characters AND high ones throughout -- text with
 // controls in it, a FileMaker CSV's \x0b, a JSON text sequence's RS, NUL
 // padding, is mostly ASCII, and was refused by the controls alone)
+// (or NULs among the text: a program, a database -- not NUL padding after it)
 function looksRandom(t) {
-  const n = Math.min(t.length, 4096); let c = 0, h = 0;
-  for (let i = 0; i < n; i++) { const x = t.charCodeAt(i); if ((x < 32 && x !== 9 && x !== 10 && x !== 13 && x !== 27) || x === 127) c++; else if (x >= 128) h++; }
-  return n > 0 && c / n > 0.02 && h / n > 0.2;
+  const s = t.slice(0, 4096).replace(/\0+$/, ''), n = s.length; let c = 0, h = 0, z = 0;
+  for (let i = 0; i < n; i++) { const x = s.charCodeAt(i); if (x === 0) z++; if ((x < 32 && x !== 9 && x !== 10 && x !== 13 && x !== 27) || x === 127) c++; else if (x >= 128) h++; }
+  return n > 0 && ((c / n > 0.02 && h / n > 0.2) || (n >= 64 && z / n > 0.05));
 }
 function binaryKind(b) {
   for (const [m, name] of MAGIC) if (b.length >= m.length && m.every((x, i) => (x < 0 ? FREE[x](b[i]) : b[i] === x))) return name;
@@ -647,8 +655,8 @@ const handle = async (e) => {
       // a CSV file: its JSON text is the document (no bytes of it to hand the parser)
       // (and a table, by its text, as a paste's)
       // (only for a path that says nothing of its kind: a .json served as text/csv is JSON)
-      const asCsv = !e.data.csv && e.data.sniff && (/^text\/(csv|tab-separated-values)$/.test(fetchType) ? !startsAsJson(t) && (fetchType.endsWith('values') ? '\t' : true) : looksLikeCsv(t)); // (the delimiter last: '\t' && x was x, the tab lost)
-      const y = await convertIn(asCsv ? { ...e.data, csv: asCsv } : { ...e.data, ...(e.data.csv && startsAsJson(t) && isJson(t) ? { csv: false } : null), jsonl: e.data.sniff || e.data.jsonlHint }, t); // (a .csv whose text is JSON: JSON, as a fetch's -- it became [] of no rows)
+      const asCsv = !e.data.csv && e.data.sniff && (/^text\/(csv|tab-separated-values)$/.test(fetchType) ? !(startsAsJson(t) && jsonish(t)) && (fetchType.endsWith('values') ? '\t' : true) : looksLikeCsv(t)); // (the delimiter last: '\t' && x was x, the tab lost)
+      const y = await convertIn(asCsv ? { ...e.data, csv: asCsv } : { ...e.data, ...(e.data.csv && startsAsJson(t) && jsonish(t) ? { csv: false } : null), jsonl: e.data.sniff || e.data.jsonlHint }, t); // (a .csv whose text is JSON: JSON, as a fetch's -- it became [] of no rows)
       if (y) { t = y.text; utf8 = null; }
       const runs = wasmParse.runs, t1 = performance.now();
       const res = parseResult(t, { utf8 });
@@ -894,7 +902,7 @@ const handle = async (e) => {
   } catch (err) {
     // (a document nested past what a step can recurse -- Validate's, Diff's:
     // said as that, not as the engine's "Maximum call stack size exceeded")
-    if (err instanceof RangeError && /call stack/i.test(err.message)) { send({ id, error: cmd === 'jsonpath' ? 'the query nests too deeply — fewer parentheses or nested filters' : cmd === 'validate' ? 'validation ran out of stack — the schema refers to itself in a loop or nests too deeply, or the document nests too deeply' : `the document nests too deeply for ${cmd === 'diff' ? 'a diff' : 'this'}` }); return; }
+    if (err instanceof RangeError && /call stack/i.test(err.message)) { send({ id, error: cmd === 'jsonpath' ? 'the query nests too deeply — fewer parentheses or nested filters' : cmd === 'validate' ? 'validation ran out of stack — the schema refers to itself in a loop or nests too deeply, or the document nests too deeply' : (cmd === 'diff' ? 'one of the documents nests too deeply for a diff' : 'the document nests too deeply for this') }); return; }
     send({ id, error: String(err && err.message || err) });
   }
 };
