@@ -23,16 +23,17 @@ function placed(e) {
 const MAPS = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas']);
 // Keywords no vocabulary of 2020-12 has, said (a misspelling -- "requird" --
 // made {} "valid" in silence): its core, applicator, validation, unevaluated,
-// format, content and meta-data words, draft-07's that Ajv still reads, and
+// format, content and meta-data words, draft-07's that Ajv still reads (not
+// additionalItems: 2020-12's validator passes it unread), and
 // the annotations OpenAPI writes; "x-" vendor keys are no keywords. (Ajv's
 // strict log was tried: it threw on every "format".)
 const KNOWN = new Set(('$schema $id $ref $anchor $dynamicRef $dynamicAnchor $vocabulary $comment $defs definitions $recursiveRef $recursiveAnchor ' +
-  'allOf anyOf oneOf not if then else dependentSchemas prefixItems items contains properties patternProperties additionalProperties propertyNames additionalItems dependencies ' +
+  'allOf anyOf oneOf not if then else dependentSchemas prefixItems items contains properties patternProperties additionalProperties propertyNames dependencies ' +
   'unevaluatedItems unevaluatedProperties type enum const multipleOf maximum exclusiveMaximum minimum exclusiveMinimum maxLength minLength pattern ' +
   'maxItems minItems uniqueItems maxContains minContains maxProperties minProperties required dependentRequired format ' +
   'contentEncoding contentMediaType contentSchema title description default deprecated readOnly writeOnly examples ' +
   'nullable discriminator xml externalDocs example').split(' '));
-const SUBS = new Set(['not', 'if', 'then', 'else', 'items', 'contains', 'additionalProperties', 'propertyNames', 'additionalItems', 'unevaluatedItems', 'unevaluatedProperties', 'contentSchema']);
+const SUBS = new Set(['not', 'if', 'then', 'else', 'items', 'contains', 'additionalProperties', 'propertyNames', 'unevaluatedItems', 'unevaluatedProperties', 'contentSchema']);
 const LISTS = new Set(['allOf', 'anyOf', 'oneOf', 'prefixItems', 'items']);
 function unknownKeywords(s, out = new Set(), depth = 0) {
   if (!s || typeof s !== 'object' || Array.isArray(s) || depth > 200) return [...out];

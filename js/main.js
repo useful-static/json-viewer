@@ -2062,6 +2062,7 @@ window.addEventListener('drop', (e) => {
       return;
     }
     if (dropped) { sb.value = dropped; sb.focus(); return; }
+    tell('drop JSON text or a .json file on the schema box'); return; // (a link alone opened as the document, over the one shown)
   }
   const files = e.dataTransfer.files;
   // (text or a link dragged in: no file -- said, it did nothing; several

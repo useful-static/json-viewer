@@ -34,7 +34,9 @@ export function createTree(container, opts = {}) {
   // root): the keyboard row is found from it again whenever the rows renumber
   // -- a container above it folded, members added before it by an edit
   let selAt = null;
-  const placeOf = (r) => (r.seg.root ? { parentPath: null, index: 0, parts: [] } : r.seg.single ? null : { parentPath: r.seg.path, index: r.childIndex, parts: r.parts });
+  // (an open container's row is a segment of its own, at its index: null
+  // for it lost the keyboard row -- a fold above moved it off the selection)
+  const placeOf = (r) => (r.seg.root ? { parentPath: null, index: 0, parts: [] } : r.seg.single ? { parentPath: r.seg.path, index: r.seg.from, parts: r.seg.single.parts } : { parentPath: r.seg.path, index: r.childIndex, parts: r.parts });
   // the folded containers holding the selection (their places and depths):
   // the keyboard goes on from the deepest one in view -- one kept, folding
   // an outer one and unfolding it again lost the inner one
@@ -175,7 +177,8 @@ export function createTree(container, opts = {}) {
       const val = document.createElement('span'); val.className = 'tree-val t-' + (desc ? desc.type : 'pending'); val.textContent = desc && desc.type === 'string' ? showHidden(summary(desc)) : summary(desc);
       el.append(toggle, key, val);
       // a collapsed object says which one it is (its name, id...: hint.js)
-      if (desc && desc.hint && !isOpen) { const h = document.createElement('span'); h.className = 'tree-hint'; h.textContent = desc.hint; el.append(h); }
+      // (shown as keys and values are: a U+202E drew "gnp.exe" as "exe.png")
+      if (desc && desc.hint && !isOpen) { const h = document.createElement('span'); h.className = 'tree-hint'; h.textContent = showHidden(String(desc.hint).replace(/\r\n|[\n\r\u2028\u2029]/g, '⏎')); el.append(h); }
       if (hasChildren) toggle.addEventListener('click', (ev) => { ev.stopPropagation(); toggleRow(parts, desc, childIndex, seg); });
       el.addEventListener('click', () => { if (parts && desc) { pendingRow = null; cursorRow = row; selectedPath = partsKey(parts); const r = rowInfo(row); selAt = r ? placeOf(r) : null; onSelect(parts, desc); render(); } });
       // (not on the toggle -- its two clicks toggled it already: two quick taps

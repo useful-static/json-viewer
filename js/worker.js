@@ -584,7 +584,7 @@ async function convertIn(data, t) {
 // minutes. Any other schema here, as before: copying a 95 MB document to
 // another worker took 185% of the time, and a slow uniqueItems on 30,000
 // items was stopped, blamed on a pattern it had not
-const UNIQUE_MS = 120000; // (uniqueItems: 100,000 distinct strings took 52 s, and finished)
+const UNIQUE_MS = 100000; // (uniqueItems: 100,000 distinct strings took 52 s, and finished; under the page's 120 s request limit -- at 120 s that came first, "worker timeout")
 const VALIDATE_MS = 30000, SMALL_DOC = 20 * 1048576; // (up to it apart, so a new load stops it -- in place, a 5.5 MB uniqueItems held a paste 4 minutes; the copy costs, the worker is kept)
 let vWorker = null; // (kept between validations: a new one and its validator loaded each time cost 60 ms)
 let abortGen = 0; // (a validation asked before a new load: not run on the document gone)
@@ -609,7 +609,8 @@ function validateApart(schemaText, doc) {
       // slow link, is no pattern's cost)
       // (each cause its own limit and words: a uniqueItems stopped was blamed on a pattern it had not)
       if (e.data && e.data.ready) {
-        if (risky) t = setTimeout(() => end(reject, new Error(`validation stopped after ${VALIDATE_MS / 1000} s — a "pattern" in the schema is too costly on a value here (it backtracks): simplify it`)), VALIDATE_MS);
+        if (risky && uniq) t = setTimeout(() => end(reject, new Error(`validation stopped after ${UNIQUE_MS / 1000} s — a "pattern" (one that backtracks) or "uniqueItems" (every pair compared) in the schema is too costly here`)), UNIQUE_MS);
+        else if (risky) t = setTimeout(() => end(reject, new Error(`validation stopped after ${VALIDATE_MS / 1000} s — a "pattern" in the schema is too costly on a value here (it backtracks): simplify it`)), VALIDATE_MS);
         else if (uniq) t = setTimeout(() => end(reject, new Error(`validation stopped after ${UNIQUE_MS / 1000} s — "uniqueItems" compares every pair of items, too many here; giving "items" a type (a string, a number) makes it fast`)), UNIQUE_MS);
         return;
       }
