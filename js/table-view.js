@@ -16,7 +16,7 @@ const COL_PAD = 4; // columns drawn past each side of the view
 // RLO key read "live")
 const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff]/g;
 // ("" and " " both a blank header, "a" and "a " both a: quoted, as the graph does)
-const quoted = (k) => (k === '' || /^\s|\s$/.test(k) ? JSON.stringify(k).replace(/(?! )[\s\u00ad\u200b-\u200f\u2060\ufeff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')) : k); // (" " and "\u00a0" told apart; " café" as written)
+const quoted = (k) => (k === '' || /^[\s\p{C}\p{Default_Ignorable_Code_Point}\u2800]|[\s\p{C}\p{Default_Ignorable_Code_Point}\u2800]$/u.test(k) ? JSON.stringify(k).replace(/(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu, (c) => [...c.split('')].map((u) => '\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join('')) : k); // (" " and "\u00a0" told apart; " café" as written)
 const shownKey = (k0) => ((k) => (k.length > 200 ? cutText(String(k), 200) + '…' : String(k)).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>'))(quoted(String(k0)));
 const NOT_ARRAY = 'Not an array. Select an array (in the tree or the code) to see it as a table.';
 let tableSeq = 0;

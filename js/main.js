@@ -451,7 +451,7 @@ function applyParsed(res, text, opts = {}) {
   // Ctrl+Z -- comes as opts.bom)
   // (an undoable change in the editor -- Repair, Format -- keeps them: its own
   // Ctrl+Z gives back the original, which then went out as LF, no BOM)
-  if (!opts.fromEdit && !opts.lfCopy && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : text.includes('\r\n'); if (!opts.keepCrlf) state.crOnly = !state.crlf && text.includes('\r') && !text.includes('\n'); state.orig = opts.keepCrlf && state.crlf && !text.includes('\r') ? text.replace(/\n/g, '\r\n') : text; typedDoc = false; keptText = null; pasteTyped = false; /* (what the box held is not this document) */ state.bom = !!(res.bom || opts.bom || (opts.undoable && state.bom)) && !res.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
+  if (!opts.fromEdit && !opts.lfCopy && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : text.includes('\r\n'); if (!opts.keepCrlf) state.crOnly = !state.crlf && text.includes('\r') && !text.includes('\n'); state.orig = opts.keepCrlf && state.crlf && !text.includes('\r') ? text.replace(/\n/g, '\r\n') : opts.keepCrlf && state.crOnly && !text.includes('\r') ? text.replace(/\n/g, '\r') : text; /* (CR alone too: read-only Format wrote LF) */ typedDoc = false; keptText = null; pasteTyped = false; /* (what the box held is not this document) */ state.bom = !!(res.bom || opts.bom || (opts.undoable && state.bom)) && !res.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
   if (!opts.fromEdit && code.isEditor && text.includes('\r')) {
     const lf = toLF(text);
     // (a load still, to its end: an edit to the old text meanwhile is dropped,
@@ -585,6 +585,8 @@ function applyParsed(res, text, opts = {}) {
   // (the editor on from an earlier document: a 10 MB YAML opened in it, 29 s a
   // key -- read-only, said; Edit then still opens it, warned)
   else if (!opts.fromEdit && state.editMode && state.kind === 'yaml' && state.len > YAML_EDIT_DEFAULT_MAX) { toggleEdit().then(() => tell(yamlSlowText(), 8000)); }
+  // (on a fresh page too: one that would have opened in the editor, read-only, nothing said)
+  else if (!opts.fromEdit && !state.editMode && state.kind === 'yaml' && state.len > YAML_EDIT_DEFAULT_MAX && state.len <= EDIT_DEFAULT_MAX && editByDefault()) tell(yamlSlowText(), 8000);
 }
 
 // a worker request the user waits on: the loader (busy.js) if it runs long
@@ -2124,7 +2126,7 @@ $('shelfname').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.p
 $('help').addEventListener('click', () => { $('helpbox').hidden = !$('helpbox').hidden; if (!$('helpbox').hidden) focusPanel('helpbox'); });
 $('helpclose').addEventListener('click', () => closePanel('helpbox'));
 // (open again over the list it had: expanded again -- closing said it collapsed, nothing said it was back)
-const searchShown = () => $('searchinput').setAttribute('aria-expanded', String([...$('searchresults').children].some((li) => li.tagName === 'LI' && !li.classList.contains('sr-none'))));
+const searchShown = () => $('searchinput').setAttribute('aria-expanded', String($('searchresults').dataset.q === $('searchinput').value.trim() && [...$('searchresults').children].some((li) => li.tagName === 'LI' && !li.classList.contains('sr-none'))));
 $('searchtoggle').addEventListener('click', () => { const p = $('search'); p.hidden = !p.hidden; if (!p.hidden) { searchShown(); $('searchinput').focus(); const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q); } syncPressed(); });
 $('searchclose').addEventListener('click', () => closePanel('search'));
 // (a repeated key's path reads its last member -- as JSON readers keep it --
@@ -2431,7 +2433,8 @@ addEventListener('beforeprint', () => {
   if (!t) return;
   // (direction controls shown by code point, as the tree shows them: U+202E printed
   // the rest of the line backwards, "USD 0001" as 1000 -- the paper said another thing)
-  const p = (t.length > PRINT_MAX ? t.slice(0, PRINT_MAX) : t).replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
+  const cut = PRINT_MAX - (t.length > PRINT_MAX && /[\ud800-\udbff]/.test(t[PRINT_MAX - 1]) ? 1 : 0); // (not half an emoji)
+  const p = (t.length > PRINT_MAX ? t.slice(0, cut) : t).replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
   $('printdoc').textContent = t.length > PRINT_MAX ? p + `\n\n… (the first ${fmtBytes(PRINT_MAX)} of ${fmtBytes(t.length)} printed — Download for the whole document)` : p;
   document.documentElement.classList.add('printing-doc');
 });

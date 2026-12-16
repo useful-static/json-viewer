@@ -48,7 +48,8 @@ export function looksLikeYaml(text) {
     const openValue = /^"(?:[^"\\\n]|\\.)*"[ \t]*:[ \t]*"(?:[^"\\\n]|\\.)*$/m.test(/^[^\n]*/.exec(s)[0]);
     return /^"(?:[^"\\\n]|\\.)*"[ \t]*:(?:[ \t]|\r?\n|$)/.test(s) && !/,[ \t]*(?:\r?\n|$)/.test(head) && !/^[^\n]*,[ \t]*"/.test(head) && !openValue;
   }
-  return /^---(\s|$)/.test(s) || /^[^\s#{[\]},][^\n]*?:(\s|$)/m.test(s) || /^\s*- \S/m.test(s);
+  // ("? key" then ": value": an explicit-key map, taken for broken JSON)
+  return /^---(\s|$)/.test(s) || /^[^\s#{[\]},][^\n]*?:(\s|$)/m.test(s) || /^\s*- \S/m.test(s) || /^\?[ \t][^\n]*\r?\n[ \t]*:(\s|$)/m.test(s);
 }
 
 export const isYamlName = (name) => /\.ya?ml$/i.test(String(name || '').replace(/[?#].*$/, ''));
@@ -84,25 +85,49 @@ const EXACT_DUPS_MAX = 65536;
 // 999 "- " levels): past YAML_NEST it is refused before.
 const YAML_NEST = 800;
 function nestBound(text) {
-  let max = 0, flow = 0;
+  // (a bracket counted only where it opens a flow collection -- a value's
+  // start, or inside one: a "[" in a quoted string, a comment, a plain
+  // scalar or a block scalar's body opened nothing, and 800 of them across
+  // a CI file refused it whole)
+  let max = 0, flow = 0, quote = 0, block = -1;
   const stack = [];
   for (let i = 0, n = text.length; i < n;) {
     let j = text.indexOf('\n', i); if (j < 0) j = n;
     let p = i;
     while (p < j && text.charCodeAt(p) === 32) p++;
-    const c = text.charCodeAt(p);
-    if (p < j && c !== 35 && c !== 13) { // (not blank, not a comment)
+    const c = text.charCodeAt(p), blank = p >= j || c === 13;
+    if (block >= 0 && (blank || p - i > block)) { i = j + 1; continue; } // (a block scalar's body)
+    block = -1;
+    if (!quote && !flow && !blank && c !== 35) { // (not blank, not a comment)
       const ind = p - i;
       while (stack.length && ind < stack[stack.length - 1]) stack.pop();
       if (!stack.length || ind > stack[stack.length - 1]) stack.push(ind);
-      let d = 0;
-      for (;;) {
-        const x = text.charCodeAt(p);
-        if ((x === 45 || x === 63) && (text.charCodeAt(p + 1) === 32 || p + 1 === j)) { d++; p += 2; while (p < j && text.charCodeAt(p) === 32) p++; } else break;
-      }
-      for (let q = p; q < j; q++) { const x = text.charCodeAt(q); if (x === 91 || x === 123) { flow++; if (stack.length + d + flow > max) max = stack.length + d + flow; } else if ((x === 93 || x === 125) && flow) flow--; }
-      if (stack.length + d + flow > max) max = stack.length + d + flow;
     }
+    let d = 0; const lineInd = p - i;
+    if (!quote && !flow) for (;;) {
+      const x = text.charCodeAt(p);
+      if ((x === 45 || x === 63) && (text.charCodeAt(p + 1) === 32 || p + 1 === j)) { d++; p += 2; while (p < j && text.charCodeAt(p) === 32) p++; } else break;
+    }
+    let start = true;
+    for (let q = p; q < j; q++) {
+      const x = text.charCodeAt(q);
+      if (quote) {
+        if (x === 92 && quote === 34) q++;
+        else if (x === quote) { if (quote === 39 && text.charCodeAt(q + 1) === 39) q++; else { quote = 0; start = false; } }
+        continue;
+      }
+      if (x === 32 || x === 9 || x === 13) continue;
+      if (x === 35 && (q === p || text.charCodeAt(q - 1) === 32 || text.charCodeAt(q - 1) === 9)) break; // (a comment)
+      if ((x === 34 || x === 39) && start) { quote = x; continue; }
+      if ((x === 91 || x === 123) && (start || flow)) { flow++; start = true; if (stack.length + d + flow > max) max = stack.length + d + flow; continue; }
+      if ((x === 93 || x === 125) && flow) { flow--; start = false; continue; }
+      if (flow && x === 44) { start = true; continue; }
+      if (x === 58 && (q + 1 === j || text.charCodeAt(q + 1) === 32 || text.charCodeAt(q + 1) === 13 || (flow && (text.charCodeAt(q + 1) === 44 || text.charCodeAt(q + 1) === 93 || text.charCodeAt(q + 1) === 125)))) { start = true; continue; }
+      if (start && !flow && (x === 124 || x === 62)) { block = lineInd; break; } // (| or >: the lines below, more indented, are its text)
+      if (start && (x === 38 || x === 33)) { while (q + 1 < j && text.charCodeAt(q + 1) !== 32) q++; continue; } // (&anchor, !tag: the value comes after)
+      start = false;
+    }
+    if (stack.length + d + flow > max) max = stack.length + d + flow;
     i = j + 1;
   }
   return max;
