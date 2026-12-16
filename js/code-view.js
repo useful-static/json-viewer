@@ -201,8 +201,12 @@ export function createCode(container, opts = {}) {
   container.addEventListener('copy', (e) => {
     const sel = document.getSelection();
     let text = null;
-    if (selectAll) text = src;
-    else if (sel && sel.rangeCount && !sel.isCollapsed) {
+    // (all, while the selection is still Ctrl+A's -- the layer's whole contents --
+    // focus gone and back or not; another selection is its own)
+    const r0 = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
+    if (selectAll && r0 && r0.startContainer === layer && r0.endContainer === layer) text = src;
+    else if (selectAll) selectAll = false;
+    if (text == null && sel && sel.rangeCount && !sel.isCollapsed) {
       const a = offsetAt(sel.anchorNode, sel.anchorOffset), b = offsetAt(sel.focusNode, sel.focusOffset);
       if (a != null && b != null) text = src.slice(Math.min(a, b), Math.max(a, b));
     }
@@ -210,7 +214,6 @@ export function createCode(container, opts = {}) {
     e.clipboardData.setData('text/plain', text); e.preventDefault();
   }, live);
   container.addEventListener('pointerdown', () => { selectAll = false; }, live);
-  container.addEventListener('focusout', () => { selectAll = false; }, live);
   container.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'a') {
       e.preventDefault(); selectAll = true;

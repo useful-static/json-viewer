@@ -16,7 +16,7 @@ const COL_PAD = 4; // columns drawn past each side of the view
 // RLO key read "live")
 const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff]/g;
 // ("" and " " both a blank header, "a" and "a " both a: quoted, as the graph does)
-const quoted = (k) => (k === '' || /^\s|\s$/.test(k) ? JSON.stringify(k) : k);
+const quoted = (k) => (k === '' || /^\s|\s$/.test(k) ? JSON.stringify(k).replace(/[^\x20-\x7e]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')) : k); // (" " and "\u00a0" told apart)
 const shownKey = (k0) => ((k) => (k.length > 200 ? cutText(String(k), 200) + '…' : String(k)).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>'))(quoted(String(k0)));
 const NOT_ARRAY = 'Not an array. Select an array (in the tree or the code) to see it as a table.';
 let tableSeq = 0;
@@ -103,7 +103,12 @@ export function createTable(container, opts = {}) {
     const t = cur.r >= 0 ? cellText(cur.r, cur.c) : ''; if (!t || !e.clipboardData) return;
     e.clipboardData.setData('text/plain', t); e.preventDefault();
   });
-  container.addEventListener('focus', () => { if (cur.r < 0 && total) { cur = { r: Math.max(0, selRow), c: 0 }; render(); } });
+  // (focused by a press: the click that follows sets the cursor -- drawn again
+  // here, its rows replaced between press and release, the click never came)
+  let pressed = false;
+  container.addEventListener('pointerdown', () => { pressed = true; }, true);
+  if (typeof addEventListener === 'function') addEventListener('pointerup', () => { pressed = false; }, true);
+  container.addEventListener('focus', () => { if (!pressed && cur.r < 0 && total) { cur = { r: Math.max(0, selRow), c: 0 }; render(); } });
   body.addEventListener('scroll', () => { head.scrollLeft = body.scrollLeft; requestAnimationFrame(render); });
   // (the columns drawn are those in view: a wider pane shows more of them --
   // drawn again on a resize, not only on a scroll)
@@ -183,6 +188,8 @@ export function createTable(container, opts = {}) {
       container.setAttribute('role', note.hidden ? 'grid' : 'region'); // (the note is a paragraph: no child of a table)
       head.setAttribute('role', note.hidden ? 'row' : 'none'); body.setAttribute('role', note.hidden ? 'rowgroup' : 'none'); // (nor rows in a region)
       res.rows.forEach((row, i) => cache.set(from + i, row));
+      // (the cursor within the rows and columns there are: past them after an edit, Enter picked nothing)
+      if (cur.r >= 0 && total > 0) cur = { r: Math.min(cur.r, total - 1), c: Math.max(0, Math.min(cur.c, shownCols - 1)) };
       // (the rows far from here dropped: scrolled to the end of 100k rows x 1000
       // columns, it held 395 MB, and 84 MB after the table closed)
       if (cache.size > 6 * WINDOW) for (const k of cache.keys()) if (k < from - 2 * WINDOW || k > from + 3 * WINDOW) cache.delete(k);

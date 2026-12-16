@@ -43,16 +43,21 @@ export function createGraph(container, opts = {}) {
   // 28,738 px wide with no way to see it whole)
   let zoom = 1, gw = 0, gh = 0;
   const applyZoom = () => { if (!gw) return; svg.setAttribute('width', Math.round(gw * zoom)); svg.setAttribute('height', Math.round(gh * zoom)); };
-  const zoomTo = (z, cx = 0, cy = 0) => {
+  // (the point under the pointer kept, measured on the drawing itself: the
+  // note above it moved the point 65 px in six steps)
+  const zoomTo = (z, x = null, y = null) => {
     const old = zoom; zoom = Math.max(0.05, Math.min(3, z)); if (zoom === old) return;
-    const k = zoom / old, sl = container.scrollLeft + cx, st = container.scrollTop + cy;
-    applyZoom(); container.scrollLeft = sl * k - cx; container.scrollTop = st * k - cy;
+    const r = svg.getBoundingClientRect(), c = container.getBoundingClientRect();
+    const px = (x ?? c.left + container.clientWidth / 2) - r.left, py = (y ?? c.top + container.clientHeight / 2) - r.top;
+    const k = zoom / old;
+    applyZoom(); container.scrollLeft += px * (k - 1); container.scrollTop += py * (k - 1);
   };
   container.addEventListener('wheel', (e) => {
     if (!(e.ctrlKey || e.metaKey) || !gw) return;
     e.preventDefault();
-    const r = container.getBoundingClientRect();
-    zoomTo(zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15), e.clientX - r.left, e.clientY - r.top);
+    // (by how far it turned: a pinch's many small steps were 15% each, 3x at once)
+    const d = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
+    zoomTo(zoom * Math.exp(-Math.max(-300, Math.min(300, d)) * 0.0015), e.clientX, e.clientY);
   }, { passive: false });
   container.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || !gw) return;
@@ -191,5 +196,6 @@ export function createGraph(container, opts = {}) {
   return {
     setModel, select,
     clear() { svg.replaceChildren(); byParts.clear(); note.hidden = true; gw = 0; zoom = 1; },
+    resetZoom() { zoom = 1; applyZoom(); }, // (another document: at its own size)
   };
 }

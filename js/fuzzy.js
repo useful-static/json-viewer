@@ -24,6 +24,7 @@ export function fold(x) {
   x = x.toLowerCase();
   if (x.indexOf('ς') >= 0) x = x.replace(/ς/g, 'σ');
   if (x.indexOf('ß') >= 0) x = x.replace(/ß/g, 'ss');
+  if (x.indexOf('ı') >= 0) x = x.replace(/ı/g, 'i'); // (dotless ı as i: ILIK, lower case "ilik", did not find "ılık")
   return MARK.test(x) ? x.normalize('NFC') : x;
 }
 export const isMark = (code) => (code >= 0x300 && code <= 0x36f) || (code >= 0x1ab0 && code <= 0x1aff) || (code >= 0x1dc0 && code <= 0x1dff) || (code >= 0x20d0 && code <= 0x20ff) || (code >= 0xfe20 && code <= 0xfe2f) || code === 0x3099 || code === 0x309a || (code >= 0x1100 && code <= 0x11ff); // (as MARK: the compact search's pre-filter skipped them)
@@ -50,7 +51,9 @@ export function fuzzyScorer(query) {
     // German prose ran at 140% of its time before, folding prefixes for
     // matches it then dropped)
     if (t.length === text.length) { atNow = at; pendT = null; } else { pendT = text; pendF = t; pendAt = at; }
-    return bs + (t === q ? 10 : 0) - Math.floor(t.length / 8); // (the exact key first: "foo" over "fooBar")
+    // (the exact key first: "foo" over "fooBar"; a long text charged at most 16 --
+    // "timeout" whole in an 840-character text came after its letters scattered in keys)
+    return bs + (t === q ? 10 : 0) - Math.min(16, Math.floor(t.length / 8));
   };
   let rFirst = -1, rLast = -1;
   let atNow = 0, pendT = null, pendF = '', pendAt = 0;

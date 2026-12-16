@@ -277,6 +277,7 @@ button.selpath:hover { text-decoration: underline; }
 .table-guess { margin: 0; padding: 4px 10px; color: var(--err); font-size: 12px; border-bottom: 1px solid var(--line); }
 .table-td.cursor { outline: 2px solid var(--accent); outline-offset: -2px; }
 #tablepane:focus { outline: none; }
+#tablepane:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; } /* (a note shown, no cell: the focus seen) */
 #tablepane:focus-visible .table-td.cursor { outline-width: 3px; }
 .table-spacer { width: 1px; }
 .table-layer { position: absolute; top: 0; left: 0; right: 0; }

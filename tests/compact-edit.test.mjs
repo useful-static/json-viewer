@@ -161,7 +161,8 @@ function strictChain(mode) {
   }
   const tally = `spliced ${spliced}, spliced with new errors ${broke}, INVALID ${invalid}, declined ${declined} (of which the text parsed: ${renested})`;
   // each path must actually carry its share, not decline them all
-  assert.ok(spliced > 150 && broke > 100 && invalid > 0 && renested > 0, tally);
+  // (the chain's mix moves with the recovery: a missing value leaves its , } ] to the container)
+  assert.ok(spliced > 140 && broke > 100 && invalid > 0 && renested > 0, tally);
   return tally;
 }
 
@@ -214,7 +215,7 @@ function looseChain(mode) {
   }
   const tally = `${started} broken documents; spliced ${spliced} (into a tree with errors ${looseSpliced}, of which left none ${fixed}), INVALID ${invalid}`;
   // (a chain that repairs its document goes on splicing into a valid tree)
-  assert.ok(started >= 6 && looseSpliced > 60 && fixed > 0 && invalid > 50, tally);
+  assert.ok(started >= 6 && looseSpliced > 60 && fixed > 0 && invalid > 40, tally);
   return tally;
 }
 
@@ -300,7 +301,9 @@ test('parseLoose and parse keep at most 100,000 problems, count the rest; an edi
   const t = '{' + 'a,'.repeat(100000) + '}';
   const c = parseLoose(t);
   assert.equal(c.errors.length, 100000);
-  assert.equal(c.errors.length + c.errorsCut, 300000 - 1); // (three per "a,": the reviewer's 1.5 a char)
+  // (four per "a,": key, unquoted, no colon, and a repeat of "a" -- each "a" its own
+  // member since a missing value leaves the , to the object; every other one was swallowed)
+  assert.equal(c.errors.length + c.errorsCut, 400000);
   assert.equal(c.ok, false);
   const p = parse(t);
   assert.equal(p.errors.length, 100000);

@@ -826,7 +826,7 @@ export function parseLoose(text, range = null) {
     strClean = clean;
     return out;
   }
-  function value(depth) {
+  function value(depth, close = 0) {
     if (depth > MAX_DEPTH) {
       error(`nesting deeper than ${MAX_DEPTH} levels`);
       resync(125);
@@ -863,6 +863,11 @@ export function parseLoose(text, range = null) {
     }
     const whole = String.fromCodePoint(text.codePointAt(pos)); // (the whole character, as json-parse.js)
     error(`unexpected character ${UNSEEN.test(whole) ? showUnseen(whole) : JSON.stringify(whole)}: a value was expected`);
+    // (a missing value -- {"a": , "b": 1}, [1,,3] -- leaves the , } ] to its
+    // container: taken as the value's, the member after it was lost, "b"
+    // not in the tree or a search, a second error said)
+    // (its own container's closer only: [} taken so, nothing ever took the })
+    if (close && (c === 44 || c === close)) return errorNode(s);
     pos += whole.length;
     return errorNode(s);
   }
@@ -916,9 +921,10 @@ export function parseLoose(text, range = null) {
         if (key !== null) warn(`unquoted key "${showUnseen(bare.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ''))}"`, ks);
       }
       ws();
-      if (text.charCodeAt(pos) === 58) pos++;
-      else error('expected ":" after object key');
-      const v = value(depth + 1);
+      // (no ":" and no value -- {a,b}: the colon's error says it, as json-parse.js)
+      let v;
+      if (text.charCodeAt(pos) === 58) { pos++; v = value(depth + 1, 125); }
+      else { error('expected ":" after object key'); const ch = text.charCodeAt(pos); v = ch === 44 || ch === 125 ? errorNode() : value(depth + 1, 125); }
       keyStart[v] = ks;
       if (!keyClean) keys.set(v, key);
       if (key !== null) {
@@ -953,7 +959,7 @@ export function parseLoose(text, range = null) {
       ws();
       if (pos >= n) { error('unterminated array: missing ]', s); break; }
       if (text.charCodeAt(pos) === 93) { pos++; break; }
-      const v = value(depth + 1);
+      const v = value(depth + 1, 93);
       if (last < 0) first[id] = v; else next[last] = v;
       last = v; cnt++;
       ws();
@@ -1003,9 +1009,10 @@ export function parseLoose(text, range = null) {
         if (key !== null) warn(`unquoted key "${showUnseen(bare.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ''))}"`, ks);
       }
       ws();
-      if (text.charCodeAt(pos) === 58) pos++;
-      else error('expected ":" after object key');
-      const v = value(range.depth);
+      // (no ":" and no value -- {a,b}: the colon's error says it, as json-parse.js)
+      let v;
+      if (text.charCodeAt(pos) === 58) { pos++; v = value(range.depth, 125); }
+      else { error('expected ":" after object key'); const ch = text.charCodeAt(pos); v = ch === 44 || ch === 125 ? errorNode() : value(range.depth, 125); }
       keyStart[v] = ks;
       if (!keyClean) keys.set(v, key);
       if (key !== null) { if (inRun.has(key)) return null; inRun.add(key); }
@@ -1047,7 +1054,7 @@ export function parseLoose(text, range = null) {
       if (stop >= 0) { if (pos === stop) break; if (pos > stop) return null; }
       if (pos >= n) return null; // unterminated
       if (text.charCodeAt(pos) === 93) { pos++; closed = true; break; }
-      const v = value(range.depth);
+      const v = value(range.depth, 93);
       if (last < 0) tf = v; else next[last] = v;
       last = v; cnt++;
       ws();

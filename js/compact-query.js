@@ -64,6 +64,7 @@ export function searchC(c, query, opts = {}) {
       if (code === 0xdf || code === 0x1e9e || isMark(code)) return true; // (ß, an accent apart: folded with their neighbours -- the scorer says)
       if (code < 128) { if ((code >= 65 && code <= 90 ? code + 32 : code) === q[qi]) qi++; continue; }
       if (code === 0x3a3 || code === 0x3c2) { if (q[qi] === 0x3c3) qi++; continue; }
+      if (code === 0x131) { if (q[qi] === 105) qi++; continue; } // (dotless ı as i, as fold has it)
       if (code >= 0xff01 && code <= 0xff5e) { const a = code - 0xfee0; if ((a >= 65 && a <= 90 ? a + 32 : a) === q[qi]) qi++; continue; } // (full-width, folded as ASCII)
       const pair = code >= 0xd800 && code < 0xdc00 && i + 1 < to && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00;
       const l = text.slice(i, pair ? i + 2 : i + 1).toLowerCase();

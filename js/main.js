@@ -555,6 +555,7 @@ function applyParsed(res, text, opts = {}) {
   // (Format, Minify, Repair -- the same document's tree kept: its rows read again where the view is)
   if (opts.keepTree && !opts.fromEdit && state.tableView) table.refresh(nearestArray(state.selectedParts || []));
   else if (!opts.fromEdit || !state.tableView) table.forget();
+  if (!opts.keepTree && !opts.fromEdit) graph.resetZoom();
   if (opts.fromEdit) {
     const parts = state.selectedParts;
     ask('locate', { parts }).then((r) => {
@@ -570,9 +571,10 @@ function applyParsed(res, text, opts = {}) {
           state.selectedParts = np; state.selectedPath = formatPath(np); state.selectedDesc = h && h.hit ? h.hit.desc || null : null;
           showPath(np);
           if (state.graphView) graph.select(np);
+          if (state.tableView) table.refresh(nearestArray(np)); // (the renamed array's: the old path read "Not an array")
         }, () => {});
       }
-      if (state.tableView) table.refresh(nearestArray(parts));
+      else if (state.tableView) table.refresh(nearestArray(parts));
     }, () => {});
   }
   // (past 1 MiB a YAML one read-only, whatever it did on opening: an edit
@@ -708,9 +710,9 @@ function toldFrom(f) {
 
 function renderLint() {
   const errs = state.errors, n = state.errorsTotal ?? errs.length;
-  $('lintcount').textContent = n ? `${n}` : '';
+  $('lintcount').textContent = n ? n.toLocaleString() : ''; // (grouped, as the list's note: "120000" beside "120,000")
   // the icons-only bar hides the label, so the count is in the name too
-  $('linttoggle').setAttribute('aria-label', n ? `Problems (${n})` : 'Problems');
+  $('linttoggle').setAttribute('aria-label', n ? `Problems (${n.toLocaleString()})` : 'Problems');
   $('lint').hidden = n === 0;
   $('linttoggle').setAttribute('aria-expanded', String(n > 0 && !$('lintlist').hidden)); // (as shown: "expanded" with the bar hidden and no problems)
   $('lintlist').replaceChildren(...firstProblems(errs, 200).map((e) => {
@@ -1336,6 +1338,7 @@ function newDoc() {
   syncEditButtons();
   setKind('json');
   state.text = ''; state.len = 0; state.rootDesc = null; state.errors = []; state.errorsTotal = 0; state.hasError = false; state.selectedPath = null; state.selectedParts = []; state.selectedDesc = null; state.tableView = false; state.graphView = false;
+  renderLint(); // (the last document's "Problems 1" stood on the empty page)
   code.clear(); tree.clear(); table.clear(); graph.clear();
   $('tablepane').hidden = true; $('graphpane').hidden = true; $('tree').hidden = false;
   $('insightpanel').hidden = true; $('schemapanel').hidden = true; $('transformpanel').hidden = true; $('diffpanel').hidden = true; $('shelfpanel').hidden = true;
@@ -1382,7 +1385,9 @@ async function runSearch(q) {
     li.addEventListener('click', () => { if (box.dataset.stale) { tell('the document changed — searching again'); return; } tree.select(m.parts); }); // (a row of the text before an edit selected another node)
     return li;
   }));
-  if (!res.matches.length) box.innerHTML = '<li class="sr-none">no match</li>';
+  if (!res.matches.length) { box.innerHTML = '<li class="sr-none" role="none">no match</li>'; } // (no option of the listbox)
+  // (a document with syntax errors: its results are of the tree recovered -- said, as Insight says it)
+  if (state.hasError) box.prepend(fineLi('the document has syntax errors — these results are from a guess at what was meant'));
   // (cut, said -- as JSONPath's list says it)
   else if (res.matches.length > 200) box.append(fineLi(`the best 200 matches shown${res.matches.length >= 500 ? ' (of 500 or more)' : ` of ${res.matches.length}`} — a longer query narrows them`));
   announce(res.matches.length > 200 ? box.lastChild.textContent : res.matches.length ? `${res.matches.length} match${res.matches.length === 1 ? '' : 'es'}` : 'no match', { key: 'search', ms: 900 }); // (the list's own words when it is cut)
@@ -2338,6 +2343,7 @@ window.addEventListener('keydown', (e) => {
     if (jqStop && (!inPanel || inPanel === 'transformpanel')) jqStop();
     const back = inPanel && (opener.get(inPanel) || openerOf($(PANEL_BUTTON[inPanel])));
     if (inPanel) $(inPanel).hidden = true, syncPressed(); else closePanels(); // (the panel the focus is in; from outside them, all)
+    if (inPanel === 'search') { $('searchinput').setAttribute('aria-expanded', 'false'); $('searchinput').removeAttribute('aria-activedescendant'); } // (collapsed with its panel, as closePanel does)
     if (back && back.isConnected && back.getClientRects().length > 0) back.focus(); // (shown: offsetParent is null for a fixed one too)
     else if (inPanel) $('tree').focus();
   }
@@ -2347,6 +2353,8 @@ window.addEventListener('keydown', (e) => {
 function closePanel(id) {
   const p = $(id), inside = p.contains(document.activeElement);
   p.hidden = true; syncPressed();
+  // (its combobox collapsed with it: Escape left aria-expanded true over a hidden list)
+  if (id === 'search') { $('searchinput').setAttribute('aria-expanded', 'false'); $('searchinput').removeAttribute('aria-activedescendant'); }
   if (!inside) return;
   const back = opener.get(id) || openerOf($(PANEL_BUTTON[id]));
   if (back && back.isConnected && back.getClientRects().length > 0) back.focus(); else focusShownView();

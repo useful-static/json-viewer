@@ -130,7 +130,7 @@ class Parser {
     return node;
   }
 
-  parseValue(depth) {
+  parseValue(depth, close = '') {
     if (depth > MAX_DEPTH) {
       this.error(`nesting deeper than ${MAX_DEPTH} levels`);
       this.resync('}');
@@ -155,6 +155,8 @@ class Parser {
     // (the whole character: 😀 was its first half, and a second error at its second)
     const whole = String.fromCodePoint(this.text.codePointAt(this.pos));
     this.error(`unexpected character ${UNSEEN.test(whole) ? showUnseen(whole) : JSON.stringify(whole)}: a value was expected`);
+    // (a missing value: the , } ] left to its container -- as json-compact.js)
+    if (close && (whole === ',' || whole === close)) return this.errorNode(start);
     this.advance();
     if (whole.length === 2) this.advance();
     return this.errorNode(start);
@@ -202,9 +204,11 @@ class Parser {
         if (key !== null) this.warn(`unquoted key "${showUnseen(bare.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ''))}"`, keyStart);
       }
       this.skipWs();
-      if (this.peek() === ':') this.advance();
-      else this.error('expected ":" after object key');
-      const value = this.parseValue(depth + 1);
+      // (no ":" and no value -- {a,b}: the colon's error says it; a second,
+      // "a value was expected", for the same gap was noise)
+      let value;
+      if (this.peek() === ':') { this.advance(); value = this.parseValue(depth + 1, '}'); }
+      else { this.error('expected ":" after object key'); value = this.peek() === ',' || this.peek() === '}' ? this.errorNode() : this.parseValue(depth + 1, '}'); }
       if (key !== null) {
         if (only === null && !seen) only = key;
         else {
@@ -239,7 +243,7 @@ class Parser {
       this.skipWs();
       if (this.eof()) { this.error('unterminated array: missing ]', start); break; }
       if (this.peek() === ']') { this.advance(); break; }
-      children.push(this.parseValue(depth + 1));
+      children.push(this.parseValue(depth + 1, ']'));
       this.skipWs();
       const ch = this.peek();
       if (ch === ',') { this.advance(); this.skipWs(); if (this.peek() === ']') { this.error('trailing comma in array'); this.advance(); break; } continue; }
