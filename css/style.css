@@ -149,6 +149,8 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; position: relative
 /* (a long key cut, the value kept in view: a 120-character key left the value
    0 px wide on a phone) */
 .tree-key { color: var(--tk-key); flex: 0 1 auto; min-width: 2ch; max-width: 65%; overflow: hidden; text-overflow: ellipsis; unicode-bidi: isolate; }
+.code-hid { display: inline-block; font-size: 0; } /* (its direction kept in its box) */
+.code-hid::before { content: '<U+' attr(data-u) '>'; font-size: 11px; color: var(--muted); }
 .tree-hint { unicode-bidi: isolate; margin-left: 8px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 .tree-val { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 4ch; unicode-bidi: isolate; }
 .tree-val.t-string { color: var(--tk-str); } .tree-val.t-number { color: var(--tk-num); }

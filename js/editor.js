@@ -27,7 +27,7 @@ export async function createEditor(container, opts = {}) {
   // ChangeSet against the text the caller last handed over (setText). The
   // caller ships these to the worker, which holds that text too, so a pause in
   // typing never builds or copies the whole document on the main thread.
-  let pending = null;
+  let pending = null, composeWaiting = false;
   // the language (JSON or YAML) in a compartment: a document of the other
   // kind reconfigures it, and a new state (setText) starts in the current one
   let language = opts.language === 'yaml' ? 'yaml' : 'json';
@@ -169,7 +169,8 @@ export async function createEditor(container, opts = {}) {
       if (!u.docChanged || suppress) return;
       bigRedo = null; // (an edit after an Undo: no Redo, as the editor's own)
       pending = pending ? pending.compose(u.changes) : u.changes;
-      if (opts.onChange) opts.onChange();
+      // (not mid-composition: an IME's uncommitted "にほ" was parsed; at its end, once)
+      if (opts.onChange) { if (u.view.composing) composeWaiting = true; else opts.onChange(); }
     }),
     // the read-only view's look, from the page's CSS variables, so the editor
     // follows the theme (CodeMirror's defaults are light-only: a white gutter
@@ -212,6 +213,7 @@ export async function createEditor(container, opts = {}) {
     }),
   ];
   const view = new EditorView({ parent: container, state: EditorState.create({ doc: '', extensions: extensions() }) });
+  view.contentDOM.addEventListener('compositionend', () => { if (composeWaiting) { composeWaiting = false; setTimeout(() => { if (opts.onChange) opts.onChange(); }, 0); } });
   // a whole-text step kept out of the history (BIG_STEP): a fresh state, the
   // text before it in the one slot (and Undo's in a redo slot), with what a
   // fresh state loses put back: the caret's line (or the selection the slot
@@ -270,9 +272,10 @@ export async function createEditor(container, opts = {}) {
   function redoBig() { if (!bigRedo) return false; const s0 = bigRedo; bigRedo = null; bigUndo = swapBig(s0); return true; }
   const clamp = (n) => Math.max(0, Math.min(n, view.state.doc.length));
   const applyDiags = (errors) => {
-    const diags = (errors || []).filter((e) => e.severity !== 'warning').map((e) => {
+    // (a warning too -- a repeated key -- as the read-only view and Problems mark it)
+    const diags = (errors || []).map((e) => {
       const from = clamp(e.offset ?? 0);
-      return { from, to: clamp(from + 1), severity: 'error', message: e.message };
+      return { from, to: clamp(from + 1), severity: e.severity === 'warning' ? 'warning' : 'error', message: e.message };
     });
     view.dispatch(setDiagnostics(view.state, diags));
   };

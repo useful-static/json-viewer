@@ -33,7 +33,7 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { //
       self.postMessage({ id, error: msg, crashed: true }); return;
     }
     // (an unpaired surrogate in a string, which JSON allows: jq refuses the document, said why)
-    const why = /surrogate pair escape/i.test(msg) ? ' — jq refuses a string holding an unpaired surrogate (\\ud800 alone), which this document has' : '';
+    const why = /surrogate pair escape/i.test(msg) && /\\u[dD][89abAB][0-9a-fA-F]{2}(?!\\u[dD][c-fC-F])/.test(text) ? ' — jq refuses a string holding an unpaired surrogate (\\ud800 alone), which this document has' : '';
     self.postMessage({ id, error: jqMessage(msg) + why, ...(await partialOut(text, filter, msg)) });
   } finally { if (running === id) running = null; } // (a rejection after the run is not its)
 };

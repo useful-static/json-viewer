@@ -17,7 +17,12 @@ const HL_CAP = 1500;
 
 const TOKEN = /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|\b(true|false|null)\b|([{}\[\],:])/g;
 
-function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+// (a direction control or an invisible character marked, as the tree and the
+// editor mark them: "abc\u202Edef" drew as "abc"fed, a closed string and a
+// word. Kept as the one character it is -- in a box of its own, so its
+// direction stays in it -- the click's offset counts it as one)
+const HID = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(HID, (c) => `<span class="code-hid" data-u="${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}">${c}</span>`); }
 
 let codeViews = 0; // (row ids unique across views)
 export function highlightLine(line) {
@@ -222,7 +227,6 @@ export function createCode(container, opts = {}) {
     const h = container.clientHeight;
     const first = Math.max(0, Math.floor(top / ROW_H) - 4);
     const last = Math.min(lineCount, Math.ceil((top + h) / ROW_H) + 4);
-    const frag = document.createDocumentFragment();
     const kept = new Map();
     // (the cursor's line scrolled out: no active descendant -- it named a row
     // that was gone)
@@ -233,7 +237,7 @@ export function createCode(container, opts = {}) {
         old.classList.toggle('selected', !!(selRange && i >= selRange.startLine && i <= selRange.endLine));
         old.style.top = i * ROW_H + shift + 'px';
         if (i === cursorLine) { old.setAttribute('aria-current', 'true'); old.setAttribute('aria-selected', 'true'); container.setAttribute('aria-activedescendant', old.id); } else { old.removeAttribute('aria-current'); old.setAttribute('aria-selected', 'false'); }
-        kept.set(i, old); frag.append(old);
+        kept.set(i, old);
         continue;
       }
       const line = lineAt(i);
@@ -255,7 +259,7 @@ export function createCode(container, opts = {}) {
       const code = document.createElement('span');
       code.className = 'code-text';
       code.innerHTML = highlight(line.length > HL_CAP ? line.slice(0, HL_CAP) : line) || '&nbsp;';
-      if (line.length > HL_CAP) code.append(line.slice(HL_CAP, LINE_CAP));
+      if (line.length > HL_CAP) code.insertAdjacentHTML('beforeend', esc(line.slice(HL_CAP, LINE_CAP))); // (escaped and marked too: an RLO past the colouring turned the rest of the row around)
       el.append(gut, code);
       if (line.length > LINE_CAP) {
         const more = document.createElement('span');
@@ -270,10 +274,15 @@ export function createCode(container, opts = {}) {
         cursorLine = i; // (the keyboard goes on from the line clicked)
         onOffset(lineStarts[i] + idx);
       });
-      kept.set(i, el); frag.append(el);
+      kept.set(i, el);
     }
+    // (rows kept stay in place, the gone ones taken out, new ones put in line
+    // order: all taken out and put back each frame, a selection of lines was
+    // gone at the first scroll)
+    { const keep = new Set(kept.values()); for (const el of [...layer.children]) if (!keep.has(el)) el.remove(); } // (any not kept: a new text's view reset the map, its rows stayed)
+    let at = layer.firstChild;
+    for (const el of kept.values()) { if (el === at) at = at.nextSibling; else layer.insertBefore(el, at); }
     rows = kept;
-    layer.replaceChildren(frag);
   }
 
   // an offset's 1-based line and column (UTF-16 units, as the parser's)

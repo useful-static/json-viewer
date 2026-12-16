@@ -7,7 +7,7 @@ import { shownText, jsonShown } from './fuzzy.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP } from './share.js';
 import { MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, tooLarge, firstProblems, cutText, repairNote } from './limits.js';
 import { createTree, showHidden } from './tree-view.js';
-import { createCode } from './code-view.js';
+import { createCode, LINE_CAP as CODE_LINE_CAP } from './code-view.js';
 import { createTable } from './table-view.js';
 import { createGraph } from './graph-view.js';
 import { collectTexts, resultDocument } from './tree-query.js';
@@ -275,6 +275,7 @@ async function toggleEdit(ev) {
       catch (err) { tell(err.message); }
     }
     const filled = code.setText(state.text);
+    if (code.setDiagnostics) code.setDiagnostics(state.errors); // (marked from the start: a document opened with errors had none in the editor until a key was pressed)
     $('edit').setAttribute('aria-pressed', 'true');
     setEditLabel();
     syncEditButtons();
@@ -301,6 +302,8 @@ async function toggleEdit(ev) {
     if (code.destroy) code.destroy();
     $('code').replaceChildren();
     code = makeReadOnly(); code.setSource(state.text, state.errors); state.editMode = false;
+    // (at the selected node: Done went back to line 1, the path bar naming a node at line 400,000)
+    { const d = state.selectedDesc; if (d && state.selectedParts.length && !unsent && code.selectAndScroll) code.selectAndScroll(d.start, d.end); }
   }
   $('edit').setAttribute('aria-pressed', String(state.editMode));
   setEditLabel();
@@ -380,6 +383,8 @@ function selectNode(parts, desc) {
   // load, which the next keystroke replaced), and no highlight in the view
   if (desc && parts.length) { if (code.selectAndScroll) code.selectAndScroll(desc.start, desc.end); else { code.selectRange(desc.start, desc.end); code.scrollToOffset(desc.start); } }
   else if (desc) { if (code.clearSelection) code.clearSelection(); else code.selectRange(desc.start, desc.start); }
+  // (past the part of a long line shown: said where -- line 1 was marked, the node 19 MB along it, unsaid)
+  if (desc && parts.length && !code.isEditor && code.lineCol) { const lc = code.lineCol(desc.start); if (lc.col > CODE_LINE_CAP) tell(`it is at line ${lc.line.toLocaleString()}, column ${lc.col.toLocaleString()} — past the ${CODE_LINE_CAP.toLocaleString()} characters of the line shown: Format splits the line`, 8000); }
   const sp = jsonPath(parts);
   $('selpath').textContent = sp;
   $('selpath').title = 'Copy this path: ' + sp;
@@ -1694,13 +1699,13 @@ async function runJsonPath() {
 let jqWorker = null, jqSeq = 0, jqStop = null, transformSeq = 0;
 const JQ_SHOWN = 1 << 18; const JQ_LINES = 5000;
 let ranOn = null; // (the text jq ran on)
-async function runJq(retried = false) {
+async function runJq(retried = null) {
   // (a jq result is text and a button, no options: no listbox, unnamed)
   { const b = $('transformresults'); b.setAttribute('role', 'group'); b.setAttribute('aria-label', 'jq result'); }
   if (jqStop) jqStop(); // (a new run replaces one still going)
   ++transformSeq; // (a JSONPath query still answering: its list not put under this)
   const box = $('transformresults'); box.replaceChildren();
-  const filter = $('jqinput').value.trim();
+  const filter = retried ?? $('jqinput').value.trim(); // (a retry: the filter that failed, not what the box holds since)
   if (!filter || !state.rootDesc) return;
   if (loading) { box.append(fineLi('jq: a document is still opening — run it again once it is open')); return; } // (it read the document being replaced)
   if (!jqWorker) jqWorker = new Worker(new URL('./jq-worker.js', import.meta.url), { type: 'module' });
@@ -1734,11 +1739,12 @@ async function runJq(retried = false) {
   if (aborted) r.error = 'ran out of memory — the result is too large (try a filter that keeps less)';
   // (the engine failed: this worker ended. On one that had run before, an
   // earlier run may have left it broken -- run once more, afresh)
-  if (r.crashed) {
+  if (r.crashed && !aborted) {
     end();
-    if (!retried && w.runs > 1 && !r.stopped) return runJq(true);
-    r.error = 'jq failed inside its engine — the document may nest too deeply for it (about 40 levels): try a filter on a part of it';
+    if (retried == null && w.runs > 1 && !r.stopped) return runJq(filter);
+    r.error = 'jq failed inside its engine — too deep for it: a document or a value nested past about 40 levels, or a filter that calls itself too deeply';
   }
+  else if (r.crashed) end();
   if (!r.stopped && (state.len > 8 << 20 || aborted || (r.out && r.out.length > 8 << 20))) end();
   if (r.stopped) { if (!jqStop) { box.append(fineLi('jq: stopped')); announce('jq: stopped'); } return; }
   // (a JSONPath run since took the list: the later ask's -- the jq result,
