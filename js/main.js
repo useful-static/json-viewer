@@ -973,6 +973,7 @@ async function formatOnce(minify) {
     if (code.isEditor && !code.isFilling() && !code.hasChanges() && code.length() === res.base) {
       const old = code.getText();
       const sameText = old.slice(res.from, res.to) === res.mid; // (nothing to format: no stale mark)
+      if (sameText) { tell(minify ? 'already minified — nothing changed' : 'already formatted — nothing changed'); return; }
       code.replaceRange(res.from, res.to, res.mid);
       const d = document.documentElement.dataset; d.formatSpan = String(Number(d.formatSpan || 0) + 1); // for the tests
       applyParsed(res, null, { fromEdit: true, keepTree: true, len: res.len, sameText });
@@ -997,7 +998,8 @@ async function formatOnce(minify) {
   // Repair's, for Ctrl+Z; nothing could undo a 12 MB Format)
   const before = code.isEditor ? null : { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind };
   // (nothing changed -- a minified text minified: said, and no copy kept for an Undo of nothing)
-  if (res.text === currentText()) { tell(minify ? 'already minified — nothing changed' : 'already formatted — nothing changed'); return; }
+  // (a CRLF one too: the worker's text has LF)
+  if (res.text === currentText() || (state.crlf && res.text === toLF(currentText()))) { tell(minify ? 'already minified — nothing changed' : 'already formatted — nothing changed'); return; }
   // (its line ends the file's: a CRLF file formatted read-only went out LF, the editor's CRLF)
   applyParsed(res, res.text, { keepTree: true, parts: keepParts, undoable: true, keepCrlf: true });
   // (a Repair's or a Format's before it kept: the oldest -- Repair then Format, Ctrl+Z gave the repaired text)
@@ -1669,7 +1671,7 @@ function repairText(text, gen) {
     const watch = setInterval(() => { if (gen !== loadGen) end('stopped'); }, 250);
     repairStop = () => end('stopped');
     w.onmessage = (e) => { if (e.data.ready) { repairReady = true; return; } if (e.data.id !== id) return; if (e.data.error) end(e.data.error, null, true); else end(null, e.data, true); };
-    w.onerror = (e) => { e.preventDefault(); end('the repairer could not start'); };
+    w.onerror = (e) => { e.preventDefault(); end(navigator.onLine === false ? 'the repairer is not available offline — it was not kept from an earlier visit' : 'the repairer could not start'); };
     tell('repairing… (Esc stops it)', 120000);
     w.postMessage({ id, text });
   });
@@ -1734,7 +1736,7 @@ async function runJq(retried = null) {
   const stop = () => { end(); finish({ stopped: true }); };
   jqStop = stop;
   w.onmessage = (e) => { if (e.data.id !== id) return; if (e.data.loadFailed) end(); finish(e.data); }; // (jq not loaded: a fresh worker next time -- this one keeps the failure)
-  w.onerror = (e) => { e.preventDefault(); end(); finish({ error: e.message || 'jq did not load' }); };
+  w.onerror = (e) => { e.preventDefault(); end(); finish({ error: e.message || (navigator.onLine === false ? 'jq is not available offline — it was not kept from an earlier visit' : 'jq did not load') }); };
   // (jq reads JSON: a YAML document's is the worker's)
   // (after the last keystrokes reach it)
   ranOn = currentText();
@@ -2047,7 +2049,7 @@ $('linttoggle').addEventListener('click', () => { $('lintlist').hidden = !$('lin
 $('emptyopen').addEventListener('click', () => $('file').click());
 $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sample.json' }));
 // ("example.com/data.json": https:// before it -- read as a path on this page's site, "HTTP 404")
-$('emptyurlgo').addEventListener('click', () => { const v = $('emptyurl').value.trim(); loadUrl(/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) || /^[./]/.test(v) || !/^[^/\s:]+\.[a-z]{2,}(?::\d+)?\/|^[^/\s:]+\.[a-z]{2,}:\d+$/i.test(v) ? v : 'https://' + v); }); // (a bare name -- robots.txt, data.json -- stays this site's file)
+$('emptyurlgo').addEventListener('click', () => { const v = $('emptyurl').value.trim(); loadUrl(/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) || /^[./]/.test(v) || !/^[^/\s:?#]+\.[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(v) || /^[^/\s:?#]+\.(?:json[c5l]?|geojson|ndjson|ya?ml|csv|tsv|txt|webmanifest|xml|gz)$/i.test(v) ? v : 'https://' + v); }); // (a bare file name -- robots.txt, data.json -- stays this site's file; example.com is a site)
 $('paste').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); loadPasted($('paste').value); } });
 $('pastego').addEventListener('click', () => loadPasted($('paste').value));
 $('paste').addEventListener('input', (e) => { if (!$('paste').value) pasteTyped = false; else if (e.inputType && !/^insertFrom(?:Paste|Drop)/.test(e.inputType)) pasteTyped = true; });
@@ -2090,7 +2092,11 @@ window.addEventListener('drop', (e) => {
   // put in as typed -- an Undo takes it out -- at the box's caret)
   e.preventDefault();
   if (!e.dataTransfer.files.length) {
-    const box = document.elementsFromPoint(e.clientX, e.clientY).map((el) => el.closest('input, textarea, [contenteditable]:not([contenteditable="false"])')).find((el) => el && !el.closest('[hidden]'));
+    // (the top element only, the cover passed over: a box behind a panel -- the editor under Schema, the paste box under Help -- took it; and one that can be typed in: a read-only box -- the share link -- was written)
+    const top = document.elementsFromPoint(e.clientX, e.clientY).find((el) => !el.closest('#drop'));
+    const box0 = top && top.closest('input, textarea, [contenteditable]:not([contenteditable="false"])');
+    if (box0 && (box0.readOnly || box0.disabled)) { tell('that box cannot be typed in — nothing was put in it'); return; } // (not opened over the document either)
+    const box = box0;
     const dropped = e.dataTransfer.getData('text/plain');
     if (box && box.id !== 'validatetext' && dropped) { box.focus(); if (!document.execCommand('insertText', false, dropped) && 'setRangeText' in box) { box.setRangeText(dropped, box.selectionStart, box.selectionEnd, 'end'); box.dispatchEvent(new Event('input', { bubbles: true })); } return; }
   }

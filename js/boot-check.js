@@ -11,6 +11,10 @@
     if (window.__jpStarted || document.getElementById('bootfail')) return;
     var p = document.createElement('p');
     p.id = 'bootfail'; p.className = 'updatenote'; p.setAttribute('role', 'alert');
+    // (a browser without what the app needs -- Worker, WebAssembly: said as
+    // that; "files did not load" offered a Reload that could not help)
+    var lacks = ['Worker', 'WebAssembly', 'fetch', 'Promise'].filter(function (k) { return !(k in window); });
+    if (lacks.length) { p.textContent = 'json.place cannot run in this browser: it lacks ' + lacks.join(', ') + ' — open it in a current browser.'; (document.body || document.documentElement).appendChild(p); return; }
     p.textContent = 'json.place could not start: some of its files did not load, or are from another version (an update may be arriving). ';
     var b = document.createElement('button');
     b.type = 'button'; b.textContent = 'Reload';

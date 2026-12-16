@@ -124,6 +124,10 @@ function isApp(url) {
   return APP.includes(p || './') || OPTIONAL.includes(p) || /^help(?:\/(?:[\w-]+(?:\.html)?)?)?$/.test(p) || /^js\/[\w.-]+\.js$/.test(p) || /^css\/[\w.-]+\.css$/.test(p) || /^(?:wasm|vendor)\/[\w.-]+\.(?:wasm|m?js)$/.test(p);
 }
 
+const WAIT_MS = 4000;
+// (one wait run out: the network is hanging -- the next files wait little,
+// for a while; each waited 4 s, one after another, 30 s to start)
+let slowUntil = 0;
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
@@ -132,7 +136,17 @@ self.addEventListener('fetch', (e) => {
   e.respondWith((async () => {
     const key = keyOf(url);
     try {
-      const res = await fetch(req);
+      // (a network that takes the connection and never answers -- a hotel's,
+      // a train's: the kept copy after WAIT_MS; the page waited 90 s a file,
+      // 180 s to start. The fetch goes on, kept as below if it comes)
+      const net = fetch(req);
+      const kept = (await caches.open(CACHE)).match(key, { ignoreSearch: true });
+      let timer;
+      const late = new Promise((r) => { timer = setTimeout(() => r(null), Date.now() < slowUntil ? 300 : WAIT_MS); });
+      let res = await Promise.race([net, late]);
+      clearTimeout(timer);
+      if (res !== null) slowUntil = 0;
+      if (res === null) { slowUntil = Date.now() + 30000; const hit = await kept; if (hit) { e.waitUntil(net.then(() => {}, () => {})); return hit; } res = await net; }
       // (kept only when the cache has none: a file replaced as the page used
       // it left the offline copy of two versions -- the refresh replaces them,
       // all or none)
