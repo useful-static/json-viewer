@@ -259,6 +259,8 @@ button.selpath:hover { text-decoration: underline; }
   .graph-node rect, .graph-node.t-string rect, .graph-node.t-number rect, .graph-node.t-boolean rect, .graph-node.t-null rect { fill: Canvas !important; stroke: CanvasText !important; }
   .graph-node text, .graph-node .graph-val { fill: CanvasText !important; }
   .graph-node:hover rect, .graph-node:focus rect { stroke: Highlight !important; stroke-width: 2; }
+  .graph-node.selected rect { stroke: Highlight !important; stroke-width: 3; }
+  .graph-more, .graph-note { color: CanvasText; fill: CanvasText !important; }
 }
 
 /* M2: table view */
@@ -304,6 +306,10 @@ button.selpath:hover { text-decoration: underline; }
 .graph-node text { font: 12px ui-monospace, Menlo, Consolas, monospace; fill: var(--fg); direction: ltr; }
 .graph-node tspan { unicode-bidi: isolate; } /* (key, then value: an Arabic one was drawn value first) */
 .graph-node { cursor: pointer; }
+.graph-node text { white-space: pre; } /* (spaces kept: SVG folded "a  b" to "a b") */
+.graph-node.selected rect { stroke: var(--accent); stroke-width: 2.5; }
+.graph-more { font: 11px ui-monospace, Menlo, Consolas, monospace; fill: var(--muted); }
+.graph-note { margin: 6px 12px; font-size: 12px; color: var(--muted); }
 .graph-node:hover rect { stroke: var(--accent); }
 .graph-node.t-string .graph-val { fill: var(--tk-str); }
 .graph-node.t-number .graph-val { fill: var(--tk-num); }

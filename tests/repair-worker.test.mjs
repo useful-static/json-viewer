@@ -17,6 +17,11 @@ test('strings and comments passed over', () => {
   assert.equal(firstEmptyElement('[1, // x,,\n 2]'), -1);
   assert.equal(firstEmptyElement('[1, /* ,, */ 2]'), -1);
 });
+test('quotes jsonrepair reads pass over their ,,', () => {
+  assert.equal(firstEmptyElement('{"q": `a,,b`, "r": 1}'), -1);
+  assert.equal(firstEmptyElement('[“a,,b”, 1, ]'), -1);
+  assert.equal(firstEmptyElement('[‘a,,b’, 1]'), -1);
+});
 test('trailing commas are no empty element', () => {
   assert.equal(firstEmptyElement('{"a":[1,2,],"b":3,}'), -1);
 });

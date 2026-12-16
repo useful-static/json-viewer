@@ -716,13 +716,13 @@ export function lastPartsC(c, parts) {
 
 // graphModel on a compact tree: the members read off first/next as the walk
 // reaches them (a view's children list is every child of a node, made whole)
-export function graphModelC(c, parts, maxNodes = 200) {
+export function graphModelC(c, parts, maxNodes = 200, sel = null) {
   settle(c);
   const id0 = resolveC(c, parts);
   if (id0 < 0) return { nodes: [], links: [], truncated: false };
   // kids: a cursor over the sibling list (length the count, read in order)
   const kids = (id) => (c.type[id] === OBJ || c.type[id] === ARR ? { length: c.count[id], k: c.first[id] } : null);
-  return graphWalk({
+  return graphWalk({ sel,
     root: id0, parts, kids,
     child: (id, cur, i) => {
       const k = cur.k; cur.k = c.next[k];

@@ -286,10 +286,10 @@ function cellText(n) {
 // parts, capped at maxNodes so a large document stays renderable. Each node
 // carries its path (for selection), label, type and depth; a scalar its value's
 // preview (descOf's), which the node shows after its label.
-export function graphModel(root, parts, maxNodes = 200) {
+export function graphModel(root, parts, maxNodes = 200, sel = null) {
   const start = resolvePath(root, parts);
   if (!start) return { nodes: [], links: [], truncated: false };
-  return graphWalk({
+  return graphWalk({ sel,
     root: start, parts,
     kids: (node) => (node.type === 'object' || node.type === 'array' ? node.children : null),
     child: (node, kids, i) => (node.type === 'object'
@@ -303,28 +303,51 @@ export function graphModel(root, parts, maxNodes = 200) {
 // {node, part, label}, info(node)): a node's children are read one at a
 // time, as the walk reaches them -- stopping at maxNodes reads ~maxNodes,
 // not every child of each node visited (925 ms for a 1e6-key root before).
+// Breadth first (depth first, a 300-deep first branch took all 200 and the
+// root's other members were not drawn), and the selected node's ancestors
+// and itself always among them (t.sel: its parts below t.root's -- item 250
+// of 300 was never drawn, the path bar naming it). The walk stops at
+// maxNodes less the chain still to come; the chain is added after.
+const samePart = (a, b) => (a.index !== undefined ? a.index === b.index : a.key === b.key && (a.nth ?? 0) === (b.nth ?? 0));
 export function graphWalk(t, maxNodes) {
   const nodes = [], links = [];
   let truncated = false;
+  const chain = t.sel ? t.sel.slice(t.parts.length) : [];
+  const seen = new Map(); // (a node's parts key -> its id: the chain's nodes already drawn)
   const visit = (node, parts, depth, parentId, label) => {
     const myId = nodes.length, f = t.info(node);
     const n = { id: myId, label, type: f.type, depth, path: formatPath(parts), parts, size: f.size }; // (parts: which of a repeated key, as path cannot say)
     if (f.preview !== undefined) n.preview = f.preview;
-    nodes.push(n);
+    nodes.push(n); seen.set(JSON.stringify(parts), myId);
     if (parentId !== null) links.push({ source: parentId, target: myId });
     const kids = t.kids(node);
     return kids && kids.length ? { node, kids, parts, depth, id: myId, i: 0 } : null;
   };
-  const stack = [];
+  const queue = [];
   const top = visit(t.root, t.parts, 0, null, 'root');
-  if (top) stack.push(top);
-  while (stack.length) {
-    const fr = stack[stack.length - 1];
-    if (fr.i >= fr.kids.length) { stack.pop(); continue; }
-    if (nodes.length >= maxNodes) { truncated = true; break; }
-    const ch = t.child(fr.node, fr.kids, fr.i++);
-    const next = visit(ch.node, [...fr.parts, ch.part], fr.depth + 1, fr.id, ch.label);
-    if (next) stack.push(next);
+  if (top) queue.push(top);
+  const budget = Math.max(1, maxNodes - chain.length);
+  for (let q = 0; q < queue.length; q++) {
+    const fr = queue[q];
+    while (fr.i < fr.kids.length) {
+      if (nodes.length >= budget) { truncated = true; break; }
+      const ch = t.child(fr.node, fr.kids, fr.i++);
+      const next = visit(ch.node, [...fr.parts, ch.part], fr.depth + 1, fr.id, ch.label);
+      if (next) queue.push(next);
+    }
+    if (truncated) break;
+  }
+  // the chain: each step found among its parent's children (read afresh)
+  let node = t.root, parts = t.parts, id = 0;
+  for (let d = 0; d < chain.length; d++) {
+    const kids = t.kids(node); if (!kids) break;
+    let found = null;
+    for (let i = 0; i < kids.length; i++) { const ch = t.child(node, kids, i); if (samePart(ch.part, chain[d])) { found = ch; break; } }
+    if (!found) break;
+    const p = [...parts, found.part], key = JSON.stringify(p);
+    let cid = seen.get(key);
+    if (cid === undefined) { visit(found.node, p, d + 1, id, found.label); cid = nodes.length - 1; truncated = true; }
+    node = found.node; parts = p; id = cid;
   }
   return { nodes, links, truncated };
 }

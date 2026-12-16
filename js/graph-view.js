@@ -26,18 +26,35 @@ function cutCells(s, max) {
   for (const g of gs) { const cw = cellW(g); if (w + cw > max - 1) break; w += cw; out += g; }
   return out + '…';
 }
+// a label as the tree shows text: hidden characters by code point, line
+// breaks and tabs as marks (U+202E drew "pay\u202Eusd" as "paydsu"; SVG
+// folds spaces: "a  b" was "a b"); a key of spaces or none quoted
+const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff]/g;
+const shown = (s) => String(s).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
+const shownKey = (k) => (/^\s*$/.test(k) || /^\s|\s$/.test(k) ? JSON.stringify(k) : shown(k));
+const TIP = 300; // (a tooltip and a node's name cut: a 1 MB key was both, whole, on each of 40 nodes)
+const tipCut = (s) => (s.length > TIP ? cutText(s, TIP) + '…' : s);
 const MAX_CHARS = 18; // 12px monospace: ~7.2px a char, in NODE_W less 8px each side (21 at 12px: 152 px in a 150 px box)
 
 export function createGraph(container, opts = {}) {
   const onSelect = opts.onSelect || (() => {});
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('class', 'graph-svg');
-  svg.setAttribute('role', 'group'); svg.setAttribute('aria-label', 'Nodes of the document'); // (unnamed, to a reader)
-  container.append(svg);
+  svg.setAttribute('role', 'tree'); svg.setAttribute('aria-label', 'Nodes of the document'); // (unnamed, to a reader)
+  // (what was drawn, said where the graph is -- a toast gone in 5 s, and the
+  // root's "[500]" over 199 children)
+  const note = document.createElement('p'); note.className = 'graph-note'; note.hidden = true;
+  container.append(note, svg);
+  const byParts = new Map(); let selKey = null;
+  const pk = (parts) => JSON.stringify(parts || []);
 
   function setModel(model) {
     const { nodes, links } = model;
-    svg.replaceChildren();
+    const focusedKey = svg.contains(document.activeElement) ? document.activeElement.dataset.parts : null; // (kept over a redraw: it went to the page)
+    svg.replaceChildren(); byParts.clear();
+    note.hidden = !model.truncated;
+    if (model.truncated) note.textContent = `${nodes.length} nodes drawn, breadth first, with the selected node and its parents — the tree shows all; nodes marked +N have more not drawn`;
+    svg.setAttribute('aria-label', model.truncated ? `Nodes of the document: ${nodes.length} drawn` : 'Nodes of the document');
     if (!nodes.length) return;
     const children = new Map();
     for (const l of links) {
@@ -87,38 +104,65 @@ export function createGraph(container, opts = {}) {
       // in the value's colour -- MAX_CHARS fit the box, the rest is an ellipsis
       // (the size whole, the key cut before it: "coordinates [5000…" read as 5000)
       const size = n.type === 'object' ? ` {${n.size}}` : n.type === 'array' ? ` [${n.size}]` : '';
-      const head = cutCells(n.label, Math.max(4, MAX_CHARS - cellsOf(size))) + size;
+      const label = n.depth === 0 ? n.label : shownKey(n.label);
+      const head = cutCells(label, Math.max(4, MAX_CHARS - cellsOf(size))) + size;
       const k = document.createElementNS('http://www.w3.org/2000/svg', 'tspan'); k.setAttribute('class', 'graph-key'); k.textContent = head; text.append(k); // (a span of its own: isolated from the value)
       if (n.preview !== undefined && cellsOf(head) < MAX_CHARS - 2) {
         const v = document.createElementNS('http://www.w3.org/2000/svg', 'tspan');
         v.setAttribute('class', 'graph-val');
-        v.textContent = ' ' + cutCells(String(n.type === 'string' ? JSON.stringify(n.preview) : n.preview), MAX_CHARS - cellsOf(head) - 1);
+        v.textContent = ' ' + cutCells(n.type === 'string' ? shown(JSON.stringify(n.preview)) : String(n.preview), MAX_CHARS - cellsOf(head) - 1);
         text.append(v);
       }
       const tip = document.createElementNS('http://www.w3.org/2000/svg', 'title');
-      tip.textContent = n.preview !== undefined ? `${n.label}: ${n.preview}` : n.label + size;
+      // (its type said: "s: 1" and "n: 1" were one to a reader; children not drawn said)
+      const drawn = (children.get(n.id) || []).length, hidden = (n.type === 'object' || n.type === 'array') ? n.size - drawn : 0;
+      tip.textContent = tipCut(n.preview !== undefined ? `${label}: ${n.type === 'string' ? JSON.stringify(n.preview) : n.preview} (${n.type})` : `${label}${size}`) + (hidden > 0 ? ` — ${hidden.toLocaleString()} not drawn` : '');
       g.append(rect, text, tip);
+      if (hidden > 0) { const more = document.createElementNS('http://www.w3.org/2000/svg', 'text'); more.setAttribute('class', 'graph-more'); more.setAttribute('x', NODE_W + 4); more.setAttribute('y', 17); more.textContent = `+${hidden.toLocaleString()}`; g.append(more); }
+      g.dataset.parts = pk(n.parts); byParts.set(g.dataset.parts, g);
+      g.setAttribute('aria-level', String(n.depth + 1));
       g.addEventListener('click', () => onSelect(n.parts));
       // (by keyboard too: one Tab stop for the graph -- every node was one,
       // 200 for a large graph -- and the arrows move between nodes; Enter
       // or Space selects one)
-      g.setAttribute('tabindex', svg.querySelector('[tabindex="0"]') ? '-1' : '0'); g.setAttribute('role', 'button'); g.setAttribute('aria-label', tip.textContent);
+      g.setAttribute('tabindex', svg.querySelector('[tabindex="0"]') ? '-1' : '0'); g.setAttribute('role', 'treeitem'); g.setAttribute('aria-label', tip.textContent);
       g.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(n.parts); return; }
-        const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : e.key === 'Home' ? -Infinity : e.key === 'End' ? Infinity : 0;
-        if (!step) return;
+        // (Left: its parent; Right: its first child -- as a tree's; Up/Down in order)
+        const par = links.find((l) => l.target === n.id), kid = (children.get(n.id) || [])[0];
+        const rel = e.key === 'ArrowLeft' ? (par ? par.source : null) : e.key === 'ArrowRight' ? (kid ?? null) : undefined;
+        const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : e.key === 'Home' ? -Infinity : e.key === 'End' ? Infinity : 0;
+        if (!step && rel === undefined) return;
         e.preventDefault();
-        const all = [...svg.querySelectorAll('g[role="button"]')], i = all.indexOf(g);
-        const to = all[step === -Infinity ? 0 : step === Infinity ? all.length - 1 : Math.max(0, Math.min(all.length - 1, i + step))];
+        const all = [...svg.querySelectorAll('g[role="treeitem"]')], i = all.indexOf(g);
+        const to = rel !== undefined ? (rel === null ? null : byParts.get(pk(byId.get(rel).parts))) : all[step === -Infinity ? 0 : step === Infinity ? all.length - 1 : Math.max(0, Math.min(all.length - 1, i + step))];
         if (!to || to === g) return;
         g.setAttribute('tabindex', '-1'); to.setAttribute('tabindex', '0'); to.focus();
       });
       svg.append(g);
     }
+    if (focusedKey && byParts.has(focusedKey)) { for (const x of svg.querySelectorAll('[tabindex="0"]')) x.setAttribute('tabindex', '-1'); const f = byParts.get(focusedKey); f.setAttribute('tabindex', '0'); f.focus({ preventScroll: true }); }
+    if (!select(model.sel || null)) reveal(svg.querySelector('g.graph-node'));
+  }
+  // (scrolled into view -- the root of 300 items was 1700 px below it)
+  function reveal(g) {
+    if (!g) return;
+    const r = g.getBoundingClientRect(), c = container.getBoundingClientRect();
+    if (r.top < c.top || r.bottom > c.bottom) container.scrollTop += r.top - c.top - container.clientHeight / 3;
+    if (r.left < c.left || r.right > c.right) container.scrollLeft += r.left - c.left - 24;
+  }
+  // the selected node marked and shown; false when it is not drawn
+  function select(parts) {
+    if (selKey && byParts.has(selKey)) { const o = byParts.get(selKey); o.classList.remove('selected'); o.removeAttribute('aria-selected'); }
+    selKey = parts ? pk(parts) : null;
+    const g = selKey && byParts.get(selKey);
+    if (!g) return false;
+    g.classList.add('selected'); g.setAttribute('aria-selected', 'true'); reveal(g);
+    return true;
   }
 
   return {
-    setModel,
-    clear() { svg.replaceChildren(); },
+    setModel, select,
+    clear() { svg.replaceChildren(); byParts.clear(); note.hidden = true; },
   };
 }

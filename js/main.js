@@ -108,7 +108,9 @@ const table = createTable($('tablepane'), { query, onPick: ({ parts, row, col, i
   const nested = /^[[{]\d+[\]}]$/.test(text) || text === '';
   const at = rowsMode ? (nested || index < 0 ? item : [...item, { index }]) : col === null || col === 'value' || nested ? item : [...item, { key: col }];
   tablePick = { arr: parts, row };
-  tree.select(at);
+  // (a repeated key: its last member, the one the cell shows -- the first was selected)
+  const want = at.length > item.length ? ask('lastParts', { parts: at }).then((r) => (r && r.parts) || at, () => at) : Promise.resolve(at);
+  want.then((p) => tree.select(p)).then((d) => { if (!d) tablePick = null; }, () => { tablePick = null; }); // (nothing selected: not left for the next selection to take)
 } });
 const graph = createGraph($('graphpane'), { onSelect: (parts) => tree.select(parts) });
 
@@ -380,6 +382,7 @@ function selectNode(parts, desc) {
   $('selpath').textContent = sp;
   $('selpath').title = 'Copy this path: ' + sp;
   if (state.tableView) tableTo(parts);
+  if (state.graphView && !graph.select(parts)) refreshGraph(); // (marked; drawn again, with it, when it is not drawn)
   if (!$('insightpanel').hidden) updateInsight(parts);
 }
 
@@ -486,7 +489,7 @@ function applyParsed(res, text, opts = {}) {
     const want = !opts.parts && opts.path && sel.length ? ask('lastParts', { parts: sel }).then((r) => (r && r.parts) || sel, () => sel) : Promise.resolve(sel);
     want.then((p) => { if (gen0 !== loadGen) return; tree.select(p).then((d) => { if (!d && p.length) { tree.select([]); tell('the link’s path is not one this document has: the top is shown'); } }, () => {}); });
   }
-  if (state.graphView) refreshGraph();
+  if (state.graphView) refreshGraph(); else graph.clear(); // (hidden: the last document's graph was shown on reopening, until this one's came)
   // (the search list is this document's: run again on a load or an edit --
   // the last document's matches selected the wrong node)
   // (with the box closed, no search work -- it queued ahead of each edit:
@@ -1554,7 +1557,6 @@ async function doRepair() {
   // (the worker holds the repaired text only now, taken: a repair given up
   // finished later and swapped it for the one shown)
   // (an empty element: pointed at, not repaired -- jsonrepair made [1,2,3,,4] [[1,2,3],4])
-  if (rep.emptyAt != null) { const before = orig0.slice(0, rep.emptyAt), line = before.split('\n').length, col = rep.emptyAt - before.lastIndexOf('\n'); tell(`an empty element (,,) at line ${line}, column ${col} — remove it, then Repair: the repairer reads it as a new array`, 10000); if (code.isEditor && code.select) code.select(rep.emptyAt, rep.emptyAt + 1); return; }
   try { res = await work('repairing…', 'parse', { text: rep.text, yaml: false }); } catch (err) { tell('repair failed: ' + err.message); return; }
   if (gen !== loadGen) return;
   if (code.isEditor && !code.isFilling() && (code.hasChanges() || editsSent !== sent0)) {
@@ -1570,8 +1572,11 @@ async function doRepair() {
   preRepair = before; if (before) before.after = currentText();
   // (said by the text before and after: limits.js repairNote)
   const bare = repairNote(orig0, currentText()); // (walks, not replaces -- that overflowed on a 10 M string)
+  // (an empty element: said where, after -- the repairer may have read it as a new array, [1,2,3,,4] as [[1,2,3],4])
+  let emptyNote = '';
+  if (rep.emptyAt != null) { const b0 = orig0.slice(0, rep.emptyAt); emptyNote = `; check the empty element (,,) that was at line ${b0.split('\n').length}, column ${rep.emptyAt - b0.lastIndexOf('\n')}: the repairer may read it as a new array`; }
   const made = [bare.nan && 'NaN and Infinity became strings', bare.undef && 'undefined became null'].filter(Boolean).join(', ');
-  tell((before ? 'repaired — Ctrl+Z puts the original back' : 'repaired') + (made ? ` (${made})` : ''));
+  tell((before ? 'repaired — Ctrl+Z puts the original back' : 'repaired') + (made ? ` (${made})` : '') + emptyNote, emptyNote ? 12000 : undefined);
 }
 // Repair runs in its own worker (js/repair-worker.js), ended on Esc, after
 // 2 minutes, or by another document: the document's worker stays free
@@ -1587,7 +1592,9 @@ async function doRepair() {
 let repairStop = null, repairW = null, repairReady = false, repairId = 0;
 function repairEsc(e) {
   if (e.key !== 'Escape' || !repairStop || e.isComposing) return;
-  if (document.querySelector('[role="menu"]:not([hidden])') || !$('helpbox').hidden || (e.target instanceof Element && e.target.closest('.cm-panel'))) return;
+  // (a menu's Escape first: ours are groups -- open while a .menu-panel shows -- and the site switcher's only with the focus in it, as escMenu reads it)
+  const sw = document.querySelector('[role="menu"]:not([hidden])'), t = e.target instanceof Element ? e.target : null;
+  if ([...document.querySelectorAll('.menu-panel:not([hidden])')].some((p) => !p.closest('.morepanel')) || (sw && t && (sw.contains(t) || (sw.parentElement && sw.parentElement.contains(t)))) || !$('helpbox').hidden || (t && t.closest('.cm-panel'))) return;
   e.preventDefault(); e.stopPropagation(); repairStop();
 }
 addEventListener('keydown', repairEsc, true);
@@ -1781,7 +1788,7 @@ async function runDiff() {
     const value = c.kind === 'changed' ? `${shownText(String(o))} → ${shownText(String(n))}` : shownText(String(c.kind === 'added' ? n : o));
     // (the path's hidden characters shown -- a zero-width key read as "" -- and cut, as its values are)
     // (escaped as the path's own JSON string escapes, \u200b, as the worker writes \u202e: as <U+200B> it read as a key of that text)
-    const path = cutLabel(c.path.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')), 300);
+    const path = cutLabel(c.path.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')), 300);
     li.textContent = `${c.kind === 'added' ? '+' : c.kind === 'removed' ? '−' : '~'} ${path}: ${value}`;
     li.setAttribute('aria-label', `${c.kind} ${path}: ${value}`); // (the kind in words, not a glyph)
     // to the node (an added one is not in this document: to its parent)
@@ -1800,11 +1807,13 @@ function toggleGraph() {
   if (state.graphView) refreshGraph();
   syncPressed();
 }
+let graphSeq = 0;
 async function refreshGraph() {
   if (!state.rootDesc) return;
-  let r; try { r = await ask('graph', { parts: [], maxNodes: 200 }); } catch { return; }
-  graph.setModel(r);
-  if (r.truncated) tell('graph truncated to 200 nodes');
+  const sel = state.selectedParts || [], seq = ++graphSeq;
+  let r; try { r = await ask('graph', { parts: [], maxNodes: 200, sel }); } catch { if (seq === graphSeq) graph.clear(); return; }
+  if (seq !== graphSeq) return; // (a later one's drawn)
+  graph.setModel({ ...r, sel: state.selectedParts || [] });
 }
 onShelfChange(() => { if (!$('shelfpanel').hidden) refreshShelf(); }); // (a save or delete in another tab: this list shown again)
 function toggleShelf() { const p = $('shelfpanel'); p.hidden = !p.hidden; if (!p.hidden) { refreshShelf(); focusPanel('shelfpanel'); } syncPressed(); }

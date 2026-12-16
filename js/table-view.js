@@ -14,7 +14,7 @@ const COL_PAD = 4; // columns drawn past each side of the view
 // breaks and tabs as marks ("a\u200bb" and "ab" were two "ab" columns, the
 // RLO key read "live")
 const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff]/g;
-const shownKey = (k) => String(k).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
+const shownKey = (k) => (String(k).length > 200 ? String(k).slice(0, 200) + '…' : String(k)).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
 
 export function createTable(container, opts = {}) {
   const query = opts.query;
@@ -107,7 +107,7 @@ export function createTable(container, opts = {}) {
       // (the "+N more columns" note is no column of the table, and a row holds
       // cells only: hidden there, said as the table's description)
       if (j < shownCols) { el.setAttribute('role', 'columnheader'); el.setAttribute('aria-colindex', String(j + 1)); } else el.setAttribute('aria-hidden', 'true');
-      el.textContent = j < shownCols ? shownKey(c) : c; el.title = c; // (the whole name: a 200-character key was cut at 320 px)
+      el.textContent = j < shownCols ? shownKey(c) : c; el.title = c.length > 1000 ? c.slice(0, 1000) + "…" : c; // (the whole name: a 200-character key was cut at 320 px)
       return el;
     }));
     if (columns.length > shownCols) container.setAttribute('aria-description', columns[columns.length - 1]); else container.removeAttribute('aria-description');

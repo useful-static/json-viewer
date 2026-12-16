@@ -21,7 +21,7 @@ import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
 import { loadYaml, yamlDocument, yamlEdit, yamlSplit, yamlLocate, pieceJob, runPieceJob, yamlJoin, formatYamlConverted, jsonToYaml, isYamlName, looksLikeYaml } from './yaml.js';
-import { csvToJson, looksLikeCsv, looksTabular, startsAsJson } from './csv-import.js';
+import { csvToJson, looksLikeCsv, startsAsJson } from './csv-import.js';
 import { PIECES_MIN } from './yaml-helpers.js';
 import { loadLib } from './lib-load.js';
 
@@ -495,12 +495,31 @@ const FREE = { [-1]: (x) => x === 0x37 || x === 0x39, [-2]: () => true, [-3]: (x
 function isJson(t) { try { JSON.parse(t); return true; } catch { return false; } }
 // (and what follows the bracket is JSON's: a value or a key -- "[INFO]
 // start,ok ... [low]" and "{id},name ... {x}" end as they begin too, tables)
+// JSON with problems -- its first bracket closed by its last character
+// ("[INFO] start,ok ... [low]", "{id},name", "[1],[2]" close theirs at once:
+// tables; "[NaN, 1]", "{a: 1}", JSONC do not), or JSON Lines, a value a line.
+// (Rows of equal fields read as a table took those too, and NaN, JSON5 and
+// JSONC came out as "0 rows".)
 function jsonish(t) {
   if (isJson(t)) return true;
-  const s = t.replace(/^\ufeff/, '').trim(), a = s[0], z = s[s.length - 1];
-  if (!((a === '[' && z === ']') || (a === '{' && z === '}')) || looksTabular(s)) return false; // (rows of equal fields: a table)
-  const m = /^[[{]\s*([\s\S])/.exec(s); const b = m ? m[1] : '';
-  return a === '{' ? /["'}]/.test(b) : /[[{"'\]\d\-tfn]/.test(b);
+  const s = t.replace(/^\ufeff/, '').trim(), a = s[0];
+  if (a !== '[' && a !== '{') return false;
+  const lines = s.split(/\r?\n/).filter((l) => l.trim());
+  if (lines.length > 1 && lines.length <= 100000 && lines.every((l) => isJson(l))) return true;
+  return closesAtEnd(s);
+}
+// (the bracket at 0 closed at the end: strings "..." and '...' and comments passed over)
+function closesAtEnd(s) {
+  let depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '"' || c === "'") { let j = i + 1; while (j < s.length && s[j] !== c && s[j] !== '\n') { if (s[j] === '\\') j++; j++; } i = j; continue; }
+    if (c === '/' && s[i + 1] === '/') { const j = s.indexOf('\n', i); i = j < 0 ? s.length : j; continue; }
+    if (c === '/' && s[i + 1] === '*') { const j = s.indexOf('*/', i + 2); i = j < 0 ? s.length : j + 1; continue; }
+    if (c === '[' || c === '{') depth++;
+    else if ((c === ']' || c === '}') && --depth === 0) return i === s.length - 1;
+  }
+  return false;
 }
 // (random bytes: control characters AND high ones throughout -- text with
 // controls in it, a FileMaker CSV's \x0b, a JSON text sequence's RS, NUL
@@ -516,6 +535,7 @@ function binaryKind(b) {
   // (a Windows program: MZ, and at the offset its header gives, PE\0\0 -- not
   // MZ alone, two letters a table's first cell may be; NULs in text are no
   // sign: NUL-separated Latin-1 records were refused by them)
+  if (b.length >= 64 && b[0] === 0x4d && b[1] === 0x5a && b.subarray(2, 64).filter((x) => x === 0).length >= 16) return 'a DOS or Windows program'; // (an MZ header: NULs through its 64 bytes; a table's "MZ" cell has none)
   if (b.length >= 64 && b[0] === 0x4d && b[1] === 0x5a) { const o = b[0x3c] | (b[0x3d] << 8) | (b[0x3e] << 16) | (b[0x3f] << 24); if (o > 0 && o + 4 <= b.length && b[o] === 0x50 && b[o + 1] === 0x45 && b[o + 2] === 0 && b[o + 3] === 0) return 'a Windows program'; }
   if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && /^(WEBP|WAVE|AVI )$/.test(String.fromCharCode(b[8], b[9], b[10], b[11]))) return 'a RIFF file (WebP, WAV, AVI)';
   // (other compressors -- only gzip is unpacked here: their bytes were shown
@@ -906,7 +926,7 @@ const handle = async (e) => {
       }));
       send({ id, changes, more: !!all.truncated, otherOk });
     } else if (cmd === 'graph') {
-      send({ id, ...(compact ? graphModelC(compact, e.data.parts, e.data.maxNodes ?? 200) : graphModel(R(), e.data.parts, e.data.maxNodes ?? 200)) });
+      send({ id, ...(compact ? graphModelC(compact, e.data.parts, e.data.maxNodes ?? 200, e.data.sel || null) : graphModel(R(), e.data.parts, e.data.maxNodes ?? 200, e.data.sel || null)) });
     } else {
       send({ id, error: `unknown command ${cmd}` });
     }
