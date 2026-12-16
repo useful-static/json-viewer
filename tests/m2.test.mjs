@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { parse } from '../js/json-parse.js';
 import { parsePath } from '../js/path.js';
 import { detectKind, previewLabel } from '../js/preview.js';
-import { inferDocumentSchema, inferSchema, mergeSchemas } from '../js/schema.js';
+import { inferDocumentSchema, inferSchema, mergeSchemas, refFanOut, REF_FANOUT } from '../js/schema.js';
 import { relatedValues } from '../js/census.js';
 import { toCSV, csvCell } from '../js/csv.js';
 
@@ -181,4 +181,11 @@ test('detectKind: a JWT has an object header and claims -- "W10.W10.x" (two []) 
   const tok = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
   assert.equal(detectKind('W10.W10.x').kind, 'none');
   assert.equal(detectKind(tok({ alg: 'HS256' }) + '.' + tok({ sub: 1 }) + '.sig').kind, 'jwt');
+});
+
+test('refFanOut: refs that multiply are told from a recursive one', () => {
+  const defs = {}; for (let i = 0; i < 30; i++) defs['d' + i] = { allOf: [{ $ref: '#/$defs/d' + (i + 1) }, { $ref: '#/$defs/d' + (i + 1) }] }; defs.d30 = { type: 'number' };
+  assert.ok(refFanOut({ $defs: defs, items: { $ref: '#/$defs/d0' } }) > REF_FANOUT);
+  assert.ok(refFanOut({ $defs: { node: { type: 'object', properties: { kids: { type: 'array', items: { $ref: '#/$defs/node' } } } } }, $ref: '#/$defs/node' }) < 100);
+  assert.ok(refFanOut({ definitions: { 'a/b': { type: 'string' } }, properties: { x: { $ref: '#/definitions/a~1b' } } }) < 100);
 });

@@ -237,3 +237,27 @@ function dedupe(schemas) {
   }
   return out;
 }
+
+// A schema's checks with each local "$ref" counted as what it points to,
+// expanded (a ref back into one being expanded: once) -- 2^30 for a chain of
+// definitions each referring twice to the next; capped at the limit
+export const REF_FANOUT = 100000;
+export function refFanOut(s) {
+  const memo = new Map(), open = new Set();
+  const target = (ref) => { if (typeof ref !== 'string' || !ref.startsWith('#')) return undefined; let v = s; for (const seg of ref.slice(1).split('/').slice(1)) { const k = decodeURIComponent(seg).replace(/~1/g, '/').replace(/~0/g, '~'); if (v == null || typeof v !== 'object' || !Object.hasOwn(v, k)) return undefined; v = v[k]; } return v; };
+  const cost = (v) => {
+    if (v == null || typeof v !== 'object') return 0;
+    if (memo.has(v)) return memo.get(v);
+    if (open.has(v)) return 1;
+    open.add(v);
+    let c = 1;
+    for (const [k, x] of Object.entries(v)) {
+      if ((k === '$ref' || k === '$dynamicRef') && !Array.isArray(v)) { const tg = target(x); if (tg !== undefined) c += cost(tg); }
+      else if (k !== '$defs' && k !== 'definitions') c += cost(x);
+      if (c > REF_FANOUT) break;
+    }
+    open.delete(v); memo.set(v, Math.min(c, REF_FANOUT + 1));
+    return memo.get(v);
+  };
+  return cost(s);
+}

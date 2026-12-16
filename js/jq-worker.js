@@ -20,6 +20,7 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { //
     if (!jq) {
       // (loadLib: offline, said as offline -- "try again" never helps there)
       try { jq = await (await loadLib(new URL('../vendor/jq.mjs', import.meta.url), 'jq', Infinity)).default; } catch (err) { self.postMessage({ id, error: String((err && err.message) || err).split('\n')[0].replace(/^jq /, '') }); return; }
+      self.postMessage({ loaded: true }); // (the page's 2-minute limit then says the filter, not a slow network)
     }
     // (a filter jq would read as its option -- "-n", "--version" -- read as
     // a filter: a space before it)
@@ -36,7 +37,10 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { //
     }
     // (an unpaired surrogate in a string, which JSON allows: jq refuses the document, said why)
     const why = /surrogate pair escape/i.test(msg) && /(?:^|[^\\])(?:\\\\)*\\u[dD][89abAB][0-9a-fA-F]{2}(?!\\u[dD][c-fC-F])/.test(text) ? ' — jq refuses a string holding an unpaired surrogate (\\ud800 alone), which this document has' : '';
-    self.postMessage({ id, error: jqMessage(msg) + why, ...(await partialOut(text, filter, msg)) });
+    // (`input` with no input left: the library said "break")
+    let said = jqMessage(msg);
+    if (said === 'break' && /\binputs?\b/.test(filter)) said = 'no more inputs — this document is the only input';
+    self.postMessage({ id, error: said + why, ...(await partialOut(text, filter, msg)) });
   } finally { if (running === id) running = null; } // (a rejection after the run is not its)
 };
 
@@ -73,8 +77,10 @@ export function jqMessage(s) {
   let quoted = null;
   for (const l of lines) {
     if (/^jq: \d+ compile errors?$/.test(l)) continue;
-    const m = /^jq: (?:error(?: \(at [^)]*\))?: |parse error: )?(.*)$/.exec(l);
-    if (m && l.startsWith('jq:')) said.push(m[1].replace(' (Unix shell quoting issues?)', '').replace(/ at <top-level>, (line \d+):$/, ' at $1').replace(/ at <top-level>, (line \d+)$/, ' at $1'));
+    // (error(null), error({..}): "error (at inputString:0) (not a string): null" -- the
+    // library's own file name and the prefix were shown)
+    const m = /^jq: (?:error(?: \(at [^)]*\))?( \(not a string\))?: |parse error: )?(.*)$/.exec(l);
+    if (m && l.startsWith('jq:')) said.push((m[1] ? 'error with a value that is not a string: ' : '') + m[2].replace(' (Unix shell quoting issues?)', '').replace(/ at <top-level>, (line \d+):$/, ' at $1').replace(/ at <top-level>, (line \d+)$/, ' at $1'));
     else if (quoted === null) quoted = l; // (the filter's line, quoted under an error)
   }
   if (!said.length) return lines.join(' ') || s;

@@ -16,7 +16,7 @@ globalThis.document = { createElement: el, createDocumentFragment: () => el('fra
 const bodyOf = (c) => c.children.find((x) => x.className === 'table-body'); // (by its class: a note above it moved it)
 globalThis.getComputedStyle = () => ({ font: '12px monospace' });
 globalThis.requestAnimationFrame = (f) => f();
-const { createTable } = await import('../js/table-view.js');
+const { createTable, headerQuote } = await import('../js/table-view.js');
 
 test('a target selected before the last one answered gets its rows', async () => {
   const pending = [];
@@ -42,4 +42,16 @@ test('more rows than an element may be tall: the spacer stays within it', async 
   t.setTarget([]);
   await new Promise((r) => setTimeout(r, 10));
   assert.ok(parseFloat(spacer.style.height) <= 15e6, spacer.style.height);
+});
+
+test('header quoting: joiners and selectors that join kept, look-alike spaces told apart', () => {
+  const { quoted, clashes } = headerQuote;
+  for (const k of ['र‍्य', 'ل‍ا', '艹︀', '∩︀', 'Prix HT', 'می‌خواهم', '👨‍👩‍👧', '❤️']) assert.equal(quoted(k), k, k);
+  assert.equal(quoted('a‍'), '"a\\u200d"');
+  assert.equal(quoted('a︀'), '"a\\ufe00"');
+  assert.equal(quoted('a\n\u00a0b'), '"a\\u000a\\u00a0b"');
+  const cols = ['a b', 'a b', 'a b', 'Prix HT'];
+  const cl = clashes(cols);
+  assert.deepEqual([...cl], ['a b', 'a b', 'a b']);
+  assert.deepEqual(cols.map((c) => quoted(c, cl.has(c))), ['"a b"', '"a\\u00a0b"', '"a\\u2000b"', 'Prix HT']);
 });

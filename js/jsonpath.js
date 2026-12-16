@@ -48,16 +48,20 @@ export function jsonPath(value, expr, opts = {}) {
 // -- parsing ---------------------------------------------------------------
 class Syntax extends Error {}
 function parse(expr) {
-  let s = String(expr ?? '').trim();
+  const raw = String(expr ?? '');
+  let s = raw.trim();
   if (!s) throw new Error('JSONPath: empty query');
-  if (s[0] !== '$') s = '$' + (s[0] === '.' || s[0] === '[' ? '' : '.') + s; // (lenient: "a.b", ".a")
-  const p = { s, i: 1 };
+  // (positions said in the query as typed: "a[" was "at character 5", counted
+  // past the "$." put before it and the spaces trimmed)
+  let off = raw.length - raw.trimStart().length;
+  if (s[0] !== '$') { const pre = '$' + (s[0] === '.' || s[0] === '[' ? '' : '.'); off -= pre.length; s = pre + s; } // (lenient: "a.b", ".a")
+  const p = { s, i: 1, off };
   const segs = segments(p);
   ws(p);
   if (p.i < s.length) fail(p, 'unexpected ' + JSON.stringify(s[p.i]));
   return { segs };
 }
-function fail(p, msg) { throw new Syntax(`JSONPath: ${msg} at character ${p.i + 1}`); }
+function fail(p, msg) { throw new Syntax(`JSONPath: ${msg} at character ${Math.max(1, p.i + 1 + (p.off || 0))}`); }
 function ws(p) { while (p.i < p.s.length && ' \t\n\r'.includes(p.s[p.i])) p.i++; }
 
 function segments(p) {

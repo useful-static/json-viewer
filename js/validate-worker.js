@@ -11,7 +11,7 @@ const SHOWN_ERRORS = 200;
 // must NOT have additional properties", the member it means left out)
 const escPtr = (k) => String(k).replace(/~/g, '~0').replace(/\//g, '~1');
 // (a key's hidden characters escaped, as the path's are: a U+200B was in the message unseen)
-const shownName = (k) => JSON.stringify(String(k)).replace(/[\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+const shownName = (k) => JSON.stringify(String(k)).replace(/[\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 function placed(e) {
   const p = e.params || {};
   // (a key failing propertyNames: said and placed by its key -- "$ must match pattern" selected the root)

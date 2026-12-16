@@ -21,12 +21,28 @@ const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c
 // keycap, a virama, an ideograph, a Mongolian letter: "love❤️", a family
 // emoji, a flag as written; "a\u200d" read "a". A space inside a key as
 // written: "Prix\u00a0HT")
-const INVIS = /(?! )(?!(?<=[^\s"])\p{Zs}(?=[^\s"]))(?!(?<=[\p{Extended_Pictographic}\u{1f3fb}-\u{1f3ff}#*0-9])[︎️])(?!(?<=[\p{Extended_Pictographic}️\u{1f3fb}-\u{1f3ff}])‍(?=\p{Extended_Pictographic}))(?!(?<=\p{M})‍)(?!(?<=[\p{L}\p{M}])‌(?=\p{L}))(?!(?<=\p{Ideographic})[\u{e0100}-\u{e01ef}])(?!(?<=\p{Script=Mongolian})[᠋-᠍᠏])(?!(?<=[\u{1f3f4}\u{e0020}-\u{e007f}])[\u{e0020}-\u{e007f}])[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}⠀]/gu;
-const quoted = (k) => { INVIS.lastIndex = 0; return k === '' || /^\s|\s$/.test(k) || INVIS.test(k) ? JSON.stringify(k).replace(INVIS, (c) => [...c.split('')].map((u) => '\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join('')) : k; };
-const shownKey = (k0) => ((k) => (k.length > 200 ? cutText(String(k), 200) + '…' : String(k)).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>'))(quoted(String(k0)));
+const INVIS = /(?! )(?!(?<=[^\s"])\p{Zs}(?=[^\s"]))(?!(?<=[\p{Extended_Pictographic}\u{1f3fb}-\u{1f3ff}#*0-9])[︎️])(?!(?<=[\p{Extended_Pictographic}️\u{1f3fb}-\u{1f3ff}])‍(?=\p{Extended_Pictographic}))(?!(?<=\p{M})‍)(?!(?<=\p{L})‍(?=[\p{L}\p{M}]))(?!(?<=[\p{L}\p{M}])‌(?=\p{L}))(?!(?<=\p{Ideographic})[\u{e0100}-\u{e01ef}])(?!(?<=[\p{Ideographic}\p{Sm}\p{Script=Myanmar}\p{Script=Phags_Pa}\p{Script=Manichaean}])[\ufe00-\ufe0d])(?!(?<=\p{Script=Mongolian})[᠋-᠍᠏])(?!(?<=[\u{1f3f4}\u{e0020}-\u{e007f}])[\u{e0020}-\u{e007f}])[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}⠀]/gu;
+// (two keys alike but for their spaces -- "a b", "a\u00a0b", "a\u2000b" -- each
+// space but U+0020 escaped: three "a b" columns were shown)
+const ZS_KEPT = '(?!(?<=[^\\s"])\\p{Zs}(?=[^\\s"]))';
+const INVIS_STRICT = new RegExp(INVIS.source.replace(ZS_KEPT, ''), 'gu');
+const clashes = (cols) => { const look = (c) => String(c).replace(/\p{Zs}/gu, ' '), n = new Map(); for (const c of cols) n.set(look(c), (n.get(look(c)) || 0) + 1); return new Set(cols.filter((c) => n.get(look(c)) > 1)); };
+// (escaped where it is in the key, not in its JSON: "a\n\u00a0b" had its
+// space read beside the "n" of "\n", kept)
+const quoted = (k, strict) => {
+  const re = strict ? INVIS_STRICT : INVIS;
+  re.lastIndex = 0;
+  if (!(k === '' || /^\s|\s$/.test(k) || re.test(k) || strict)) return k;
+  let o = '"', last = 0;
+  re.lastIndex = 0; // (matchAll starts where test left off)
+  for (const m of k.matchAll(re)) { o += JSON.stringify(k.slice(last, m.index)).slice(1, -1) + m[0].split('').map((u) => '\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join(''); last = m.index + m[0].length; }
+  return o + JSON.stringify(k.slice(last)).slice(1, -1) + '"';
+};
+const shownKey = (k0, strict) => ((k) => (k.length > 200 ? cutText(String(k), 200) + '…' : String(k)).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>'))(quoted(String(k0), strict));
 const NOT_ARRAY = 'Not an array. Select an array (in the tree or the code) to see it as a table.';
 let tableSeq = 0;
 
+export const headerQuote = { quoted, clashes }; // (for the tests)
 export function createTable(container, opts = {}) {
   const query = opts.query;
   let parts = [];
@@ -143,8 +159,9 @@ export function createTable(container, opts = {}) {
     const cellFont = bcs.font || '12px sans-serif';
     const headFont = hcs.font || cellFont;
     const cls = spacing(bcs), hls = spacing(hcs);
+    const cl = clashes(columns);
     const widths = columns.map((c, j) => {
-      let w = textWidth(shownKey(c), headFont, hls);
+      let w = textWidth(shownKey(c, cl.has(c)), headFont, hls);
       for (let i = 0; i < SIZE_ROWS; i++) { const row = cache.get(i); if (row && row[j] != null) w = Math.max(w, textWidth(String(row[j]).slice(0, 80), cellFont, cls)); }
       return Math.round(Math.min(MAX_COL, Math.max(MIN_COL, w + PAD)));
     });
@@ -158,13 +175,14 @@ export function createTable(container, opts = {}) {
   }
 
   function rebuildHead() {
+    const cl = clashes(columns);
     head.replaceChildren(...columns.map((c, j) => {
       const el = document.createElement('span');
       el.className = 'table-th';
       // (the "+N more columns" note is no column of the table, and a row holds
       // cells only: hidden there, said as the table's description)
       if (j < shownCols) { el.setAttribute('role', 'columnheader'); el.setAttribute('aria-colindex', String(j + 1)); } else el.setAttribute('aria-hidden', 'true');
-      el.textContent = j < shownCols ? shownKey(c) : c; el.title = c.length > 1000 ? cutText(c, 1000) + "…" : c; // (the whole name: a 200-character key was cut at 320 px)
+      el.textContent = j < shownCols ? shownKey(c, cl.has(c)) : c; el.title = c.length > 1000 ? cutText(c, 1000) + "…" : c; // (the whole name: a 200-character key was cut at 320 px)
       return el;
     }));
     if (columns.length > shownCols) container.setAttribute('aria-description', columns[columns.length - 1]); else container.removeAttribute('aria-description');

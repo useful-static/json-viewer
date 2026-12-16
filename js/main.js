@@ -1335,7 +1335,7 @@ function newDoc() {
   if (push) keepShown(); // (Back brings it back)
   worker.postMessage({ cmd: 'abortFetch' }); worker.postMessage({ cmd: 'abortValidate' }); // (a fetch still going: its bar and its bytes stopped)
   worker.postMessage({ cmd: 'drop' });
-  loadGen++; newGen++; dropEdits(); if (jqStop) jqStop(); state.name = null; preRepair = null; ranOn = null; state.orig = null; // (a 20 MB text was held past New)
+  loadGen++; newGen++; transformSeq++; dropEdits(); if (jqStop) jqStop(); state.name = null; preRepair = null; ranOn = null; state.orig = null; // (a 20 MB text was held past New)
   searchSeq++; dropQueued(); clearTimeout(searchTimer); $('searchresults').replaceChildren(); $('searchresults').dataset.q = ''; $('searchinput').value = ''; $('search').hidden = true; // (the last document's matches -- its values -- were shown over New's empty page)
   $('schematext').value = ''; $('validateerrors').replaceChildren(); $('transformresults').replaceChildren(); $('diffresults').replaceChildren();
   setDiffOther(null); $('difftext').value = ''; // (the second document too: the next one was diffed against it, a pasted secret kept)
@@ -1769,8 +1769,11 @@ async function runJsonPath() {
   if (!expr) return;
   await flushEdits(); // (the worker queries its copy)
   if (!state.rootDesc || my !== transformSeq) return;
-  let r; try { r = await work('querying…', 'jsonpath', { expr }); } catch (err) { if (my === transformSeq) box.append(errLi(err.message)); return; }
-  if (my !== transformSeq) return;
+  // (a broken document's tree is a guess: "$.b = null" was invented, a comment read as a key -- refused, as Diff does)
+  if (state.hasError) { box.append(errLi(QUERY_GUESS)); announce(QUERY_GUESS); return; }
+  const gen = loadGen; // (another document since -- New, a paste -- its answer dropped)
+  let r; try { r = await work('querying…', 'jsonpath', { expr }); } catch (err) { if (my === transformSeq && gen === loadGen) box.append(errLi(err.message)); return; }
+  if (my !== transformSeq || gen !== loadGen) return;
   box.replaceChildren();
   box.append(fineLi(r.more ? `more than ${r.total.toLocaleString()} matches (the first ${Math.min(200, r.total)} shown)` : `${r.total.toLocaleString()} match${r.total === 1 ? '' : 'es'}${r.total > 200 ? ' (the first 200 shown)' : ''}`));
   announce(box.lastChild.textContent);
@@ -1787,6 +1790,7 @@ async function runJsonPath() {
 // the current run AND undoes its busy state at once, so a run replacing it
 // starts clean; the ended run then writes nothing.
 let jqWorker = null, jqSeq = 0, jqStop = null, transformSeq = 0;
+const QUERY_GUESS = 'fix the problems listed before querying — the tree is a guess at what was meant';
 const JQ_MS = 120000; // (a run's longest)
 const JQ_SHOWN = 1 << 18; const JQ_LINES = 5000;
 let ranOn = null; // (the text jq ran on)
@@ -1799,6 +1803,8 @@ async function runJq(retried = null) {
   const filter = retried ?? $('jqinput').value.trim(); // (a retry: the filter that failed, not what the box holds since)
   if (!filter || !state.rootDesc) return;
   if (loading) { box.append(fineLi('jq: a document is still opening — run it again once it is open')); return; } // (it read the document being replaced)
+  // (a YAML .inf or .nan went to jq as null, unsaid; a broken JSON one gave jq's parse error)
+  if (state.hasError) { box.append(errLi(QUERY_GUESS)); announce(QUERY_GUESS); return; }
   if (!jqWorker) jqWorker = new Worker(new URL('./jq-worker.js', import.meta.url), { type: 'module' });
   const w = jqWorker, id = ++jqSeq, btn = $('jqgo');
   const done = busyAfter($('status'), 'running jq…', 150, $('loadbar'));
@@ -1813,14 +1819,14 @@ async function runJq(retried = null) {
   // (a run past JQ_MS ended, said: repeat(1) ran on, 1.1 to 1.7 GB, until Stop.
   // A worker that never answered may still be loading jq: said as either)
   // The page's other waits -- Validate's -- are as long)
-  const limit = setTimeout(() => { if (jqStop === stop) { end(); finish({ error: w.answered ? `stopped after ${JQ_MS / 60000} minutes — the filter may not end (repeat, a recursion with no base case); a run that long is ended` : `stopped after ${JQ_MS / 60000} minutes — jq may still have been loading (a slow or hung network), or the filter may not end; try again` }); } }, JQ_MS);
+  const limit = setTimeout(() => { if (jqStop === stop) { end(); finish({ error: w.answered || w.loaded ? `stopped after ${JQ_MS / 60000} minutes — the filter may not end (repeat, a recursion with no base case); a run that long is ended` : `stopped after ${JQ_MS / 60000} minutes — jq may still have been loading (a slow or hung network), or the filter may not end; try again` }); } }, JQ_MS);
   const end = () => { w.terminate(); if (jqWorker === w) jqWorker = null; };
   const stop = () => { end(); finish({ stopped: true }); };
   jqStop = stop;
   // (the worker's own file not come in 20 s -- lib-load's LIB_WAIT -- a network that hangs --
   // said, the worker ended: no message ever came, the run waited on it)
   const hello = w.alive ? null : setTimeout(() => { if (!w.alive && jqStop === stop) { end(); finish({ error: 'jq could not be loaded — the network did not answer; try again' }); } }, 20000);
-  w.onmessage = (e) => { w.alive = true; clearTimeout(hello); if (e.data.hello || e.data.id !== id) return; w.answered = true; if (e.data.loadFailed) end(); finish(e.data); }; // (jq not loaded: a fresh worker next time -- this one keeps the failure)
+  w.onmessage = (e) => { w.alive = true; clearTimeout(hello); if (e.data.loaded) w.loaded = true; if (e.data.hello || e.data.loaded || e.data.id !== id) return; w.answered = true; if (e.data.loadFailed) end(); finish(e.data); }; // (jq not loaded: a fresh worker next time -- this one keeps the failure)
   w.onerror = (e) => { e.preventDefault(); end(); finish({ error: e.message || (navigator.onLine === false ? 'jq is not available offline — it was not kept from an earlier visit' : 'jq did not load') }); };
   // (jq reads JSON: a YAML document's is the worker's)
   // (after the last keystrokes reach it)
@@ -1852,7 +1858,7 @@ async function runJq(retried = null) {
   if (r.error != null) {
     // (the outputs before a runtime error, as jq prints them -- no Replace:
     // the run did not finish)
-    if (r.out) { const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = r.out.length > JQ_SHOWN ? cutText(r.out, JQ_SHOWN) + '\n…' : r.out; box.append(pre); }
+    if (r.out) { const pre = jqPre(); pre.textContent = r.out.length > JQ_SHOWN ? cutText(r.out, JQ_SHOWN) + '\n…' : r.out; box.append(pre.parentNode); }
     box.append(errLi('jq: ' + r.error));
     // (said: the last run's "jq result" stood for a screen reader)
     announce(''); // (the alert says it -- said twice, with this; the last result's words cleared)
@@ -1867,11 +1873,11 @@ async function runJq(retried = null) {
   if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { const li = fineLi('the document changed since — run it again'); li.classList.add('stale'); box.append(li); }
   // (the first JQ_SHOWN chars shown: a 20 MB result laid out in the page
   // froze it for 19 s; Replace document takes all of it)
-  const pre = document.createElement('pre'); pre.className = 'insight-schema';
+  const pre = jqPre();
   // (and no more than JQ_LINES lines: 90,000 short lines laid out took 0.6 s)
   let shown = text.length > JQ_SHOWN ? cutText(text, JQ_SHOWN) : text;
   for (let i = 0, n = 0; (i = shown.indexOf('\n', i) + 1) > 0;) if (++n === JQ_LINES) { shown = shown.slice(0, i - 1); break; }
-  pre.textContent = shown.length < text.length ? shown + '\n…' : text; box.append(pre);
+  pre.textContent = shown.length < text.length ? shown + '\n…' : text; box.append(pre.parentNode);
   // (said, as JSONPath's count is: a short result itself, a long one by its size)
   { const one = text.trim(); announce(one.length <= 120 && !one.includes('\n') ? `jq result: ${one}` : (() => { const n = (text.replace(/\n+$/, '').match(/\n/g) || []).length + 1; return `jq result: ${n.toLocaleString()} line${n === 1 ? '' : 's'}`; })()); }
   if (shown.length < text.length) box.append(fineLi(`the first ${shown.length.toLocaleString()} of ${text.length.toLocaleString()} characters shown — Replace document opens all of it`));
@@ -1893,7 +1899,11 @@ async function runJq(retried = null) {
   });
   box.append(apply);
 }
-const looksPath = (p) => p.normalize('NFC').replace(/[\u00a0\u2000-\u200b\u202f\u205f\u3000]/g, ' ');
+// (a jq result's <pre>: in an <li>, as the list it is in wants; focusable -- a wide
+// one scrolls sideways, which the keyboard could not reach)
+function jqPre() { const li = document.createElement('li'); li.className = 'jqout'; const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.tabIndex = 0; pre.setAttribute('aria-label', 'jq output'); li.append(pre); return pre; }
+const LOOK_SPACE = /[\u00a0\u1680\u2000-\u200b\u202f\u205f\u3000]/g;
+const looksPath = (p) => p.normalize('NFC').replace(LOOK_SPACE, ' ');
 function toggleDiff() { const p = $('diffpanel'); p.hidden = !p.hidden; if (!p.hidden) { focusPanel('diffpanel'); $('difftext').focus(); } syncPressed(); } // (in the box to paste into, not on ×)
 // the second document: what the box holds -- or, kept out of it, a picked
 // file or a paste too large for a textarea (a 60 MB value took the browser
@@ -1944,13 +1954,14 @@ async function runDiff() {
     const li = document.createElement('li');
     li.className = 'diff-' + c.kind;
     let o = c.old, n = c.new;
-    const looks = (v) => String(v).normalize('NFC').replace(/[\u00a0\u2000-\u200b\u202f\u205f\u3000]/g, ' ');
+    const looks = (v) => String(v).normalize('NFC').replace(LOOK_SPACE, ' ');
     if (c.kind === 'changed' && looks(o) === looks(n)) { o = esc(o); n = esc(n); }
     const value = c.kind === 'changed' ? `${shownText(String(o))} → ${shownText(String(n))}` : shownText(String(c.kind === 'added' ? n : o));
     // (the path's hidden characters shown -- a zero-width key read as "" -- and cut, as its values are)
     // (escaped as the path's own JSON string escapes, \u200b, as the worker writes \u202e: as <U+200B> it read as a key of that text)
     const alike = shownPaths.get(looksPath(c.path)).size > 1;
-    const path = cutLabel((alike || /[\u00a0\u2000-\u200b\u202f\u205f\u3000]/.test(c.path) ? c.path.replace(/[^\x20-\x7e]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')) : c.path).replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')), alike ? 4000 : 300); // (escaped: cut far later -- at 300 the difference, at the end, was cut off)
+    // (a space not U+0020 alone escaped where none look alike: one no-break space escaped every letter of "日本 語")
+    const path = cutLabel((alike ? c.path.replace(/[^\x20-\x7e]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')) : c.path.replace(LOOK_SPACE, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'))).replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')), alike ? 4000 : 300); // (escaped: cut far later -- at 300 the difference, at the end, was cut off)
     li.textContent = `${c.kind === 'added' ? '+' : c.kind === 'removed' ? '−' : '~'} ${path}: ${value}`;
     li.setAttribute('aria-label', `${c.kind} ${path}: ${value}`); // (the kind in words, not a glyph)
     // to the node (an added one is not in this document: to its parent)
@@ -2235,17 +2246,18 @@ window.addEventListener('drop', (e) => {
     const box = box0;
     const dropped = e.dataTransfer.getData('text/plain');
     // (the editor: at the point dropped on, as a drop into text goes -- it went in at the caret)
-    if (box && box.id !== 'validatetext' && dropped && box.isContentEditable) {
+    if (box && box.id !== 'validatetext' && box.id !== 'difftext' && dropped && box.isContentEditable) {
       box.focus();
       if (code.caretAt && box.closest('#code')) code.caretAt(e.clientX, e.clientY);
     }
-    if (box && box.id !== 'validatetext' && dropped) { box.focus(); if (!document.execCommand('insertText', false, dropped) && 'setRangeText' in box) { box.setRangeText(dropped, box.selectionStart, box.selectionEnd, 'end'); box.dispatchEvent(new Event('input', { bubbles: true })); } return; }
+    // (the diff box's own below: the drop replaces what it holds -- it was put after it, "{...}{...}")
+    if (box && box.id !== 'validatetext' && box.id !== 'difftext' && dropped) { box.focus(); if (!document.execCommand('insertText', false, dropped) && 'setRangeText' in box) { box.setRangeText(dropped, box.selectionStart, box.selectionEnd, 'end'); box.dispatchEvent(new Event('input', { bubbles: true })); } return; }
   }
   // (onto the diff box: the second document -- it opened as the document, over the one shown)
   const db = $('difftext');
   if (db && !db.closest('[hidden]') && document.elementsFromPoint(e.clientX, e.clientY).includes(db)) {
     const f = e.dataTransfer.files[0], dropped = e.dataTransfer.getData('text/plain');
-    if (f) { setDiffOther({ file: f }, `${f.name} · ${fmtBytes(f.size)}`); runDiff(); return; }
+    if (f) { const more = e.dataTransfer.files.length - 1; setDiffOther({ file: f }, `${f.name} · ${fmtBytes(f.size)}`); if (more) tell(`compared with ${f.name} — the first of ${more + 1} files dropped`); runDiff(); return; }
     if (dropped) { db.value = dropped; db.dispatchEvent(new Event('input', { bubbles: true })); db.focus(); return; }
     tell('drop a file or text on the box to compare against it'); return;
   }
@@ -2261,7 +2273,7 @@ window.addEventListener('drop', (e) => {
       if (isYamlName(f.name)) { tell(`${f.name} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; }
       const more = e.dataTransfer.files.length - 1;
       // (by its text too: a .json or a .txt of YAML, a type of application/yaml)
-      f.text().then((t) => { if (/yaml/i.test(f.type) || (!/^\s*[{[]/.test(t.replace(/^\uFEFF/, '')) && looksLikeYaml(t))) { tell(`${f.name} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; } sb.value = t; sb.focus(); tell('schema from ' + f.name + (more ? ` (the first of ${more + 1} files dropped)` : '')); }, () => tell('could not read ' + f.name));
+      f.text().then((t) => { if (/yaml/i.test(f.type) || (!/^\s*(?:(?:\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)\s*)*[{[]/.test(t.replace(/^\uFEFF/, '')) && looksLikeYaml(t))) { tell(`${f.name} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; } sb.value = t; sb.focus(); tell('schema from ' + f.name + (more ? ` (the first of ${more + 1} files dropped)` : '')); }, () => tell('could not read ' + f.name));
       return;
     }
     if (dropped) { sb.value = dropped; sb.focus(); return; }

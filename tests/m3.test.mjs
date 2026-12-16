@@ -228,6 +228,7 @@ test('jqMessage: the stderr of jq as one line', () => {
   assert.equal(jqMessage('Non-zero exit code: 5\njq: parse error: Unfinished JSON term at EOF at line 1, column 5'), 'Unfinished JSON term at EOF at line 1, column 5');
   assert.equal(jqMessage('Non-zero exit code: 5\njq: error (at <stdin>:0): Cannot index number with "a"'), 'Cannot index number with "a"');
   assert.equal(jqMessage('jq did not load'), 'jq did not load');
+  assert.equal(jqMessage('Non-zero exit code: 5\njq: error (at inputString:0) (not a string): null'), 'error with a value that is not a string: null');
 });
 
 test('collectTexts stops at a value that is not JSON', () => {
@@ -271,6 +272,8 @@ test('JSONPath (RFC 9535): filters -- typed comparisons, logic, functions, strin
 });
 
 test('JSONPath: a bad query says where; a huge one stops', () => {
+  // (positions in the query as typed, not past an implied "$." or trimmed spaces)
+  for (const [q, at] of [['a.b[?@.x = 1]', 10], ['   $.a.b[?@.x = 1]', 15], ['a[', 3], ['$.a junk', 5]]) assert.throws(() => jsonPath({}, q), new RegExp(`at character ${at}$`), q);
   for (const q of ['$[?(@.a = 1)]', '$[0.5:2]', '$[::0.5]', '$[?(@.a =~ /x/)]', '$.a junk', '$[?@.* == 1]', '$[?nope(@)]']) assert.throws(() => jsonPath([{ a: 1 }], q), /JSONPath: .* at character \d+/, q);
   let deep = { a: 1 };
   for (let i = 0; i < 1000; i++) deep = { a: deep };

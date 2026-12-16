@@ -8,7 +8,7 @@ import { format, formatParsed } from './format.js';
 import { encodeShare, decodeShare } from './share.js';
 import { descOf, childrenWindow, locate, atOffset, toPlain, tableWindow, graphModel, lastParts } from './tree-query.js';
 import { resolvePath, pointerParts, parsePath } from './path.js';
-import { inferSchema, inferDocumentSchema } from './schema.js';
+import { inferSchema, inferDocumentSchema, refFanOut, REF_FANOUT } from './schema.js';
 import { relatedValues } from './census.js';
 import { toCSV } from './csv.js';
 import { detectKind } from './preview.js';
@@ -613,11 +613,14 @@ function validateApart(schemaText, doc) {
   // (uniqueItems too: compares every pair -- on 1.7M items the worker never answered again, and every command waited behind it)
   // (true only: "uniqueItems": false, or a property named so, copied 99 MB for nothing; and given 2 minutes -- 100,000 strings take 52 s)
   // (a $ref too -- allOf of two refs to the next, 40 deep, is 2^40 checks: no limit, the page gave up at 2 minutes and the worker ran on)
-  let risky = true, uniq = false, refs = true; try { const st = JSON.stringify(JSON.parse(schemaText)); uniq = /"uniqueItems"\s*:\s*true/.test(st); risky = /"(?:pattern|patternProperties)"\s*:/.test(st); refs = /"\$(?:ref|dynamicRef)"\s*:/.test(st); } catch { /* (the validator says what is wrong with it) */ }
+  let risky = true, uniq = false, refs = true, fans = true; try { const sj = JSON.parse(schemaText); fans = refFanOut(sj) > REF_FANOUT; const st = JSON.stringify(sj); uniq = /"uniqueItems"\s*:\s*true/.test(st); risky = /"(?:pattern|patternProperties)"\s*:/.test(st); refs = /"\$(?:ref|dynamicRef)"\s*:/.test(st); } catch { /* (the validator says what is wrong with it) */ }
   const small = (compact ? compact.text.length : text.length) < SMALL_DOC;
   // (a large document with only refs: in place, as before -- apart, its copy
   // doubled the time of a 54 MB one; a small one apart, its limit below)
-  if ((!risky && !uniq && !small) || typeof Worker !== 'function') { self.__jpDocWorker = true; return import('./validate-worker.js').then((m) => m.runValidate(schemaText, doc)); }
+  // (refs that multiply -- each $defs entry two $refs to the next, 30 deep --
+  // apart too, under a limit: in place a 22 MB document ran on past the
+  // page's 2 minutes, and every later command waited behind it)
+  if ((!risky && !uniq && !small && !fans) || typeof Worker !== 'function') { self.__jpDocWorker = true; return import('./validate-worker.js').then((m) => m.runValidate(schemaText, doc)); }
   return new Promise((resolve, reject) => {
     const w = vWorker || (vWorker = new Worker(new URL('./validate-worker.js', import.meta.url), { type: 'module' }));
     let t = null;

@@ -184,6 +184,7 @@ button.selpath:hover { text-decoration: underline; }
 .results li[role="alert"] { color: var(--err); } /* (an error read as one) */
 .results li:hover, .results li.active { background: var(--sel); }
 .results li.active { box-shadow: inset 3px 0 0 var(--accent); }
+.results li.jqout, .results li.jqout:hover { padding: 0; cursor: auto; background: none; } /* (jq's output: text, not a pick) */
 .sr-path { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--accent-text); }
 .sr-kind { color: var(--muted); } .sr-prev { color: var(--fg); }
 .sr-none { color: var(--muted); cursor: default; }

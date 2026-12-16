@@ -118,17 +118,21 @@ function align(a, b, out) {
   let script = null, n0 = false;
   // (as long, and only a few items unalike by position: those are the changes -- no alignment,
   // whose canonical forms of every item doubled the time of a 50 MB diff of 5 changes)
-  if (n === m && n > 1000) { let u = 0; for (let k = 0; k < n && u <= 16; k++) if (!deepEqual(a[s + k], b[s + k])) u++; if (u <= 16) n0 = true; }
+  // (and few by position against their number: 100 changed of 50 MB took 10x as long aligned, to the same answer)
+  if (n === m && n > 1000) { const few = Math.max(16, n >> 6); let u = 0; for (let k = 0; k < n && u <= few; k++) if (!deepEqual(a[s + k], b[s + k])) u++; if (u <= few) n0 = true; }
+  // (more items put in or taken out than MAX_D: no alignment could finish -- said by position at once)
+  if (n && m && Math.abs(n - m) > MAX_D) { out.positional = true; n0 = true; }
   if (n && m && (n !== m || n > 1) && !n0) {
+    // (each item's form made when the alignment first reaches it: one that gives
+    // up early -- every item changed -- made the forms of all 50 MB first, 3.6 s)
     const ha = new Array(n), hb = new Array(m);
-    for (let i = 0; i < n; i++) ha[i] = canon(a[s + i]);
-    for (let j = 0; j < m; j++) hb[j] = canon(b[s + j]);
-    script = myers(ha, hb);
+    const A = (i) => ha[i] ??= canon(a[s + i]), B = (j) => hb[j] ??= canon(b[s + j]);
+    script = myers(n, m, (x, y) => A(x) === B(y));
     if (!script) out.positional = true;
     else {
       // (whichever says fewer changes: [1,2,3] against [3,2,1] aligned is 2 removed and 2 added; by position, 2 changed)
       let pos = Math.abs(n - m), al = 0, x0 = 0, y0 = 0;
-      for (let k = 0; k < Math.min(n, m); k++) if (ha[k] !== hb[k]) pos++;
+      for (let k = 0; k < Math.min(n, m); k++) if (A(k) !== B(k)) pos++;
       for (const [x1, y1] of [...script, [n, m]]) { al += Math.max(x1 - x0, y1 - y0); x0 = x1 + 1; y0 = y1 + 1; }
       if (pos <= al) script = null;
     }
@@ -151,7 +155,8 @@ function canon(v) {
   const k = kind(v);
   if (k === 'array') return '[' + v.map(canon).join(',') + ']';
   if (k === 'object') return '{' + Object.keys(v).sort().map((x) => JSON.stringify(x) + ':' + canon(v[x])).join(',') + '}';
-  if (k === 'decimal') { const d = v.digits.replace(/0+$/, '') || '0'; return 'D' + (v.neg ? '-' : '') + d + 'e' + (d === '0' ? 0 : v.e + v.digits.length - d.length + d.length); }
+  // (the exponent of its first digit; a BigInt one -- 1e99999999999999999999 -- added to as one: "Cannot mix BigInt")
+  if (k === 'decimal') { const d = v.digits.replace(/0+$/, '') || '0'; return 'D' + (v.neg ? '-' : '') + d + 'e' + (d === '0' ? 0 : typeof v.e === 'bigint' ? v.e + BigInt(v.digits.length) : v.e + v.digits.length); }
   if (k === 'bigint') return 'B' + String(v);
   if (k === 'number') return Object.is(v, -0) ? 'N0' : 'N' + String(v);
   return k[0] + JSON.stringify(v);
@@ -159,8 +164,8 @@ function canon(v) {
 // Myers' O((N+M)D) shortest edit: the matched index pairs, or null past
 // ALIGN_WORK steps or MAX_D edits (its trace is D^2 numbers)
 const MAX_D = 4000;
-function myers(A, B) {
-  const N = A.length, M = B.length, MAX = N + M, off = MAX + 1;
+function myers(N, M, eq) {
+  const MAX = N + M, off = MAX + 1;
   const v = new Int32Array(2 * MAX + 3);
   const trace = [];
   let work = 0;
@@ -170,8 +175,9 @@ function myers(A, B) {
     for (let k = -d; k <= d; k += 2) {
       let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1;
       let y = x - k;
-      while (x < N && y < M && A[x] === B[y]) { x++; y++; }
-      work += 1 + x - v[off + k];
+      const x0 = x;
+      while (x < N && y < M && eq(x, y)) { x++; y++; }
+      work += 1 + x - x0; // (the steps taken: a diagonal first reached counted all of x, and 30 inserts in 3,000,000 gave up)
       v[off + k] = x;
       if (x >= N && y >= M) return back(trace, d, N, M);
     }

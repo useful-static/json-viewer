@@ -96,7 +96,7 @@ function nestBound(text) {
   // library's real depth V8 aborts inside it)
   // (a line more indented than a plain value's key, right after it: that
   // value's next line of text -- "[0, 1). Clipped." counted a "[" never closed)
-  let max = 0, flow = 0, block = -1, quote = 0, plainCol = -1;
+  let max = 0, flow = 0, block = -1, quote = 0, quoteInd = 0, plainCol = -1;
   const stack = [];
   const sep = (x) => x === 32 || x === 9;
   const flowInd = (y) => y === 44 || y === 91 || y === 93 || y === 123 || y === 125;
@@ -104,13 +104,22 @@ function nestBound(text) {
   const close = (x, r, j) => { for (; r < j; r++) { const y = text.charCodeAt(r); if (x === 34 && y === 92) r++; else if (y === x) { if (x === 39 && text.charCodeAt(r + 1) === 39) r++; else return r; } } return -1; };
   for (let i = 0, n = text.length; i < n; ) {
     let j = text.indexOf('\n', i); if (j < 0) j = n;
-    let p = i, d = 0, indCol = 0, keyCol = 0, start = true, sure = false;
+    let p = i, d = 0, indCol = 0, keyCol = 0, start = true, sure = false, lineInd = quoteInd;
+    // (the library ends a quote left open at a line no more indented than the
+    // one it opened on, and at "---" / "..." -- read on to its close, a "["
+    // 3,000 deep under it went uncounted, and overflowed the library's stack)
+    if (quote) {
+      let s = i; while (s < j && text.charCodeAt(s) === 32) s++;
+      const c = text.charCodeAt(s);
+      if (s < j && c !== 13 && (s - i <= quoteInd || ((text.startsWith('---', i) || text.startsWith('...', i)) && (i + 3 >= j || sep(text.charCodeAt(i + 3)) || text.charCodeAt(i + 3) === 13)))) quote = 0;
+    }
     if (quote) {
       const r = close(quote, i, j);
       if (r < 0) { i = j + 1; continue; }
       quote = 0; p = r + 1; start = false;
     } else {
       while (p < j && text.charCodeAt(p) === 32) p++;
+      lineInd = p - i;
       const c = text.charCodeAt(p), blank = p >= j || c === 13 || (c === 9 && /^[\t \r]*$/.test(text.slice(p, j)));
       if (block >= 0 && (blank || p - i > block)) { i = j + 1; continue; } // (a block scalar's body)
       block = -1;
@@ -146,8 +155,8 @@ function nestBound(text) {
         const y = text.charCodeAt(q + 1);
         if (q + 1 >= j || sep(y) || y === 13 || (flow && flowInd(y))) { start = true; sure = true; afterColon = true; inPlain = false; continue; }
       }
-      if (start && (x === 38 || x === 33)) { // (&anchor, !tag -- !<verbatim> to its ">": the value after it)
-        if (x === 33 && text.charCodeAt(q + 1) === 60) { const g = text.indexOf('>', q); q = g < 0 || g >= j ? j : g; continue; }
+      if (start && (x === 38 || x === 33)) { // (&anchor, !tag -- !<verbatim> to its ">" or a space, where the library ends it: the value after it)
+        if (x === 33 && text.charCodeAt(q + 1) === 60) { while (q + 1 < j) { const y = text.charCodeAt(q + 1); if (sep(y) || y === 13) break; q++; if (y === 62) break; } continue; }
         while (q + 1 < j) { const y = text.charCodeAt(q + 1); if (sep(y) || y === 13 || flowInd(y)) break; q++; }
         continue;
       }
@@ -159,7 +168,7 @@ function nestBound(text) {
           if (text.charCodeAt(r + 1) === 58) { q = r + 1; start = true; sure = true; afterColon = true; }
           continue;
         }
-        if (sure) { quote = x; break; } // (read on to its close below)
+        if (sure) { quote = x; quoteInd = lineInd; break; } // (read on to its close below)
         start = false; continue; // (a line's own start: perhaps plain text, read on as plain)
       }
       if (start && !flow && (x === 124 || x === 62)) { block = afterColon ? keyCol : d ? indCol : p - i; break; } // (| or >: the lines more indented than its key or "-" are its text)
