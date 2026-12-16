@@ -15,7 +15,11 @@ const COL_PAD = 4; // columns drawn past each side of the view
 // breaks and tabs as marks ("a\u200bb" and "ab" were two "ab" columns, the
 // RLO key read "live")
 const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff]/g;
-const shownKey = (k) => (String(k).length > 200 ? cutText(String(k), 200) + '…' : String(k)).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
+// ("" and " " both a blank header, "a" and "a " both a: quoted, as the graph does)
+const quoted = (k) => (k === '' || /^\s|\s$/.test(k) ? JSON.stringify(k) : k);
+const shownKey = (k0) => ((k) => (k.length > 200 ? cutText(String(k), 200) + '…' : String(k)).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>'))(quoted(String(k0)));
+const NOT_ARRAY = 'Not an array. Select an array (in the tree or the code) to see it as a table.';
+let tableSeq = 0;
 
 export function createTable(container, opts = {}) {
   const query = opts.query;
@@ -43,11 +47,21 @@ export function createTable(container, opts = {}) {
   const note = document.createElement('p');
   note.className = 'table-note';
   note.hidden = true;
-  note.textContent = 'Not an array. Select an array (in the tree or the code) to see it as a table.';
-  container.append(head, note, body); // (above the body, which takes the pane's height)
+  note.textContent = NOT_ARRAY;
+  // (a document with syntax errors: its table is of the tree recovered -- said;
+  // a guess showed as its data, columns "" and "]", a row short)
+  const guess = document.createElement('p');
+  guess.className = 'table-guess'; guess.hidden = true;
+  guess.textContent = 'The document has syntax errors — this table shows a guess at what was meant.';
+  container.append(guess, head, note, body); // (above the body, which takes the pane's height)
   // (a table to a screen reader: its header a row of column headers, each row
   // and cell placed by its index -- only the rows and columns in view are drawn)
-  container.setAttribute('role', 'table');
+  container.setAttribute('role', 'grid');
+  // (reached by Tab, moved through by the arrows -- a cell the cursor, Enter
+  // picks it, Ctrl+C copies it: nothing in the table took the focus)
+  container.tabIndex = 0;
+  const idBase = 'tcell' + (++tableSeq) + '-';
+  let cur = { r: -1, c: 0 };
   if (!container.getAttribute('aria-label')) container.setAttribute('aria-label', 'Table'); // (the pane's own name kept)
   head.setAttribute('role', 'row');
   head.setAttribute('aria-rowindex', '1');
@@ -58,8 +72,38 @@ export function createTable(container, opts = {}) {
     const rowEl = e.target.closest && e.target.closest('.table-row'); if (!rowEl || !opts.onPick || !parts) return;
     const row = Number(rowEl.getAttribute('aria-rowindex')) - 2, cellEl = e.target.closest('.table-td');
     const j = cellEl ? Number(cellEl.getAttribute('aria-colindex')) - 1 : -1;
+    if (j >= 0) cur = { r: row, c: j };
     opts.onPick({ parts, row, col: j >= 0 && j < shownCols ? columns[j] : null, index: j, text: cellEl ? cellEl.textContent : '', rowsMode });
   });
+  const cellText = (r, c) => { const row = cache.get(r); return row && row[c] != null ? String(row[c]) : ''; };
+  container.addEventListener('keydown', (e) => {
+    if (!note.hidden || !total || e.altKey) return;
+    if (cur.r < 0) cur = { r: Math.max(0, selRow), c: 0 };
+    const page = Math.max(1, Math.floor(body.clientHeight / ROW_H) - 1), ctrl = e.ctrlKey || e.metaKey;
+    let { r, c } = cur;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      if (opts.onPick && parts) opts.onPick({ parts, row: r, col: c < shownCols ? columns[c] : null, index: c, text: cellText(r, c), rowsMode });
+      return;
+    }
+    if (e.key === 'ArrowDown') r++; else if (e.key === 'ArrowUp') r--;
+    else if (e.key === 'ArrowRight') c++; else if (e.key === 'ArrowLeft') c--;
+    else if (e.key === 'PageDown') r += page; else if (e.key === 'PageUp') r -= page;
+    else if (e.key === 'Home') { if (ctrl) r = 0; c = 0; } else if (e.key === 'End') { if (ctrl) r = total - 1; c = shownCols - 1; }
+    else return;
+    e.preventDefault();
+    cur = { r: Math.max(0, Math.min(total - 1, r)), c: Math.max(0, Math.min(shownCols - 1, c)) };
+    showRow(cur.r);
+    if (colX && colX.length > cur.c + 1) { const L = colX[cur.c], R = colX[cur.c + 1]; if (L < body.scrollLeft) body.scrollLeft = L; else if (R > body.scrollLeft + body.clientWidth) body.scrollLeft = R - body.clientWidth; }
+    render();
+  });
+  // (Copy with no text selected in it: the cursor's cell)
+  container.addEventListener('copy', (e) => {
+    const sel = getSelection(); if (sel && !sel.isCollapsed && container.contains(sel.anchorNode)) return;
+    const t = cur.r >= 0 ? cellText(cur.r, cur.c) : ''; if (!t || !e.clipboardData) return;
+    e.clipboardData.setData('text/plain', t); e.preventDefault();
+  });
+  container.addEventListener('focus', () => { if (cur.r < 0 && total) { cur = { r: Math.max(0, selRow), c: 0 }; render(); } });
   body.addEventListener('scroll', () => { head.scrollLeft = body.scrollLeft; requestAnimationFrame(render); });
   // (the columns drawn are those in view: a wider pane shows more of them --
   // drawn again on a resize, not only on a scroll)
@@ -131,8 +175,12 @@ export function createTable(container, opts = {}) {
       const more = (res.columnsTotal || 0) - res.columns.length;
       shownCols = res.columns.length; rowsMode = !!res.rowsMode; allCols = Math.max(res.columnsTotal || 0, res.columns.length);
       columns = more > 0 ? res.columns.concat(`+${more.toLocaleString()} more columns — Export CSV has all`) : res.columns; total = res.rows.length < WINDOW ? Math.min(res.total, from + res.rows.length) : res.total;
-      note.hidden = columns.length > 0;
-      container.setAttribute('role', note.hidden ? 'table' : 'region'); // (the note is a paragraph: no child of a table)
+      // (an empty array: said -- an empty grid of one "value" column was all)
+      const empty = from === 0 && res.total === 0 && columns.length > 0;
+      note.textContent = empty ? 'An empty array — no rows.' : NOT_ARRAY;
+      note.hidden = columns.length > 0 && !empty;
+      if (empty) { columns = []; shownCols = 0; }
+      container.setAttribute('role', note.hidden ? 'grid' : 'region'); // (the note is a paragraph: no child of a table)
       head.setAttribute('role', note.hidden ? 'row' : 'none'); body.setAttribute('role', note.hidden ? 'rowgroup' : 'none'); // (nor rows in a region)
       res.rows.forEach((row, i) => cache.set(from + i, row));
       // (the rows far from here dropped: scrolled to the end of 100k rows x 1000
@@ -187,7 +235,8 @@ export function createTable(container, opts = {}) {
           const cell = row[j];
           const c = document.createElement('span');
           c.className = 'table-td';
-          c.setAttribute('role', 'cell'); c.setAttribute('aria-colindex', String(j + 1));
+          c.setAttribute('role', 'gridcell'); c.setAttribute('aria-colindex', String(j + 1));
+          if (i === cur.r && j === cur.c) { c.id = idBase + 'cur'; c.classList.add('cursor'); }
           c.style.gridColumnStart = String(j + 1);
           c.style.gridRowStart = '1';
           c.textContent = cell;
@@ -202,6 +251,7 @@ export function createTable(container, opts = {}) {
       frag.append(el);
     }
     layer.replaceChildren(frag);
+    if (cur.r >= 0 && document.getElementById(idBase + 'cur')) container.setAttribute('aria-activedescendant', idBase + 'cur'); else container.removeAttribute('aria-activedescendant');
     if (needFrom >= 0) fetchWindow(needFrom);
   }
 
@@ -209,10 +259,11 @@ export function createTable(container, opts = {}) {
     // (row: the item selected -- scrolled to and marked: a search result's
     // row 350 put the table back at row 0, no row marked)
     forget() { parts = null; },
+    setGuess(on) { guess.hidden = !on; },
     setTarget(p, row = -1) {
-      if (total > 0 && JSON.stringify(p) === JSON.stringify(parts)) { selRow = row; if (row >= 0) showRow(row); render(); return; }
-      selRow = row; pendingRow = row;
-      generation++; parts = p; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; note.hidden = true; container.setAttribute('role', 'table');
+      if (total > 0 && JSON.stringify(p) === JSON.stringify(parts)) { selRow = row; if (row >= 0) { showRow(row); if (cur.r !== row) cur = { r: row, c: Math.max(0, cur.c) }; } render(); return; }
+      selRow = row; pendingRow = row; cur = { r: row, c: 0 };
+      generation++; parts = p; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; note.hidden = true; container.setAttribute('role', 'grid');
       head.replaceChildren(); layer.replaceChildren(); tall.size(0); spacer.style.width = '1px'; layer.style.minWidth = '';
       tall.reset(); body.scrollLeft = 0; head.scrollLeft = 0;
       fetchWindow(0);
@@ -224,6 +275,6 @@ export function createTable(container, opts = {}) {
       generation++; cache.clear();
       fetchWindow(Math.floor(tall.top() / ROW_H / WINDOW) * WINDOW);
     },
-    clear() { generation++; parts = []; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; note.hidden = true; container.setAttribute('role', 'table'); head.replaceChildren(); layer.replaceChildren(); tall.size(0); },
+    clear() { guess.hidden = true; cur = { r: -1, c: 0 }; generation++; parts = []; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; note.hidden = true; container.setAttribute('role', 'grid'); head.replaceChildren(); layer.replaceChildren(); tall.size(0); },
   };
 }

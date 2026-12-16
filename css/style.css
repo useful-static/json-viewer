@@ -128,7 +128,7 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; position: relative
 .code-spacer, .tree-spacer { width: 1px; }
 .code-layer, .tree-layer { position: absolute; top: 0; left: 0; right: 0; }
 .code-row, .tree-row { position: absolute; left: 0; right: 0; display: flex; align-items: center; white-space: pre; }
-.code-row { height: 20px; right: auto; min-width: 100%; width: max-content; } /* (as wide as its text: the gutter's sticky needs the row to scroll within) */
+.code-row { height: 20px; right: auto; min-width: max(100%, var(--row-w, 0px)); width: max-content; } /* (as wide as its text: the gutter's sticky needs the row to scroll within) */
 .code-row.selected, .tree-row.selected { background: var(--sel); }
 .code-row.selected .code-gutter { background: linear-gradient(var(--sel), var(--sel)), var(--pane); }
 /* (the keyboard's row: the tint alone was 1.14-1.18:1 against the pane) */
@@ -273,7 +273,11 @@ button.selpath:hover { text-decoration: underline; }
 .table-body { flex: 1; min-height: 0; overflow: auto; position: relative; }
 .table-note { margin: 0; padding: 24px 16px; color: var(--muted); font-size: 13px; text-align: center; }
 .code-more { color: var(--muted); font-style: italic; }
-.table-note[hidden] { display: none; }
+.table-note[hidden], .table-guess[hidden] { display: none; }
+.table-guess { margin: 0; padding: 4px 10px; color: var(--err); font-size: 12px; border-bottom: 1px solid var(--line); }
+.table-td.cursor { outline: 2px solid var(--accent); outline-offset: -2px; }
+#tablepane:focus { outline: none; }
+#tablepane:focus-visible .table-td.cursor { outline-width: 3px; }
 .table-spacer { width: 1px; }
 .table-layer { position: absolute; top: 0; left: 0; right: 0; }
 .table-row { position: absolute; left: 0; right: 0; display: grid; height: 24px; font-size: 12px; overflow: hidden; }

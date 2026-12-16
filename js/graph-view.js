@@ -39,6 +39,29 @@ const MAX_CHARS = 18; // 12px monospace: ~7.2px a char, in NODE_W less 8px each 
 
 export function createGraph(container, opts = {}) {
   const onSelect = opts.onSelect || (() => {});
+  // (zoom: Ctrl+wheel, or + - 0 -- 0 fits the width; a 150-level graph was
+  // 28,738 px wide with no way to see it whole)
+  let zoom = 1, gw = 0, gh = 0;
+  const applyZoom = () => { if (!gw) return; svg.setAttribute('width', Math.round(gw * zoom)); svg.setAttribute('height', Math.round(gh * zoom)); };
+  const zoomTo = (z, cx = 0, cy = 0) => {
+    const old = zoom; zoom = Math.max(0.05, Math.min(3, z)); if (zoom === old) return;
+    const k = zoom / old, sl = container.scrollLeft + cx, st = container.scrollTop + cy;
+    applyZoom(); container.scrollLeft = sl * k - cx; container.scrollTop = st * k - cy;
+  };
+  container.addEventListener('wheel', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || !gw) return;
+    e.preventDefault();
+    const r = container.getBoundingClientRect();
+    zoomTo(zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15), e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+  container.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || !gw) return;
+    if (e.key === '+' || e.key === '=') zoomTo(zoom * 1.25);
+    else if (e.key === '-') zoomTo(zoom / 1.25);
+    else if (e.key === '0') zoomTo(Math.min(1, (container.clientWidth - 8) / gw));
+    else return;
+    e.preventDefault();
+  });
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('class', 'graph-svg');
   svg.setAttribute('role', 'tree'); svg.setAttribute('aria-label', 'Nodes of the document'); // (unnamed, to a reader)
@@ -81,9 +104,9 @@ export function createGraph(container, opts = {}) {
     const maxDepth = Math.max(...nodes.map((n) => n.depth));
     const width = PAD * 2 + (maxDepth + 1) * X_GAP;
     const height = PAD * 2 + Math.max(1, leaf) * Y_GAP;
-    svg.setAttribute('width', width);
-    svg.setAttribute('height', height);
+    gw = width; gh = height; applyZoom();
     svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    svg.setAttribute('aria-description', 'Ctrl+wheel or + and − zoom; 0 fits the width');
     const pos = (n) => ({ x: PAD + n.depth * X_GAP, y: PAD + (y.get(n.id) ?? 0) * Y_GAP });
     // links first (under nodes)
     for (const l of links) {
@@ -167,6 +190,6 @@ export function createGraph(container, opts = {}) {
 
   return {
     setModel, select,
-    clear() { svg.replaceChildren(); byParts.clear(); note.hidden = true; },
+    clear() { svg.replaceChildren(); byParts.clear(); note.hidden = true; gw = 0; zoom = 1; },
   };
 }

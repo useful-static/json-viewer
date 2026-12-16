@@ -187,10 +187,16 @@ export function createCode(container, opts = {}) {
     if (!row || row.parentNode !== layer || !row.id.startsWith(idBase)) return null;
     const i = Number(row.id.slice(idBase.length)), text = row.querySelector('.code-text');
     let col = 0;
-    if (text && text.contains(node)) { const r = document.createRange(); r.setStart(text, 0); try { r.setEnd(node, off); col = r.toString().length; } catch { col = 0; } }
-    else if (text && !row.querySelector('.code-gutter').contains(node)) col = Infinity; // (past the text: the line's end)
     const len = (i + 1 < lineCount ? lineStarts[i + 1] : src.length) - lineStarts[i];
-    return lineStarts[i] + Math.min(col, len, LINE_CAP);
+    // (in the text: to there; in the "… more characters" tail: the whole line;
+    // on the row itself, before its text -- a drag ending in the gutter -- its
+    // start: taken as its end, a line not shown selected was copied)
+    if (text && text.contains(node)) { const r = document.createRange(); r.setStart(text, 0); try { r.setEnd(node, off); col = r.toString().length; } catch { col = 0; } return lineStarts[i] + (col >= LINE_CAP ? len : Math.min(col, len)); }
+    const more = row.querySelector('.code-more');
+    if (more && more.contains(node)) return lineStarts[i] + len;
+    if (node === row) { const kid = row.childNodes[off]; return lineStarts[i] + (kid && (kid === text || kid.classList && kid.classList.contains('code-gutter')) ? 0 : len); }
+    if (row.querySelector('.code-gutter').contains(node)) return lineStarts[i];
+    return lineStarts[i] + len;
   };
   container.addEventListener('copy', (e) => {
     const sel = document.getSelection();
@@ -204,6 +210,7 @@ export function createCode(container, opts = {}) {
     e.clipboardData.setData('text/plain', text); e.preventDefault();
   }, live);
   container.addEventListener('pointerdown', () => { selectAll = false; }, live);
+  container.addEventListener('focusout', () => { selectAll = false; }, live);
   container.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'a') {
       e.preventDefault(); selectAll = true;
@@ -284,7 +291,7 @@ export function createCode(container, opts = {}) {
       const old = rows.get(i);
       if (old) {
         old.classList.toggle('selected', !!(selRange && i >= selRange.startLine && i <= selRange.endLine));
-        old.style.top = i * ROW_H + shift + 'px';
+        old.style.top = i * ROW_H + shift + 'px'; old.style.visibility = '';
         if (i === cursorLine) { old.setAttribute('aria-current', 'true'); old.setAttribute('aria-selected', 'true'); container.setAttribute('aria-activedescendant', old.id); } else { old.removeAttribute('aria-current'); old.setAttribute('aria-selected', 'false'); }
         kept.set(i, old);
         continue;
@@ -333,13 +340,18 @@ export function createCode(container, opts = {}) {
     { const sel = document.getSelection(), lineOf = new Map([...rows].map(([i, el]) => [el, i]));
       for (const nd of sel && sel.rangeCount ? [sel.anchorNode, sel.focusNode] : []) {
         const r = nd && (nd.nodeType === 1 ? nd : nd.parentElement); const row = r && r.closest && r.closest('.code-row');
-        if (row && row.parentNode === layer && lineOf.has(row) && !kept.has(lineOf.get(row))) kept.set(lineOf.get(row), row);
+        // (out of view: hidden, off the page -- in the tall view its top went stale, drawn over other lines)
+        if (row && row.parentNode === layer && lineOf.has(row) && !kept.has(lineOf.get(row))) { kept.set(lineOf.get(row), row); row.style.visibility = 'hidden'; row.style.top = '-1000px'; }
       }
       const sorted = [...kept].sort((x, y) => x[0] - y[0]); kept.clear(); for (const [i, el] of sorted) kept.set(i, el); }
     { const keep = new Set(kept.values()); for (const el of [...layer.children]) if (!keep.has(el)) el.remove(); } // (any not kept: a new text's view reset the map, its rows stayed)
     let at = layer.firstChild;
     for (const el of kept.values()) { if (el === at) at = at.nextSibling; else layer.insertBefore(el, at); }
     rows = kept;
+    // (by its parts, not the row: the row is as wide as this made it)
+    // (every row as wide as the widest drawn: a short row's sticky gutter went
+    // with it, out of view, on a sideways scroll)
+    { let w = 0; for (const el of kept.values()) if (el.style.visibility !== 'hidden') { let rw = 0; for (const c of el.children) rw += c.offsetWidth; w = Math.max(w, rw); } layer.style.setProperty('--row-w', w + 'px'); }
   }
 
   // an offset's 1-based line and column (UTF-16 units, as the parser's)

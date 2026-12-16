@@ -12,7 +12,8 @@ function el(tag) {
   };
   return e;
 }
-globalThis.document = { createElement: el, createDocumentFragment: () => el('frag') };
+globalThis.document = { createElement: el, createDocumentFragment: () => el('frag'), getElementById: () => null };
+const bodyOf = (c) => c.children.find((x) => x.className === 'table-body'); // (by its class: a note above it moved it)
 globalThis.getComputedStyle = () => ({ font: '12px monospace' });
 globalThis.requestAnimationFrame = (f) => f();
 const { createTable } = await import('../js/table-view.js');
@@ -22,7 +23,7 @@ test('a target selected before the last one answered gets its rows', async () =>
   const query = { table: (parts) => new Promise((res) => pending.push({ parts, res })) };
   const container = el('div');
   const t = createTable(container, { query });
-  const layer = container.children[2].children[1];
+  const layer = bodyOf(container).children[1];
   t.setTarget([{ key: 'A' }]);
   t.setTarget([{ key: 'B' }]); // (A's first window still in flight)
   assert.deepEqual(pending.map((p) => p.parts[0].key), ['A', 'B']);
@@ -37,7 +38,7 @@ test('more rows than an element may be tall: the spacer stays within it', async 
   const query = { table: (parts, from, count) => Promise.resolve({ columns: ['value'], total: 3e6, rows: Array.from({ length: count }, (_, i) => [String(from + i)]) }) };
   const container = el('div');
   const t = createTable(container, { query });
-  const spacer = container.children[2].children[0];
+  const spacer = bodyOf(container).children[0];
   t.setTarget([]);
   await new Promise((r) => setTimeout(r, 10));
   assert.ok(parseFloat(spacer.style.height) <= 15e6, spacer.style.height);

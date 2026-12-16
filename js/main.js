@@ -106,12 +106,15 @@ let tablePick = null;
 const table = createTable($('tablepane'), { query, onPick: ({ parts, row, col, index, text, rowsMode }) => {
   const item = [...parts, { index: row }];
   const nested = /^[[{]\d+[\]}]$/.test(text) || text === '';
-  const at = rowsMode ? (nested || index < 0 ? item : [...item, { index }]) : col === null || col === 'value' || nested ? item : [...item, { key: col }];
+  // (a member that is not there -- a scalar item under an array's column 0, an item
+  // with no such key -- its row: $[1][0] for 5 in [[1,2],5] selected nothing; a key
+  // "value" is a key, not the scalars' column)
+  const at = rowsMode ? (nested || index < 0 ? item : [...item, { index }]) : col === null || nested ? item : [...item, { key: col }];
   tablePick = { arr: parts, row };
   // (a repeated key: its last member, the one the cell shows -- the first was selected)
   // (the table's own path as it is -- its first "rows" -- with nth 0 said: without, each step read as its key's last member, the other "rows")
   const want = at.length > item.length ? ask('lastParts', { parts: [...at.slice(0, -1).map((p) => (p.index !== undefined || p.nth !== undefined ? p : { key: p.key, nth: 0 })), at[at.length - 1]] }).then((r) => (r && r.parts) || at, () => at) : Promise.resolve(at);
-  want.then((p) => tree.select(p)).then((d) => { if (!d) tablePick = null; }, () => { tablePick = null; }); // (nothing selected: not left for the next selection to take)
+  want.then((p) => tree.select(p)).then((d) => (d || at === item ? d : tree.select(item))).then((d) => { if (!d) tablePick = null; }, () => { tablePick = null; }); // (nothing selected: not left for the next selection to take)
 } });
 const graph = createGraph($('graphpane'), { onSelect: (parts) => tree.select(parts) });
 
@@ -377,6 +380,14 @@ function setEditLabel() {
 }
 
 let capTold = -1;
+function showPath(parts) {
+  const sp = jsonPath(parts);
+  // (a long one by its end -- the node selected -- the whole in its name and
+  // title; cut at its end it hid the leaf, and squeezed the status to "2…")
+  $('selpath').textContent = sp.length > 160 ? '…' + sp.slice(-159) : sp; $('selpath').dataset.path = sp;
+  $('selpath').title = 'Copy this path: ' + sp;
+  $('selpath').setAttribute('aria-label', 'Copy this path: ' + sp); // (its name was the bare path)
+}
 function selectNode(parts, desc) {
   state.selectedPath = formatPath(parts);
   state.selectedParts = parts; state.selectedDesc = desc;
@@ -388,12 +399,7 @@ function selectNode(parts, desc) {
   // (past the part of a long line shown: said where -- line 1 was marked, the node 19 MB along it, unsaid)
   // (once a line, not at each key: ten arrow moves were ten messages, each read out)
   if (desc && parts.length && !code.isEditor && code.lineCol) { const lc = code.lineCol(desc.start); if (lc.col > CODE_LINE_CAP && capTold !== lc.line) { capTold = lc.line; tell(`it is at line ${lc.line.toLocaleString()}, column ${lc.col.toLocaleString()} — past the ${CODE_LINE_CAP.toLocaleString()} characters of the line shown` + (state.kind === 'yaml' ? '' : ': Format splits the line'), 8000); } else if (lc.col <= CODE_LINE_CAP) capTold = -1; }
-  const sp = jsonPath(parts);
-  // (a long one by its end -- the node selected -- the whole in its name and
-  // title; cut at its end it hid the leaf, and squeezed the status to "2…")
-  $('selpath').textContent = sp.length > 160 ? '…' + sp.slice(-159) : sp; $('selpath').dataset.path = sp;
-  $('selpath').title = 'Copy this path: ' + sp;
-  $('selpath').setAttribute('aria-label', 'Copy this path: ' + sp); // (its name was the bare path)
+  showPath(parts);
   if (state.tableView) tableTo(parts);
   if (state.graphView && !graph.select(parts)) refreshGraph(); // (marked; drawn again, with it, when it is not drawn)
   if (!$('insightpanel').hidden) updateInsight(parts);
@@ -470,6 +476,7 @@ function applyParsed(res, text, opts = {}) {
   state.len = text != null ? text.length : opts.len; state.rootDesc = res.root; state.errors = res.errors; state.stats = res.stats;
   // (the worker sends the first problems: how many, and whether any is an error)
   state.errorsTotal = res.errorsTotal ?? res.errors.length; state.hasError = res.hasError ?? res.errors.some((e) => e.severity === 'error');
+  table.setGuess(state.hasError);
   if (!opts.fromEdit) state.selectedPath = null;
   $('empty').hidden = true; $('viewer').hidden = false;
   $('urlwarn').hidden = true;
@@ -553,6 +560,18 @@ function applyParsed(res, text, opts = {}) {
     ask('locate', { parts }).then((r) => {
       if (state.selectedParts !== parts) return;
       state.selectedDesc = r.loc ? r.loc.desc : null;
+      // (the selected node's path gone -- its key renamed, a parent deleted:
+      // the node at the caret named, the editor's selection left as it is;
+      // the old path stood in the bar, and the graph lost its mark)
+      if (!r.loc && parts.length && code && code.cursorOffset) {
+        ask('atOffset', { offset: code.selectionFrom ? code.selectionFrom() : code.cursorOffset() }).then((h) => {
+          if (state.selectedParts !== parts) return;
+          const np = h && h.hit ? h.hit.parts : [];
+          state.selectedParts = np; state.selectedPath = formatPath(np); state.selectedDesc = h && h.hit ? h.hit.desc || null : null;
+          showPath(np);
+          if (state.graphView) graph.select(np);
+        }, () => {});
+      }
       if (state.tableView) table.refresh(nearestArray(parts));
     }, () => {});
   }
@@ -595,7 +614,9 @@ function pageUrl(src, path = null) {
   // (?path= kept with ?src=: the link still selects that node -- README)
   const want = location.pathname + (src ? '?src=' + encodeURIComponent(src) + (path ? '&path=' + encodeURIComponent(path) : '') : '');
   shownEntry = nextEntry();
-  if (pushFor && pushFor === loadGen) { pushed(); history.pushState(hstate(), '', want); }
+  // (over a failed share link's entry -- a copy of the document before it --
+  // in its place: pushed after it, Back from here showed that document twice)
+  if (pushFor && pushFor === loadGen && !(history.state && history.state.dup)) { pushed(); history.pushState(hstate(), '', want); }
   else history.replaceState(hstate(), '', want);
   pushFor = 0;
 }
@@ -892,7 +913,7 @@ async function onNav1() {
     // (a link that opened nothing, the document before still shown: the entry
     // made its -- left as "#data=", the Back from the next document landed on
     // it, that document still shown and the link refused again; A a Back later)
-    else if (state.rootDesc && shownEntry && entryDocs.has(shownEntry)) history.replaceState(hstate(), '', location.pathname + location.search);
+    else if (state.rootDesc && shownEntry && entryDocs.has(shownEntry)) history.replaceState({ ...hstate(), dup: true }, '', location.pathname + location.search);
   } else if (params.get('src') || params.get('url')) { navLoad = true; await openSrc(params.get('src') || params.get('url'), params.get('path')); }
   else if (state.rootDesc || loading) {
     newDoc(); shownEntry = 0;
@@ -1321,7 +1342,7 @@ function newDoc() {
   $('viewer').hidden = true; $('empty').hidden = false; $('lint').hidden = true;
   $('paste').value = ''; $('status').textContent = ''; $('selpath').textContent = '$'; $('selpath').dataset.path = '$'; $('selpath').title = 'Copy this path: $'; $('selpath').setAttribute('aria-label', 'Copy this path: $'); // (the last document's path stayed in its title)
   document.title = 'json.place';
-  if (push) { pushed(); history.pushState({ pos: shownPos }, '', location.pathname); } else history.replaceState({ pos: shownPos }, '', location.pathname);
+  if (push && !(history.state && history.state.dup)) { pushed(); history.pushState({ pos: shownPos }, '', location.pathname); } else history.replaceState({ pos: shownPos }, '', location.pathname);
   shownEntry = 0;
 }
 
@@ -1512,7 +1533,9 @@ function renderPreview(p, value) {
     const a = document.createElement('a'); a.href = p.href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = cutLink(p.href); wrap.append(a);
     // (a name before an @ -- https://paypal.com@evil.example/ -- is a sign-in,
     // not the site: the site said, as the browser goes to it)
-    try { const u = new URL(p.href); if (u.username || u.password) wrap.append(fineText(`goes to ${u.host} — the “${plainName(decodeURIComponent(u.username))}${u.password ? ':…' : ''}@” before it is a sign-in name, not the site`)); } catch { /* (no URL: as before) */ }
+    // (a name that does not decode -- %E0%A4%A -- shown as written: the note was dropped)
+    let u = null; try { u = new URL(p.href); } catch { /* (no URL: as before) */ }
+    if (u && (u.username || u.password)) { let name = u.username; try { name = decodeURIComponent(name); } catch { /* (as written) */ } wrap.append(fineText(`goes to ${u.host} — the “${plainName(name)}${u.password ? ':…' : ''}@” before it is a sign-in name, not the site`)); }
   }
   else if (p.kind === 'jwt') {
     const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = JSON.stringify({ header: p.header, payload: p.payload }, null, 2);
@@ -1774,15 +1797,16 @@ async function runJq(retried = null) {
     jqStop = null; btn.textContent = 'jq'; done(); settle(r);
   };
   // (a run past JQ_MS ended, said: repeat(1) ran on, 1.1 to 1.7 GB, until Stop.
+  // A worker that never answered may still be loading jq: said as either)
   // The page's other waits -- Validate's -- are as long)
-  const limit = setTimeout(() => { if (jqStop === stop) { end(); finish({ error: `stopped after ${JQ_MS / 60000} minutes — the filter may not end (repeat, a recursion with no base case); a run that long is ended` }); } }, JQ_MS);
+  const limit = setTimeout(() => { if (jqStop === stop) { end(); finish({ error: w.answered ? `stopped after ${JQ_MS / 60000} minutes — the filter may not end (repeat, a recursion with no base case); a run that long is ended` : `stopped after ${JQ_MS / 60000} minutes — jq may still have been loading (a slow or hung network), or the filter may not end; try again` }); } }, JQ_MS);
   const end = () => { w.terminate(); if (jqWorker === w) jqWorker = null; };
   const stop = () => { end(); finish({ stopped: true }); };
   jqStop = stop;
   // (the worker's own file not come in 20 s -- lib-load's LIB_WAIT -- a network that hangs --
   // said, the worker ended: no message ever came, the run waited on it)
   const hello = w.alive ? null : setTimeout(() => { if (!w.alive && jqStop === stop) { end(); finish({ error: 'jq could not be loaded — the network did not answer; try again' }); } }, 20000);
-  w.onmessage = (e) => { w.alive = true; clearTimeout(hello); if (e.data.hello || e.data.id !== id) return; if (e.data.loadFailed) end(); finish(e.data); }; // (jq not loaded: a fresh worker next time -- this one keeps the failure)
+  w.onmessage = (e) => { w.alive = true; clearTimeout(hello); if (e.data.hello || e.data.id !== id) return; w.answered = true; if (e.data.loadFailed) end(); finish(e.data); }; // (jq not loaded: a fresh worker next time -- this one keeps the failure)
   w.onerror = (e) => { e.preventDefault(); end(); finish({ error: e.message || (navigator.onLine === false ? 'jq is not available offline — it was not kept from an earlier visit' : 'jq did not load') }); };
   // (jq reads JSON: a YAML document's is the worker's)
   // (after the last keystrokes reach it)
@@ -1817,7 +1841,7 @@ async function runJq(retried = null) {
     if (r.out) { const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = r.out.length > JQ_SHOWN ? cutText(r.out, JQ_SHOWN) + '\n…' : r.out; box.append(pre); }
     box.append(errLi('jq: ' + r.error));
     // (said: the last run's "jq result" stood for a screen reader)
-    announce('jq: ' + cutText(String(r.error), 200));
+    announce(''); // (the alert says it -- said twice, with this; the last result's words cleared)
     if (r.partialSkipped) box.append(fineLi('(outputs before the error are not shown for a document this large)'));
     return;
   }
@@ -2094,12 +2118,17 @@ $('searchclose').addEventListener('click', () => closePanel('search'));
 // (a repeated key's path reads its last member -- as JSON readers keep it --
 // said when the key is one the document repeats: the earlier one selected,
 // the copy named the other, unsaid)
-$('selpath').addEventListener('click', () => {
-  const last = state.selectedParts.length ? state.selectedParts[state.selectedParts.length - 1] : null;
-  // (a repeated key's member is a part { key, nth }; the first one may be a plain key)
-  const key = last && typeof last === 'object' ? last.key : last;
-  const rep = (last && typeof last === 'object' && 'key' in last) || (typeof key === 'string' && (state.errors || []).some((e) => e.message === `duplicate key "${key}"`));
-  copyText($('selpath').dataset.path || $('selpath').textContent, rep ? 'path — the document repeats this key; a path to it reads its last one' : 'path'); // (the whole, not the shown end)
+// (by the worker: the path read as a path is -- each key its last member --
+// another node than the one selected; a key repeated elsewhere is not this one's)
+$('selpath').addEventListener('click', async () => {
+  const sel = state.selectedParts || [], text = $('selpath').dataset.path || $('selpath').textContent;
+  const norm = (p) => (p.index !== undefined ? { index: p.index } : { key: typeof p === 'object' ? p.key : p, ...(p.nth ? { nth: p.nth } : {}) });
+  let rep = false;
+  if (sel.some((p) => p.index === undefined)) {
+    const r = await ask('lastParts', { parts: sel.map((p) => (p.index !== undefined ? { index: p.index } : { key: typeof p === 'object' ? p.key : p })) }).catch(() => null);
+    rep = !!(r && r.parts) && JSON.stringify(r.parts.map(norm)) !== JSON.stringify(sel.map(norm));
+  }
+  copyText(text, rep ? 'path — the document repeats this key; a path to it reads its last one' : 'path'); // (the whole, not the shown end)
 });
 $('tree').addEventListener('keydown', (e) => {
   // (a selection that is the selected node's own text -- the code view selects
@@ -2174,7 +2203,8 @@ window.addEventListener('dragleave', (e) => { if (e.relatedTarget === null) $('d
 window.addEventListener('drop', (e) => {
   if (fromPage(e)) { dragInside = false; return; }
   // (onto the editor itself, the cover not up: the editor put it in -- in twice, this too)
-  if (e.defaultPrevented && e.target && e.target.closest && e.target.closest('#code .cm-editor')) { $('drop').hidden = true; return; }
+  // (a file is opened, as a drop on the cover opens it)
+  if (e.defaultPrevented && !e.dataTransfer.files.length && e.target && e.target.closest && e.target.closest('#code .cm-editor')) { $('drop').hidden = true; return; }
   $('drop').hidden = true;
   // (text onto a box other than the schema's -- jq's, JSONPath's, search: the
   // box's, as the browser puts it; it opened as the document, over the one shown)
@@ -2351,7 +2381,7 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').then((reg) => {
     const w = reg.installing;
     if (w && !reg.active) w.addEventListener('statechange', () => { if (w.state === 'redundant' && !reg.active && !reg.installing && !reg.waiting) noOffline('no room, or the files did not load — tried again next visit'); });
-  }).catch(() => noOffline('this browser refused it'));
+  }).catch(() => noOffline('it could not be set up — tried again next visit'));
   // (online: the offline copy brought to this version, once the page is up)
   if (navigator.onLine) setTimeout(() => navigator.serviceWorker.ready.then((r) => r.active && r.active.postMessage('refresh')).catch(() => {}), 1000);
 }

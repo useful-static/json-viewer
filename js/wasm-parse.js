@@ -123,11 +123,7 @@ export function utf8Text(bytes, charset = null) {
         continue;
       }
       let j = i + 1; while (j < n && bytes[j] >= 0x80) j++;
-      // (a lone letter, "Ren\xe9e"; the file's last byte alone says nothing.
-      // One that could lead a UTF-8 char -- C2-F4 -- is also a cut one's
-      // look, and counts half: "C3 28" beside a good "C3 A9" read the whole
-      // file as Windows-1252, the good letter garbled with it)
-      if (j - i === 1) { if (j < n) w1252 += bytes[i] >= 0xc2 && bytes[i] <= 0xf4 ? 0.5 : 1; i = j; continue; }
+      if (j - i === 1) { if (j < n) w1252++; i = j; continue; } // (a lone letter, "Ren\xe9e"; the file's last byte alone says nothing)
       const end = Math.min(j, i + 64);
       let k = i, odd = false;
       while (k < end) {
