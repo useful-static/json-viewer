@@ -30,6 +30,8 @@ export function parsePath(str) {
         }
         // (a "..." key is a JSON string, as formatPath writes it: its escapes)
         if (q === '"') { try { key = JSON.parse(s.slice(at, i + 1)); } catch { /* as read */ } }
+        // (a '...' key's escapes too, as RFC 9535 reads them: $['a\nb'] is a line break, it read "anb")
+        else { try { key = JSON.parse('"' + s.slice(at + 1, i).replace(/\\'/g, "'").replace(/(^|[^\\])((?:\\\\)*)"/g, '$1$2\\"') + '"'); } catch { /* as read */ } }
         i++; // closing quote
         if (s[i] === ']') i++;
         parts.push({ key });

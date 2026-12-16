@@ -20,6 +20,7 @@ import { numberKey } from './tree-query.js';
 const DISTINCT_CAP = 50;
 const SHOWN = 120; // (a value's text, as a table cell's)
 
+const CENSUS_MAX = 500000;
 export function relatedValues(root, parts) {
   // the last array index in the path identifies the array to census over
   let k = -1;
@@ -43,7 +44,10 @@ export function relatedValues(root, parts) {
   const budget = { left: KEY_BUDGET };
   let coarse = false;
   const selIndex = parts[k].index;
-  for (let ix = 0; ix < arr.children.length; ix++) {
+  // (the first CENSUS_MAX items, said: 8M took 12 s, and the next selection's
+  // Insight waited behind it in the worker -- 24 s)
+  const read = Math.min(arr.children.length, CENSUS_MAX);
+  for (let ix = 0; ix < read; ix++) {
     const el = arr.children[ix];
     // (a repeated key's last member in each item, as JSONPath, the table and
     // jq read it: the first was counted -- 1 where they had 2. The selected
@@ -75,7 +79,7 @@ export function relatedValues(root, parts) {
   const values = all.slice(0, DISTINCT_CAP).map(({ v, s, node, count }) => ({ value: s ? (v.length > SHOWN ? JSON.stringify(cutText(v, SHOWN)) + '…' : JSON.stringify(v)) : coarse && (node.type === 'object' || node.type === 'array') ? sizeKey(node) : shown(written(node)), count }));
   return {
     arrayPath: formatPath(arrayParts), fieldPath: formatPath(fieldParts),
-    total: arr.size, missing, nulls,
+    total: arr.size, read, missing, nulls,
     values, distinct: all.length, bySize: coarse,
   };
 }

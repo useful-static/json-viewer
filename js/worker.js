@@ -112,13 +112,29 @@ function takeCompact(c) {
   // ERR_CAP made, not all -- send)
   if (!c.errors) {
     const errors = c.dups.slice(0, ERR_CAP).map(([ks, key]) => ({ message: `duplicate key "${key}"`, ...lineCol(c, ks), offset: ks, severity: 'warning' }));
-    return { kind: 'json', ok: c.ok ?? true, errors, errorsTotal: c.dups.length, hasError: false, stats: { nodes: c.nodes, bytes: c.text.length, depth: c.depth }, root: descC(c, 0) };
+    return { kind: 'json', ok: c.ok ?? true, errors, errorsTotal: c.dups.length, hasError: false, stats: { nodes: c.nodes, bytes: utf8Bytes(c.text), depth: c.depth }, root: descC(c, 0) };
   }
   const errors = c.errors;
-  if (c.errorsCut) return { kind: 'json', ok: c.ok ?? true, errors, errorsTotal: errors.length + c.errorsCut, hasError: !c.ok || errors.some((e) => e.severity === 'error'), stats: { nodes: c.nodes, bytes: c.text.length, depth: c.depth }, root: descC(c, 0) };
-  return { kind: 'json', ok: c.ok ?? true, errors, stats: { nodes: c.nodes, bytes: c.text.length, depth: c.depth }, root: descC(c, 0) };
+  if (c.errorsCut) return { kind: 'json', ok: c.ok ?? true, errors, errorsTotal: errors.length + c.errorsCut, hasError: !c.ok || errors.some((e) => e.severity === 'error'), stats: { nodes: c.nodes, bytes: utf8Bytes(c.text), depth: c.depth }, root: descC(c, 0) };
+  return { kind: 'json', ok: c.ok ?? true, errors, stats: { nodes: c.nodes, bytes: utf8Bytes(c.text), depth: c.depth }, root: descC(c, 0) };
 }
 
+// the status's "B": UTF-8 bytes, as a file of the text has -- its UTF-16
+// length was said ("日本語😀" 13 B, a 21-byte file). ASCII alone: its length
+// (one native scan)
+function utf8Bytes(t) {
+  if (typeof t !== 'string') return t && t.parts ? t.parts.reduce((n, p) => n + utf8Bytes(p), 0) : String(t ?? '').length;
+  if (!/[^\x00-\x7f]/.test(t)) return t.length;
+  let n = t.length;
+  for (let i = 0; i < t.length; i++) {
+    const c = t.charCodeAt(i);
+    if (c < 0x80) continue;
+    if (c < 0x800) n += 1;
+    else if (c >= 0xd800 && c < 0xdc00 && i + 1 < t.length && (t.charCodeAt(i + 1) & 0xfc00) === 0xdc00) { n += 2; i++; } // (a pair: 4 bytes, 2 units)
+    else n += 2;
+  }
+  return n;
+}
 // a URL's bytes, at most MAX_TEXT of them: a known length is checked before
 // the read, an unknown one bounds a streamed read
 // A server that stops answering -- before its headers or mid-body, for
@@ -420,7 +436,7 @@ function unconvertible(src, message) {
   const one = (v) => new Int32Array([v]);
   compact.src = { start: one(0), end: one(src.length), key: one(-1) }; ysrc = src; ylast = null;
   return { ...res, kind: 'yaml', ok: false, errors: [{ message, line: 1, col: 1, offset: 0, severity: 'error' }], errorsTotal: undefined, hasError: undefined,
-    stats: { ...res.stats, bytes: src.length }, root: descC(compact, 0), documents: 1, yamlEditsInPlace: false };
+    stats: { ...res.stats, bytes: utf8Bytes(src) }, root: descC(compact, 0), documents: 1, yamlEditsInPlace: false };
 }
 async function yamlResult(src, converted, res) {
   const Y = await loadYaml();
@@ -435,7 +451,7 @@ async function yamlResult(src, converted, res) {
   const jsonErr = (res.errors || []).find((e) => e.severity === 'error');
   const errors = jsonErr ? [{ message: `YAML: as JSON, ${jsonErr.message}`, line: 1, col: 1, offset: 0, severity: 'error' }, ...y.errors] : y.errors;
   return { ...res, kind: 'yaml', ok: !errors.some((e) => e.severity === 'error'), errors, errorsTotal: undefined, hasError: undefined, // (the YAML's problems: send counts them)
-    stats: { ...res.stats, bytes: src.length }, root: descC(compact, 0), documents: y.documents, yamlEditsInPlace: !!y.segs, ...(y.pieces ? { yamlPieces: y.pieces } : {}), yamlMs: { convert: Math.round(t1 - t0), tree: Math.round(t2 - t1), ...(y.ms || {}) } }; // (yamlMs: the perf probe)
+    stats: { ...res.stats, bytes: utf8Bytes(src) }, root: descC(compact, 0), documents: y.documents, yamlEditsInPlace: !!y.segs, ...(y.pieces ? { yamlPieces: y.pieces } : {}), yamlMs: { convert: Math.round(t1 - t0), tree: Math.round(t2 - t1), ...(y.ms || {}) } }; // (yamlMs: the perf probe)
 }
 
 // a load's text in another format -> { text: its JSON text, from: what it

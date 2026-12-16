@@ -67,7 +67,7 @@ self.addEventListener('install', (e) => {
   })());
 });
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE && k !== KEPT).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 const scope = new URL('./', self.location.href).pathname;
@@ -88,6 +88,9 @@ const keyOf = (url) => { let p = url.pathname.slice(scope.length);
 self.addEventListener('message', (e) => {
   if (e.data !== 'refresh') return;
   e.waitUntil((async () => {
+    // (asked by a page served from the kept copy: not now -- the copy replaced
+    // under it, its next files were the new version's)
+    if (e.source && (await keptSet()).has(e.source.id)) return;
     const c = await caches.open(CACHE);
     const keys = await c.keys();
     const urls = new Set([...APP, ...OPTIONAL].filter((f) => f !== './').map((f) => keyOf(new URL(f, self.location.href))));
@@ -125,7 +128,23 @@ function isApp(url) {
 }
 
 const WAIT_MS = 4000;
-const keptPages = new Set(); // (the pages served from the kept copy: their files from it too)
+// The pages served from the kept copy (and the workers they start): their
+// files from it too. Written down (KEPT), not held only here: the worker
+// stopped when idle, as browsers stop it, forgot them, and the page's next
+// files came from the network, another version. Ended pages dropped as one
+// is added.
+const KEPT = 'jp-kept';
+let keptP = null;
+const keptSet = () => (keptP ??= (async () => { try { const r = await (await caches.open(KEPT)).match('/__kept'); return new Set(r ? await r.json() : []); } catch { return new Set(); } })());
+async function keepClient(id) {
+  if (!id) return;
+  const s = await keptSet(); s.add(id);
+  try {
+    const live = new Set((await self.clients.matchAll({ includeUncontrolled: true, type: 'all' })).map((c) => c.id));
+    for (const x of s) if (x !== id && !live.has(x)) s.delete(x);
+    await (await caches.open(KEPT)).put('/__kept', new Response(JSON.stringify([...s])));
+  } catch { /* (kept here, as before) */ }
+}
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
@@ -142,7 +161,7 @@ self.addEventListener('fetch', (e) => {
       // a deploy, and it did not start)
       const nav = req.mode === 'navigate';
       // (a worker such a page starts -- jq's, the parser's: its own files from the copy too)
-      if (!nav && keptPages.has(e.clientId)) { if (e.resultingClientId) keptPages.add(e.resultingClientId); const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); if (hit) return hit; }
+      if (!nav && e.clientId && (await keptSet()).has(e.clientId)) { if (e.resultingClientId) await keepClient(e.resultingClientId); const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); if (hit) return hit; }
       const net = fetch(req);
       let res = null;
       if (nav) {
@@ -150,7 +169,7 @@ self.addEventListener('fetch', (e) => {
         let timer;
         res = await Promise.race([net, new Promise((r) => { timer = setTimeout(() => r(null), WAIT_MS); })]);
         clearTimeout(timer);
-        if (res === null) { const hit = await kept; if (hit) { if (e.resultingClientId) keptPages.add(e.resultingClientId); e.waitUntil(net.then(() => {}, () => {})); return hit; } }
+        if (res === null) { const hit = await kept; if (hit) { await keepClient(e.resultingClientId); e.waitUntil(net.then(() => {}, () => {})); return hit; } }
       }
       if (res === null) res = await net;
       // (kept only when the cache has none: a file replaced as the page used

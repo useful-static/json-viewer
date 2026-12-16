@@ -388,8 +388,11 @@ function selectNode(parts, desc) {
   // (once a line, not at each key: ten arrow moves were ten messages, each read out)
   if (desc && parts.length && !code.isEditor && code.lineCol) { const lc = code.lineCol(desc.start); if (lc.col > CODE_LINE_CAP && capTold !== lc.line) { capTold = lc.line; tell(`it is at line ${lc.line.toLocaleString()}, column ${lc.col.toLocaleString()} — past the ${CODE_LINE_CAP.toLocaleString()} characters of the line shown` + (state.kind === 'yaml' ? '' : ': Format splits the line'), 8000); } else if (lc.col <= CODE_LINE_CAP) capTold = -1; }
   const sp = jsonPath(parts);
-  $('selpath').textContent = sp;
+  // (a long one by its end -- the node selected -- the whole in its name and
+  // title; cut at its end it hid the leaf, and squeezed the status to "2…")
+  $('selpath').textContent = sp.length > 160 ? '…' + sp.slice(-159) : sp; $('selpath').dataset.path = sp;
   $('selpath').title = 'Copy this path: ' + sp;
+  $('selpath').setAttribute('aria-label', 'Copy this path: ' + sp); // (its name was the bare path)
   if (state.tableView) tableTo(parts);
   if (state.graphView && !graph.select(parts)) refreshGraph(); // (marked; drawn again, with it, when it is not drawn)
   if (!$('insightpanel').hidden) updateInsight(parts);
@@ -1311,7 +1314,7 @@ function newDoc() {
   $('tablepane').hidden = true; $('graphpane').hidden = true; $('tree').hidden = false;
   $('insightpanel').hidden = true; $('schemapanel').hidden = true; $('transformpanel').hidden = true; $('diffpanel').hidden = true; $('shelfpanel').hidden = true;
   $('viewer').hidden = true; $('empty').hidden = false; $('lint').hidden = true;
-  $('paste').value = ''; $('status').textContent = ''; $('selpath').textContent = '$';
+  $('paste').value = ''; $('status').textContent = ''; $('selpath').textContent = '$'; $('selpath').dataset.path = '$'; $('selpath').title = 'Copy this path: $'; $('selpath').setAttribute('aria-label', 'Copy this path: $'); // (the last document's path stayed in its title)
   document.title = 'json.place';
   if (push) { pushed(); history.pushState({ pos: shownPos }, '', location.pathname); } else history.replaceState({ pos: shownPos }, '', location.pathname);
   shownEntry = 0;
@@ -1378,24 +1381,26 @@ function insightFollows() {
 async function updateInsight(parts) {
   const body = $('insightbody'), my = ++insightSeq;
   body.replaceChildren();
-  if (!state.rootDesc) return;
+  if (!state.rootDesc) { body.append(fineText('no document open')); return; }
+  body.append(fineText('reading…')); // (a blank panel while it worked)
   let ins, cen, sch;
   // (a recovered tree's schema is a guess, as the Schema panel says)
   const schemaAsk = state.hasError ? Promise.resolve({ text: '(fix the syntax errors first — the tree is a guess)' }) : ask('schema', { parts }).catch((err) => ({ text: `(${err.message})` }));
   try { [ins, cen, sch] = await Promise.all([ask('inspect', { parts }), ask('census', { parts }), schemaAsk]); } // (a schema it cannot write: said in its place)
   catch (err) { if (my === insightSeq) body.textContent = err.message; return; }
   if (my !== insightSeq) return; // (a later selection's sections are the ones shown: two quick moves stacked both)
+  body.replaceChildren();
   const pv = document.createElement('div'); pv.className = 'insight-sec';
   const h = document.createElement('h3'); h.textContent = 'Value'; pv.append(h);
   pv.append(ins.preview && ins.preview.kind !== 'none' ? renderPreview(ins.preview, ins.value) : fineText(ins.desc ? ins.desc.type : 'no value'));
   body.append(pv);
   if (cen.census && cen.census.arrayPath !== null && cen.census.total > 1) {
     const cs = document.createElement('div'); cs.className = 'insight-sec';
-    const ch = document.createElement('h3'); ch.append('Related values · '); const fp = document.createElement('bdi'); fp.className = 'asis'; fp.textContent = cen.census.fieldPath || '(item)'; ch.append(fp, ` across ${cen.census.total}`); cs.append(ch); // (the key as written: the heading's capitals made status and Status one)
+    const ch = document.createElement('h3'); ch.append('Related values · '); const fp = document.createElement('bdi'); fp.className = 'asis'; fp.textContent = cen.census.fieldPath || '(item)'; ch.append(fp, cen.census.read != null && cen.census.read < cen.census.total ? ` across the first ${cen.census.read.toLocaleString()} of ${cen.census.total.toLocaleString()}` : ` across ${cen.census.total.toLocaleString()}`); cs.append(ch); // (the key as written: the heading's capitals made status and Status one)
     const ul = document.createElement('ul'); ul.className = 'results';
     // (the value isolated, its hidden characters shown: "a\u202E" × 12 read
     // "a21 × ", "admin" and "admin\u200B" as one)
-    for (const v of cen.census.values) { const li = document.createElement('li'); const b = document.createElement('bdi'); b.textContent = showHidden(String(v.value)); li.append(b, ` × ${v.count}`); ul.append(li); }
+    for (const v of cen.census.values) { const li = document.createElement('li'); const b = document.createElement('bdi'); b.textContent = showHidden(String(v.value)); li.append(b, ` × ${v.count.toLocaleString()}`); ul.append(li); }
     // (the values past the first ones said: 50 listed of a million read as all;
     // null is among the values, not listed again)
     if (cen.census.distinct > cen.census.values.length) ul.append(fineLi(`${(cen.census.distinct - cen.census.values.length).toLocaleString()} more distinct values not listed`));
@@ -1817,6 +1822,7 @@ const BIG_PASTE = 1 << 20;
 let diffOther = null; // { file } | { text, size }
 function setDiffOther(o, label) {
   diffOther = o;
+  if (o) markDiffStale(); // (a large paste is no input event: its list was left unmarked)
   $('diffsource').hidden = !o;
   $('diffsource').textContent = o ? `Comparing against ${label} (not shown here). Type or paste in the box to compare against that instead.` : '';
   if (o) $('difftext').value = '';
@@ -1826,6 +1832,7 @@ async function runDiff() {
   const box = $('diffresults'); box.replaceChildren();
   const my = ++diffSeq; // (the last run's list only: two clicks appended both)
   const req = diffOther ? (diffOther.file ? { otherFile: diffOther.file } : { otherText: diffOther.text }) : { otherText: $('difftext').value.trim() };
+  const askedOther = diffOther, askedText = $('difftext').value; // (typed during the run: its list marked once shown)
   if (loading) { tell('wait for the document to load, then diff'); return; } // (it said "paste a second document")
   if ((!req.otherFile && !req.otherText) || !state.rootDesc) { tell('paste a second document to diff against'); return; }
   await flushEdits(); // (the worker compares its copy)
@@ -1862,7 +1869,8 @@ async function runDiff() {
     const value = c.kind === 'changed' ? `${shownText(String(o))} → ${shownText(String(n))}` : shownText(String(c.kind === 'added' ? n : o));
     // (the path's hidden characters shown -- a zero-width key read as "" -- and cut, as its values are)
     // (escaped as the path's own JSON string escapes, \u200b, as the worker writes \u202e: as <U+200B> it read as a key of that text)
-    const path = cutLabel((shownPaths.get(looksPath(c.path)).size > 1 ? c.path.replace(/[^\x20-\x7e]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')) : c.path).replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')), 300);
+    const alike = shownPaths.get(looksPath(c.path)).size > 1;
+    const path = cutLabel((alike ? c.path.replace(/[^\x20-\x7e]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')) : c.path).replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')), alike ? 4000 : 300); // (escaped: cut far later -- at 300 the difference, at the end, was cut off)
     li.textContent = `${c.kind === 'added' ? '+' : c.kind === 'removed' ? '−' : '~'} ${path}: ${value}`;
     li.setAttribute('aria-label', `${c.kind} ${path}: ${value}`); // (the kind in words, not a glyph)
     // to the node (an added one is not in this document: to its parent)
@@ -1871,6 +1879,7 @@ async function runDiff() {
     actionable(li, () => tree.select(at));
     box.append(li);
   }
+  if (diffOther !== askedOther || $('difftext').value !== askedText) markDiffStale();
 }
 function toggleGraph() {
   state.graphView = !state.graphView;
@@ -1971,7 +1980,7 @@ function hideTell(msg) { const el = $('tell'); if (el.textContent === msg) el.hi
 // (in the reader's own digits, as the counts beside it: "67.0 KB · ١٢٬٥٢٠
 // nodes" mixed two digit systems in one line under ar-EG)
 const ONE_PLACE = { minimumFractionDigits: 1, maximumFractionDigits: 1 };
-function fmtBytes(n) { return n < 1024 ? n.toLocaleString() + ' B' : n < 1048576 ? (Math.round(n / 102.4) / 10).toLocaleString(undefined, ONE_PLACE) + ' KB' : (Math.round(n / 104857.6) / 10).toLocaleString(undefined, ONE_PLACE) + ' MB'; }
+function fmtBytes(n) { return n < 1024 ? n.toLocaleString() + ' B' : n < 1048525 ? /* (not "1,024.0 KB": that is 1.0 MB) */ (Math.round(n / 102.4) / 10).toLocaleString(undefined, ONE_PLACE) + ' KB' : (Math.round(n / 104857.6) / 10).toLocaleString(undefined, ONE_PLACE) + ' MB'; }
 
 // -- wiring ----------------------------------------------------------------
 $('open').addEventListener('click', () => $('file').click());
@@ -2014,9 +2023,12 @@ $('difftext').addEventListener('paste', (e) => {
 $('difftext').addEventListener('input', () => {
   if (diffOther) setDiffOther(null);
   // (a list of the text before: marked, as a document's edit marks it)
+  markDiffStale();
+});
+function markDiffStale() {
   const box = $('diffresults');
   if (box.firstChild && !box.querySelector('.diff-stale')) { const li = fineLi('the second document changed since — Diff again'); li.classList.add('diff-stale'); box.prepend(li); }
-});
+}
 $('graph').addEventListener('click', toggleGraph);
 $('shelf').addEventListener('click', toggleShelf);
 $('shelfclose').addEventListener('click', () => closePanel('shelfpanel'));
@@ -2027,7 +2039,7 @@ $('help').addEventListener('click', () => { $('helpbox').hidden = !$('helpbox').
 $('helpclose').addEventListener('click', () => closePanel('helpbox'));
 $('searchtoggle').addEventListener('click', () => { const p = $('search'); p.hidden = !p.hidden; if (!p.hidden) { $('searchinput').focus(); const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q); } syncPressed(); });
 $('searchclose').addEventListener('click', () => closePanel('search'));
-$('selpath').addEventListener('click', () => copyText($('selpath').textContent, 'path'));
+$('selpath').addEventListener('click', () => copyText($('selpath').dataset.path || $('selpath').textContent, 'path')); // (the whole, not the shown end)
 $('tree').addEventListener('keydown', (e) => {
   // (a selection that is the selected node's own text -- the code view selects
   // it -- copies as the node: under a YAML alias that is its value, not "*b")
@@ -2062,7 +2074,7 @@ $('linttoggle').addEventListener('click', () => { $('lintlist').hidden = !$('lin
 $('emptyopen').addEventListener('click', () => $('file').click());
 $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sample.json' }));
 // ("example.com/data.json": https:// before it -- read as a path on this page's site, "HTTP 404")
-$('emptyurlgo').addEventListener('click', () => { const v = $('emptyurl').value.trim(); loadUrl(/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) || /^[./]/.test(v) || !/^[^/\s:?#]+\.[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(v) || /^[^/\s:?#]+\.(?:json[c5l]?|geojson|ndjson|ya?ml|csv|tsv|txt|webmanifest|xml|html?|m?js|md|toml|png|zip|gz)(?:[?#]|$)/i.test(v) ? v : 'https://' + v); }); // (a bare file name -- robots.txt, data.json -- stays this site's file; example.com is a site)
+$('emptyurlgo').addEventListener('click', () => { const v = $('emptyurl').value.trim(); loadUrl(/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) || /^[./]/.test(v) || !/^[^/\s:?#]+\.[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(v) || /^[^/\s:?#]+\.(?:json[c5l]?|geojson|ndjson|ya?ml|csv|tsv|txt|webmanifest|xml|html?|m?js|toml|png|gz)(?:[?#]|$)/i.test(v) ? v : 'https://' + v); }); // (a bare file name -- robots.txt, data.json -- stays this site's file; example.com is a site)
 $('paste').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); loadPasted($('paste').value); } });
 $('pastego').addEventListener('click', () => loadPasted($('paste').value));
 $('paste').addEventListener('input', (e) => { if (!$('paste').value) pasteTyped = false; else if (e.inputType && !/^insertFrom(?:Paste|Drop)/.test(e.inputType)) pasteTyped = true; });
