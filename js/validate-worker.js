@@ -13,7 +13,8 @@ const escPtr = (k) => String(k).replace(/~/g, '~0').replace(/\//g, '~1');
 function placed(e) {
   const p = e.params || {};
   const extra = p.additionalProperty ?? p.unevaluatedProperty;
-  if (extra != null) return { message: `${e.message}: ${JSON.stringify(String(extra))}`, path: `${e.instancePath}/${escPtr(extra)}` };
+  // (the key's hidden characters escaped, as the path's are: a U+200B was in the message unseen)
+  if (extra != null) return { message: `${e.message}: ${JSON.stringify(String(extra)).replace(/[\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))}`, path: `${e.instancePath}/${escPtr(extra)}` };
   return { message: e.message, path: e.instancePath };
 }
 
@@ -36,8 +37,12 @@ export async function runValidate(schemaText, doc, ready) {
   // (ownProperties: a document member only -- not an object's inherited
   // "constructor"; multipleOfPrecision: 0.3 is a multiple of 0.1, which a
   // double's remainder said it was not)
-  const ajv = new Ajv({ allErrors: true, strict: false, ownProperties: true, multipleOfPrecision: 12 });
-  const schema = JSON.parse(schemaText);
+  // (unknown keywords said, not passed in silence: "requird" made {} valid)
+  const unknown = new Set();
+  const ajv = new Ajv({ allErrors: true, strict: false, strictSchema: 'log', ownProperties: true, multipleOfPrecision: 12, logger: { log() {}, warn(m) { const k = /unknown keyword: "([^"]*)"/.exec(String(m)); if (k) unknown.add(k[1]); }, error() {} } });
+  let schema;
+  try { schema = JSON.parse(schemaText); } catch (err) { throw new Error('the schema is not JSON: ' + err.message); } // (said as the schema's: it read as the document's)
+  if (schema === null || (typeof schema !== 'object' && typeof schema !== 'boolean') || Array.isArray(schema)) throw new Error('the schema must be an object (or true / false)'); // ("Cannot read properties of null")
   // (another draft said in the validator's words: no schema with key or ref
   // "http://json-schema.org/draft-07/schema#")
   const draft = schema && typeof schema === 'object' && typeof schema.$schema === 'string' ? schema.$schema : null;
@@ -47,18 +52,20 @@ export async function runValidate(schemaText, doc, ready) {
   }
   let validateFn;
   try { validateFn = ajv.compile(schema); } catch (err) {
+    // (a $ref elsewhere: not fetched, said so)
+    if (/can't resolve reference/.test(String(err && err.message))) throw new Error(`${err.message} — references to other files or URLs are not fetched here: put the referenced schema in "$defs"`);
     // (each failing place said once -- "data/items must be object,boolean" came
     // eight times -- and an items array named as the older drafts' form)
     const m = /^schema is invalid: (.*)$/s.exec(String(err && err.message));
     if (!m) throw err;
     const parts = [...new Set(m[1].split(/, (?=data)/))];
-    const old = parts.some((p) => /items must be object,boolean/.test(p)) && Array.isArray(schema.items);
+    const old = parts.some((p) => /items must be object,boolean/.test(p)) && /"items"\s*:\s*\[/.test(JSON.stringify(schema)); // (anywhere: under properties/a too)
     throw new Error(`schema is invalid: ${parts.join('; ')}${old ? ' — "items" as an array is draft-07\'s form: 2020-12 calls it "prefixItems"' : ''}`);
   }
   if (ready) ready();
   const valid = validateFn(doc);
   const all = validateFn.errors || [];
-  return { valid, errors: all.slice(0, SHOWN_ERRORS).map(placed), total: all.length, ...scan(schema, { formats: false, proto: false }) };
+  return { valid, errors: all.slice(0, SHOWN_ERRORS).map(placed), total: all.length, unknown: [...unknown].slice(0, 20), ...scan(schema, { formats: false, proto: false }) };
 }
 
 if (typeof WorkerGlobalScope !== 'undefined' && typeof self !== 'undefined' && !self.__jpDocWorker) {

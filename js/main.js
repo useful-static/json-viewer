@@ -474,8 +474,9 @@ function applyParsed(res, text, opts = {}) {
   if ($('status').textContent !== st) $('status').textContent = st;
   // (the document's name: kept across a Format, a Repair or an edit -- it
   // named the shelf entry and the downloads; a new load without one has none)
-  if (opts.name !== undefined) { state.name = opts.nameUrl && /^data:/i.test(opts.name) ? 'data' : opts.name; // (a data: link's content was the title)
-    state.nameUrl = !!opts.nameUrl; } else if (!opts.keepTree && !opts.fromEdit) state.name = null;
+  if (opts.name !== undefined) { let isData = false; if (opts.nameUrl) { try { isData = new URL(opts.name, location.href).protocol === 'data:'; } catch { /* (not a URL) */ } } // (as the URL reads it: " data:" and "da\tta:" too)
+    state.name = isData ? 'data' : opts.name; // (a data: link's content was the title; no host named -- this page's was)
+    state.nameUrl = !!opts.nameUrl && !isData; } else if (!opts.keepTree && !opts.fromEdit) state.name = null;
   // (a URL's file name only: the whole ?src= string, its query and fragment
   // included, put a link's own words in the title)
   { const t = state.name ? docTitle() : ''; document.title = 'json.place' + (t ? ` — ${t}` : ''); } // (a name of controls alone: no dangling dash)
@@ -1132,6 +1133,8 @@ function docBase() {
   n = stripJoiners(n);
   // (cut: a 250-character name was cancelled by the browser, unsaid; a trailing dot made "trail.json..json")
   if (n.length > 120) n = cutText(n, 120);
+  // (and in bytes: 130 CJK characters, 365 bytes, were cancelled -- a file name holds 255)
+  const enc = new TextEncoder(); while (enc.encode(n).length > 200) n = cutText(n, n.length - 1);
   n = n.replace(/[.\s]+$/, '');
   return n || 'document';
 }
@@ -1180,10 +1183,10 @@ function docUnsaved() {
 }
 addEventListener('beforeunload', (e) => { if (unsaved()) { e.preventDefault(); e.returnValue = ''; } });
 function saveAs(text, type, name) {
-  const blob = new Blob([wellFormed(text, type)], { type });
+  const t0 = tellCount, blob = new Blob([wellFormed(text, type)], { type }), told = tellCount !== t0;
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name; a.click();
-  tell('saved as ' + name); // (said, as Copy and Share are: a download, YAML or CSV said nothing)
+  if (!told) tell('saved as ' + name); // (said, as Copy and Share are: a download, YAML or CSV said nothing; a note of the text's -- unpaired surrogates -- not replaced)
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 // (the file's own line breaks: the editor holds \n only -- a CRLF file came
@@ -1397,6 +1400,7 @@ function fineText(t) { const p = document.createElement('p'); p.className = 'fin
 // or the first row when none is active yet. A new result set starts unpicked.
 let listSeq = 0;
 function listKeys(input, list, { stale = () => false, refresh = null } = {}) {
+  let entering = false;
   list.setAttribute('role', 'listbox');
   input.setAttribute('aria-controls', list.id);
   input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list'); input.setAttribute('aria-expanded', 'false');
@@ -1409,7 +1413,8 @@ function listKeys(input, list, { stale = () => false, refresh = null } = {}) {
   new MutationObserver(() => { const all = rows(); for (const r of all) { r.setAttribute('role', 'option'); r.tabIndex = -1; } /* (arrows from the box move here: 200 Tab stops) */ input.setAttribute('aria-expanded', String(all.length > 0)); mark(null); }).observe(list, { childList: true });
   input.addEventListener('keydown', async (e) => {
     if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) return;
-    if (e.key === 'Enter' && refresh && stale()) { e.preventDefault(); await refresh(); const first = rows()[0]; if (first) first.click(); return; }
+    if (e.key === 'Enter' && entering) { e.preventDefault(); return; } // (a second Enter while the first waits: it dropped the search the first waited for)
+    if (e.key === 'Enter' && refresh && stale()) { e.preventDefault(); entering = true; try { await refresh(); } finally { entering = false; } const first = rows()[0]; if (first) first.click(); return; }
     const all = rows();
     if (!all.length) return;
     e.preventDefault();
@@ -1521,6 +1526,7 @@ async function doValidate() {
   const notes = () => {
     if (r.inexact) box.append(fineLi('numbers of 16 digits or more are compared as doubles here: maximum, minimum, const, enum and uniqueItems on them may be wrong'));
     if (r.formats) box.append(fineLi('"format" is not checked — draft 2020-12 makes it an annotation'));
+    if (r.unknown && r.unknown.length) box.append(fineLi(`not keywords of draft 2020-12, so not checked: ${r.unknown.map((k) => JSON.stringify(k)).join(', ')} — a misspelling?`));
     if (r.proto) box.append(fineLi('a schema property named "__proto__" is not checked by this validator'));
   };
   if (r.valid) { box.append(fineLi('✓ valid against the schema')); notes(); announce('valid against the schema'); return; }
@@ -1838,6 +1844,8 @@ async function refreshGraph(sel0) {
   const sel = sel0 || state.selectedParts || [], seq = ++graphSeq, from = sel.slice(0, Math.max(0, sel.length - GRAPH_SPAN));
   let r; try { r = await ask('graph', { parts: from, maxNodes: 200, sel }); } catch { if (seq === graphSeq) graph.clear(); return; }
   if (seq !== graphSeq) return; // (a later one's drawn)
+  // (an edit took the selection's path away: from the top -- 0 nodes were drawn, "starts 21 levels down")
+  if (!r.nodes.length && sel.length) { try { r = await ask('graph', { parts: [], maxNodes: 200, sel: [] }); } catch { return; } if (seq !== graphSeq) return; graph.setModel({ ...r, sel: [], from: 0 }); return; }
   graph.setModel({ ...r, sel, from: from.length });
 }
 onShelfChange(() => { if (!$('shelfpanel').hidden) refreshShelf(); }); // (a save or delete in another tab: this list shown again)
@@ -1901,9 +1909,11 @@ let tellTimer = null;
 // (a message stays 4 s, one that says what went wrong or what to do 10 s;
 // a pointer over it or the focus in it holds it -- WCAG 2.2.1)
 let tellMs = 0, tellHeld = false;
+let tellCount = 0;
 function tell(msg, ms0 = /^(could not|fix |bad |no |the |not |wait |repair failed|worker|paste |editing needs|that |too |clipboard)|^\w+: |\b(refused|failed|too large|could not)\b/i.test(msg) ? 10000 : 4000) {
   // (the worker failed: that stays said -- a later message, timed, gave way to
   // nothing, the page then silent)
+  tellCount++;
   const ms = workerDead && msg === WORKER_DEAD ? 0 : ms0;
   const el = $('tell'); el.textContent = msg; el.hidden = false; clearTimeout(tellTimer); tellMs = ms; announce(msg);
   if (ms && !tellHeld) tellTimer = setTimeout(() => { if (workerDead && msg !== WORKER_DEAD) tell(WORKER_DEAD, 0); else el.hidden = true; }, ms); // (one coming while the pointer is over it: held too)
@@ -2036,6 +2046,14 @@ window.addEventListener('dragleave', (e) => { if (e.relatedTarget === null) $('d
 window.addEventListener('drop', (e) => {
   if (fromPage(e)) { dragInside = false; return; }
   e.preventDefault(); $('drop').hidden = true;
+  // (onto the schema box: into it -- it opened as the document, over the one shown)
+  const sb = $('validatetext');
+  if (sb && !sb.closest('[hidden]') && document.elementsFromPoint(e.clientX, e.clientY).includes(sb)) {
+    const f = e.dataTransfer.files[0];
+    if (f) f.text().then((t) => { sb.value = t; sb.focus(); tell('schema from ' + f.name); }, () => tell('could not read ' + f.name));
+    else { sb.value = e.dataTransfer.getData('text/plain'); sb.focus(); }
+    return;
+  }
   const files = e.dataTransfer.files;
   // (text or a link dragged in: no file -- said, it did nothing; several
   // files: the first opened, and said)

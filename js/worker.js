@@ -592,7 +592,8 @@ function validateApart(schemaText, doc) {
   // (by the schema's keys as parsed: "pat\u0074ern" passed the text's test.
   // And any schema on a document under SMALL_DOC: its copy is cheap, and a
   // slow uniqueItems on 60,000 items could then be stopped by a new load)
-  let risky = true; try { risky = /"(?:pattern|patternProperties)"\s*:/.test(JSON.stringify(JSON.parse(schemaText))); } catch { /* (the validator says what is wrong with it) */ }
+  // (uniqueItems too: compares every pair -- on 1.7M items the worker never answered again, and every command waited behind it)
+  let risky = true; try { risky = /"(?:pattern|patternProperties|uniqueItems)"\s*:/.test(JSON.stringify(JSON.parse(schemaText))); } catch { /* (the validator says what is wrong with it) */ }
   const small = (compact ? compact.text.length : text.length) < SMALL_DOC;
   if ((!risky && !small) || typeof Worker !== 'function') { self.__jpDocWorker = true; return import('./validate-worker.js').then((m) => m.runValidate(schemaText, doc)); }
   return new Promise((resolve, reject) => {
@@ -604,7 +605,7 @@ function validateApart(schemaText, doc) {
     w.onmessage = (e) => {
       // (the clock from when it is ready: the validator's own load, slow on a
       // slow link, is no pattern's cost)
-      if (e.data && e.data.ready) { if (!risky) return; t = setTimeout(() => end(reject, new Error(`validation stopped after ${VALIDATE_MS / 1000} s — a "pattern" in the schema is too costly on a value here (it backtracks): simplify it`)), VALIDATE_MS); return; }
+      if (e.data && e.data.ready) { if (!risky) return; t = setTimeout(() => end(reject, new Error(`validation stopped after ${VALIDATE_MS / 1000} s — a "pattern" or "uniqueItems" in the schema is too costly here (a pattern that backtracks): simplify it`)), VALIDATE_MS); return; }
       if (e.data && e.data.error) end(reject, new Error(e.data.error), true); else end(resolve, e.data, true);
     };
     w.onerror = (e) => { e.preventDefault(); end(reject, new Error('the schema validator could not be started — offline? try again once online' + (e.message ? ` (${e.message})` : ''))); };
@@ -625,7 +626,7 @@ async function validate(schemaText, ag) {
   let inexact = false;
   // (digits in a string are no number)
   try { const t = compact ? flat() : null; inexact = t != null && /\d{16}/.test(t) && !!matchOutsideStrings(t, LONG_NUMBER_G); } catch { /* (no text at hand: not said) */ }
-  return { valid: r.valid, errors, total: r.total, inexact, formats: r.formats, proto: r.proto };
+  return { valid: r.valid, errors, total: r.total, inexact, formats: r.formats, proto: r.proto, unknown: r.unknown };
 }
 
 // One message at a time, in order: a command waiting on something (a file's
@@ -855,7 +856,7 @@ const handle = async (e) => {
       // (written here: 1000 levels of data are some 3000 of schema, past
       // JSON.stringify's stack -- an error said, not a RangeError in the page)
       let text;
-      try { text = JSON.stringify(schema, null, 2); } catch (err) { if (!(err instanceof RangeError)) throw err; send({ id, error: 'the schema nests too deeply to write out' }); return; }
+      try { text = JSON.stringify(schema, null, 2); if (text.length > (e.data.whole ? MAX_TEXT : SCHEMA_MAX)) text = JSON.stringify(schema); } catch (err) { if (!(err instanceof RangeError)) throw err; send({ id, error: 'the schema nests too deeply to write out' }); return; } // (too large indented -- 300 levels: 1.4 MB of spaces for 16 KB -- written on one line)
       if (text.length > (e.data.whole ? MAX_TEXT : SCHEMA_MAX)) { send({ id, error: `the schema is ${(text.length / 1048576).toFixed(1)} MB — too large to show (it lists every member, and nests as deep as the document)` }); return; }
       send({ id, text });
     } else if (cmd === 'census') {
