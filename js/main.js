@@ -1511,7 +1511,16 @@ async function downloadSchema() {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 let validateSeq = 0;
+// (one at a time: a second click's validation waited in the worker behind
+// the first, and the page's 2-minute clock, started at the click, ran out
+// first -- "worker timeout", not the validator's own words)
+let validateBusy = false;
 async function doValidate() {
+  if (validateBusy) { tell('validating — wait for it, or open another document to stop it'); return; }
+  validateBusy = true;
+  try { await validateOnce(); } finally { validateBusy = false; }
+}
+async function validateOnce() {
   const box = $('validateerrors'); box.replaceChildren();
   const seq = ++validateSeq; // (clicked twice: the list once, the last one's)
   const schemaText = $('validatetext').value.trim();
@@ -1685,7 +1694,7 @@ async function runJsonPath() {
 let jqWorker = null, jqSeq = 0, jqStop = null, transformSeq = 0;
 const JQ_SHOWN = 1 << 18; const JQ_LINES = 5000;
 let ranOn = null; // (the text jq ran on)
-async function runJq() {
+async function runJq(retried = false) {
   // (a jq result is text and a button, no options: no listbox, unnamed)
   { const b = $('transformresults'); b.setAttribute('role', 'group'); b.setAttribute('aria-label', 'jq result'); }
   if (jqStop) jqStop(); // (a new run replaces one still going)
@@ -1713,7 +1722,7 @@ async function runJq() {
   // (after the last keystrokes reach it)
   ranOn = currentText();
   const docText = state.kind === 'yaml' ? flushEdits().then(() => ask('json')).then((r) => r.text) : Promise.resolve(currentText());
-  docText.then((t) => { if (jqStop === stop) w.postMessage({ id, text: t, filter }); }, (err) => finish({ error: err.message }));
+  docText.then((t) => { if (jqStop === stop) { w.runs = (w.runs || 0) + 1; w.postMessage({ id, text: t, filter }); } }, (err) => finish({ error: err.message }));
   const r = await result;
   // (jq's wasm memory only grows: after a 100 MB document it held 1.1 GB for
   // the session -- a large run's worker ended, the next starts afresh)
@@ -1723,6 +1732,13 @@ async function runJq() {
   // its error read as out of memory, the worker ended)
   const aborted = r.error != null && (/^Aborted\(\)(?:\. Build with -sASSERTIONS[^]*)?$|^Aborted\([^)]*\)\. Build with -sASSERTIONS/.test(r.error.trim()) || /^(?:RangeError: )?(?:Invalid array length|Array buffer allocation failed)$/.test(r.error.trim()));
   if (aborted) r.error = 'ran out of memory — the result is too large (try a filter that keeps less)';
+  // (the engine failed: this worker ended. On one that had run before, an
+  // earlier run may have left it broken -- run once more, afresh)
+  if (r.crashed) {
+    end();
+    if (!retried && w.runs > 1 && !r.stopped) return runJq(true);
+    r.error = 'jq failed inside its engine — the document may nest too deeply for it (about 40 levels): try a filter on a part of it';
+  }
   if (!r.stopped && (state.len > 8 << 20 || aborted || (r.out && r.out.length > 8 << 20))) end();
   if (r.stopped) { if (!jqStop) { box.append(fineLi('jq: stopped')); announce('jq: stopped'); } return; }
   // (a JSONPath run since took the list: the later ask's -- the jq result,
@@ -1765,7 +1781,7 @@ async function runJq() {
     if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { tell('the document changed since jq ran — run it again'); return; }
     const before = { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind };
     const wasUnsaved = unsaved(); // (a typed document replaced: the typed one is nowhere -- still asks)
-    loadText(resultDocument(vals), { name: 'jq result' }).then((ok) => { if (ok) { if (wasUnsaved) typedDoc = true; preRepair = before; preRepair.after = currentText(); tell('replaced' + (before.kind === 'yaml' ? ' (as JSON: jq writes JSON)' : '') + (vals.length > 1 ? ` (its ${vals.length} outputs as one array)` : '') + ' — Ctrl+Z puts the document back', 8000); } }); // (numbers as jq wrote them)
+    loadText(resultDocument(vals), { name: 'jq result' }).then((ok) => { if (ok) { if (wasUnsaved) typedDoc = true; preRepair = before; preRepair.after = currentText(); tell('replaced' + (before.kind === 'yaml' ? ' (as JSON: jq writes JSON)' : '') + (vals.length > 1 ? ` (its ${vals.length.toLocaleString()} outputs as one array)` : '') + ' — Ctrl+Z puts the document back', 8000); } }); // (numbers as jq wrote them)
     $('tree').focus(); // (the button goes with the results it replaced)
   });
   box.append(apply);

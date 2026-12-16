@@ -96,8 +96,9 @@ export function fastFuzz({ seed: seed0 = 3, docs = 300, mutations = 30, minSpan 
 
 test('fastYaml: a text it takes converts exactly as the library path does', () => {
   const t = fastFuzz({ seed: 3 }), c = fastFuzz({ seed: 4, docs: 150, clean: true });
-  // (c: 30 of 150 -- a %YAML 1.1 text with a "<<" goes to the library, which merges it)
-  assert.ok(t.fast > t.docs * 0.05 && t.mutatedFast > 100 && c.fast >= c.docs * 0.2, JSON.stringify([t, c]));
+  // (c: 29 of 150 -- a %YAML 1.1 text with a "<<" goes to the library, which
+  // merges it, and a 1.2 one with a "<<" key, which says how to merge it)
+  assert.ok(t.fast > t.docs * 0.05 && t.mutatedFast > 100 && c.fast >= c.docs * 0.18, JSON.stringify([t, c]));
 });
 
 test('fastYaml: the common shapes are its own', () => {

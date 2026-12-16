@@ -19,11 +19,22 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { //
       // (loadLib: offline, said as offline -- "try again" never helps there)
       try { jq = await (await loadLib(new URL('../vendor/jq.mjs', import.meta.url), 'jq', Infinity)).default; } catch (err) { self.postMessage({ id, error: String((err && err.message) || err).split('\n')[0].replace(/^jq /, '') }); return; }
     }
-    const out = await jq.raw(text, filter);
+    // (a filter jq would read as its option -- "-n", "--version" -- read as
+    // a filter: a space before it)
+    const out = await jq.raw(text, /^-/.test(filter) ? ' ' + filter : filter);
     self.postMessage({ id, out: out === undefined ? '' : typeof out === 'string' ? out : JSON.stringify(out, null, 2) }); // (undefined: no output -- `empty` -- which threw on the page)
   } catch (err) {
     const msg = String((err && err.message) || err);
-    self.postMessage({ id, error: jqMessage(msg), ...(await partialOut(text, filter, msg)) });
+    // (the engine itself failed -- a wasm trap: "null function", "memory
+    // access out of bounds", on a document nested ~50 deep -- and its memory
+    // is not to be trusted after: said so, for the page to end this worker;
+    // kept, every later run failed until a reload)
+    if ((typeof WebAssembly !== 'undefined' && err instanceof WebAssembly.RuntimeError) || /^(?:RuntimeError: )?(?:null function|function signature mismatch|memory access out of bounds|unreachable|table index is out of bounds|indirect call|call stack exhausted|Maximum call stack size exceeded)/i.test(msg)) {
+      self.postMessage({ id, error: msg, crashed: true }); return;
+    }
+    // (an unpaired surrogate in a string, which JSON allows: jq refuses the document, said why)
+    const why = /surrogate pair escape/i.test(msg) ? ' — jq refuses a string holding an unpaired surrogate (\\ud800 alone), which this document has' : '';
+    self.postMessage({ id, error: jqMessage(msg) + why, ...(await partialOut(text, filter, msg)) });
   } finally { if (running === id) running = null; } // (a rejection after the run is not its)
 };
 

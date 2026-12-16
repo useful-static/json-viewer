@@ -339,8 +339,10 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     // (a 1.1 merge "<<: *base": the entries it brings, where it is)
     const merging = isMap && items.some(isMerge);
     // ("<<: *base" in YAML 1.2 is a key named "<<" -- most tools merge it, so said how to: it was a "<<" member, silently)
-    // (a plain "<<" only, and not in a 1.1 document: a quoted one merges in neither)
-    if (isMap && !merging && !mergeHinted && !/^%YAML\s+1\.1\b/m.test(text.slice(0, 1024))) { const it = items.find((x) => Y.isScalar(x.key) && x.key.type === 'PLAIN' && x.key.value === '<<' && (Y.isAlias(x.value) || (Y.isSeq(x.value) && x.value.items.length && x.value.items.every((y) => Y.isAlias(y))))); if (it) { mergeHinted = true; report('"<<" is a plain key in YAML 1.2 — to merge, as YAML 1.1 tools do, begin the text with the lines "%YAML 1.1" and "---"', it.key.range ? it.key.range[0] : s, 'warning'); } }
+    // (a plain "<<" only: a quoted one merges in neither version -- and a
+    // plain one in a 1.1 document is merging already. The text's "%YAML 1.1"
+    // was looked for: another document's, or one in a string, kept it unsaid)
+    if (isMap && !merging && !mergeHinted) { const it = items.find((x) => Y.isScalar(x.key) && x.key.type === 'PLAIN' && x.key.value === '<<' && (Y.isAlias(x.value) || (Y.isSeq(x.value) && x.value.items.length && x.value.items.every((y) => Y.isAlias(y))))); if (it) { mergeHinted = true; report('"<<" is a plain key in YAML 1.2 — to merge, as YAML 1.1 tools do, begin the text with the lines "%YAML 1.1" and "---"', it.key.range ? it.key.range[0] : s, 'warning'); } }
     if (merging) items = mergedItems(doc, items, active, fixed);
     const block = !fixed && !merging && !node.flow && (isMap || isSeq) && items.length > 0;
     if (!items.length) { put(isSeq ? '[]' : '{}'); return null; }
