@@ -584,6 +584,7 @@ async function convertIn(data, t) {
 // minutes. Any other schema here, as before: copying a 95 MB document to
 // another worker took 185% of the time, and a slow uniqueItems on 30,000
 // items was stopped, blamed on a pattern it had not
+const UNIQUE_MS = 120000; // (uniqueItems: 100,000 distinct strings took 52 s, and finished)
 const VALIDATE_MS = 30000, SMALL_DOC = 20 * 1048576; // (up to it apart, so a new load stops it -- in place, a 5.5 MB uniqueItems held a paste 4 minutes; the copy costs, the worker is kept)
 let vWorker = null; // (kept between validations: a new one and its validator loaded each time cost 60 ms)
 let abortGen = 0; // (a validation asked before a new load: not run on the document gone)
@@ -593,9 +594,10 @@ function validateApart(schemaText, doc) {
   // And any schema on a document under SMALL_DOC: its copy is cheap, and a
   // slow uniqueItems on 60,000 items could then be stopped by a new load)
   // (uniqueItems too: compares every pair -- on 1.7M items the worker never answered again, and every command waited behind it)
-  let risky = true; try { risky = /"(?:pattern|patternProperties|uniqueItems)"\s*:/.test(JSON.stringify(JSON.parse(schemaText))); } catch { /* (the validator says what is wrong with it) */ }
+  // (true only: "uniqueItems": false, or a property named so, copied 99 MB for nothing; and given 2 minutes -- 100,000 strings take 52 s)
+  let risky = true, uniq = false; try { const st = JSON.stringify(JSON.parse(schemaText)); uniq = /"uniqueItems"\s*:\s*true/.test(st); risky = /"(?:pattern|patternProperties)"\s*:/.test(st); } catch { /* (the validator says what is wrong with it) */ }
   const small = (compact ? compact.text.length : text.length) < SMALL_DOC;
-  if ((!risky && !small) || typeof Worker !== 'function') { self.__jpDocWorker = true; return import('./validate-worker.js').then((m) => m.runValidate(schemaText, doc)); }
+  if ((!risky && !uniq && !small) || typeof Worker !== 'function') { self.__jpDocWorker = true; return import('./validate-worker.js').then((m) => m.runValidate(schemaText, doc)); }
   return new Promise((resolve, reject) => {
     const w = vWorker || (vWorker = new Worker(new URL('./validate-worker.js', import.meta.url), { type: 'module' }));
     let t = null;
@@ -605,7 +607,12 @@ function validateApart(schemaText, doc) {
     w.onmessage = (e) => {
       // (the clock from when it is ready: the validator's own load, slow on a
       // slow link, is no pattern's cost)
-      if (e.data && e.data.ready) { if (!risky) return; t = setTimeout(() => end(reject, new Error(`validation stopped after ${VALIDATE_MS / 1000} s — a "pattern" or "uniqueItems" in the schema is too costly here (a pattern that backtracks): simplify it`)), VALIDATE_MS); return; }
+      // (each cause its own limit and words: a uniqueItems stopped was blamed on a pattern it had not)
+      if (e.data && e.data.ready) {
+        if (risky) t = setTimeout(() => end(reject, new Error(`validation stopped after ${VALIDATE_MS / 1000} s — a "pattern" in the schema is too costly on a value here (it backtracks): simplify it`)), VALIDATE_MS);
+        else if (uniq) t = setTimeout(() => end(reject, new Error(`validation stopped after ${UNIQUE_MS / 1000} s — "uniqueItems" compares every pair of items, too many here; giving "items" a type (a string, a number) makes it fast`)), UNIQUE_MS);
+        return;
+      }
       if (e.data && e.data.error) end(reject, new Error(e.data.error), true); else end(resolve, e.data, true);
     };
     w.onerror = (e) => { e.preventDefault(); end(reject, new Error('the schema validator could not be started — offline? try again once online' + (e.message ? ` (${e.message})` : ''))); };

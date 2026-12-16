@@ -1400,7 +1400,7 @@ function fineText(t) { const p = document.createElement('p'); p.className = 'fin
 // or the first row when none is active yet. A new result set starts unpicked.
 let listSeq = 0;
 function listKeys(input, list, { stale = () => false, refresh = null } = {}) {
-  let entering = false;
+  let entering = false, enterTok = 0;
   list.setAttribute('role', 'listbox');
   input.setAttribute('aria-controls', list.id);
   input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list'); input.setAttribute('aria-expanded', 'false');
@@ -1413,8 +1413,11 @@ function listKeys(input, list, { stale = () => false, refresh = null } = {}) {
   new MutationObserver(() => { const all = rows(); for (const r of all) { r.setAttribute('role', 'option'); r.tabIndex = -1; } /* (arrows from the box move here: 200 Tab stops) */ input.setAttribute('aria-expanded', String(all.length > 0)); mark(null); }).observe(list, { childList: true });
   input.addEventListener('keydown', async (e) => {
     if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) return;
-    if (e.key === 'Enter' && entering) { e.preventDefault(); return; } // (a second Enter while the first waits: it dropped the search the first waited for)
-    if (e.key === 'Enter' && refresh && stale()) { e.preventDefault(); entering = true; try { await refresh(); } finally { entering = false; } const first = rows()[0]; if (first) first.click(); return; }
+    // (a second Enter while the first waits: the same query, ignored -- it
+    // dropped the search the first waited for; another, it takes over, and
+    // the first clicks nothing -- the old list's row was clicked)
+    if (e.key === 'Enter' && entering && input.value === entering) { e.preventDefault(); return; }
+    if (e.key === 'Enter' && refresh && stale()) { e.preventDefault(); const tok = ++enterTok; entering = input.value; try { await refresh(); } finally { if (tok === enterTok) entering = false; } if (tok !== enterTok) return; const first = rows()[0]; if (first) first.click(); return; }
     const all = rows();
     if (!all.length) return;
     e.preventDefault();
@@ -1526,7 +1529,7 @@ async function doValidate() {
   const notes = () => {
     if (r.inexact) box.append(fineLi('numbers of 16 digits or more are compared as doubles here: maximum, minimum, const, enum and uniqueItems on them may be wrong'));
     if (r.formats) box.append(fineLi('"format" is not checked — draft 2020-12 makes it an annotation'));
-    if (r.unknown && r.unknown.length) box.append(fineLi(`not keywords of draft 2020-12, so not checked: ${r.unknown.map((k) => JSON.stringify(k)).join(', ')} — a misspelling?`));
+    if (r.unknown && r.unknown.length) box.append(fineLi(`not keywords of draft 2020-12, so not checked: ${r.unknown.map((k) => JSON.stringify(k)).join(', ')}${r.unknownMore ? ` and ${r.unknownMore.toLocaleString()} more` : ''} — a misspelling?`));
     if (r.proto) box.append(fineLi('a schema property named "__proto__" is not checked by this validator'));
   };
   if (r.valid) { box.append(fineLi('✓ valid against the schema')); notes(); announce('valid against the schema'); return; }
@@ -2049,10 +2052,16 @@ window.addEventListener('drop', (e) => {
   // (onto the schema box: into it -- it opened as the document, over the one shown)
   const sb = $('validatetext');
   if (sb && !sb.closest('[hidden]') && document.elementsFromPoint(e.clientX, e.clientY).includes(sb)) {
-    const f = e.dataTransfer.files[0];
-    if (f) f.text().then((t) => { sb.value = t; sb.focus(); tell('schema from ' + f.name); }, () => tell('could not read ' + f.name));
-    else { sb.value = e.dataTransfer.getData('text/plain'); sb.focus(); }
-    return;
+    const f = e.dataTransfer.files[0], dropped = e.dataTransfer.getData('text/plain');
+    // (a schema is text: an image's bytes went into the box; a link alone emptied it; a 30 MB file took 12 s)
+    if (f) {
+      if (f.type && !/^text\/|json|yaml/i.test(f.type)) { tell(`not a schema: ${f.name} is ${f.type}`); return; }
+      if (f.size > 5 * 1048576) { tell(`not a schema: ${f.name} is ${(f.size / 1048576).toFixed(1)} MB`); return; }
+      const more = e.dataTransfer.files.length - 1;
+      f.text().then((t) => { sb.value = t; sb.focus(); tell('schema from ' + f.name + (more ? ` (the first of ${more + 1} files dropped)` : '')); }, () => tell('could not read ' + f.name));
+      return;
+    }
+    if (dropped) { sb.value = dropped; sb.focus(); return; }
   }
   const files = e.dataTransfer.files;
   // (text or a link dragged in: no file -- said, it did nothing; several

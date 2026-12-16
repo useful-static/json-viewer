@@ -102,12 +102,12 @@ test('fastYaml: a text it takes converts exactly as the library path does', () =
 
 test('fastYaml: the common shapes are its own', () => {
   for (const text of ['a: 1\nb:\n  - x\n  - y: [1, "z"]\n    w: {p: q}\n', '- id: 1\n  name: "u 1"\n  tags: [a, b]\n- id: 2\n', 'k:\n- a\n- b\nj: ~\n',
-    'a: |\n  t\n', 'run: |-\n  make\n\n  make test\nnote: >\n  folded\n  text\n', '---\na: 1\n', 'kind: A\n---\nkind: B\nspec:\n  x: 1\n---\n', 'a: b\n  c\n', 'paths: [\n    a,\n    b,\n  ]\n', '%YAML 1.1\n---\nr: 4208x3120\nok: yes\n...\n', 'base: &b\n  image: x\njob:\n  <<: *b\n  script: [make]\n']) {
+    'a: |\n  t\n', 'run: |-\n  make\n\n  make test\nnote: >\n  folded\n  text\n', '---\na: 1\n', 'kind: A\n---\nkind: B\nspec:\n  x: 1\n---\n', 'a: b\n  c\n', 'paths: [\n    a,\n    b,\n  ]\n', '%YAML 1.1\n---\nr: 4208x3120\nok: yes\n...\n']) {
     const f = fastYaml(text);
     assert.ok(f, text);
     assert.deepEqual(f, yamlDocument(Y, text, Infinity, { fast: false }));
   }
-  for (const text of ['a: &x 1\nb: *nope\n', 'a: |2\n   t\n', '--- a: 1\n', '...\n', 'a: 1\na: 2\n', 'a: b\n  c: d\n', 'a:\tb\n', 'x: .inf\n', 'x\n']) assert.equal(fastYaml(text), null, text);
+  for (const text of ['base: &b\n  image: x\njob:\n  <<: *b\n  script: [make]\n', 'a: &x 1\nb: *nope\n', 'a: |2\n   t\n', '--- a: 1\n', '...\n', 'a: 1\na: 2\n', 'a: b\n  c: d\n', 'a:\tb\n', 'x: .inf\n', 'x\n']) assert.equal(fastYaml(text), null, text);
 });
 
 test('fastYaml: a collection spanning exactly minSpan keeps its entries, as the library path', () => {

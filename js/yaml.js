@@ -135,6 +135,7 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     return { line: lo + 1, col: offset - starts[lo] + 1 };
   };
   const errors = [], reported = new Set();
+  let mergeHinted = false;
   const report = (message, offset, severity = 'error') => {
     // (once at a place: a map's problem seen through 2,000 aliases was said 2,001 times)
     const said = offset + ' ' + message;
@@ -242,6 +243,10 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
   // it is, kept at the place of the entry it overrides; among sources the
   // first. A brought entry: { key, value, via: the "<<"'s value }.
   const isMerge = (it) => Y.isScalar(it.key) && typeof it.key.value === 'symbol';
+  // (a bound on the merging's work: a chain of maps each merging the one
+  // before grows as its cube -- 3,000 took 78 s, the worker held; past it,
+  // the merges left undone, said)
+  const MERGE_WORK = 3e8; let mergeWork = 0, mergeCut = false;
   const mergedItems = (doc, items, active, fixed) => {
     const out = [], at = new Map();
     // (a map's own key wins over what its own merges brought, at any
@@ -250,6 +255,7 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     // up: the maps whose merges brought an entry, the map itself first)
     const TOP = {};
     const add = (pair, via, src, up) => {
+      mergeWork += up ? up.length : 1;
       const kt = keyText(doc, pair.key);
       const j = at.get(kt);
       const entry = via ? { key: pair.key, value: pair.value, via, src, up } : pair;
@@ -283,6 +289,7 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     };
     const expand = (m, via, up) => {
       if (seen.has(m)) return; // (a map merged into itself)
+      if (mergeWork > MERGE_WORK) { if (!mergeCut) { mergeCut = true; report('merges too many to expand here (a long chain of maps merging each other): the rest left out', m.range ? m.range[0] : 0); } return; }
       seen.add(m);
       const mine = [m, ...up];
       for (const p of m.items) { if (isMerge(p)) for (const src of sources(p.value)) expand(src, via, mine); else add(p, via, m, mine); }
@@ -331,6 +338,8 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     let items = Y.isPair(node) ? [node] : node.items; // (a pair in a flow list: a one-key map)
     // (a 1.1 merge "<<: *base": the entries it brings, where it is)
     const merging = isMap && items.some(isMerge);
+    // ("<<: *base" in YAML 1.2 is a key named "<<" -- most tools merge it, so said how to: it was a "<<" member, silently)
+    if (isMap && !merging && !mergeHinted) { const it = items.find((x) => Y.isScalar(x.key) && x.key.value === '<<' && (Y.isAlias(x.value) || (Y.isSeq(x.value) && x.value.items.length && x.value.items.every((y) => Y.isAlias(y))))); if (it) { mergeHinted = true; report('"<<" is a plain key in YAML 1.2 — to merge, as YAML 1.1 tools do, put "%YAML 1.1" on the first line', it.key.range ? it.key.range[0] : s, 'warning'); } }
     if (merging) items = mergedItems(doc, items, active, fixed);
     const block = !fixed && !merging && !node.flow && (isMap || isSeq) && items.length > 0;
     if (!items.length) { put(isSeq ? '[]' : '{}'); return null; }

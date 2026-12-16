@@ -21,6 +21,30 @@ function placed(e) {
 // (a "format" keyword or a "__proto__" property in the schema -- not a
 // property named "format": walked as a schema, its maps' keys as names)
 const MAPS = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas']);
+// Keywords no vocabulary of 2020-12 has, said (a misspelling -- "requird" --
+// made {} "valid" in silence): its core, applicator, validation, unevaluated,
+// format, content and meta-data words, draft-07's that Ajv still reads, and
+// the annotations OpenAPI writes; "x-" vendor keys are no keywords. (Ajv's
+// strict log was tried: it threw on every "format".)
+const KNOWN = new Set(('$schema $id $ref $anchor $dynamicRef $dynamicAnchor $vocabulary $comment $defs definitions $recursiveRef $recursiveAnchor ' +
+  'allOf anyOf oneOf not if then else dependentSchemas prefixItems items contains properties patternProperties additionalProperties propertyNames additionalItems dependencies ' +
+  'unevaluatedItems unevaluatedProperties type enum const multipleOf maximum exclusiveMaximum minimum exclusiveMinimum maxLength minLength pattern ' +
+  'maxItems minItems uniqueItems maxContains minContains maxProperties minProperties required dependentRequired format ' +
+  'contentEncoding contentMediaType contentSchema title description default deprecated readOnly writeOnly examples ' +
+  'nullable discriminator xml externalDocs example').split(' '));
+const SUBS = new Set(['not', 'if', 'then', 'else', 'items', 'contains', 'additionalProperties', 'propertyNames', 'additionalItems', 'unevaluatedItems', 'unevaluatedProperties', 'contentSchema']);
+const LISTS = new Set(['allOf', 'anyOf', 'oneOf', 'prefixItems', 'items']);
+function unknownKeywords(s, out = new Set(), depth = 0) {
+  if (!s || typeof s !== 'object' || Array.isArray(s) || depth > 200) return [...out];
+  for (const [k, v] of Object.entries(s)) {
+    if (!KNOWN.has(k) && !/^x-/i.test(k)) out.add(k);
+    if (MAPS.has(k) && v && typeof v === 'object' && !Array.isArray(v)) for (const x of Object.values(v)) unknownKeywords(x, out, depth + 1);
+    else if (LISTS.has(k) && Array.isArray(v)) for (const x of v) unknownKeywords(x, out, depth + 1);
+    else if (SUBS.has(k)) unknownKeywords(v, out, depth + 1);
+    else if (k === 'dependencies' && v && typeof v === 'object') for (const x of Object.values(v)) if (!Array.isArray(x)) unknownKeywords(x, out, depth + 1);
+  }
+  return [...out];
+}
 function scan(s, out, depth = 0) {
   if (!s || typeof s !== 'object' || depth > 200) return out;
   if (Array.isArray(s)) { for (const x of s) scan(x, out, depth + 1); return out; }
@@ -37,9 +61,7 @@ export async function runValidate(schemaText, doc, ready) {
   // (ownProperties: a document member only -- not an object's inherited
   // "constructor"; multipleOfPrecision: 0.3 is a multiple of 0.1, which a
   // double's remainder said it was not)
-  // (unknown keywords said, not passed in silence: "requird" made {} valid)
-  const unknown = new Set();
-  const ajv = new Ajv({ allErrors: true, strict: false, strictSchema: 'log', ownProperties: true, multipleOfPrecision: 12, logger: { log() {}, warn(m) { const k = /unknown keyword: "([^"]*)"/.exec(String(m)); if (k) unknown.add(k[1]); }, error() {} } });
+  const ajv = new Ajv({ allErrors: true, strict: false, ownProperties: true, multipleOfPrecision: 12 });
   let schema;
   try { schema = JSON.parse(schemaText); } catch (err) { throw new Error('the schema is not JSON: ' + err.message); } // (said as the schema's: it read as the document's)
   if (schema === null || (typeof schema !== 'object' && typeof schema !== 'boolean') || Array.isArray(schema)) throw new Error('the schema must be an object (or true / false)'); // ("Cannot read properties of null")
@@ -53,7 +75,9 @@ export async function runValidate(schemaText, doc, ready) {
   let validateFn;
   try { validateFn = ajv.compile(schema); } catch (err) {
     // (a $ref elsewhere: not fetched, said so)
-    if (/can't resolve reference/.test(String(err && err.message))) throw new Error(`${err.message} — references to other files or URLs are not fetched here: put the referenced schema in "$defs"`);
+    // (a local one, "#/$defs/missing", is not there: no fetching to speak of)
+    const ref = /can't resolve reference (\S+)/.exec(String(err && err.message));
+    if (ref && !ref[1].startsWith('#')) throw new Error(`${err.message} — references to other files or URLs are not fetched here: put the referenced schema in "$defs"`);
     // (each failing place said once -- "data/items must be object,boolean" came
     // eight times -- and an items array named as the older drafts' form)
     const m = /^schema is invalid: (.*)$/s.exec(String(err && err.message));
@@ -65,7 +89,8 @@ export async function runValidate(schemaText, doc, ready) {
   if (ready) ready();
   const valid = validateFn(doc);
   const all = validateFn.errors || [];
-  return { valid, errors: all.slice(0, SHOWN_ERRORS).map(placed), total: all.length, unknown: [...unknown].slice(0, 20), ...scan(schema, { formats: false, proto: false }) };
+  const unknown = unknownKeywords(schema);
+  return { valid, errors: all.slice(0, SHOWN_ERRORS).map(placed), total: all.length, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
 }
 
 if (typeof WorkerGlobalScope !== 'undefined' && typeof self !== 'undefined' && !self.__jpDocWorker) {

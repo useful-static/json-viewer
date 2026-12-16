@@ -772,6 +772,7 @@ function fastYaml1(text, maxLength, { pad: rootPad = 0, minSpan: span = 16384 } 
   if (dir ? NOT_HERE.test(dir[1]) || NOT_HERE.test(text.slice(from)) : NOT_HERE.test(text)) return null;
   V11 = !!dir && dir[2] === '1';
   if (V11 && text.includes('<<')) { V11 = false; return null; } // (1.1 merges "<<: *base": the library's conversion does that)
+  if (!V11 && /<<\s*:\s*[*[]/.test(text)) return null; // (1.2's "<<: *base", a plain key: the library's path says how to merge it)
   T = text; N = text.length; NEXT = -1; maxLen = maxLength; minSpan = span;
   out = []; len = 0; nv = 0; ep = 0; dp = 0; ANCH = new Map(); OPEN = new Set(); ANCHORS = []; ANCH_OFF = false;
   cap = 1024; S = new Int32Array(cap); E = new Int32Array(cap); K = new Int32Array(cap);

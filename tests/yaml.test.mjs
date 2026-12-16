@@ -81,7 +81,8 @@ test('YAML in, the library path: aliases resolved as the library does, in one vi
   const jobs = ['.d: &d\n  image: x\n'];
   for (let i = 0; i < 3000; i++) jobs.push(`j${i}:\n  <<: *d\n  v: &v${i} ${i}\n  w: *v${i}\n`);
   const t0 = performance.now(), big = lib(jobs.join(''));
-  assert.ok(performance.now() - t0 < 5000 && !big.errors.length && JSON.parse(big.text).j2999.w === 2999);
+  // (its one note: "<<" is a plain key in 1.2, and how to merge)
+  assert.ok(performance.now() - t0 < 5000 && big.errors.every((e) => e.severity === 'warning' && /plain key in YAML 1\.2/.test(e.message)) && JSON.parse(big.text).j2999.w === 2999);
   // (under 1.1 a merge key merges, as the library's toJS; a bad merge in a key does not throw)
   assert.deepEqual(JSON.parse(lib('%YAML 1.1\n---\na: &x {p: 1}\nb:\n  <<: *x\n').text), { a: { p: 1 }, b: { p: 1 } });
   for (const t of ['%YAML 1.1\n---\n? <<: 1\n: v\n', '%YAML 1.1\n---\n? {<<: 1}\n: v\n']) {
