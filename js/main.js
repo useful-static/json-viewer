@@ -441,7 +441,7 @@ function applyParsed(res, text, opts = {}) {
   // Ctrl+Z -- comes as opts.bom)
   // (an undoable change in the editor -- Repair, Format -- keeps them: its own
   // Ctrl+Z gives back the original, which then went out as LF, no BOM)
-  if (!opts.fromEdit && !opts.lfCopy && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = text.includes('\r\n'); state.orig = text; typedDoc = false; keptText = null; pasteTyped = false; /* (what the box held is not this document) */ state.bom = !!(res.bom || opts.bom || (opts.undoable && state.bom)) && !res.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
+  if (!opts.fromEdit && !opts.lfCopy && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : text.includes('\r\n'); state.orig = opts.keepCrlf && state.crlf && !text.includes('\r') ? text.replace(/\n/g, '\r\n') : text; typedDoc = false; keptText = null; pasteTyped = false; /* (what the box held is not this document) */ state.bom = !!(res.bom || opts.bom || (opts.undoable && state.bom)) && !res.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
   if (!opts.fromEdit && code.isEditor && text.includes('\r')) {
     const lf = toLF(text);
     // (a load still, to its end: an edit to the old text meanwhile is dropped,
@@ -825,7 +825,8 @@ function askLocal(host, url, selectPath, redirected) {
 // a shared document (#data=...): on opening the page, and when a share link
 // is pasted into this tab's address bar (only its fragment changes: no reload)
 function openShare(frag, path) {
-  if (!frag.payload) { tell('bad share link: it holds no document — the link was cut short'); $('empty').hidden = false; return Promise.resolve(false); }
+  // (a document open: kept, the card not drawn over it, and the Back flag cleared -- the next load was taken as Back's)
+  if (!frag.payload) { navLoad = false; tell('bad share link: it holds no document — the link was cut short'); if (!state.rootDesc) $('empty').hidden = false; return Promise.resolve(false); }
   return asLoad(async () => {
     try {
       const gen = loadGen;
@@ -995,10 +996,15 @@ async function formatOnce(minify) {
   // (read-only -- past the editor's size: its text before kept, as a
   // Repair's, for Ctrl+Z; nothing could undo a 12 MB Format)
   const before = code.isEditor ? null : { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind };
-  applyParsed(res, res.text, { keepTree: true, parts: keepParts, undoable: true });
+  // (nothing changed -- a minified text minified: said, and no copy kept for an Undo of nothing)
+  if (res.text === currentText()) { tell(minify ? 'already minified — nothing changed' : 'already formatted — nothing changed'); return; }
+  // (its line ends the file's: a CRLF file formatted read-only went out LF, the editor's CRLF)
+  applyParsed(res, res.text, { keepTree: true, parts: keepParts, undoable: true, keepCrlf: true });
   // (a Repair's or a Format's before it kept: the oldest -- Repair then Format, Ctrl+Z gave the repaired text)
+  // (a second change: Ctrl+Z gives the text before the first -- said so; "undoes it" promised one step)
+  const second = before && preRepair;
   if (before) { if (!preRepair) preRepair = before; preRepair.after = currentText(); }
-  tell((minify ? 'minified' : 'formatted') + (before ? ' — Ctrl+Z undoes it' : ''));
+  tell((minify ? 'minified' : 'formatted') + (second ? ' — Ctrl+Z puts back the document as it was before the first change' : before ? ' — Ctrl+Z undoes it' : ''));
 }
 // the selected node: its path (the status bar's button), or its JSON exactly
 // as written (Ctrl/Cmd+C in the tree, when no text is selected)
@@ -1135,7 +1141,8 @@ function docTitle() {
 function docBase() {
   let n = docName();
   // (a bare .gz too: "data.gz" downloaded as data.gz.json)
-  n = n.replace(/[.\s]+$/, '').replace(/\.gz$/i, '').replace(/\.(json|jsonc|json5|geojson|ndjson|jsonl|ya?ml|csv|tsv|txt)$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
+  n = n.replace(/[.\s]+$/, '').replace(/\.gz$/i, '').replace(/\.txt$/i, '').replace(/\.(json|jsonc|json5|geojson|ndjson|jsonl|ya?ml|csv|tsv|txt)$/i, '') // (x.json.txt: x, not x.json.json)
+.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
     .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/[\u034f\u2060-\u2065\u200b\ufeff\u115f\u1160\u3164\uffa0]/g, '') // (invisible: the title drops them too; a ZWJ as there -- direction controls: "photo\u202Egpj.json" read as another extension)
     .replace(/^[.\s]+/, '').trim(); // (leading dots: a hidden file, or "..")
@@ -1220,7 +1227,7 @@ function asLoaded(t, { bom = false } = {}) {
   else out = state.crlf && !t.includes('\r') ? t.replace(/\n/g, '\r\n') : t;
   return bom && state.bom ? '\uFEFF' + out : out;
 }
-function doDownload() { if (!haveDoc()) return; keptText = currentText(); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + '.yaml'); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.json'); }
+function doDownload() { if (!haveDoc()) return; keptText = currentText(); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + '.yaml'); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else { const ext = (/\.(jsonc|json5)(\.gz)?$/i.exec(docName() || '') || [])[1]; saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.' + (ext && state.hasError ? ext.toLowerCase() : 'json')); } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
 // the document in the other language: a JSON one as YAML (worker: yaml.js
 // jsonToYaml; numbers as written, an exponent as YAML 1.1 reads it too), a YAML one as the JSON it converts to
 async function doExportYaml() {
@@ -1670,7 +1677,8 @@ function repairText(text, gen) {
 const isTextControl = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
 function undoRepair() {
   const p = preRepair; preRepair = null;
-  if (p) loadText(p.text, { name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml', bom: p.bom }); // (a YAML document back as YAML)
+  // (said: 30 MB put back in silence, the "formatted" message still up)
+  if (p) Promise.resolve(loadText(p.text, { name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml', bom: p.bom })).then((ok) => { if (ok) tell('undone — the document as it was before'); }); // (a YAML document back as YAML)
   return !!p;
 }
 function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden; if (!p.hidden) $('jpathinput').focus(); syncPressed(); }
@@ -2039,7 +2047,7 @@ $('linttoggle').addEventListener('click', () => { $('lintlist').hidden = !$('lin
 $('emptyopen').addEventListener('click', () => $('file').click());
 $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sample.json' }));
 // ("example.com/data.json": https:// before it -- read as a path on this page's site, "HTTP 404")
-$('emptyurlgo').addEventListener('click', () => { const v = $('emptyurl').value.trim(); loadUrl(/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) || /^[./]/.test(v) || !/^[^/\s]+\.[a-z]{2,}(?:[:/?#]|$)/i.test(v) ? v : 'https://' + v); });
+$('emptyurlgo').addEventListener('click', () => { const v = $('emptyurl').value.trim(); loadUrl(/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) || /^[./]/.test(v) || !/^[^/\s:]+\.[a-z]{2,}(?::\d+)?\/|^[^/\s:]+\.[a-z]{2,}:\d+$/i.test(v) ? v : 'https://' + v); }); // (a bare name -- robots.txt, data.json -- stays this site's file)
 $('paste').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); loadPasted($('paste').value); } });
 $('pastego').addEventListener('click', () => loadPasted($('paste').value));
 $('paste').addEventListener('input', (e) => { if (!$('paste').value) pasteTyped = false; else if (e.inputType && !/^insertFrom(?:Paste|Drop)/.test(e.inputType)) pasteTyped = true; });
@@ -2078,8 +2086,14 @@ window.addEventListener('drop', (e) => {
   $('drop').hidden = true;
   // (text onto a box other than the schema's -- jq's, JSONPath's, search: the
   // box's, as the browser puts it; it opened as the document, over the one shown)
-  { const box = e.target instanceof Element && e.target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])'); if (box && box.id !== 'validatetext' && !e.dataTransfer.files.length) return; }
+  // (looked for under the "Drop to open" cover, which a real drag drops on;
+  // put in as typed -- an Undo takes it out -- at the box's caret)
   e.preventDefault();
+  if (!e.dataTransfer.files.length) {
+    const box = document.elementsFromPoint(e.clientX, e.clientY).map((el) => el.closest('input, textarea, [contenteditable]:not([contenteditable="false"])')).find((el) => el && !el.closest('[hidden]'));
+    const dropped = e.dataTransfer.getData('text/plain');
+    if (box && box.id !== 'validatetext' && dropped) { box.focus(); if (!document.execCommand('insertText', false, dropped) && 'setRangeText' in box) { box.setRangeText(dropped, box.selectionStart, box.selectionEnd, 'end'); box.dispatchEvent(new Event('input', { bubbles: true })); } return; }
+  }
   // (onto the schema box: into it -- it opened as the document, over the one shown)
   const sb = $('validatetext');
   if (sb && !sb.closest('[hidden]') && document.elementsFromPoint(e.clientX, e.clientY).includes(sb)) {
@@ -2139,7 +2153,7 @@ window.addEventListener('paste', (e) => {
   if (e.clipboardData.files && e.clipboardData.files.length) {
     e.preventDefault(); const f = e.clipboardData.files[0];
     // (an image copied: no document -- read as windows-1252 it was "2 problems")
-    if (f.type && !/^text\/|json|yaml|csv|ndjson|gzip/i.test(f.type)) tell(`nothing to open in what was pasted — it is ${f.type}, not text`); else openFile(f);
+    if (f.type && !/^text\/|json|yaml|csv|ndjson|gzip/i.test(f.type) && !/\.(json|jsonc|json5|geojson|jsonl|ndjson|ya?ml|csv|tsv|txt)(\.gz)?$/i.test(f.name || '')) tell(`nothing to open in what was pasted — it is ${f.type}, not text`); else openFile(f);
     return;
   }
   if (e.clipboardData.types && e.clipboardData.types.length) tell('nothing to open in what was pasted — copy the text itself');

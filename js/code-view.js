@@ -29,16 +29,18 @@ const TOKEN = /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)
 // past it landed one short)
 const HID = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
 const HID_MAX = 64;
+// (a line's budget, not a call's: highlight escapes token by token -- 564 boxes a row)
+let hidLeft = HID_MAX;
 function esc(s) {
-  let n = 0;
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(HID, (c) => (++n > HID_MAX ? '\u00b7' : `<span class="code-hid" data-u="${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}">${c === '\0' ? '\ufffd' : c}</span>`));
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(HID, (c) => (--hidLeft < 0 ? '\u00b7' : `<span class="code-hid" data-u="${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}">${c === '\0' ? '\ufffd' : c}</span>`));
 }
 
 let codeViews = 0; // (row ids unique across views)
-export function highlightLine(line) {
+export function highlightLine(line, top = true) {
+  if (top) hidLeft = HID_MAX;
   // A pathological single line (a whole compact document on one line) must not
   // run the token regex over megabytes: highlight a prefix, escape the rest.
-  if (line.length > 20000) return highlightLine(line.slice(0, 20000)) + esc(line.slice(20000));
+  if (line.length > 20000) return highlightLine(line.slice(0, 20000), false) + esc(line.slice(20000));
   let out = '', last = 0, m;
   TOKEN.lastIndex = 0;
   while ((m = TOKEN.exec(line))) {
@@ -62,8 +64,9 @@ export function highlightLine(line) {
 export const yamlScalarClass = (word) => (YNUM.test(word) ? 'tk-num' : YLIT.test(word) ? 'tk-lit' : 'tk-str');
 const YNUM = /^(?:[-+]?(?:0|[1-9][\d_]*)(?:\.[\d_]*)?(?:[eE][-+]?\d+)?|[-+]?\.\d+(?:[eE][-+]?\d+)?|0x[\da-fA-F_]+|0o[0-7_]+|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
 const YLIT = /^(?:true|True|TRUE|false|False|FALSE|null|Null|NULL|~)$/;
-export function highlightYamlLine(line) {
-  if (line.length > 20000) return highlightYamlLine(line.slice(0, 20000)) + esc(line.slice(20000));
+export function highlightYamlLine(line, top = true) {
+  if (top) hidLeft = HID_MAX;
+  if (line.length > 20000) return highlightYamlLine(line.slice(0, 20000), false) + esc(line.slice(20000));
   const span = (cls, s) => `<span class="${cls}">${esc(s)}</span>`;
   const n = line.length;
   const sep = (k) => k >= n || line[k] === ' ' || line[k] === '\t';

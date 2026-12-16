@@ -65,11 +65,11 @@ export function createMenus(root) {
       if (stranded) btn.focus({ preventScroll: true });
     });
     panel.addEventListener('keydown', (e) => {
-      if (folded(m) || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+      if (folded(m) || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return; // (Home and End too, as a menu's)
       e.preventDefault();
       const list = items(panel);
       const i = list.indexOf(document.activeElement);
-      const n = e.key === 'ArrowDown' ? (i + 1) % list.length : (i - 1 + list.length) % list.length;
+      const n = e.key === 'Home' ? 0 : e.key === 'End' ? list.length - 1 : e.key === 'ArrowDown' ? (i + 1) % list.length : (i - 1 + list.length) % list.length;
       if (list[n]) list[n].focus();
     });
   }

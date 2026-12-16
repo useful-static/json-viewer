@@ -680,7 +680,7 @@ const handle = async (e) => {
       let bytes = e.data.file ? new Uint8Array(await e.data.file.arrayBuffer()) : await fetchBytes(e.data.url);
       // (JSON Lines by its name or type: application/x-ndjson, a .jsonl served as JSON)
       const lname = e.data.file ? e.data.file.name : (() => { try { return new URL(e.data.url).pathname; } catch { return ''; } })();
-      e.data.jsonlHint = /\.(jsonl|ndjson)(\.gz)?$/i.test(lname) || /ndjson|jsonl|json-seq/.test(fetchType);
+      e.data.jsonlHint = /\.(jsonl|ndjson)(\.gz)?$/i.test(lname) || /ndjson|jsonl|json-seq/.test(e.data.file ? e.data.file.type || '' : fetchType); // (a dropped file's type too)
       if (/json/.test(fetchType)) e.data.sniff = false; // (served as JSON: JSON, broken or not)
       // (a binary file -- an image, an archive -- said as that: read as
       // windows-1252 it offered "Download saves it as UTF-8" over a PNG)
