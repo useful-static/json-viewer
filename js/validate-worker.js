@@ -12,6 +12,9 @@ const SHOWN_ERRORS = 200;
 const escPtr = (k) => String(k).replace(/~/g, '~0').replace(/\//g, '~1');
 function placed(e) {
   const p = e.params || {};
+  // (a key failing propertyNames: said and placed by its key -- "$ must match pattern" selected the root)
+  if (e.propertyName != null && e.keyword !== 'propertyNames') return { message: `key ${JSON.stringify(String(e.propertyName))} ${e.message}`, path: e.instancePath + '/' + escPtr(e.propertyName) };
+  if (e.keyword === 'propertyNames') return null;
   const extra = p.additionalProperty ?? p.unevaluatedProperty;
   // (the key's hidden characters escaped, as the path's are: a U+200B was in the message unseen)
   if (extra != null) return { message: `${e.message}: ${JSON.stringify(String(extra)).replace(/[\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))}`, path: `${e.instancePath}/${escPtr(extra)}` };
@@ -68,6 +71,8 @@ export async function runValidate(schemaText, doc, ready) {
   if (schema === null || (typeof schema !== 'object' && typeof schema !== 'boolean') || Array.isArray(schema)) throw new Error('the schema must be an object (or true / false)'); // ("Cannot read properties of null")
   // (another draft said in the validator's words: no schema with key or ref
   // "http://json-schema.org/draft-07/schema#")
+  // ("http://json-schema.org/schema#" is "the latest": read as 2020-12, not refused under its URL)
+  if (schema && typeof schema === 'object' && typeof schema.$schema === 'string' && /^https?:\/\/json-schema\.org\/schema#?$/.test(schema.$schema)) { schema = { ...schema }; delete schema.$schema; }
   const draft = schema && typeof schema === 'object' && typeof schema.$schema === 'string' ? schema.$schema : null;
   if (draft && !/draft\/2020-12\/schema/.test(draft)) {
     const name = /draft-0?(\d+)/.exec(draft) ? `draft-${/draft-0?(\d+)/.exec(draft)[1].padStart(2, '0')}` : /2019-09/.test(draft) ? 'draft 2019-09' : draft;
@@ -75,6 +80,8 @@ export async function runValidate(schemaText, doc, ready) {
   }
   let validateFn;
   try { validateFn = ajv.compile(schema); } catch (err) {
+    // (100,000 properties: said as a loop or nesting, which it had not)
+    if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the schema is too large for the validator here to compile (it ran out of stack) — split it, or describe fewer properties one by one');
     // (a $ref elsewhere: not fetched, said so)
     // (a local one, "#/$defs/missing", is not there: no fetching to speak of)
     const ref = /can't resolve reference (\S+)/.exec(String(err && err.message));
@@ -91,7 +98,7 @@ export async function runValidate(schemaText, doc, ready) {
   const valid = validateFn(doc);
   const all = validateFn.errors || [];
   const unknown = unknownKeywords(schema);
-  return { valid, errors: all.slice(0, SHOWN_ERRORS).map(placed), total: all.length, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
+  return { valid, errors: all.map(placed).filter(Boolean).slice(0, SHOWN_ERRORS), total: all.filter((e) => e.keyword !== 'propertyNames').length, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
 }
 
 if (typeof WorkerGlobalScope !== 'undefined' && typeof self !== 'undefined' && !self.__jpDocWorker) {

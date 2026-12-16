@@ -13,6 +13,10 @@ import { detectKind } from './preview.js';
 
 const SAMPLE = 50;
 const NODE_BUDGET = 1000000;
+// (past it an array's items, an object's members, not described: a schema
+// inferred from 250 nested arrays ran the validator out of stack on the
+// document it came from)
+const INFER_DEPTH = 128;
 
 export function inferDocumentSchema(root, opts = {}) {
   return { $schema: 'https://json-schema.org/draft/2020-12/schema', ...inferSchema(root, opts) };
@@ -27,6 +31,7 @@ export function inferSchema(node, opts = {}) {
   // (a sample: a member every item seen had may be missing from the rest --
   // its "required" failed the document it was inferred from)
   if (run.sampled) dropRequired(s);
+  if (run.deep) s.$comment = `nested past ${INFER_DEPTH} levels: deeper values are not described`;
   if (run.sampled) s.$comment = `inferred from a sample: past ${(opts.budget ?? NODE_BUDGET).toLocaleString('en')} values, the first ${run.sample} items of each array`;
   return s;
 }
@@ -38,8 +43,9 @@ function slot(acc, t, make) {
   if (!x) { x = make(); acc.types.set(t, x); }
   return x;
 }
-function add(acc, node, run) {
+function add(acc, node, run, depth = 0) {
   run.left--;
+  if (depth >= INFER_DEPTH && (node.type === 'array' || node.type === 'object')) { run.deep = true; slot(acc, 'other', () => ({})); return; }
   switch (node.type) {
     case 'null': slot(acc, 'null', () => ({})); return;
     case 'boolean': slot(acc, 'boolean', () => ({})); return;
@@ -55,7 +61,7 @@ function add(acc, node, run) {
       let k = 0;
       for (const c of node.children) {
         if (run.left <= 0 && k >= run.sample) { run.sampled = true; break; }
-        add(x.items, c, run); k++;
+        add(x.items, c, run, depth + 1); k++;
       }
       return;
     }
@@ -70,7 +76,7 @@ function add(acc, node, run) {
         let p = x.props.get(key);
         if (!p) { p = { acc: newAcc(), count: 0 }; x.props.set(key, p); }
         if (!here.has(key)) { here.add(key); p.count++; }
-        add(p.acc, c.node, run);
+        add(p.acc, c.node, run, depth + 1);
       }
       return;
     }

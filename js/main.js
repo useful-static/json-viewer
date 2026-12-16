@@ -246,6 +246,7 @@ function editByDefault() { try { return localStorage.getItem(MODE_KEY) !== 'read
 function rememberMode(read) { try { if (read) localStorage.setItem(MODE_KEY, 'read'); else localStorage.removeItem(MODE_KEY); } catch { /* private mode: not kept */ } }
 function onEditClick() { rememberMode(state.editMode); toggleEdit(true); }
 let entering = false; // an editor is being created: a second enter must not make another
+let yamlNoted = -1; // (the loadGen the read-only notice was said for)
 const yamlSlowText = () => `a YAML document past ${fmtBytes(YAML_EDIT_DEFAULT_MAX)} opens read-only: an edit that makes a parse error converts all of it again (seconds per key) — Edit to edit anyway`;
 async function toggleEdit(ev) {
   preRepair = null; // (edits since: Ctrl+Z would drop them)
@@ -586,7 +587,8 @@ function applyParsed(res, text, opts = {}) {
   // key -- read-only, said; Edit then still opens it, warned)
   else if (!opts.fromEdit && state.editMode && state.kind === 'yaml' && state.len > YAML_EDIT_DEFAULT_MAX) { toggleEdit().then(() => tell(yamlSlowText(), 8000)); }
   // (on a fresh page too: one that would have opened in the editor, read-only, nothing said)
-  else if (!opts.fromEdit && !state.editMode && state.kind === 'yaml' && state.len > YAML_EDIT_DEFAULT_MAX && state.len <= EDIT_DEFAULT_MAX && editByDefault()) tell(yamlSlowText(), 8000);
+  // (once a document: Format and Ctrl+Z said it again over their own words)
+  else if (!opts.fromEdit && !state.editMode && state.kind === 'yaml' && state.len > YAML_EDIT_DEFAULT_MAX && state.len <= EDIT_DEFAULT_MAX && editByDefault() && yamlNoted !== loadGen) { yamlNoted = loadGen; tell(yamlSlowText(), 8000); }
 }
 
 // a worker request the user waits on: the loader (busy.js) if it runs long
@@ -1588,7 +1590,7 @@ async function downloadSchema() {
   if (!text && state.rootDesc && !state.hasError) { const gen = loadGen; try { text = (await work('inferring the schema…', 'schema', { parts: [], whole: true })).text; } catch (err) { if (gen === loadGen) tell(err.message); return; } if (gen !== loadGen) return; } // (another document since: not its schema)
   if (!text) { tell('no schema to download'); return; }
   const blob = new Blob([text], { type: 'application/schema+json' });
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'schema.json'; a.click();
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = docBase() + '.schema.json'; a.click(); // (named for its document, as a CSV export is)
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 let validateSeq = 0;
@@ -1624,7 +1626,7 @@ async function validateOnce() {
   if (state.hasError) { const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = 'fix the syntax errors before validating — the tree is a guess at what was meant'; box.append(li); return; } // (in the list, where its verdict goes: a passing message went unseen)
   let r;
   try { r = await work('validating…', 'validate', { schemaText }); if (gen !== loadGen || seq !== validateSeq) return; } // (New or another document since: not its answer)
-  catch (err) { if (gen !== loadGen || seq !== validateSeq) return; const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = err.message; box.append(li); return; }
+  catch (err) { if (gen !== loadGen || seq !== validateSeq) return; const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = err.message; box.append(li); announce(err.message); return; } // (announced: the live region still said the last run's "valid")
   // (what the validator does not check, said beside its verdict)
   const notes = () => {
     if (r.inexact) box.append(fineLi('numbers of 16 digits or more are compared as doubles here: maximum, minimum, const, enum and uniqueItems on them may be wrong'));
@@ -2247,6 +2249,8 @@ window.addEventListener('drop', (e) => {
     if (f) {
       if (f.type && !/^text\/|json|yaml/i.test(f.type)) { tell(`not a schema: ${f.name} is ${f.type}`); return; }
       if (f.size > 5 * 1048576) { tell(`not a schema: ${f.name} is ${(f.size / 1048576).toFixed(1)} MB`); return; }
+      // (said at the drop: Validate then said "not JSON" of what the drop had taken)
+      if (isYamlName(f.name)) { tell(`${f.name} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; }
       const more = e.dataTransfer.files.length - 1;
       f.text().then((t) => { sb.value = t; sb.focus(); tell('schema from ' + f.name + (more ? ` (the first of ${more + 1} files dropped)` : '')); }, () => tell('could not read ' + f.name));
       return;
@@ -2435,7 +2439,7 @@ addEventListener('beforeprint', () => {
   // the rest of the line backwards, "USD 0001" as 1000 -- the paper said another thing)
   const cut = PRINT_MAX - (t.length > PRINT_MAX && /[\ud800-\udbff]/.test(t[PRINT_MAX - 1]) ? 1 : 0); // (not half an emoji)
   const p = (t.length > PRINT_MAX ? t.slice(0, cut) : t).replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
-  $('printdoc').textContent = t.length > PRINT_MAX ? p + `\n\n… (the first ${fmtBytes(PRINT_MAX)} of ${fmtBytes(t.length)} printed — Download for the whole document)` : p;
+  $('printdoc').textContent = t.length > PRINT_MAX ? p + `\n\n… (the first ${cut.toLocaleString()} of ${t.length.toLocaleString()} characters printed — Download for the whole document)` : p;
   document.documentElement.classList.add('printing-doc');
 });
 addEventListener('afterprint', () => { document.documentElement.classList.remove('printing-doc'); $('printdoc').textContent = ''; });

@@ -49,7 +49,7 @@ export function looksLikeYaml(text) {
     return /^"(?:[^"\\\n]|\\.)*"[ \t]*:(?:[ \t]|\r?\n|$)/.test(s) && !/,[ \t]*(?:\r?\n|$)/.test(head) && !/^[^\n]*,[ \t]*"/.test(head) && !openValue;
   }
   // ("? key" then ": value": an explicit-key map, taken for broken JSON)
-  return /^---(\s|$)/.test(s) || /^[^\s#{[\]},][^\n]*?:(\s|$)/m.test(s) || /^\s*- \S/m.test(s) || /^\?[ \t][^\n]*\r?\n[ \t]*:(\s|$)/m.test(s);
+  return /^---(\s|$)/.test(s) || /^[^\s#{[\]},][^\n]*?:(\s|$)/m.test(s) || /^\s*- \S/m.test(s) || /^\?[ \t][^\n]*\r?\n[ \t]*:(\s|$)/.test(s); // (at the start only: a JS ternary, a "? " line of prose was YAML)
 }
 
 export const isYamlName = (name) => /\.ya?ml$/i.test(String(name || '').replace(/[?#].*$/, ''));
@@ -85,46 +85,61 @@ const EXACT_DUPS_MAX = 65536;
 // 999 "- " levels): past YAML_NEST it is refused before.
 const YAML_NEST = 800;
 function nestBound(text) {
-  // (a bracket counted only where it opens a flow collection -- a value's
-  // start, or inside one: a "[" in a quoted string, a comment, a plain
-  // scalar or a block scalar's body opened nothing, and 800 of them across
-  // a CI file refused it whole)
-  let max = 0, flow = 0, quote = 0, block = -1;
+  // (a bracket counted unless it surely opens nothing: inside a quoted
+  // string opened at a value's start and closed on its line, a comment, a
+  // block-context plain scalar, a block scalar's body -- 800 "[" in quoted
+  // strings across a CI file refused it whole. Whatever is unsure -- a quote
+  // left open, a "|" not at a value's start -- counted, as before: under the
+  // library's real depth V8 aborts inside it)
+  let max = 0, flow = 0, block = -1;
   const stack = [];
+  const sep = (x) => x === 32 || x === 9;
   for (let i = 0, n = text.length; i < n;) {
     let j = text.indexOf('\n', i); if (j < 0) j = n;
     let p = i;
     while (p < j && text.charCodeAt(p) === 32) p++;
-    const c = text.charCodeAt(p), blank = p >= j || c === 13;
+    const c = text.charCodeAt(p), blank = p >= j || c === 13 || (c === 9 && /^[\t \r]*$/.test(text.slice(p, j)));
     if (block >= 0 && (blank || p - i > block)) { i = j + 1; continue; } // (a block scalar's body)
     block = -1;
-    if (!quote && !flow && !blank && c !== 35) { // (not blank, not a comment)
+    if (!blank && c !== 35) {
       const ind = p - i;
       while (stack.length && ind < stack[stack.length - 1]) stack.pop();
       if (!stack.length || ind > stack[stack.length - 1]) stack.push(ind);
     }
-    let d = 0; const lineInd = p - i;
-    if (!quote && !flow) for (;;) {
+    // ("---" / "..." at the line's start: what follows is a value's start)
+    if (p === i && (text.startsWith('---', p) || text.startsWith('...', p)) && (p + 3 >= j || sep(text.charCodeAt(p + 3)) || text.charCodeAt(p + 3) === 13)) p += 3;
+    let d = 0, indCol = p - i;
+    for (;;) {
+      while (p < j && sep(text.charCodeAt(p))) p++;
       const x = text.charCodeAt(p);
-      if ((x === 45 || x === 63) && (text.charCodeAt(p + 1) === 32 || p + 1 === j)) { d++; p += 2; while (p < j && text.charCodeAt(p) === 32) p++; } else break;
+      if ((x === 45 || x === 63) && (p + 1 >= j || sep(text.charCodeAt(p + 1)) || text.charCodeAt(p + 1) === 13)) { indCol = p - i; d++; p += 1; } else break;
     }
-    let start = true;
+    const keyCol = p - i;
+    let start = true, afterColon = false;
     for (let q = p; q < j; q++) {
       const x = text.charCodeAt(q);
-      if (quote) {
-        if (x === 92 && quote === 34) q++;
-        else if (x === quote) { if (quote === 39 && text.charCodeAt(q + 1) === 39) q++; else { quote = 0; start = false; } }
-        continue;
-      }
-      if (x === 32 || x === 9 || x === 13) continue;
-      if (x === 35 && (q === p || text.charCodeAt(q - 1) === 32 || text.charCodeAt(q - 1) === 9)) break; // (a comment)
-      if ((x === 34 || x === 39) && start) { quote = x; continue; }
-      if ((x === 91 || x === 123) && (start || flow)) { flow++; start = true; if (stack.length + d + flow > max) max = stack.length + d + flow; continue; }
+      if (sep(x) || x === 13) continue;
+      if (x === 35 && (q === i || sep(text.charCodeAt(q - 1)))) break; // (a comment)
+      if ((x === 91 || x === 123) && (start || flow)) { flow++; start = true; afterColon = false; if (stack.length + d + flow > max) max = stack.length + d + flow; continue; }
       if ((x === 93 || x === 125) && flow) { flow--; start = false; continue; }
       if (flow && x === 44) { start = true; continue; }
-      if (x === 58 && (q + 1 === j || text.charCodeAt(q + 1) === 32 || text.charCodeAt(q + 1) === 13 || (flow && (text.charCodeAt(q + 1) === 44 || text.charCodeAt(q + 1) === 93 || text.charCodeAt(q + 1) === 125)))) { start = true; continue; }
-      if (start && !flow && (x === 124 || x === 62)) { block = lineInd; break; } // (| or >: the lines below, more indented, are its text)
-      if (start && (x === 38 || x === 33)) { while (q + 1 < j && text.charCodeAt(q + 1) !== 32) q++; continue; } // (&anchor, !tag: the value comes after)
+      if (x === 58) {
+        const y = text.charCodeAt(q + 1);
+        if (q + 1 >= j || sep(y) || y === 13 || (flow && (y === 44 || y === 91 || y === 93 || y === 123 || y === 125))) { start = true; afterColon = true; continue; }
+      }
+      if (start && (x === 38 || x === 33)) { // (&anchor, !tag: the value after it; it ends at a space or a flow indicator)
+        while (q + 1 < j) { const y = text.charCodeAt(q + 1); if (sep(y) || y === 13 || y === 44 || y === 91 || y === 93 || y === 123 || y === 125) break; q++; }
+        continue;
+      }
+      if (start && (x === 34 || x === 39)) { // (a quoted string closed on its line: its text; left open, read on as plain)
+        let r = q + 1;
+        for (; r < j; r++) { const y = text.charCodeAt(r); if (x === 34 && y === 92) r++; else if (y === x) { if (x === 39 && text.charCodeAt(r + 1) === 39) r++; else break; } }
+        // (a JSON-like key: its ":" needs no space after it -- '"a":[' opens the value)
+        if (r < j) { q = r; start = false; if (text.charCodeAt(r + 1) === 58) { q = r + 1; start = true; afterColon = true; } continue; }
+        start = false; continue;
+      }
+      if (start && !flow && (x === 124 || x === 62)) { block = afterColon ? keyCol : d ? indCol : p - i; break; } // (| or >: the lines more indented than its key or "-" are its text)
+      if (!flow && !start) continue; // (a block plain scalar's text)
       start = false;
     }
     if (stack.length + d + flow > max) max = stack.length + d + flow;

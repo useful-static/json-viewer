@@ -612,9 +612,10 @@ function validateApart(schemaText, doc) {
   // slow uniqueItems on 60,000 items could then be stopped by a new load)
   // (uniqueItems too: compares every pair -- on 1.7M items the worker never answered again, and every command waited behind it)
   // (true only: "uniqueItems": false, or a property named so, copied 99 MB for nothing; and given 2 minutes -- 100,000 strings take 52 s)
-  let risky = true, uniq = false; try { const st = JSON.stringify(JSON.parse(schemaText)); uniq = /"uniqueItems"\s*:\s*true/.test(st); risky = /"(?:pattern|patternProperties)"\s*:/.test(st); } catch { /* (the validator says what is wrong with it) */ }
+  // (a $ref too -- allOf of two refs to the next, 40 deep, is 2^40 checks: no limit, the page gave up at 2 minutes and the worker ran on)
+  let risky = true, uniq = false, refs = true; try { const st = JSON.stringify(JSON.parse(schemaText)); uniq = /"uniqueItems"\s*:\s*true/.test(st); risky = /"(?:pattern|patternProperties)"\s*:/.test(st); refs = /"\$(?:ref|dynamicRef)"\s*:/.test(st); } catch { /* (the validator says what is wrong with it) */ }
   const small = (compact ? compact.text.length : text.length) < SMALL_DOC;
-  if ((!risky && !uniq && !small) || typeof Worker !== 'function') { self.__jpDocWorker = true; return import('./validate-worker.js').then((m) => m.runValidate(schemaText, doc)); }
+  if ((!risky && !uniq && !refs && !small) || typeof Worker !== 'function') { self.__jpDocWorker = true; return import('./validate-worker.js').then((m) => m.runValidate(schemaText, doc)); }
   return new Promise((resolve, reject) => {
     const w = vWorker || (vWorker = new Worker(new URL('./validate-worker.js', import.meta.url), { type: 'module' }));
     let t = null;
@@ -629,6 +630,7 @@ function validateApart(schemaText, doc) {
         if (risky && uniq) t = setTimeout(() => end(reject, new Error(`validation stopped after ${UNIQUE_MS / 1000} s — a "pattern" (one that backtracks) or "uniqueItems" (every pair compared) in the schema is too costly here`)), UNIQUE_MS);
         else if (risky) t = setTimeout(() => end(reject, new Error(`validation stopped after ${VALIDATE_MS / 1000} s — a "pattern" in the schema is too costly on a value here (it backtracks): simplify it`)), VALIDATE_MS);
         else if (uniq) t = setTimeout(() => end(reject, new Error(`validation stopped after ${UNIQUE_MS / 1000} s — "uniqueItems" compares every pair of items, too many here; giving "items" a type (a string, a number) makes it fast`)), UNIQUE_MS);
+        else t = setTimeout(() => end(reject, new Error(`validation stopped after ${VALIDATE_MS / 1000} s — the schema takes too long on this document${refs ? ' (its "$ref"s, through allOf / anyOf / oneOf, multiply into too many checks)' : ''}`)), VALIDATE_MS);
         return;
       }
       if (e.data && e.data.error) end(reject, new Error(e.data.error), true); else end(resolve, e.data, true);
