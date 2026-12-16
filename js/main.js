@@ -973,13 +973,13 @@ async function formatOnce(minify) {
     if (code.isEditor && !code.isFilling() && !code.hasChanges() && code.length() === res.base) {
       const old = code.getText();
       const sameText = old.slice(res.from, res.to) === res.mid; // (nothing to format: no stale mark)
-      if (sameText) { tell(minify ? 'already minified — nothing changed' : 'already formatted — nothing changed'); return; }
       code.replaceRange(res.from, res.to, res.mid);
       const d = document.documentElement.dataset; d.formatSpan = String(Number(d.formatSpan || 0) + 1); // for the tests
       applyParsed(res, null, { fromEdit: true, keepTree: true, len: res.len, sameText });
       if (code.isFilling()) state.text = old.slice(0, res.from) + res.mid + old.slice(res.to); // (a large span goes in by parts: Download and Copy read this meanwhile)
       tree.select(keepParts || []);
-      tell(minify ? 'minified' : 'formatted');
+      // (nothing changed, said -- after the version step: returned before it, the next key was reparsed whole)
+      tell(sameText ? (minify ? 'already minified — nothing changed' : 'already formatted — nothing changed') : minify ? 'minified' : 'formatted');
       return;
     }
     res = null; // it does not: the whole formatted text
@@ -999,7 +999,8 @@ async function formatOnce(minify) {
   const before = code.isEditor ? null : { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind };
   // (nothing changed -- a minified text minified: said, and no copy kept for an Undo of nothing)
   // (a CRLF one too: the worker's text has LF)
-  if (res.text === currentText() || (state.crlf && res.text === toLF(currentText()))) { tell(minify ? 'already minified — nothing changed' : 'already formatted — nothing changed'); return; }
+  // (all CRLF: a mixed one is made CRLF by a Format)
+  if (res.text === currentText() || (state.crlf && !/(?:^|[^\r])\n/.test(currentText()) && res.text === toLF(currentText()))) { tell(minify ? 'already minified — nothing changed' : 'already formatted — nothing changed'); return; }
   // (its line ends the file's: a CRLF file formatted read-only went out LF, the editor's CRLF)
   applyParsed(res, res.text, { keepTree: true, parts: keepParts, undoable: true, keepCrlf: true });
   // (a Repair's or a Format's before it kept: the oldest -- Repair then Format, Ctrl+Z gave the repaired text)
@@ -1083,7 +1084,7 @@ function docName() {
 const joinsHere = (base, marks) => !!base && ((/[\ufe0f\u20e3]/u.test(marks) && /[0-9#*]/.test(base)) || /[\p{Extended_Pictographic}\p{Emoji_Modifier}]/u.test(base) /* (FE0F after a Latin letter: not an emoji -- "a\uFE0F\u200Db" kept its ZWJ) */
   || !/[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Armenian}\p{Script=Common}\p{Script=Inherited}]/u.test(base));
 const stripJoiners = (n) => n.replace(/(^|[^\p{M}])(\p{M}*)([\u200c\u200d]+)/gsu, (m, base, marks) => (joinsHere(base, marks) ? m : base + marks));
-const plainName = (n) => String(n).replace(/[\t\n\r\u0085\u2028\u2029]+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u115f\u1160\u3164\uffa0\u034f]/g, '') // (Hangul fillers: unseen letters; CGJ, as the download name)
+const plainName = (n) => String(n ?? "").replace(/[\t\n\r\u0085\u2028\u2029]+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u115f\u1160\u3164\uffa0\u034f]/g, '') // (Hangul fillers: unseen letters; CGJ, as the download name)
   .replace(/[^]*/su, stripJoiners).trim(); // (a line break a space: words ran together)
 // an Insight link's words: the address as the browser reads it -- the host
 // in punycode (a Cyrillic о in gооgle.com shown as xn--...), direction
@@ -1301,6 +1302,7 @@ function newDoc() {
   loadGen++; newGen++; dropEdits(); if (jqStop) jqStop(); state.name = null; preRepair = null; ranOn = null; state.orig = null; // (a 20 MB text was held past New)
   searchSeq++; dropQueued(); clearTimeout(searchTimer); $('searchresults').replaceChildren(); $('searchresults').dataset.q = ''; $('searchinput').value = ''; $('search').hidden = true; // (the last document's matches -- its values -- were shown over New's empty page)
   $('schematext').value = ''; $('validateerrors').replaceChildren(); $('transformresults').replaceChildren(); $('diffresults').replaceChildren();
+  setDiffOther(null); $('difftext').value = ''; // (the second document too: the next one was diffed against it, a pasted secret kept)
   if (state.editMode) { if (code.destroy) code.destroy(); $('code').replaceChildren(); code = makeReadOnly(); state.editMode = false; $('edit').setAttribute('aria-pressed', 'false'); setEditLabel(); }
   syncEditButtons();
   setKind('json');
@@ -1806,6 +1808,7 @@ async function runJq(retried = null) {
   });
   box.append(apply);
 }
+const looksPath = (p) => p.normalize('NFC').replace(/[\u00a0\u2000-\u200b\u202f\u205f\u3000]/g, ' ');
 function toggleDiff() { const p = $('diffpanel'); p.hidden = !p.hidden; if (!p.hidden) { focusPanel('diffpanel'); $('difftext').focus(); } syncPressed(); } // (in the box to paste into, not on ×)
 // the second document: what the box holds -- or, kept out of it, a picked
 // file or a paste too large for a textarea (a 60 MB value took the browser
@@ -1840,12 +1843,16 @@ async function runDiff() {
   // (300 listed: say so -- 1,200 changes read as all of them listed)
   if (r.changes.length > 300) box.append(fineLi(`the first 300 listed`));
   // (arrays by position, as diff.js compares them: one item put in read as every one after it changed)
-  if (r.changes.some((c) => c.parts.length && c.parts[c.parts.length - 1].index !== undefined)) box.append(fineLi('arrays are compared item by item, by position'));
+  if (r.changes.some((c) => c.parts.some((p) => p.index !== undefined))) box.append( // (an item's key too: $[0].a)
+    fineLi('arrays are compared item by item, by position'));
   // (a value that looks the same on both sides -- é composed and not, a
   // no-break space -- shown by its escapes: "café" → "café" said nothing)
   // (the preview's own cut mark, …, kept: "…xxx" read as in the value; a
   // value's own … is the same on both sides, so says nothing of the difference)
   const esc = (v) => String(v).replace(/[^\x20-\x7e…]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
+  // (two paths that look the same -- a key é composed and not, a no-break space -- shown by their escapes, as values are)
+  const shownPaths = new Map();
+  for (const c of r.changes.slice(0, 300)) { const k = looksPath(c.path); if (!shownPaths.has(k)) shownPaths.set(k, new Set()); shownPaths.get(k).add(c.path); }
   for (const c of r.changes.slice(0, 300)) {
     const li = document.createElement('li');
     li.className = 'diff-' + c.kind;
@@ -1855,7 +1862,7 @@ async function runDiff() {
     const value = c.kind === 'changed' ? `${shownText(String(o))} → ${shownText(String(n))}` : shownText(String(c.kind === 'added' ? n : o));
     // (the path's hidden characters shown -- a zero-width key read as "" -- and cut, as its values are)
     // (escaped as the path's own JSON string escapes, \u200b, as the worker writes \u202e: as <U+200B> it read as a key of that text)
-    const path = cutLabel(c.path.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')), 300);
+    const path = cutLabel((shownPaths.get(looksPath(c.path)).size > 1 ? c.path.replace(/[^\x20-\x7e]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')) : c.path).replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')), 300);
     li.textContent = `${c.kind === 'added' ? '+' : c.kind === 'removed' ? '−' : '~'} ${path}: ${value}`;
     li.setAttribute('aria-label', `${c.kind} ${path}: ${value}`); // (the kind in words, not a glyph)
     // to the node (an added one is not in this document: to its parent)
@@ -1913,15 +1920,16 @@ async function refreshShelf() {
       let rec; try { rec = await shelfLoad(it.id); } catch (err) { tell('shelf: ' + err.message); return; }
       if (gen !== loadGen) return;
       if (!rec) { tell('that document is no longer on the shelf'); refreshShelf(); return; }
-      loadText(rec.text, { name: rec.name, yaml: rec.kind === 'yaml', bom: !!rec.bom }); $('shelfpanel').hidden = true; syncPressed(); $('tree').focus();
+      if (typeof rec.text !== 'string') { tell('that shelf entry holds no document — it may be from an older version; delete it'); return; }
+      loadText(rec.text, { name: rec.name ?? undefined, yaml: rec.kind === 'yaml', bom: !!rec.bom }); $('shelfpanel').hidden = true; syncPressed(); $('tree').focus();
     });
     const del = document.createElement('button'); del.dataset.id = it.id; del.textContent = '×'; del.className = 'x'; del.setAttribute('aria-label', 'Delete ' + (plainName(it.name) || 'document'));
-    del.addEventListener('click', async () => { try { await shelfDelete(it.id); } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); const box = $('shelflist'); if (box.querySelector('button')) { box.tabIndex = -1; box.focus(); } else $('shelfname').focus(); }); // (none left: the name field, not an empty list; the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
+    del.addEventListener('click', async () => { try { await shelfDelete(it.id); tell(`deleted ${plainName(it.name) || 'document'} from the shelf`); } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); const box = $('shelflist'); if (box.querySelector('button')) { box.tabIndex = -1; box.focus(); } else $('shelfname').focus(); }); // (none left: the name field, not an empty list; the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
     li.append(load, del); box.append(li);
   }
 }
 function doSaveShelf() {
-  if (!state.len) return;
+  if (!state.len) { tell('no document open — open one to save it to the shelf'); return; }
   $('shelfpanel').hidden = false;
   $('shelfname').value = plainName(docName()) || 'document';
   refreshShelf();
@@ -2003,7 +2011,12 @@ $('difftext').addEventListener('paste', (e) => {
   e.preventDefault(); e.stopPropagation(); // (not into the box, nor the page's paste-to-open)
   setDiffOther({ text: t }, `the pasted ${fmtBytes(t.length)}`);
 });
-$('difftext').addEventListener('input', () => { if (diffOther) setDiffOther(null); });
+$('difftext').addEventListener('input', () => {
+  if (diffOther) setDiffOther(null);
+  // (a list of the text before: marked, as a document's edit marks it)
+  const box = $('diffresults');
+  if (box.firstChild && !box.querySelector('.diff-stale')) { const li = fineLi('the second document changed since — Diff again'); li.classList.add('diff-stale'); box.prepend(li); }
+});
 $('graph').addEventListener('click', toggleGraph);
 $('shelf').addEventListener('click', toggleShelf);
 $('shelfclose').addEventListener('click', () => closePanel('shelfpanel'));
@@ -2049,7 +2062,7 @@ $('linttoggle').addEventListener('click', () => { $('lintlist').hidden = !$('lin
 $('emptyopen').addEventListener('click', () => $('file').click());
 $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sample.json' }));
 // ("example.com/data.json": https:// before it -- read as a path on this page's site, "HTTP 404")
-$('emptyurlgo').addEventListener('click', () => { const v = $('emptyurl').value.trim(); loadUrl(/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) || /^[./]/.test(v) || !/^[^/\s:?#]+\.[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(v) || /^[^/\s:?#]+\.(?:json[c5l]?|geojson|ndjson|ya?ml|csv|tsv|txt|webmanifest|xml|gz)$/i.test(v) ? v : 'https://' + v); }); // (a bare file name -- robots.txt, data.json -- stays this site's file; example.com is a site)
+$('emptyurlgo').addEventListener('click', () => { const v = $('emptyurl').value.trim(); loadUrl(/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) || /^[./]/.test(v) || !/^[^/\s:?#]+\.[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(v) || /^[^/\s:?#]+\.(?:json[c5l]?|geojson|ndjson|ya?ml|csv|tsv|txt|webmanifest|xml|html?|m?js|md|toml|png|zip|gz)(?:[?#]|$)/i.test(v) ? v : 'https://' + v); }); // (a bare file name -- robots.txt, data.json -- stays this site's file; example.com is a site)
 $('paste').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); loadPasted($('paste').value); } });
 $('pastego').addEventListener('click', () => loadPasted($('paste').value));
 $('paste').addEventListener('input', (e) => { if (!$('paste').value) pasteTyped = false; else if (e.inputType && !/^insertFrom(?:Paste|Drop)/.test(e.inputType)) pasteTyped = true; });

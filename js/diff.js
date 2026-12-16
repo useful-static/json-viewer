@@ -22,6 +22,15 @@ function shortInt(v) {
   if (t.length <= 21 || !m) return t;
   return (neg ? '-' : '') + d[0] + (m[1].length > 1 ? '.' + m[1].slice(1) : '') + 'e' + (d.length - 1);
 }
+// (a decimal in plain form while its exponent is small: 0.10000000000000001,
+// not 1.0000000000000001e-1 -- the other side read 0.1)
+function plainDecimal(v) {
+  const { digits: d, e } = v;
+  if (typeof e !== 'number' || e > 0 || e < -(d.length + 6)) return String(v);
+  const n = d.length + e; // digits before the point
+  const body = e === 0 ? d : n > 0 ? d.slice(0, n) + '.' + d.slice(n) : '0.' + '0'.repeat(-n) + d;
+  return (v.neg ? '-' : '') + body;
+}
 // a value as one short line: a container by its size, a scalar as JSON (capped)
 export function diffPreview(v) {
   const k = kind(v);
@@ -29,7 +38,7 @@ export function diffPreview(v) {
   if (k === 'object') return `{${Object.keys(v).length}}`;
   // (an integer of many trailing zeros -- 1e400 read exactly -- in its short
   // form, the same value: 401 digits filled the line)
-  const s = k === 'bigint' ? shortInt(v) : k === 'decimal' ? String(v) : Object.is(v, -0) ? '-0' : JSON.stringify(v); // (-0 as written: "0 → 1")
+  const s = k === 'bigint' ? shortInt(v) : k === 'decimal' ? plainDecimal(v) : Object.is(v, -0) ? '-0' : JSON.stringify(v); // (-0 as written: "0 → 1")
   return s.length > PREVIEW ? cutText(s, PREVIEW - 1) + '…' : s;
 }
 

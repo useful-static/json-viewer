@@ -125,9 +125,7 @@ function isApp(url) {
 }
 
 const WAIT_MS = 4000;
-// (one wait run out: the network is hanging -- the next files wait little,
-// for a while; each waited 4 s, one after another, 30 s to start)
-let slowUntil = 0;
+const keptPages = new Set(); // (the pages served from the kept copy: their files from it too)
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
@@ -137,16 +135,24 @@ self.addEventListener('fetch', (e) => {
     const key = keyOf(url);
     try {
       // (a network that takes the connection and never answers -- a hotel's,
-      // a train's: the kept copy after WAIT_MS; the page waited 90 s a file,
-      // 180 s to start. The fetch goes on, kept as below if it comes)
+      // a train's: the page, after WAIT_MS, from the kept copy, and every
+      // file that page asks for from the same copy -- one version, all of it.
+      // A page from the network waits for its files from the network: a
+      // late file from the copy mixed an old module into a new page, after
+      // a deploy, and it did not start)
+      const nav = req.mode === 'navigate';
+      // (a worker such a page starts -- jq's, the parser's: its own files from the copy too)
+      if (!nav && keptPages.has(e.clientId)) { if (e.resultingClientId) keptPages.add(e.resultingClientId); const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); if (hit) return hit; }
       const net = fetch(req);
-      const kept = (await caches.open(CACHE)).match(key, { ignoreSearch: true });
-      let timer;
-      const late = new Promise((r) => { timer = setTimeout(() => r(null), Date.now() < slowUntil ? 300 : WAIT_MS); });
-      let res = await Promise.race([net, late]);
-      clearTimeout(timer);
-      if (res !== null) slowUntil = 0;
-      if (res === null) { slowUntil = Date.now() + 30000; const hit = await kept; if (hit) { e.waitUntil(net.then(() => {}, () => {})); return hit; } res = await net; }
+      let res = null;
+      if (nav) {
+        const kept = (await caches.open(CACHE)).match(key, { ignoreSearch: true });
+        let timer;
+        res = await Promise.race([net, new Promise((r) => { timer = setTimeout(() => r(null), WAIT_MS); })]);
+        clearTimeout(timer);
+        if (res === null) { const hit = await kept; if (hit) { if (e.resultingClientId) keptPages.add(e.resultingClientId); e.waitUntil(net.then(() => {}, () => {})); return hit; } }
+      }
+      if (res === null) res = await net;
       // (kept only when the cache has none: a file replaced as the page used
       // it left the offline copy of two versions -- the refresh replaces them,
       // all or none)
