@@ -96,7 +96,7 @@ function nestBound(text) {
   // library's real depth V8 aborts inside it)
   // (a line more indented than a plain value's key, right after it: that
   // value's next line of text -- "[0, 1). Clipped." counted a "[" never closed)
-  let max = 0, flow = 0, block = -1, quote = 0, quoteInd = 0, plainCol = -1;
+  let max = 0, flow = 0, flowBase = -1, block = -1, quote = 0, quoteInd = 0, plainCol = -1;
   const stack = [];
   const sep = (x) => x === 32 || x === 9;
   const flowInd = (y) => y === 44 || y === 91 || y === 93 || y === 123 || y === 125;
@@ -106,8 +106,8 @@ function nestBound(text) {
     let j = text.indexOf('\n', i); if (j < 0) j = n;
     let p = i, d = 0, indCol = 0, keyCol = 0, start = true, sure = false, lineInd = quoteInd;
     // (the library ends a quote left open at a line no more indented than the
-    // one it opened on, and at "---" / "..." -- read on to its close, a "["
-    // 3,000 deep under it went uncounted, and overflowed the library's stack)
+    // node holding it (quoteInd), and at "---" / "..." -- read on to its close,
+    // a "[" 3,000 deep under it went uncounted, and overflowed the library's stack)
     if (quote) {
       let s = i; while (s < j && text.charCodeAt(s) === 32) s++;
       const c = text.charCodeAt(s);
@@ -148,7 +148,7 @@ function nestBound(text) {
       const x = text.charCodeAt(q);
       if (sep(x) || x === 13) continue;
       if (x === 35 && (q === i || sep(text.charCodeAt(q - 1)))) { inPlain = false; break; } // (a comment)
-      if ((x === 91 || x === 123) && (start || flow)) { inPlain = false; flow++; start = true; sure = true; afterColon = false; if (stack.length + d + flow > max) max = stack.length + d + flow; continue; }
+      if ((x === 91 || x === 123) && (start || flow)) { inPlain = false; if (!flow) flowBase = afterColon ? keyCol : d ? indCol : lineInd ? lineInd - 1 : -1; flow++; /* (a flow at column 0, the document's own value: its quotes wrap at any indent) */ start = true; sure = true; afterColon = false; if (stack.length + d + flow > max) max = stack.length + d + flow; continue; }
       if ((x === 93 || x === 125) && flow) { flow--; start = false; continue; }
       if (flow && x === 44) { start = true; sure = true; continue; }
       if (x === 58) {
@@ -168,7 +168,10 @@ function nestBound(text) {
           if (text.charCodeAt(r + 1) === 58) { q = r + 1; start = true; sure = true; afterColon = true; }
           continue;
         }
-        if (sure) { quote = x; quoteInd = lineInd; break; } // (read on to its close below)
+        // (ended by the library at a line no more indented than the node holding
+        // it: the key's or the "- "'s column -- "- - \"x" then "  - - z" -- the
+        // collection's in a flow; a document's own top value, by none)
+        if (sure) { quote = x; quoteInd = flow ? flowBase : afterColon ? keyCol : d ? indCol : -1; break; } // (read on to its close below)
         start = false; continue; // (a line's own start: perhaps plain text, read on as plain)
       }
       if (start && !flow && (x === 124 || x === 62)) { block = afterColon ? keyCol : d ? indCol : p - i; break; } // (| or >: the lines more indented than its key or "-" are its text)

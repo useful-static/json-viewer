@@ -380,15 +380,39 @@ function setEditLabel() {
   $('edit').querySelector('.lbl').textContent = state.editMode ? 'Done' : 'Edit';
 }
 
+// (a Hero-style "a.0.b": the 0 a key where the document has an object there --
+// it was read as an index only, "obj.0" not found)
+async function heroParts(parts) {
+  if (!parts.some((p) => p.dotted)) return parts;
+  const out = [];
+  for (const p of parts) {
+    out.push(p);
+    if (!p.dotted) continue;
+    const r = await ask('locate', { parts: out.map(plainPart) }).catch(() => null);
+    if (!(r && r.loc)) out[out.length - 1] = { key: String(p.index) };
+  }
+  return out.map(plainPart);
+}
+const plainPart = (p) => (p.index !== undefined ? { index: p.index } : p.nth ? { key: p.key, nth: p.nth } : { key: p.key });
+const BAD_LINK_PATH = 'the link’s path is not one this document has: the top is shown';
 let capTold = -1;
 function showPath(parts) {
   const sp = jsonPath(parts);
   // (a long one by its end -- the node selected -- the whole in its name and
   // title; cut at its end it hid the leaf, and squeezed the status to "2…")
-  $('selpath').textContent = sp.length > 160 ? '…' + sp.slice(-159) : sp; $('selpath').dataset.path = sp;
+  const el = $('selpath');
+  el.textContent = sp.length > 160 ? '…' + sp.slice(-159) : sp; el.dataset.path = sp;
+  // (cut further from its start to fit: the bar's own end-ellipsis then hid the leaf too)
+  if (el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0) {
+    let lo = 1, hi = Math.min(sp.length, 159);
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; el.textContent = '…' + tail(sp, mid); if (el.scrollWidth > el.clientWidth + 1) hi = mid - 1; else lo = mid; }
+    el.textContent = '…' + tail(sp, lo);
+  }
   $('selpath').title = 'Copy this path: ' + sp;
   $('selpath').setAttribute('aria-label', 'Copy this path: ' + sp); // (its name was the bare path)
 }
+// (the last n characters, a surrogate pair not split)
+function tail(s, n) { let i = s.length - n; if (i > 0 && s.charCodeAt(i) >= 0xdc00 && s.charCodeAt(i) < 0xe000) i++; return s.slice(Math.max(0, i)); }
 function selectNode(parts, desc) {
   state.selectedPath = formatPath(parts);
   state.selectedParts = parts; state.selectedDesc = desc;
@@ -503,14 +527,14 @@ function applyParsed(res, text, opts = {}) {
     // (a ?path= that does not parse -- [-1] -- selects the root, said; it threw,
     // and the rest of the load was skipped)
     let sel = opts.parts || [];
-    if (!opts.parts && opts.path) { try { sel = parsePath(opts.path); } catch { sel = []; setTimeout(() => tell('the link’s path is not one this document has: the top is shown'), 0); } } // (not echoed: a link's text in the page's voice)
+    if (!opts.parts && opts.path) { try { sel = parsePath(opts.path); } catch { sel = []; setTimeout(() => tell(BAD_LINK_PATH), 0); } } // (not echoed: a link's text in the page's voice)
     // (a path this document has not: the top, said -- nothing was selected,
     // and the last document's path stayed shown)
     // (a link's path names a repeated key's last member, as JSONPath and jq
     // read it: the first was selected, "$.a" one member here and the other there)
     const gen0 = loadGen;
-    const want = !opts.parts && opts.path && sel.length ? ask('lastParts', { parts: sel }).then((r) => (r && r.parts) || sel, () => sel) : Promise.resolve(sel);
-    want.then((p) => { if (gen0 !== loadGen) return; tree.select(p).then((d) => { if (!d && p.length) { tree.select([]); tell('the link’s path is not one this document has: the top is shown'); } }, () => {}); });
+    const want = !opts.parts && opts.path && sel.length ? heroParts(sel).then((s2) => ask('lastParts', { parts: s2 }).then((r) => (r && r.parts) || s2, () => s2)) : Promise.resolve(sel);
+    want.then((p) => { if (gen0 !== loadGen) return; tree.select(p).then((d) => { if (!d && p.length) { tree.select([]); tell(BAD_LINK_PATH); } }, () => {}); });
   }
   if (state.graphView) refreshGraph(opts.fromEdit ? null : []); else graph.clear(); // ([]: the last document's selection is not this one's; an edit's is) // (hidden: the last document's graph was shown on reopening, until this one's came)
   // (the search list is this document's: run again on a load or an edit --
@@ -571,6 +595,8 @@ function applyParsed(res, text, opts = {}) {
           const np = h && h.hit ? h.hit.parts : [];
           state.selectedParts = np; state.selectedPath = formatPath(np); state.selectedDesc = h && h.hit ? h.hit.desc || null : null;
           showPath(np);
+          // (the tree too, quietly -- the caret stays: the bar said $.bb, the tree had none selected and its keyboard row elsewhere)
+          tree.select(np, { quiet: true }).catch(() => {});
           if (state.graphView) graph.select(np);
           if (state.tableView) table.refresh(nearestArray(np)); // (the renamed array's: the old path read "Not an array")
         }, () => {});
@@ -886,6 +912,7 @@ async function onNav() {
   try { await onNav1(); } finally { navigating--; }
 }
 async function onNav1() {
+  hideTell(BAD_LINK_PATH); // (the last link's: it stood over the next link's document, found)
   // (a fragment that is no share link -- #notes, a link within the page --
   // on a new entry: the document stays, the entry its; it closed the
   // document, popstate coming before hashchange)
@@ -1480,7 +1507,7 @@ function listKeys(input, list, { stale = () => false, refresh = null } = {}) {
   list.setAttribute('role', 'listbox');
   input.setAttribute('aria-controls', list.id);
   input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list'); input.setAttribute('aria-expanded', 'false');
-  const rows = () => [...list.children].filter((li) => li.tagName === 'LI' && !li.classList.contains('sr-none')); // (a jq result's pre and button are no rows)
+  const rows = () => [...list.children].filter((li) => li.tagName === 'LI' && !li.classList.contains('sr-none') && !li.classList.contains('jqout')); // (a jq result's pre and button are no rows)
   const mark = (li) => {
     for (const r of rows()) { r.classList.toggle('active', r === li); r.setAttribute('aria-selected', String(r === li)); }
     if (li) { if (!li.id) li.id = 'opt-' + (++listSeq); input.setAttribute('aria-activedescendant', li.id); li.scrollIntoView({ block: 'nearest' }); }
@@ -1770,13 +1797,14 @@ async function runJsonPath() {
   await flushEdits(); // (the worker queries its copy)
   if (!state.rootDesc || my !== transformSeq) return;
   // (a broken document's tree is a guess: "$.b = null" was invented, a comment read as a key -- refused, as Diff does)
-  if (state.hasError) { box.append(errLi(QUERY_GUESS)); announce(QUERY_GUESS); return; }
+  if (state.hasError && state.kind !== 'yaml') { box.append(errLi(QUERY_GUESS)); announce(QUERY_GUESS); return; } // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
   const gen = loadGen; // (another document since -- New, a paste -- its answer dropped)
   let r; try { r = await work('querying…', 'jsonpath', { expr }); } catch (err) { if (my === transformSeq && gen === loadGen) box.append(errLi(err.message)); return; }
   if (my !== transformSeq || gen !== loadGen) return;
   box.replaceChildren();
   box.append(fineLi(r.more ? `more than ${r.total.toLocaleString()} matches (the first ${Math.min(200, r.total)} shown)` : `${r.total.toLocaleString()} match${r.total === 1 ? '' : 'es'}${r.total > 200 ? ' (the first 200 shown)' : ''}`));
   announce(box.lastChild.textContent);
+  if (state.hasError) box.append(fineLi(YAML_GUESS));
   for (const m of r.matches.slice(0, 200)) {
     const li = document.createElement('li');
     li.textContent = cutLabel(m.path, 1000) + ' = ' + jsonShown(m.preview); // (worker: jsonpath.js previewJSON, a big integer as its digits; a path of 1 MiB keys froze the list)
@@ -1790,6 +1818,7 @@ async function runJsonPath() {
 // the current run AND undoes its busy state at once, so a run replacing it
 // starts clean; the ended run then writes nothing.
 let jqWorker = null, jqSeq = 0, jqStop = null, transformSeq = 0;
+const YAML_GUESS = '(the problems listed are read as the converter reads them: a value JSON cannot hold is null, a repeated key its last)';
 const QUERY_GUESS = 'fix the problems listed before querying — the tree is a guess at what was meant';
 const JQ_MS = 120000; // (a run's longest)
 const JQ_SHOWN = 1 << 18; const JQ_LINES = 5000;
@@ -1804,7 +1833,7 @@ async function runJq(retried = null) {
   if (!filter || !state.rootDesc) return;
   if (loading) { box.append(fineLi('jq: a document is still opening — run it again once it is open')); return; } // (it read the document being replaced)
   // (a YAML .inf or .nan went to jq as null, unsaid; a broken JSON one gave jq's parse error)
-  if (state.hasError) { box.append(errLi(QUERY_GUESS)); announce(QUERY_GUESS); return; }
+  if (state.hasError && state.kind !== 'yaml') { box.append(errLi(QUERY_GUESS)); announce(QUERY_GUESS); return; } // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
   if (!jqWorker) jqWorker = new Worker(new URL('./jq-worker.js', import.meta.url), { type: 'module' });
   const w = jqWorker, id = ++jqSeq, btn = $('jqgo');
   const done = busyAfter($('status'), 'running jq…', 150, $('loadbar'));
@@ -1866,6 +1895,7 @@ async function runJq(retried = null) {
     return;
   }
   const text = r.out ?? '';
+  if (state.hasError) box.append(fineLi(YAML_GUESS)); // (jq read the YAML's JSON: a .inf as null)
   if (!text.trim()) { box.append(fineLi('jq: no output')); announce('jq: no output'); return; } // (`empty`, `select(false)`)
   // (typed into while it ran: its result is of the text before -- said, as an
   // edit after it says)

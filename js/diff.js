@@ -119,7 +119,14 @@ function align(a, b, out) {
   // (as long, and only a few items unalike by position: those are the changes -- no alignment,
   // whose canonical forms of every item doubled the time of a 50 MB diff of 5 changes)
   // (and few by position against their number: 100 changed of 50 MB took 10x as long aligned, to the same answer)
-  if (n === m && n > 1000) { const few = Math.max(16, n >> 6); let u = 0; for (let k = 0; k < n && u <= few; k++) if (!deepEqual(a[s + k], b[s + k])) u++; if (u <= few) n0 = true; }
+  // (but not where an unalike item equals its neighbour on the other side: a shift
+  // among repeated values -- nulls, runs of booleans -- unalike only at the runs' ends,
+  // 999 "changed" for one put in and one taken out)
+  if (n === m && n > 1000) {
+    const few = Math.max(16, n >> 6); let u = 0, shift = false;
+    for (let k = 0; k < n && u <= few && !shift; k++) if (!deepEqual(a[s + k], b[s + k])) { u++; if ((k + 1 < n && deepEqual(a[s + k], b[s + k + 1])) || (k > 0 && deepEqual(a[s + k], b[s + k - 1]))) shift = true; }
+    if (u <= few && !shift) n0 = true;
+  }
   // (more items put in or taken out than MAX_D: no alignment could finish -- said by position at once)
   if (n && m && Math.abs(n - m) > MAX_D) { out.positional = true; n0 = true; }
   if (n && m && (n !== m || n > 1) && !n0) {

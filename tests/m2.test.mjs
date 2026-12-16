@@ -188,4 +188,10 @@ test('refFanOut: refs that multiply are told from a recursive one', () => {
   assert.ok(refFanOut({ $defs: defs, items: { $ref: '#/$defs/d0' } }) > REF_FANOUT);
   assert.ok(refFanOut({ $defs: { node: { type: 'object', properties: { kids: { type: 'array', items: { $ref: '#/$defs/node' } } } } }, $ref: '#/$defs/node' }) < 100);
   assert.ok(refFanOut({ definitions: { 'a/b': { type: 'string' } }, properties: { x: { $ref: '#/definitions/a~1b' } } }) < 100);
+  // (by $anchor, by $id; and a wide schema of many definitions, refs under properties, not flagged)
+  const an = {}; for (let i = 0; i < 30; i++) an['d' + i] = { $anchor: 'a' + i, allOf: [{ $ref: '#a' + (i + 1) }, { $ref: '#a' + (i + 1) }] }; an.d30 = { $anchor: 'a30' };
+  assert.ok(refFanOut({ $defs: an }) > REF_FANOUT);
+  assert.ok(refFanOut({ $defs: { x: { $id: 'urn:x', allOf: [{ $ref: 'urn:y' }, { $ref: 'urn:y' }] }, y: { $id: 'urn:y', allOf: Array.from({ length: 2 }, () => ({ $ref: 'urn:z' })) }, z: { $id: 'urn:z' } } }) >= 7);
+  const wide = {}; for (let i = 0; i < 600; i++) wide['d' + i] = { type: 'object', properties: Object.fromEntries(Array.from({ length: 8 }, (_, j) => ['p' + j, { $ref: '#/definitions/d' + ((i * 7 + j) % 600) }])) };
+  assert.ok(refFanOut({ definitions: wide, $ref: '#/definitions/d0' }) < 100);
 });

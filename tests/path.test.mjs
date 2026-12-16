@@ -58,3 +58,10 @@ test('formatPath -> parsePath round-trips any key: "$" keys, escapes', () => {
   assert.deepEqual(parsePath('$["a.b"]'), [{ key: 'a.b' }]);
   assert.deepEqual(parsePath('$'), []);
 });
+
+test('parsePath: a dotted number is an index, marked as dotted (perhaps an object key "0")', () => {
+  const p = parsePath('obj.0[1]');
+  assert.deepEqual(p, [{ key: 'obj' }, { index: 0 }, { index: 1 }]);
+  assert.equal(p[1].dotted, true);
+  assert.equal(p[2].dotted, undefined);
+});

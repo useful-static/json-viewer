@@ -48,7 +48,8 @@ export function parsePath(str) {
     let key = '';
     while (i < s.length && s[i] !== '.' && s[i] !== '[') key += s[i++];
     if (key === '') continue;
-    if (/^\d+$/.test(key)) parts.push({ index: Number(key) });
+    // (dotted: perhaps an object's key "0" -- the page tries it as one where no index fits; not enumerable, a part as before)
+    if (/^\d+$/.test(key)) parts.push(Object.defineProperty({ index: Number(key) }, 'dotted', { value: true }));
     else parts.push({ key });
   }
   return parts;

@@ -11,7 +11,22 @@ const SHOWN_ERRORS = 200;
 // must NOT have additional properties", the member it means left out)
 const escPtr = (k) => String(k).replace(/~/g, '~0').replace(/\//g, '~1');
 // (a key's hidden characters escaped, as the path's are: a U+200B was in the message unseen)
-const shownName = (k) => JSON.stringify(String(k)).replace(/[\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+// (a comment's text out, strings kept as written)
+function noComments(s) {
+  let o = '', i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (c === '"') { let j = i + 1; while (j < s.length && s[j] !== '"') j += s[j] === '\\' ? 2 : 1; o += s.slice(i, j + 1); i = j + 1; }
+    else if (c === '/' && s[i + 1] === '/') { while (i < s.length && s[i] !== '\n') i++; }
+    else if (c === '/' && s[i + 1] === '*') { const j = s.indexOf('*/', i + 2); i = j < 0 ? s.length : j + 2; o += ' '; }
+    else { o += c; i++; }
+  }
+  return o;
+}
+// (a joiner kept where it joins a letter of a script that uses it -- Persian, Devanagari, an emoji --
+// escaped elsewhere: "a\u200cb" read "ab")
+const JOINER_SHOWN = /(?<=(?!\p{Script=Latin})(?:\p{L}|\p{M}|\p{Extended_Pictographic}))[\u200c\u200d](?=(?!\p{Script=Latin})(?:\p{L}|\p{M}|\p{Extended_Pictographic}))/u;
+const shownName = (k) => JSON.stringify(String(k)).replace(/[\u200c\u200d]/g, (c, at, s) => (JOINER_SHOWN.test(s.slice(Math.max(0, at - 2), at + 3)) ? c : '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))).replace(/[\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 function placed(e) {
   const p = e.params || {};
   // (a key failing propertyNames: said and placed by its key -- "$ must match pattern" selected the root)
@@ -69,7 +84,8 @@ export async function runValidate(schemaText, doc, ready) {
   // double's remainder said it was not)
   const ajv = new Ajv({ allErrors: true, strict: false, ownProperties: true, multipleOfPrecision: 12 });
   let schema;
-  try { schema = JSON.parse(schemaText); } catch (err) { throw new Error('the schema is not JSON: ' + err.message); } // (said as the schema's: it read as the document's)
+  // (comments, as a .jsonc or a schema.json headed "// see …" has them: read past -- dropped, it was refused as "not JSON")
+  try { schema = JSON.parse(schemaText); } catch (err) { const s2 = noComments(schemaText); try { if (s2 === schemaText) throw err; schema = JSON.parse(s2); } catch { throw new Error('the schema is not JSON: ' + err.message); } } // (said as the schema's: it read as the document's)
   if (schema === null || (typeof schema !== 'object' && typeof schema !== 'boolean') || Array.isArray(schema)) throw new Error('the schema must be an object (or true / false)'); // ("Cannot read properties of null")
   // (another draft said in the validator's words: no schema with key or ref
   // "http://json-schema.org/draft-07/schema#")

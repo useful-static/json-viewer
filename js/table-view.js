@@ -24,18 +24,20 @@ const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c
 const INVIS = /(?! )(?!(?<=[^\s"])\p{Zs}(?=[^\s"]))(?!(?<=[\p{Extended_Pictographic}\u{1f3fb}-\u{1f3ff}#*0-9])[︎️])(?!(?<=[\p{Extended_Pictographic}️\u{1f3fb}-\u{1f3ff}])‍(?=\p{Extended_Pictographic}))(?!(?<=\p{M})‍)(?!(?<=\p{L})‍(?=[\p{L}\p{M}]))(?!(?<=[\p{L}\p{M}])‌(?=\p{L}))(?!(?<=\p{Ideographic})[\u{e0100}-\u{e01ef}])(?!(?<=[\p{Ideographic}\p{Sm}\p{Script=Myanmar}\p{Script=Phags_Pa}\p{Script=Manichaean}])[\ufe00-\ufe0d])(?!(?<=\p{Script=Mongolian})[᠋-᠍᠏])(?!(?<=[\u{1f3f4}\u{e0020}-\u{e007f}])[\u{e0020}-\u{e007f}])[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}⠀]/gu;
 // (two keys alike but for their spaces -- "a b", "a\u00a0b", "a\u2000b" -- each
 // space but U+0020 escaped: three "a b" columns were shown)
-const ZS_KEPT = '(?!(?<=[^\\s"])\\p{Zs}(?=[^\\s"]))';
-const INVIS_STRICT = new RegExp(INVIS.source.replace(ZS_KEPT, ''), 'gu');
-const clashes = (cols) => { const look = (c) => String(c).replace(/\p{Zs}/gu, ' '), n = new Map(); for (const c of cols) n.set(look(c), (n.get(look(c)) || 0) + 1); return new Set(cols.filter((c) => n.get(look(c)) > 1)); };
+// (and alike but for a joiner or selector -- "ab" and "a\u200db", "東京" and "東\ufe01京":
+// every invisible character of theirs escaped)
+const INVIS_STRICT = /(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+const clashes = (cols) => { const look = (c) => String(c).replace(/\p{Zs}/gu, ' ').replace(/[\u200c\u200d\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u180b-\u180f]/gu, ''), n = new Map(); for (const c of cols) n.set(look(c), (n.get(look(c)) || 0) + 1); return new Set(cols.filter((c) => n.get(look(c)) > 1)); };
 // (escaped where it is in the key, not in its JSON: "a\n\u00a0b" had its
 // space read beside the "n" of "\n", kept)
+const SHORT = { '\n': '\\n', '\t': '\\t', '\r': '\\r', '\b': '\\b', '\f': '\\f' }; // (as JSON writes them: "a\u0009b" for a tab)
 const quoted = (k, strict) => {
   const re = strict ? INVIS_STRICT : INVIS;
   re.lastIndex = 0;
   if (!(k === '' || /^\s|\s$/.test(k) || re.test(k) || strict)) return k;
   let o = '"', last = 0;
   re.lastIndex = 0; // (matchAll starts where test left off)
-  for (const m of k.matchAll(re)) { o += JSON.stringify(k.slice(last, m.index)).slice(1, -1) + m[0].split('').map((u) => '\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join(''); last = m.index + m[0].length; }
+  for (const m of k.matchAll(re)) { o += JSON.stringify(k.slice(last, m.index)).slice(1, -1) + m[0].split('').map((u) => SHORT[u] || '\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join(''); last = m.index + m[0].length; }
   return o + JSON.stringify(k.slice(last)).slice(1, -1) + '"';
 };
 const shownKey = (k0, strict) => ((k) => (k.length > 200 ? cutText(String(k), 200) + '…' : String(k)).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>'))(quoted(String(k0), strict));

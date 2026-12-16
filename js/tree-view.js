@@ -173,7 +173,8 @@ export function createTree(container, opts = {}) {
       toggle.className = 'tree-toggle' + (hasChildren ? '' : ' leaf');
       toggle.setAttribute('aria-hidden', 'true'); // (aria-expanded says it; "▸" was read in every name)
       toggle.textContent = hasChildren ? (isOpen ? '▾' : '▸') : '';
-      const key = document.createElement('span'); key.className = 'tree-key'; key.textContent = showHidden(capLabel(String(label)).replace(/\r\n|[\n\r\u2028\u2029]/g, '⏎')); // (one line, as a value's; cut as a value is -- 8 keys of 1 MiB froze the page 4 s)
+      const key = document.createElement('span'); key.className = 'tree-key'; if (label === '') { key.classList.add('tree-empty'); label = '""'; } // (an empty key: nothing was shown before the value)
+      key.textContent = showHidden(capLabel(String(label)).replace(/\r\n|[\n\r\u2028\u2029]/g, '⏎')); // (one line, as a value's; cut as a value is -- 8 keys of 1 MiB froze the page 4 s)
       const val = document.createElement('span'); val.className = 'tree-val t-' + (desc ? desc.type : 'pending'); val.textContent = desc && desc.type === 'string' ? showHidden(summary(desc)) : summary(desc);
       el.append(toggle, key, val);
       // a collapsed object says which one it is (its name, id...: hint.js)
@@ -261,11 +262,30 @@ export function createTree(container, opts = {}) {
   // the ARIA tree keys: Up/Down a row, PageUp/PageDown a screen, Home/End the
   // ends; Right opens a closed node, else steps into its first child; Left
   // closes an open node, else steps out to its parent
+  let typed = '', typedAt = 0;
+  function typeAhead(ch) {
+    const now = Date.now();
+    typed = now - typedAt > 700 ? ch : typed + ch; typedAt = now;
+    const want = typed.toLocaleLowerCase(), n = model.totalRows;
+    // (from the next row for a first letter -- the same letter again goes on -- from this one as the word grows;
+    // rows not fetched yet are passed over, at most 5,000 looked at)
+    const from = typed.length === 1 ? cursorRow + 1 : cursorRow;
+    for (let k = 0; k < Math.min(n, 5000); k++) {
+      const row = (from + k) % n, r = rowInfo(row);
+      if (!r || !r.parts || !r.parts.length) continue;
+      const last = r.parts[r.parts.length - 1];
+      if (String(last.key !== undefined ? last.key : last.index).toLocaleLowerCase().startsWith(want)) { goTo(row); return; }
+    }
+    // (no row for the word: the last letter alone, from the next row -- "g" then "z" found nothing)
+    if (typed.length > 1) { typed = ''; typedAt = 0; typeAhead(ch); }
+  }
   container.addEventListener('keydown', (e) => {
     const page = Math.max(1, Math.floor(container.clientHeight / ROW_H) - 1);
     const step = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page }[e.key];
     if (step !== undefined) { e.preventDefault(); goTo(cursorRow + step); return; }
     if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); goTo(e.key === 'Home' ? 0 : model.totalRows - 1); return; }
+    // (type-ahead, as the ARIA tree pattern has it: the next row whose key starts with what was typed)
+    if ([...e.key].length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); typeAhead(e.key); return; }
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
     const r = rowInfo(cursorRow);
     if (!r || !r.desc || !r.parts) return;
@@ -325,7 +345,8 @@ export function createTree(container, opts = {}) {
         rebuild();
       });
     },
-    async select(parts) {
+    // (quiet: the tree marks it, no onSelect -- an edit renamed the selected key, the caret stays where it is typed)
+    async select(parts, { quiet = false } = {}) {
       const loc = await query.locate(parts);
       if (!loc) return null;
       if (!expanded.has('') && rootDesc) expanded.set('', entryFor([], rootDesc, 0, null));
@@ -346,7 +367,7 @@ export function createTree(container, opts = {}) {
       if (row != null) { cursorRow = row; ensureVisible(row); }
       if (!container.clientHeight) movedHidden = true;
       render();
-      onSelect(parts, loc.desc);
+      if (!quiet) onSelect(parts, loc.desc);
       return loc.desc;
     },
     clear() { generation++; rootDesc = null; expanded = new Map(); cache.clear(); model = { segments: [], totalRows: 0, childRowStart: new Map() }; selectedPath = null; selAt = null; pendingRow = null; tall.reset(); tall.size(0); layer.replaceChildren(); },

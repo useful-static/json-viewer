@@ -238,26 +238,47 @@ function dedupe(schemas) {
   return out;
 }
 
-// A schema's checks with each local "$ref" counted as what it points to,
-// expanded (a ref back into one being expanded: once) -- 2^30 for a chain of
-// definitions each referring twice to the next; capped at the limit
+// How many times one value can be checked: the subschemas applied in place
+// (allOf/anyOf/oneOf/not/if/then/else/dependentSchemas, and $ref/$dynamicRef to
+// what they point at -- by pointer, $anchor or $id), multiplied out, the most
+// of any subschema; capped past the limit. A chain of definitions each
+// referring twice to the next checks a value 2^30 times; properties and items
+// descend into other values and multiply nothing (a k8s schema of 600
+// definitions was flagged, and ran apart at 158% of the time)
 export const REF_FANOUT = 100000;
+const IN_PLACE = new Set(['allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else', 'dependentSchemas']);
 export function refFanOut(s) {
+  if (s == null || typeof s !== 'object') return 0;
+  const anchors = new Map(), ids = new Map(), all = [];
+  const walk = (v) => { if (v == null || typeof v !== 'object') return; all.push(v); if (!Array.isArray(v)) { if (typeof v.$anchor === 'string') anchors.set(v.$anchor, v); if (typeof v.$dynamicAnchor === 'string') anchors.set(v.$dynamicAnchor, v); if (typeof v.$id === 'string') ids.set(v.$id.replace(/#$/, ''), v); } for (const x of Object.values(v)) walk(x); };
+  try { walk(s); } catch { return REF_FANOUT + 1; } // (nested past the stack: no telling)
+  const pointer = (base, frag) => { let v = base; for (const seg of frag.split('/').slice(1)) { let k = seg; try { k = decodeURIComponent(seg); } catch { /* as written */ } k = k.replace(/~1/g, '/').replace(/~0/g, '~'); if (v == null || typeof v !== 'object' || !Object.hasOwn(v, k)) return undefined; v = v[k]; } return v; };
+  const target = (ref) => {
+    if (typeof ref !== 'string') return undefined;
+    const h = ref.indexOf('#'), b = h < 0 ? ref : ref.slice(0, h), frag = h < 0 ? '' : ref.slice(h + 1);
+    const base = b === '' ? s : ids.get(b);
+    if (base === undefined) return undefined;
+    return frag === '' ? base : frag[0] === '/' ? pointer(base, frag) : anchors.get(frag);
+  };
   const memo = new Map(), open = new Set();
-  const target = (ref) => { if (typeof ref !== 'string' || !ref.startsWith('#')) return undefined; let v = s; for (const seg of ref.slice(1).split('/').slice(1)) { const k = decodeURIComponent(seg).replace(/~1/g, '/').replace(/~0/g, '~'); if (v == null || typeof v !== 'object' || !Object.hasOwn(v, k)) return undefined; v = v[k]; } return v; };
   const cost = (v) => {
     if (v == null || typeof v !== 'object') return 0;
     if (memo.has(v)) return memo.get(v);
     if (open.has(v)) return 1;
     open.add(v);
     let c = 1;
-    for (const [k, x] of Object.entries(v)) {
-      if ((k === '$ref' || k === '$dynamicRef') && !Array.isArray(v)) { const tg = target(x); if (tg !== undefined) c += cost(tg); }
-      else if (k !== '$defs' && k !== 'definitions') c += cost(x);
+    const add = (x) => { c += cost(x); };
+    if (Array.isArray(v)) for (const x of v) add(x);
+    else for (const [k, x] of Object.entries(v)) {
+      if (k === '$ref' || k === '$dynamicRef') add(target(x));
+      else if (k === 'dependentSchemas' && x && typeof x === 'object') for (const y of Object.values(x)) add(y);
+      else if (IN_PLACE.has(k)) add(x);
       if (c > REF_FANOUT) break;
     }
     open.delete(v); memo.set(v, Math.min(c, REF_FANOUT + 1));
     return memo.get(v);
   };
-  return cost(s);
+  let max = 0;
+  try { for (const v of all) { if (!Array.isArray(v)) max = Math.max(max, cost(v)); if (max > REF_FANOUT) break; } } catch { return REF_FANOUT + 1; }
+  return max;
 }
