@@ -504,22 +504,28 @@ function jsonish(t) {
   if (isJson(t)) return true;
   const s = t.replace(/^\ufeff/, '').trim(), a = s[0];
   if (a !== '[' && a !== '{') return false;
-  const lines = s.split(/\r?\n/).filter((l) => l.trim());
-  if (lines.length > 1 && lines.length <= 100000 && lines.every((l) => isJson(l))) return true;
   return closesAtEnd(s);
 }
-// (the bracket at 0 closed at the end: strings "..." and '...' and comments passed over)
+// (each bracket at depth 0 closed, and only whitespace -- or the next value's
+// bracket -- after it, to the end: JSON Lines and {"a":1}{"b":2} too, a value
+// each; strings "..." (one line: a quote in a CSV cell, "[a "b],c", is no
+// string) and comments passed over. Stops at the first other character
+// after a close: a 68 MB log of "[INFO] ..." lines read 334 ms, all of it.)
 function closesAtEnd(s) {
   let depth = 0;
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
-    if (c === '"' || c === "'") { let j = i + 1; while (j < s.length && s[j] !== c && s[j] !== '\n') { if (s[j] === '\\') j++; j++; } i = j; continue; }
+    if (depth === 0) {
+      if (c === ' ' || c === '\t' || c === '\n' || c === '\r') continue;
+      if (c !== '[' && c !== '{') return false;
+    }
+    if (c === '"') { let j = i + 1; while (j < s.length && s[j] !== '"' && s[j] !== '\n') { if (s[j] === '\\') j++; j++; } if (s[j] !== '"') return false; i = j; continue; }
     if (c === '/' && s[i + 1] === '/') { const j = s.indexOf('\n', i); i = j < 0 ? s.length : j; continue; }
     if (c === '/' && s[i + 1] === '*') { const j = s.indexOf('*/', i + 2); i = j < 0 ? s.length : j + 1; continue; }
     if (c === '[' || c === '{') depth++;
-    else if ((c === ']' || c === '}') && --depth === 0) return i === s.length - 1;
+    else if (c === ']' || c === '}') depth--;
   }
-  return false;
+  return depth === 0;
 }
 // (random bytes: control characters AND high ones throughout -- text with
 // controls in it, a FileMaker CSV's \x0b, a JSON text sequence's RS, NUL
@@ -535,7 +541,8 @@ function binaryKind(b) {
   // (a Windows program: MZ, and at the offset its header gives, PE\0\0 -- not
   // MZ alone, two letters a table's first cell may be; NULs in text are no
   // sign: NUL-separated Latin-1 records were refused by them)
-  if (b.length >= 64 && b[0] === 0x4d && b[1] === 0x5a && b.subarray(2, 64).filter((x) => x === 0).length >= 16) return 'a DOS or Windows program'; // (an MZ header: NULs through its 64 bytes; a table's "MZ" cell has none)
+  // (a DOS header: its header size, 2 paragraphs or more, and its relocation table inside the 64 bytes' range -- NULs alone took "MZ\0...Maputo")
+  if (b.length >= 64 && b[0] === 0x4d && b[1] === 0x5a) { const hdr = b[8] | (b[9] << 8), rel = b[0x18] | (b[0x19] << 8); if (hdr >= 2 && hdr <= 0x1000 && rel >= 0x1c && rel <= 0x40) return 'a DOS or Windows program'; }
   if (b.length >= 64 && b[0] === 0x4d && b[1] === 0x5a) { const o = b[0x3c] | (b[0x3d] << 8) | (b[0x3e] << 16) | (b[0x3f] << 24); if (o > 0 && o + 4 <= b.length && b[o] === 0x50 && b[o + 1] === 0x45 && b[o + 2] === 0 && b[o + 3] === 0) return 'a Windows program'; }
   if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && /^(WEBP|WAVE|AVI )$/.test(String.fromCharCode(b[8], b[9], b[10], b[11]))) return 'a RIFF file (WebP, WAV, AVI)';
   // (other compressors -- only gzip is unpacked here: their bytes were shown

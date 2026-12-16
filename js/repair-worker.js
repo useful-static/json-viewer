@@ -44,7 +44,11 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
   const { id, text } = e.data;
   try {
     const { jsonrepair } = await loadLib(new URL('../vendor/jsonrepair.mjs', import.meta.url), 'Repair (jsonrepair)');
-    const out = jsonrepair(text), at = firstEmptyElement(text);
+    const at = firstEmptyElement(text);
+    let out;
+    // (a failure said with the ,, that may be its cause: "Colon expected at
+    // position 11" was all of {"a":1,,"b":2})
+    try { out = jsonrepair(text); } catch (err) { const b = text.slice(0, at); throw new Error(String(err && err.message || err) + (at >= 0 ? ` — an empty element (,,) at line ${b.split('\n').length}, column ${at - b.lastIndexOf('\n')}: remove it, then Repair` : '')); }
     self.postMessage({ id, text: out, ...(at >= 0 ? { emptyAt: at } : null) });
   } catch (err) {
     self.postMessage({ id, error: String(err && err.message || err) });

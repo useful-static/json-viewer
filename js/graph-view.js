@@ -31,7 +31,8 @@ function cutCells(s, max) {
 // folds spaces: "a  b" was "a b"); a key of spaces or none quoted
 const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff]/g;
 const shown = (s) => String(s).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
-const shownKey = (k) => (/^\s*$/.test(k) || /^\s|\s$/.test(k) ? JSON.stringify(k) : shown(k));
+// (quoted, shown too: " \u202Eabc" was drawn reversed, "\t" as a tab; a no-break space as itself is " ")
+const shownKey = (k) => (/^\s*$/.test(k) || /^\s|\s$/.test(k) ? '"' + shown(k).replace(/\u00a0/g, '<U+00A0>') + '"' : shown(k));
 const TIP = 300; // (a tooltip and a node's name cut: a 1 MB key was both, whole, on each of 40 nodes)
 const tipCut = (s) => (s.length > TIP ? cutText(s, TIP) + '…' : s);
 const MAX_CHARS = 18; // 12px monospace: ~7.2px a char, in NODE_W less 8px each side (21 at 12px: 152 px in a 150 px box)
@@ -104,7 +105,7 @@ export function createGraph(container, opts = {}) {
       // in the value's colour -- MAX_CHARS fit the box, the rest is an ellipsis
       // (the size whole, the key cut before it: "coordinates [5000…" read as 5000)
       const size = n.type === 'object' ? ` {${n.size}}` : n.type === 'array' ? ` [${n.size}]` : '';
-      const label = n.depth === 0 ? n.label : shownKey(n.label);
+      const label = n.depth === 0 && !n.parts.length ? n.label : shownKey(n.label); // (deep, the graph starts at an ancestor: its key)
       const head = cutCells(label, Math.max(4, MAX_CHARS - cellsOf(size))) + size;
       const k = document.createElementNS('http://www.w3.org/2000/svg', 'tspan'); k.setAttribute('class', 'graph-key'); k.textContent = head; text.append(k); // (a span of its own: isolated from the value)
       if (n.preview !== undefined && cellsOf(head) < MAX_CHARS - 2) {

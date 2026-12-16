@@ -313,24 +313,31 @@ export function graphWalk(t, maxNodes) {
   const nodes = [], links = [];
   let truncated = false;
   const chain = t.sel ? t.sel.slice(t.parts.length) : [];
+  // (a step as keyPart writes it: {key}, {key, nth} past the first, {index})
+  const norm = (p) => (p.index !== undefined ? { index: p.index } : p.nth ? { key: p.key, nth: p.nth } : { key: p.key });
+  // (the chain's nodes not drawn yet: room kept for those only -- all of it
+  // kept, a 199-node document with $.b[0] selected lost b[196] to the note)
+  const want = new Set(); { let p = t.parts.map(norm); for (const s of chain) { p = [...p, norm(s)]; want.add(JSON.stringify(p)); } }
+  let owed = want.size;
   const seen = new Map(); // (a node's parts key -> its id: the chain's nodes already drawn)
   const visit = (node, parts, depth, parentId, label) => {
     const myId = nodes.length, f = t.info(node);
     const n = { id: myId, label, type: f.type, depth, path: formatPath(parts), parts, size: f.size }; // (parts: which of a repeated key, as path cannot say)
     if (f.preview !== undefined) n.preview = f.preview;
-    nodes.push(n); seen.set(JSON.stringify(parts), myId);
+    const k = JSON.stringify(parts.map(norm));
+    nodes.push(n); seen.set(k, myId); if (want.has(k)) owed--;
     if (parentId !== null) links.push({ source: parentId, target: myId });
     const kids = t.kids(node);
     return kids && kids.length ? { node, kids, parts, depth, id: myId, i: 0 } : null;
   };
   const queue = [];
-  const top = visit(t.root, t.parts, 0, null, 'root');
+  const last = t.parts[t.parts.length - 1];
+  const top = visit(t.root, t.parts, 0, null, !last ? 'root' : last.index !== undefined ? String(last.index) : last.key ?? '');
   if (top) queue.push(top);
-  const budget = Math.max(1, maxNodes - chain.length);
   for (let q = 0; q < queue.length; q++) {
     const fr = queue[q];
     while (fr.i < fr.kids.length) {
-      if (nodes.length >= budget) { truncated = true; break; }
+      if (nodes.length + owed >= maxNodes) { truncated = true; break; }
       const ch = t.child(fr.node, fr.kids, fr.i++);
       const next = visit(ch.node, [...fr.parts, ch.part], fr.depth + 1, fr.id, ch.label);
       if (next) queue.push(next);
@@ -344,7 +351,7 @@ export function graphWalk(t, maxNodes) {
     let found = null;
     for (let i = 0; i < kids.length; i++) { const ch = t.child(node, kids, i); if (samePart(ch.part, chain[d])) { found = ch; break; } }
     if (!found) break;
-    const p = [...parts, found.part], key = JSON.stringify(p);
+    const p = [...parts, found.part], key = JSON.stringify(p.map(norm));
     let cid = seen.get(key);
     if (cid === undefined) { visit(found.node, p, d + 1, id, found.label); cid = nodes.length - 1; truncated = true; }
     node = found.node; parts = p; id = cid;
@@ -377,13 +384,14 @@ export function resultDocument(texts) {
 }
 // A path read as a plain value reads it (JSONPath, diff: a repeated key's
 // last member wins) as the tree's parts: each key step without nth names that
-// key's last member. A path not in the tree comes back as it is.
+// key's last member (a step with nth, 0 too, is that member). A path not in
+// the tree comes back as it is.
 export function lastParts(root, parts) {
   let node = root;
   const out = [];
   for (const p of parts) {
     if (!node) return parts;
-    if (p.index !== undefined || p.nth) { out.push(p); node = p.index !== undefined ? (node.type === 'array' ? node.children[p.index] : null) : node.type === 'object' ? (node.children[memberAt(node.children, p.key, p.nth)] || {}).node : null; continue; }
+    if (p.index !== undefined || p.nth !== undefined) { out.push(p); node = p.index !== undefined ? (node.type === 'array' ? node.children[p.index] : null) : node.type === 'object' ? (node.children[memberAt(node.children, p.key, p.nth)] || {}).node : null; continue; }
     if (node.type !== 'object') return parts;
     const m = lastMember(node.children, p.key);
     if (!m) return parts;

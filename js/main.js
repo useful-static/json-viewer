@@ -109,7 +109,8 @@ const table = createTable($('tablepane'), { query, onPick: ({ parts, row, col, i
   const at = rowsMode ? (nested || index < 0 ? item : [...item, { index }]) : col === null || col === 'value' || nested ? item : [...item, { key: col }];
   tablePick = { arr: parts, row };
   // (a repeated key: its last member, the one the cell shows -- the first was selected)
-  const want = at.length > item.length ? ask('lastParts', { parts: at }).then((r) => (r && r.parts) || at, () => at) : Promise.resolve(at);
+  // (the table's own path as it is -- its first "rows" -- with nth 0 said: without, each step read as its key's last member, the other "rows")
+  const want = at.length > item.length ? ask('lastParts', { parts: [...at.slice(0, -1).map((p) => (p.index !== undefined || p.nth !== undefined ? p : { key: p.key, nth: 0 })), at[at.length - 1]] }).then((r) => (r && r.parts) || at, () => at) : Promise.resolve(at);
   want.then((p) => tree.select(p)).then((d) => { if (!d) tablePick = null; }, () => { tablePick = null; }); // (nothing selected: not left for the next selection to take)
 } });
 const graph = createGraph($('graphpane'), { onSelect: (parts) => tree.select(parts) });
@@ -128,6 +129,7 @@ const graph = createGraph($('graphpane'), { onSelect: (parts) => tree.select(par
 const reparse = (text, kind = state.kind) => ask('parse', { text, yaml: kind === 'yaml' });
 let editTimer = null, formatHold = 0;
 function scheduleEdit() {
+  { const box = $('searchresults'); if (box.children.length && box.dataset.q) box.dataset.stale = '1'; } // (stale from the key: a row clicked before the re-parse selected the text where its node was)
   clearTimeout(editTimer);
   editTimer = setTimeout(sendEdits, 300);
 }
@@ -489,13 +491,13 @@ function applyParsed(res, text, opts = {}) {
     const want = !opts.parts && opts.path && sel.length ? ask('lastParts', { parts: sel }).then((r) => (r && r.parts) || sel, () => sel) : Promise.resolve(sel);
     want.then((p) => { if (gen0 !== loadGen) return; tree.select(p).then((d) => { if (!d && p.length) { tree.select([]); tell('the link’s path is not one this document has: the top is shown'); } }, () => {}); });
   }
-  if (state.graphView) refreshGraph(); else graph.clear(); // (hidden: the last document's graph was shown on reopening, until this one's came)
+  if (state.graphView) refreshGraph([]); else graph.clear(); // ([]: the last document's selection is not this one's) // (hidden: the last document's graph was shown on reopening, until this one's came)
   // (the search list is this document's: run again on a load or an edit --
   // the last document's matches selected the wrong node)
   // (with the box closed, no search work -- it queued ahead of each edit:
   // the list is dropped, and run again when the box opens)
   { const q = $('searchinput').value.trim(), box = $('searchresults');
-    if (!$('search').hidden && (q || box.children.length)) { clearTimeout(searchTimer); searchTimer = setTimeout(() => runSearch(q), opts.fromEdit ? 300 : 0); }
+    if (!$('search').hidden && (q || box.children.length)) { if (opts.fromEdit && box.children.length) box.dataset.stale = '1'; clearTimeout(searchTimer); searchTimer = setTimeout(() => runSearch(q), opts.fromEdit ? 300 : 0); }
     else if (box.children.length) { searchSeq++; box.replaceChildren(); box.dataset.q = ''; } }
   // (the Transform list is the last document's: a load drops it -- its
   // matches selected nodes of this one; a jq result replaced this one)
@@ -1271,6 +1273,7 @@ function newDoc() {
   worker.postMessage({ cmd: 'abortFetch' }); worker.postMessage({ cmd: 'abortValidate' }); // (a fetch still going: its bar and its bytes stopped)
   worker.postMessage({ cmd: 'drop' });
   loadGen++; newGen++; dropEdits(); if (jqStop) jqStop(); state.name = null; preRepair = null; ranOn = null; state.orig = null; // (a 20 MB text was held past New)
+  searchSeq++; searchNext = null; clearTimeout(searchTimer); $('searchresults').replaceChildren(); $('searchresults').dataset.q = ''; $('searchinput').value = ''; $('search').hidden = true; // (the last document's matches -- its values -- were shown over New's empty page)
   $('schematext').value = ''; $('validateerrors').replaceChildren(); $('transformresults').replaceChildren(); $('diffresults').replaceChildren();
   if (state.editMode) { if (code.destroy) code.destroy(); $('code').replaceChildren(); code = makeReadOnly(); state.editMode = false; $('edit').setAttribute('aria-pressed', 'false'); setEditLabel(); }
   syncEditButtons();
@@ -1291,21 +1294,28 @@ let searchTimer = null;
 // the latest search wins (an older reply arriving late is dropped); the list
 // records the query it shows, so Enter can tell a stale list from a current one
 let searchSeq = 0;
+// (one search at a time in the worker: typed while one runs, the latest
+// query waits and runs after it -- each key's search ran to its end, a word
+// typed into 48 MB took 3.2 s for one search's 0.6 s)
+let searchBusy = false, searchNext = null;
 async function runSearch(q) {
   const box = $('searchresults');
   const seq = ++searchSeq;
-  if (!q || !state.rootDesc) { box.replaceChildren(); box.dataset.q = q || ''; return; }
+  if (!q || !state.rootDesc) { box.replaceChildren(); box.dataset.q = q || ''; delete box.dataset.stale; return; }
+  if (searchBusy) { searchNext = q; return; }
   let res;
+  searchBusy = true;
   try { res = await work('searching…', 'search', { query: q }); } catch (err) { if (seq === searchSeq) { box.replaceChildren(errLi('search: ' + err.message)); box.dataset.q = ''; } return; } // (uncaught, a worker timeout)
+  finally { searchBusy = false; if (searchNext !== null) { const n = searchNext; searchNext = null; runSearch(n); } }
   if (seq !== searchSeq) return;
-  box.dataset.q = q;
+  box.dataset.q = q; delete box.dataset.stale;
   box.replaceChildren(...res.matches.slice(0, 200).map((m) => {
     const li = document.createElement('li');
     li.innerHTML = `<span class="sr-path"></span> <span class="sr-kind"></span> <span class="sr-prev"></span>`;
     li.querySelector('.sr-path').textContent = cutLabel(jsonPath(m.parts), 1000); // (1 MiB keys: 1.2 s laying the list out)
     li.querySelector('.sr-kind').textContent = m.kind;
     li.querySelector('.sr-prev').textContent = m.preview; // (shown as the tree shows it, by matchPreview: a U+202E turned it around)
-    li.addEventListener('click', () => tree.select(m.parts));
+    li.addEventListener('click', () => { if (box.dataset.stale) { tell('the document changed — searching again'); return; } tree.select(m.parts); }); // (a row of the text before an edit selected another node)
     return li;
   }));
   if (!res.matches.length) box.innerHTML = '<li class="sr-none">no match</li>';
@@ -1808,12 +1818,15 @@ function toggleGraph() {
   syncPressed();
 }
 let graphSeq = 0;
-async function refreshGraph() {
+// (deep, the graph starts 40 levels above the selection: a 990-deep chain
+// drew 991 nodes, 188,338 px wide)
+const GRAPH_SPAN = 40;
+async function refreshGraph(sel0) {
   if (!state.rootDesc) return;
-  const sel = state.selectedParts || [], seq = ++graphSeq;
-  let r; try { r = await ask('graph', { parts: [], maxNodes: 200, sel }); } catch { if (seq === graphSeq) graph.clear(); return; }
+  const sel = sel0 || state.selectedParts || [], seq = ++graphSeq, from = sel.slice(0, Math.max(0, sel.length - GRAPH_SPAN));
+  let r; try { r = await ask('graph', { parts: from, maxNodes: 200, sel }); } catch { if (seq === graphSeq) graph.clear(); return; }
   if (seq !== graphSeq) return; // (a later one's drawn)
-  graph.setModel({ ...r, sel: state.selectedParts || [] });
+  graph.setModel({ ...r, sel, from: from.length });
 }
 onShelfChange(() => { if (!$('shelfpanel').hidden) refreshShelf(); }); // (a save or delete in another tab: this list shown again)
 function toggleShelf() { const p = $('shelfpanel'); p.hidden = !p.hidden; if (!p.hidden) { refreshShelf(); focusPanel('shelfpanel'); } syncPressed(); }
@@ -2115,7 +2128,7 @@ function focusShownView() {
     el.focus(); if (document.activeElement === el || el.contains(document.activeElement)) return;
   }
 }
-function closePanels() { $('search').hidden = true; $('helpbox').hidden = true; $('share').hidden = true; $('insightpanel').hidden = true; $('schemapanel').hidden = true; $('transformpanel').hidden = true; $('diffpanel').hidden = true; $('shelfpanel').hidden = true; }
+function closePanels() { $('search').hidden = true; $('searchinput').setAttribute('aria-expanded', 'false'); $('searchinput').removeAttribute('aria-activedescendant'); $('helpbox').hidden = true; $('share').hidden = true; $('insightpanel').hidden = true; $('schemapanel').hidden = true; $('transformpanel').hidden = true; $('diffpanel').hidden = true; $('shelfpanel').hidden = true; }
 
 const SAMPLE = JSON.stringify({
   name: 'json.place', kind: 'viewer', private: true,

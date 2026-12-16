@@ -7,7 +7,8 @@
 const BARE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // (the direction controls a key can hide -- U+202E made "a\u202Eb.c" show as
 // another path -- written as escapes, which parsePath reads back)
-const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+// (and the invisible ones: "a\u200Bb", "a\u2060b" and "ab" were three rows of $["ab"]; ZWJ/ZWNJ kept, in emoji and scripts)
+const BIDI = /[\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
 const quoteKey = (k) => JSON.stringify(k).replace(BIDI, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
 
 // parsePath('a.b[0]["x y"]') -> [{key:'a'},{key:'b'},{index:0},{key:'x y'}]

@@ -704,7 +704,7 @@ export function lastPartsC(c, parts) {
     if (p.index !== undefined) { if (t !== ARR || p.index >= c.count[id]) return parts; out.push(p); id = childIds(c, id)[p.index]; continue; }
     if (t !== OBJ) return parts;
     let i, nth;
-    if (p.nth) { i = memberIndex(c, id, p.key, p.nth); nth = p.nth; }
+    if (p.nth !== undefined) { i = memberIndex(c, id, p.key, p.nth); nth = p.nth; }
     else if (c.count[id] > SMALL) { const a = keyPositions(c, id, true).get(p.key); if (a === undefined) return parts; if (typeof a === 'number') { i = a; nth = 0; } else { i = a[a.length - 1]; nth = a.length - 1; } }
     else { const ids = childIds(c, id); i = -1; nth = -1; for (let j = 0; j < ids.length; j++) if (memberKey(c, ids[j]) === p.key) { i = j; nth++; } }
     if (i < 0) return parts;

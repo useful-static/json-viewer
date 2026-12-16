@@ -300,6 +300,7 @@ button.selpath:hover { text-decoration: underline; }
 /* M3: graph view */
 .graph { overflow: auto; }
 .graph-svg { display: block; }
+#searchresults[data-stale] li { opacity: .55; } /* (the text before an edit: not clickable until searched again) */
 /* (--muted: the structure is read from these; --line was 1.26:1) */
 .graph-link { fill: none; stroke: var(--muted); stroke-width: 1.5; }
 .graph-node rect { fill: var(--pane); stroke: var(--muted); stroke-width: 1; }
