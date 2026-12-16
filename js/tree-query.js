@@ -220,10 +220,14 @@ export function tableWindow(root, parts, from, count) {
     // (an item that is no object: in the "value" column, as CSV has it -- its
     // row was blank)
     if (objCount && objCount < node.children.length && !seen.has('value')) cols.push('value');
-    tc = { cols, objCount, mixed: objCount > 0 && objCount < node.children.length };
+    // (an array of arrays: a column per position, as CSV has it -- the table
+    // showed "[3]" in one column, Export CSV the elements)
+    let width = 0; if (!objCount) for (const el of node.children) if (el.type === 'array' && el.children.length > width) width = el.children.length;
+    tc = { cols, objCount, mixed: objCount > 0 && objCount < node.children.length, width };
     tableCols.set(node, tc);
   }
-  const objCount = tc.objCount, allColumns = objCount ? tc.cols : ['value'];
+  // (objects with no members: rows, in a "value" column -- "Not an array" was said of one)
+  const objCount = tc.objCount, rowsMode = !objCount && tc.width > 0, allColumns = rowsMode ? Array.from({ length: tc.width }, (_, i) => `column ${i + 1}`) : objCount && tc.cols.length ? tc.cols : ['value'];
   // (past the cap the "value" column keeps its place, the last: cut off, the
   // items that are no object were blank again)
   const columns = allColumns.length <= TABLE_MAX_COLS ? allColumns : tc.mixed && allColumns.indexOf('value') >= TABLE_MAX_COLS - 1 ? [...allColumns.slice(0, TABLE_MAX_COLS - 1), 'value'] : allColumns.slice(0, TABLE_MAX_COLS); // ("value" once: an object's own, in the first 999, stays where it is)
@@ -233,11 +237,12 @@ export function tableWindow(root, parts, from, count) {
   // (a row's members by key, once: per column, every key walked again)
   for (let i = lo; i < hi; i++) {
     const el = node.children[i];
+    if (rowsMode) { rows.push(columns.map((_, j) => (el.type === 'array' ? (el.children[j] ? cellText(el.children[j]) : '') : j === 0 ? cellText(el) : ''))); continue; }
     if (el.type !== 'object') { rows.push(columns.map((col) => (col === 'value' ? cellText(el) : ''))); continue; }
     const at = new Map(); for (const m of el.children) at.set(m.key ?? '', m); // (a repeated key: its last member)
     rows.push(columns.map((col) => { const m = at.get(col); return m ? cellText(m.node) : ''; }));
   }
-  return { columns, columnsTotal: allColumns.length, total, rows, isTable: objCount > 0 };
+  return { columns, columnsTotal: allColumns.length, total, rows, isTable: objCount > 0 || rowsMode, rowsMode };
 }
 
 function tableCell(el, col) {
@@ -252,13 +257,15 @@ function tableCell(el, col) {
 // of spaces alone quoted too; invisible characters by code point, <U+200B>.
 // Cut first: a 1 MB "1000…" quoted whole took 12 s to draw; the cut part
 // tested, so 200 digits are quoted as the tree quotes them)
-const LOOKS_TYPED = /^(?:|null|true|false|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?(?:NaN|Infinity))$/;
+// (and "{3}", "[2]": a nested object's and array's own marks)
+const LOOKS_TYPED = /^(?:|null|true|false|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?(?:NaN|Infinity)|\{\d+\}|\[\d+\])$/;
 const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff]/g;
 const cellString = (v) => {
   const long = v.length > 120, t = long ? cutText(v, 120) : v;
   if (LOOKS_TYPED.test(t.trim())) { const q = JSON.stringify(t); return long ? q.slice(0, -1) + '…' : q; }
   // (the code points counted in the cut: 120 NULs drew 961 characters)
-  const r = t.replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
+  // (line breaks and tabs shown, as the tree shows them: "a\nb", "a\tb" and "a b" were one)
+  const r = t.replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
   if (r.length <= 120) return r + (long ? '…' : '');
   let cut = r.slice(0, 120); const lt = cut.lastIndexOf('<U+'); if (lt >= 0 && lt > cut.length - 9 && cut.indexOf('>', lt) < 0) cut = cut.slice(0, lt); // (a cut token only: the text's own "<U+" kept)
   return cutText(cut, cut.length) + '…';

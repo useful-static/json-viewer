@@ -100,7 +100,16 @@ let code = null;
 // a long session held thousands)
 const mark = (name) => { performance.clearMarks(name); performance.mark(name); };
 const tree = createTree($('tree'), { query, onSelect: (parts, desc) => selectNode(parts, desc) });
-const table = createTable($('tablepane'), { query });
+// (a cell picked: the member, or its row when it holds a container or is none
+// -- the table kept on this array while the tree selects it)
+let tablePick = null;
+const table = createTable($('tablepane'), { query, onPick: ({ parts, row, col, index, text, rowsMode }) => {
+  const item = [...parts, { index: row }];
+  const nested = /^[[{]\d+[\]}]$/.test(text) || text === '';
+  const at = rowsMode ? (nested || index < 0 ? item : [...item, { index }]) : col === null || col === 'value' || nested ? item : [...item, { key: col }];
+  tablePick = { arr: parts, row };
+  tree.select(at);
+} });
 const graph = createGraph($('graphpane'), { onSelect: (parts) => tree.select(parts) });
 
 // A document up to EDIT_DEFAULT_MAX opens in the CodeMirror editor; a larger
@@ -378,7 +387,7 @@ function selectNode(parts, desc) {
 // array (or the root). An index part means its container (the path BEFORE the
 // index) is the array.
 // (the table at the selected item's array, that item's row marked)
-function tableTo(parts) { const arr = nearestArray(parts), at = parts.length > arr.length ? parts[arr.length].index : undefined; table.setTarget(arr, at !== undefined ? at : -1); }
+function tableTo(parts) { if (tablePick) { const p = tablePick; tablePick = null; table.setTarget(p.arr, p.row); return; } const arr = nearestArray(parts), at = parts.length > arr.length ? parts[arr.length].index : undefined; table.setTarget(arr, at !== undefined ? at : -1); }
 function nearestArray(parts, desc = state.selectedDesc) {
   if (desc && desc.type === 'array') return parts;
   for (let i = parts.length; i >= 1; i--) {
@@ -1534,6 +1543,7 @@ async function doRepair() {
   const sent0 = editsSent;
   if (state.kind === 'yaml') { tell('Repair is for JSON; YAML problems are listed in Problems'); return; }
   let res, rep;
+  if (repairStop) { tell('a repair is running — Esc stops it'); return; }
   try { rep = await repairText(orig0, gen); } catch (err) {
     // (the repairer slows with size squared: "worker timeout" said nothing of why)
     if (gen !== loadGen) return;
@@ -1543,6 +1553,8 @@ async function doRepair() {
   if (gen !== loadGen) return; // (New, or another document, since: not this one's)
   // (the worker holds the repaired text only now, taken: a repair given up
   // finished later and swapped it for the one shown)
+  // (an empty element: pointed at, not repaired -- jsonrepair made [1,2,3,,4] [[1,2,3],4])
+  if (rep.emptyAt != null) { const before = orig0.slice(0, rep.emptyAt), line = before.split('\n').length, col = rep.emptyAt - before.lastIndexOf('\n'); tell(`an empty element (,,) at line ${line}, column ${col} — remove it, then Repair: the repairer reads it as a new array`, 10000); if (code.isEditor && code.select) code.select(rep.emptyAt, rep.emptyAt + 1); return; }
   try { res = await work('repairing…', 'parse', { text: rep.text, yaml: false }); } catch (err) { tell('repair failed: ' + err.message); return; }
   if (gen !== loadGen) return;
   if (code.isEditor && !code.isFilling() && (code.hasChanges() || editsSent !== sent0)) {
@@ -1558,7 +1570,7 @@ async function doRepair() {
   preRepair = before; if (before) before.after = currentText();
   // (said by the text before and after: limits.js repairNote)
   const bare = repairNote(orig0, currentText()); // (walks, not replaces -- that overflowed on a 10 M string)
-  const made = [rep.droppedEmpty && 'empty elements (,,) dropped', bare.nan && 'NaN and Infinity became strings', bare.undef && 'undefined became null'].filter(Boolean).join(', ');
+  const made = [bare.nan && 'NaN and Infinity became strings', bare.undef && 'undefined became null'].filter(Boolean).join(', ');
   tell((before ? 'repaired — Ctrl+Z puts the original back' : 'repaired') + (made ? ` (${made})` : ''));
 }
 // Repair runs in its own worker (js/repair-worker.js), ended on Esc, after
@@ -1567,11 +1579,22 @@ async function doRepair() {
 // again, and a hung server held each Repair 2 minutes, said as the
 // document's size; it says when it has loaded, so a load that never came is
 // said as that)
-let repairStop = null, repairW = null, repairReady = false;
+// (one run at a time, each message by its run's id: a second click's run
+// took the worker's onmessage, the first's timer then ended the worker under
+// a later repair. Esc in the capture phase -- CodeMirror took it to clear a
+// selection -- after an open menu, Help, the editor's find bar and an IME
+// have had theirs)
+let repairStop = null, repairW = null, repairReady = false, repairId = 0;
+function repairEsc(e) {
+  if (e.key !== 'Escape' || !repairStop || e.isComposing) return;
+  if (document.querySelector('[role="menu"]:not([hidden])') || !$('helpbox').hidden || (e.target instanceof Element && e.target.closest('.cm-panel'))) return;
+  e.preventDefault(); e.stopPropagation(); repairStop();
+}
+addEventListener('keydown', repairEsc, true);
 function repairText(text, gen) {
   return new Promise((resolve, reject) => {
     if (!repairW) { repairW = new Worker(new URL('./repair-worker.js', import.meta.url), { type: 'module' }); repairReady = false; }
-    const w = repairW;
+    const w = repairW, id = ++repairId;
     let done = false;
     const end = (err, v, keep) => {
       if (done) return; done = true; clearTimeout(timer); clearInterval(watch); repairStop = null;
@@ -1582,10 +1605,10 @@ function repairText(text, gen) {
     const timer = setTimeout(() => end('timeout'), 120000);
     const watch = setInterval(() => { if (gen !== loadGen) end('stopped'); }, 250);
     repairStop = () => end('stopped');
-    w.onmessage = (e) => { if (e.data.ready) { repairReady = true; return; } if (e.data.error) end(e.data.error, null, true); else end(null, e.data, true); };
+    w.onmessage = (e) => { if (e.data.ready) { repairReady = true; return; } if (e.data.id !== id) return; if (e.data.error) end(e.data.error, null, true); else end(null, e.data, true); };
     w.onerror = (e) => { e.preventDefault(); end('the repairer could not start'); };
     tell('repairing… (Esc stops it)', 120000);
-    w.postMessage({ id: 1, text });
+    w.postMessage({ id, text });
   });
 }
 const isTextControl = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
@@ -1730,7 +1753,8 @@ async function runDiff() {
   if ((!req.otherFile && !req.otherText) || !state.rootDesc) { tell('paste a second document to diff against'); return; }
   await flushEdits(); // (the worker compares its copy)
   // (this document with syntax errors: its tree is a guess -- "~ $.b[2]: null → 3" was of it, unsaid)
-  if (state.hasError) { box.append(errLi('fix the syntax errors before diffing — the tree is a guess at what was meant')); return; }
+  if (my !== diffSeq) return; // (a later run since: its list, not this one's too)
+  if (state.hasError) { box.replaceChildren(errLi('fix the syntax errors before diffing — the tree is a guess at what was meant')); return; }
   const gen = loadGen;
   let r; try { r = await work('comparing…', 'diff', req); } catch (err) { if (gen === loadGen && my === diffSeq) { box.replaceChildren(errLi(err.message)); announce(err.message); } return; }
   if (gen !== loadGen || my !== diffSeq) return; // (another document, or another run, since: not its diff)
@@ -1756,7 +1780,8 @@ async function runDiff() {
     if (c.kind === 'changed' && looks(o) === looks(n)) { o = esc(o); n = esc(n); }
     const value = c.kind === 'changed' ? `${shownText(String(o))} → ${shownText(String(n))}` : shownText(String(c.kind === 'added' ? n : o));
     // (the path's hidden characters shown -- a zero-width key read as "" -- and cut, as its values are)
-    const path = cutLabel(shownText(showHidden(c.path)), 300);
+    // (escaped as the path's own JSON string escapes, \u200b, as the worker writes \u202e: as <U+200B> it read as a key of that text)
+    const path = cutLabel(c.path.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')), 300);
     li.textContent = `${c.kind === 'added' ? '+' : c.kind === 'removed' ? '−' : '~'} ${path}: ${value}`;
     li.setAttribute('aria-label', `${c.kind} ${path}: ${value}`); // (the kind in words, not a glyph)
     // to the node (an added one is not in this document: to its parent)
@@ -2056,7 +2081,6 @@ window.addEventListener('keydown', (e) => {
     const inPanel = Object.keys(PANEL_BUTTON).find((id) => $(id).contains(document.activeElement));
     // (a repair stops from outside the panels -- after a menu, Help, the
     // editor's find bar: those close first, as before it ran)
-    if (repairStop && !inPanel && !e.isComposing) { repairStop(); return; } // (an IME's own Escape: its cancel, not ours)
     // (a jq run stops with its panel: its Stop was in it)
     if (jqStop && (!inPanel || inPanel === 'transformpanel')) jqStop();
     const back = inPanel && (opener.get(inPanel) || openerOf($(PANEL_BUTTON[inPanel])));

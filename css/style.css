@@ -264,7 +264,7 @@ button.selpath:hover { text-decoration: underline; }
 /* M2: table view */
 .table { display: flex; flex-direction: column; overflow: hidden; }
 .table-head { display: grid; overflow: hidden; flex: none; border-bottom: 1px solid var(--line); background: var(--toolbar); font-weight: 600; font-size: 12px; }
-.table-th { padding: 4px 8px; border-right: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.table-th { padding: 4px 8px; border-right: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: pre; } /* (pre: "   x" and "x", "a  b" and "a b" kept apart) */
 .table-body { flex: 1; min-height: 0; overflow: auto; position: relative; }
 .table-note { margin: 0; padding: 24px 16px; color: var(--muted); font-size: 13px; text-align: center; }
 .code-more { color: var(--muted); font-style: italic; }
@@ -274,7 +274,7 @@ button.selpath:hover { text-decoration: underline; }
 .table-row { position: absolute; left: 0; right: 0; display: grid; height: 24px; font-size: 12px; overflow: hidden; }
 .table-row.pending { opacity: 0.4; }
 .table-row.selected { background: var(--sel); }
-.table-td { padding: 2px 8px; border-right: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.table-td { padding: 2px 8px; border-right: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: pre; cursor: pointer; }
 
 /* M2: insight panel */
 .insightbody { padding: 10px 12px; overflow: auto; min-height: 0; flex: 1 1 auto; }

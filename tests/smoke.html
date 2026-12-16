@@ -123,10 +123,11 @@ const gr = await askW(19, 'graph', { parts: [], maxNodes: 50 });
 ok(gr.nodes && gr.nodes.length > 0 && gr.links.length > 0, 'worker graph');
 // (Repair runs in its own worker: js/repair-worker.js)
 const rw = new Worker(new URL('../js/repair-worker.js', import.meta.url), { type: 'module' });
-const rep = await new Promise((res) => { rw.onmessage = (e) => { if (!e.data.ready) res(e.data); }; rw.postMessage({ id: 1, text: '{a:1,,}' }); });
+const rwAsk = (id, text) => new Promise((res) => { rw.onmessage = (e) => { if (e.data.id === id) res(e.data); }; rw.postMessage({ id, text }); });
+const rep = await rwAsk(1, '{a:1,}'), empty = await rwAsk(2, '[1,,2]');
 rw.terminate();
 let repOk = false; try { repOk = JSON.stringify(JSON.parse(rep.text)) === '{"a":1}'; } catch { /* (not JSON) */ }
-ok(repOk && rep.droppedEmpty === true, 'worker repair');
+ok(repOk && empty.emptyAt === 3, 'worker repair');
 worker.terminate();
 
 // renderers: the tree view fetches descriptors through a query interface

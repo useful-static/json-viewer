@@ -171,6 +171,15 @@ export function startsAsJson(text) {
     else return text[i] === '{' || text[i] === '[';
   }
 }
+// rows of the same number of fields, 2 or more, at least 2 rows -- whatever
+// the first character (a .csv whose cells are bracketed: "[1],[2]\n[3],[4]")
+export function looksTabular(text) {
+  const s = text.replace(/^\ufeff/, '').trimStart();
+  if (!s) return false;
+  let rows;
+  try { rows = readRows(s, sniffDelimiter(s), 20); } catch { return false; }
+  return rows.length >= 2 && rows[0].length >= 2 && rows.every((r) => r.length === rows[0].length);
+}
 export function looksLikeCsv(text) {
   // (an Excel sep= line: a table, read past it -- a 3-column one was not one)
   if (SEP_LINE.test(text)) return true;

@@ -10,6 +10,12 @@ const MIN_COL = 48, MAX_COL = 320, PAD = 18; // px; PAD: a cell's padding + bord
 const SIZE_ROWS = 30; // rows a column's width is measured over (all 64 x 1000 columns: seconds)
 const COL_PAD = 4; // columns drawn past each side of the view
 
+// a header as the cells show text: hidden characters by code point, line
+// breaks and tabs as marks ("a\u200bb" and "ab" were two "ab" columns, the
+// RLO key read "live")
+const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff]/g;
+const shownKey = (k) => String(k).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
+
 export function createTable(container, opts = {}) {
   const query = opts.query;
   let parts = [];
@@ -20,7 +26,7 @@ export function createTable(container, opts = {}) {
   const cache = new Map();
   const inflight = new Set();
   let generation = 0;
-  let shownCols = 0, allCols = 0;
+  let shownCols = 0, allCols = 0, rowsMode = false;
 
   const head = document.createElement('div');
   head.className = 'table-head';
@@ -45,6 +51,14 @@ export function createTable(container, opts = {}) {
   head.setAttribute('role', 'row');
   head.setAttribute('aria-rowindex', '1');
   body.setAttribute('role', 'rowgroup'); layer.setAttribute('role', 'presentation'); spacer.setAttribute('role', 'presentation');
+  // a cell clicked: its item (and member) selected in the tree and code --
+  // the table only followed them
+  layer.addEventListener('click', (e) => {
+    const rowEl = e.target.closest && e.target.closest('.table-row'); if (!rowEl || !opts.onPick || !parts) return;
+    const row = Number(rowEl.getAttribute('aria-rowindex')) - 2, cellEl = e.target.closest('.table-td');
+    const j = cellEl ? Number(cellEl.getAttribute('aria-colindex')) - 1 : -1;
+    opts.onPick({ parts, row, col: j >= 0 && j < shownCols ? columns[j] : null, index: j, text: cellEl ? cellEl.textContent : '', rowsMode });
+  });
   body.addEventListener('scroll', () => { head.scrollLeft = body.scrollLeft; requestAnimationFrame(render); });
   // (the columns drawn are those in view: a wider pane shows more of them --
   // drawn again on a resize, not only on a scroll)
@@ -73,7 +87,7 @@ export function createTable(container, opts = {}) {
     const headFont = hcs.font || cellFont;
     const cls = spacing(bcs), hls = spacing(hcs);
     const widths = columns.map((c, j) => {
-      let w = textWidth(String(c), headFont, hls);
+      let w = textWidth(shownKey(c), headFont, hls);
       for (let i = 0; i < SIZE_ROWS; i++) { const row = cache.get(i); if (row && row[j] != null) w = Math.max(w, textWidth(String(row[j]).slice(0, 80), cellFont, cls)); }
       return Math.round(Math.min(MAX_COL, Math.max(MIN_COL, w + PAD)));
     });
@@ -93,7 +107,7 @@ export function createTable(container, opts = {}) {
       // (the "+N more columns" note is no column of the table, and a row holds
       // cells only: hidden there, said as the table's description)
       if (j < shownCols) { el.setAttribute('role', 'columnheader'); el.setAttribute('aria-colindex', String(j + 1)); } else el.setAttribute('aria-hidden', 'true');
-      el.textContent = c;
+      el.textContent = j < shownCols ? shownKey(c) : c; el.title = c; // (the whole name: a 200-character key was cut at 320 px)
       return el;
     }));
     if (columns.length > shownCols) container.setAttribute('aria-description', columns[columns.length - 1]); else container.removeAttribute('aria-description');
@@ -114,7 +128,7 @@ export function createTable(container, opts = {}) {
       // (a short window is the array's end: a total past it would ask for it again, and again)
       // (past the first TABLE_MAX_COLS: said, in a last header cell)
       const more = (res.columnsTotal || 0) - res.columns.length;
-      shownCols = res.columns.length; allCols = Math.max(res.columnsTotal || 0, res.columns.length);
+      shownCols = res.columns.length; rowsMode = !!res.rowsMode; allCols = Math.max(res.columnsTotal || 0, res.columns.length);
       columns = more > 0 ? res.columns.concat(`+${more.toLocaleString()} more columns — Export CSV has all`) : res.columns; total = res.rows.length < WINDOW ? Math.min(res.total, from + res.rows.length) : res.total;
       note.hidden = columns.length > 0;
       container.setAttribute('role', note.hidden ? 'table' : 'region'); // (the note is a paragraph: no child of a table)

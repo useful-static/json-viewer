@@ -21,7 +21,7 @@ import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
 import { loadYaml, yamlDocument, yamlEdit, yamlSplit, yamlLocate, pieceJob, runPieceJob, yamlJoin, formatYamlConverted, jsonToYaml, isYamlName, looksLikeYaml } from './yaml.js';
-import { csvToJson, looksLikeCsv, startsAsJson } from './csv-import.js';
+import { csvToJson, looksLikeCsv, looksTabular, startsAsJson } from './csv-import.js';
 import { PIECES_MIN } from './yaml-helpers.js';
 import { loadLib } from './lib-load.js';
 
@@ -493,19 +493,30 @@ const FREE = { [-1]: (x) => x === 0x37 || x === 0x39, [-2]: () => true, [-3]: (x
 // start,ok" starts as JSON too, and is a table; [{"a":1},] is JSON with a
 // problem, and as a table was "0 rows", the data gone)
 function isJson(t) { try { JSON.parse(t); return true; } catch { return false; } }
-function jsonish(t) { if (isJson(t)) return true; const s = t.trim(); const a = s.replace(/^\ufeff/, '')[0], z = s[s.length - 1]; return (a === '[' && z === ']') || (a === '{' && z === '}'); }
+// (and what follows the bracket is JSON's: a value or a key -- "[INFO]
+// start,ok ... [low]" and "{id},name ... {x}" end as they begin too, tables)
+function jsonish(t) {
+  if (isJson(t)) return true;
+  const s = t.replace(/^\ufeff/, '').trim(), a = s[0], z = s[s.length - 1];
+  if (!((a === '[' && z === ']') || (a === '{' && z === '}')) || looksTabular(s)) return false; // (rows of equal fields: a table)
+  const m = /^[[{]\s*([\s\S])/.exec(s); const b = m ? m[1] : '';
+  return a === '{' ? /["'}]/.test(b) : /[[{"'\]\d\-tfn]/.test(b);
+}
 // (random bytes: control characters AND high ones throughout -- text with
 // controls in it, a FileMaker CSV's \x0b, a JSON text sequence's RS, NUL
 // padding, is mostly ASCII, and was refused by the controls alone)
-// (or NULs among the text: a program, a database -- not NUL padding after it)
 function looksRandom(t) {
-  const s = t.slice(0, 4096).replace(/\0+$/, ''), n = s.length; let c = 0, h = 0, z = 0;
-  for (let i = 0; i < n; i++) { const x = s.charCodeAt(i); if (x === 0) z++; if ((x < 32 && x !== 9 && x !== 10 && x !== 13 && x !== 27) || x === 127) c++; else if (x >= 128) h++; }
-  return n > 0 && ((c / n > 0.02 && h / n > 0.2) || (n >= 64 && z / n > 0.05));
+  const n = Math.min(t.length, 4096); let c = 0, h = 0;
+  for (let i = 0; i < n; i++) { const x = t.charCodeAt(i); if ((x < 32 && x !== 9 && x !== 10 && x !== 13 && x !== 27) || x === 127) c++; else if (x >= 128) h++; }
+  return n > 0 && c / n > 0.02 && h / n > 0.2;
 }
 function binaryKind(b) {
   for (const [m, name] of MAGIC) if (b.length >= m.length && m.every((x, i) => (x < 0 ? FREE[x](b[i]) : b[i] === x))) return name;
   // (RIFF: a size in binary, then its form -- WEBP, WAVE, AVI)
+  // (a Windows program: MZ, and at the offset its header gives, PE\0\0 -- not
+  // MZ alone, two letters a table's first cell may be; NULs in text are no
+  // sign: NUL-separated Latin-1 records were refused by them)
+  if (b.length >= 64 && b[0] === 0x4d && b[1] === 0x5a) { const o = b[0x3c] | (b[0x3d] << 8) | (b[0x3e] << 16) | (b[0x3f] << 24); if (o > 0 && o + 4 <= b.length && b[o] === 0x50 && b[o + 1] === 0x45 && b[o + 2] === 0 && b[o + 3] === 0) return 'a Windows program'; }
   if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && /^(WEBP|WAVE|AVI )$/.test(String.fromCharCode(b[8], b[9], b[10], b[11]))) return 'a RIFF file (WebP, WAV, AVI)';
   // (other compressors -- only gzip is unpacked here: their bytes were shown
   // as Windows-1252 noise; a zlib stream's 2-byte header too)
