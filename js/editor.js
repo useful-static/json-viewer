@@ -336,6 +336,7 @@ export async function createEditor(container, opts = {}) {
     // the text the caller handed over, so the caller's copy is the document
     isFilling() { return filling; },
     hasChanges() { return !!pending; },
+    get composing() { return !!view.composing; }, // (an IME composition under way: its text not yet typed)
     length() { return view.state.doc.length; },
     // The pending edits as { base, len, changes: [[from, to, insert], ...] }
     // (positions in the base text, ascending; base/len are the lengths before

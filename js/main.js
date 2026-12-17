@@ -158,6 +158,8 @@ async function flushOnce() {
   if (!code || !code.isEditor) return;
   if (loading) { dropEdits(); return; }
   if (formatHold) return; // (held in the editor while the worker formats: doFormat sends them)
+  // (a composition under way: its text is not typed yet -- sent, the worker read "にほ" before the commit; its end sends, as onChange waits for it)
+  if (code.composing) { clearTimeout(editTimer); editTimer = setTimeout(sendEdits, 300); return; }
   const delta = code.takeChanges();
   if (!delta) return;
   editsSent++;
@@ -727,7 +729,7 @@ async function loadText1(text, opts) {
   // for the tests: which parser ran in the worker (wasm | js), and its ms
   Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps) });
   applyParsed(res, res.from ? res.text : text, opts);
-  state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; // (Download writes it back as lines while unedited)
+  state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ // (Download writes it back as lines while unedited)
   if (res.from) toldFrom(res.from);
   mark('jp:load-applied');
   return true;
@@ -746,7 +748,7 @@ function unwrapPasted(text) {
   if (/^\s*```/.test(head) && /```\s*$/.test(tail) && (m = /^\s*```[\w+-]*[ \t]*\r?\n([^]*?)\r?\n[ \t]*```\s*$/.exec(text)) && !/^[ \t]*```/m.test(m[1])) return { text: m[1], what: 'the ``` code fence around it' };
   if ((m = /^\s*\)\]\}'?,?[ \t]*\r?\n?/.exec(head)) && /^\s*[[{]/.test(text.slice(m[0].length, m[0].length + 64))) return { text: text.slice(m[0].length), what: `the ${m[0].trim()} prefix before it` };
   // (a call around JSON: what is inside must be JSON -- "Results ([a] and [b])" and two calls were cut into broken JSON)
-  if (/^\s*[A-Za-z_$][\w$.]*\s*\(\s*[[{]/.test(head) && /[\]}]\s*\)\s*;?\s*$/.test(tail)) { const a = text.indexOf('('), b = text.lastIndexOf(')'); try { JSON.parse(text.slice(a + 1, b)); } catch { return null; } return { text: text.slice(a + 1, b).trim(), what: `the ${text.slice(0, a).trim()}( … ) call around it` }; }
+  if (/^\s*[A-Za-z_$][\w$.]*\s*\(\s*[[{]/.test(head) && /[\]}]\s*\)\s*;?\s*$/.test(tail)) { const a = text.indexOf('('), b = text.lastIndexOf(')'); try { JSON.parse(text.slice(a + 1, b)); } catch { if (!/^\s*[A-Za-z_$][\w$.]*\(/.test(head) || /\)\s*;?\s*[A-Za-z_$][\w$.]*\s*\(/.test(text.slice(a + 1, b))) return null; } /* (not JSON inside: still a callback's, written name( -- broken JSON or JSON Lines in it shown as such -- but no second call) */ return { text: text.slice(a + 1, b).trim(), what: `the ${text.slice(0, a).trim()}( … ) call around it` }; }
   return null;
 }
 const loadPasted = (text) => {
@@ -782,7 +784,19 @@ function renderLint() {
     // a line break there; the editor makes every break a \n)
     const lc = !code.isEditor && code.lineCol && e.offset != null ? code.lineCol(e.offset) : e;
     li.textContent = `${e.severity === 'warning' ? '⚠' : '✕'} line ${lc.line}, col ${lc.col}: ${e.message}`;
-    actionable(li, () => { code.scrollToOffset(e.offset); code.selectRange(e.offset, e.offset + 1); });
+    // (typed since the list: its place there -- the edit sent and read first, the
+    // same problem then; the old offset put the caret inside the new text)
+    actionable(li, async () => {
+      let off = e.offset;
+      if (code.isEditor && code.hasChanges && code.hasChanges()) {
+        const i = errs.indexOf(e);
+        await sendEdits();
+        const e2 = state.errors && state.errors[i];
+        if (!e2 || e2.message !== e.message) { tell('the problems changed with the edit — the list is new'); return; }
+        off = e2.offset;
+      }
+      code.scrollToOffset(off); code.selectRange(off, off + 1);
+    });
     return li;
   }));
   // (one Tab stop, arrows within: each of 200 problems was a stop between the
@@ -823,7 +837,7 @@ async function loadBytes1(src, opts, failed) {
     if (host) { hideTell('fetching…'); askLocal(host, res.finalUrl, opts.path, true); return false; }
   }
   applyParsed(res, res.text, opts);
-  state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; if (res.from) toldFrom(res.from);
+  state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ if (res.from) toldFrom(res.from);
   else if (res.encoding === 'utf-8') tell(`not valid UTF-8: ${res.badBytes.toLocaleString()} bad byte${res.badBytes === 1 ? '' : 's'} shown as �`, 8000);
   else if (res.encoding) tell(`not UTF-8: read as ${res.encoding} — Download saves it as UTF-8`, 8000);
   mark('jp:load-applied');
@@ -1037,7 +1051,7 @@ async function doFormat(minify) {
 }
 // (a nesting past the parser's limit is no problem to fix: said as the limit)
 function fixFirst() {
-  const deep = (state.errors || []).find((e) => /^nesting deeper than/.test(e.message));
+  const errs = (state.errors || []).filter((e) => e.severity === 'error'), deep = errs.length === 1 && /^nesting deeper than/.test(errs[0].message) ? errs[0] : null; // (the only error: a syntax one beside it is to fix)
   const n = deep && /\d+/.exec(deep.message);
   return n ? `cannot format: the document nests deeper than ${n[0]} levels, the most this page reads` : 'fix the problems listed before formatting';
 }
@@ -1095,7 +1109,7 @@ async function formatOnce(minify) {
   }
   // (read-only -- past the editor's size: its text before kept, as a
   // Repair's, for Ctrl+Z; nothing could undo a 12 MB Format)
-  const before = code.isEditor ? null : { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind };
+  const before = code.isEditor ? null : { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind, unsaved: docUnsaved() };
   // (nothing changed -- a minified text minified: said, and no copy kept for an Undo of nothing)
   // (a CRLF one too: the worker's text has LF)
   // (all CRLF: a mixed one is made CRLF by a Format)
@@ -1331,14 +1345,19 @@ function asLoaded(t, { bom = false } = {}) {
   return bom && state.bom ? '\uFEFF' + out : out;
 }
 // (a JSON Lines file unedited: its lines back, as opened -- it went out as a .json array; the brackets and commas jsonlToJson added taken off)
-function jsonlBack(t) {
-  const crlf = t.includes('\r\n'), lines = t.replace(/\r?\n\]$/, '').replace(/\]$/, '').split(/\r?\n/);
+// (each line end as it was; the "]" alone off the end, with the line end
+// added before it when the file had no final one -- "[1,2]\n[3,4]\n" lost
+// its last "]")
+function jsonlBack(t, endNl) {
+  t = t.slice(0, -1);
+  if (!endNl) t = t.replace(/\r?\n$/, '');
+  const parts = t.split(/(\r?\n)/); // (lines at even places, their ends between)
   let last = -1;
-  for (let i = 0; i < lines.length; i++) if (lines[i].trim()) { if (last < 0) lines[i] = lines[i].replace(/^(\s*)\[/, '$1'); last = i; }
-  for (let i = 0; i < last; i++) if (lines[i].trim()) lines[i] = lines[i].replace(/,(\s*)$/, '$1');
-  return lines.join(crlf ? '\r\n' : '\n') + (crlf ? '\r\n' : '\n');
+  for (let i = 0; i < parts.length; i += 2) if (parts[i].trim()) { if (last < 0) parts[i] = parts[i].replace(/^(\s*)\[/, '$1'); last = i; }
+  for (let i = 0; i < last; i += 2) if (parts[i].trim()) parts[i] = parts[i].replace(/,(\s*)$/, '$1');
+  return parts.join('');
 }
-function doDownload() { if (!haveDoc()) return; keptText = currentText(); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs))) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.bom ? '\ufeff' : '') + jsonlBack(state.jsonlAs), 'application/x-ndjson', `${docBase()}.${ext}`); return; } if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + (/\.yml(?:\.gz)?$/i.test(docName() || '') ? '.yml' : '.yaml')); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else { const ext = (/\.(jsonc|json5)(\.gz)?$/i.exec(docName() || '') || [])[1]; saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.' + (ext && state.hasError ? ext.toLowerCase() : 'json')); } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
+function doDownload() { if (!haveDoc()) return; keptText = currentText(); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs))) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + jsonlBack(state.jsonlAs, state.jsonlFrom.endNl), 'application/x-ndjson', `${docBase()}.${ext}`); return; } if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + (/\.yml(?:\.gz)?$/i.test(docName() || '') ? '.yml' : '.yaml')); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else { const ext = (/\.(jsonc|json5)(\.gz)?$/i.exec(docName() || '') || [])[1]; saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.' + (ext && state.hasError ? ext.toLowerCase() : 'json')); } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
 // the document in the other language: a JSON one as YAML (worker: yaml.js
 // jsonToYaml; numbers as written, an exponent as YAML 1.1 reads it too), a YAML one as the JSON it converts to
 async function doExportYaml() {
@@ -1750,7 +1769,7 @@ async function doRepair() {
   if (!state.hasError) { tell(state.errorsTotal ? 'nothing to repair — the JSON parses; the problems listed are warnings' : 'nothing to repair — the document is valid'); return; }
   // (values JSON has not, turned into others by the repair: said)
   const orig0 = currentText();
-  const before = code.isEditor ? null : { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind }; // (its line ends as it came)
+  const before = code.isEditor ? null : { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind, unsaved: docUnsaved() }; // (its line ends as it came)
   const sent0 = editsSent;
   if (state.kind === 'yaml') { tell('Repair is for JSON; YAML problems are listed in Problems'); return; }
   let res, rep;
@@ -1830,8 +1849,11 @@ function repairText(text, gen) {
 const isTextControl = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
 function undoRepair() {
   const p = preRepair; preRepair = null;
+  // (the change undone is not kept for Back as unsaved -- it asked on leaving
+  // after the Undo, and after New -- and the text back is as unsaved as it was)
+  if (p) typedDoc = false;
   // (said: 30 MB put back in silence, the "formatted" message still up)
-  if (p) Promise.resolve(loadText(p.text, { name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml', bom: p.bom })).then((ok) => { if (ok) tell('undone — the document as it was before'); }); // (a YAML document back as YAML)
+  if (p) Promise.resolve(loadText(p.text, { name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml', bom: p.bom })).then((ok) => { if (ok) { if (p.unsaved) typedDoc = true; tell('undone — the document as it was before'); } }); // (a YAML document back as YAML)
   return !!p;
 }
 function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden; if (!p.hidden) $('jpathinput').focus(); syncPressed(); }
@@ -1978,7 +2000,7 @@ async function runJq(retried = null) {
     // (typed into since jq ran: the result is the old text's -- applied, the
     // typing went, silently)
     if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { tell('the document changed since jq ran — run it again'); return; }
-    const before = { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind };
+    const before = { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind, unsaved: docUnsaved() };
     // (the document's name and line ends: saved as "jq result.json", LF, from a CRLF file; and the result is nowhere else -- leaving asks)
     const crlf = state.crlf && before.kind !== 'yaml', out = resultDocument(vals);
     loadText(crlf ? out.replace(/\r?\n/g, '\r\n') : out, { name: before.name ?? 'jq result', nameUrl: before.nameUrl }).then((ok) => { if (ok) { typedDoc = true; preRepair = before; preRepair.after = currentText(); tell('replaced' + (before.kind === 'yaml' ? ' (as JSON: jq writes JSON)' : '') + (vals.length > 1 ? ` (its ${vals.length.toLocaleString()} outputs as one array)` : '') + ' — Ctrl+Z puts the document back', 8000); } }); // (numbers as jq wrote them)
@@ -2452,6 +2474,9 @@ window.addEventListener('keydown', (e) => {
   }
   else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); doDownload(); }
   else if (mod && !e.shiftKey && e.key.toLowerCase() === 'z' && code && preRepair && (code.isEditor ? $('code').contains(document.activeElement) || (!isTextControl(document.activeElement) && currentText() === preRepair.after) : !isTextControl(document.activeElement))) { e.preventDefault(); undoRepair(); } // (a box's own Ctrl+Z is its typing's; the editor's, past its own history -- it undid nothing, and let the key by)
+  // (the editor's own Undo/Redo from the tree or a panel -- as the buttons: a Repair's Ctrl+Z did nothing unless the editor had the focus)
+  else if (mod && e.key.toLowerCase() === 'z' && code && code.isEditor && !$('code').contains(document.activeElement) && !isTextControl(document.activeElement)) { e.preventDefault(); if (e.shiftKey) doRedo(); else doUndo(); }
+  else if (mod && !e.shiftKey && e.key.toLowerCase() === 'y' && code && code.isEditor && !$('code').contains(document.activeElement) && !isTextControl(document.activeElement)) { e.preventDefault(); doRedo(); }
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); doFormat(true); }
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); doCopy(); }
   else if (e.key === 'Escape') {

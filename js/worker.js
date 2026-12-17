@@ -205,7 +205,7 @@ async function fetchBytes(url) {
       try { got = await reader.read(); } catch (err) {
         // (a body the browser could not unpack: "network error" said nothing of why)
         const enc = (res.headers.get('Content-Encoding') || '').trim().toLowerCase();
-        if (enc && enc !== 'identity' && !ac.signal.aborted && err && err.name === 'TypeError') throw refuse(`the server's ${enc} compression is broken — the browser could not unpack what it sent${total ? ` (stopped after ${total.toLocaleString('en-US')} bytes)` : ''}`);
+        if (enc && enc !== 'identity' && !total && !ac.signal.aborted && err && err.name === 'TypeError') throw refuse(`the server's ${enc} compression is broken — the browser could not unpack what it sent`); // (at the start only: a connection dropped midway is that, not the compression)
         throw err;
       }
       const { done, value } = got;
@@ -610,9 +610,9 @@ async function convertIn(data, t) {
   const seq = !data.csv && !data.yaml && t.charCodeAt(0) === 0x1e;
   if (seq) t = t.replace(/^\u001e/gm, '');
   if (data.jsonl && !data.csv && !data.yaml && looksLikeJsonl(t, !!data.jsonlHint)) {
-    const c = jsonlToJson(t.replace(/^\uFEFF/, ''));
+    const bom = t.charCodeAt(0) === 0xfeff, c = jsonlToJson(bom ? t.slice(1) : t);
     if (c.text.length > MAX_TEXT) throw new Error(`JSON Lines: as JSON, ${tooLarge(c.text.length)}`);
-    return { text: c.text, from: { kind: 'JSON Lines', rows: c.values } };
+    return { text: c.text, from: { kind: 'JSON Lines', rows: c.values, bom, endNl: /\n$/.test(t) } }; // (its BOM and final line end: Download writes it back as it was)
   }
   if (seq) return { text: t };
   if (data.csv) {
