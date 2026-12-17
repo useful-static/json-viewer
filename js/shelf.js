@@ -74,11 +74,11 @@ async function tx(mode, fn, stores = STORE) {
   } finally { db.close(); }
 }
 
-// kind: 'yaml' | 'json' (a record saved before kinds is JSON). (The id: two
+// kind: 'yaml' | 'json' | 'jsonl' (a record saved before kinds is JSON; 'jsonl', a JSON Lines file's own lines). (The id: two
 // saves of one name in one millisecond are two documents, not one.)
-export async function shelfSave(name, text, kind = 'json', { bom = false } = {}) {
+export async function shelfSave(name, text, kind = 'json', { bom = false, savedAt = Date.now() } = {}) { // (savedAt: an Undo of a delete puts back its own date)
   const id = (name || 'document') + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
-  const doc = { id, name: name || 'document', text, kind, savedAt: Date.now(), ...(bom ? { bom: true } : {}) }; // (a BOM file's mark kept: reopened, Download wrote it without)
+  const doc = { id, name: name || 'document', text, kind, savedAt, ...(bom ? { bom: true } : {}) }; // (a BOM file's mark kept: reopened, Download wrote it without)
   await tx('readwrite', ([d, m]) => { m.put(metaOf(doc)); return d.put(doc); }, [STORE, META]);
   changed();
   return id;

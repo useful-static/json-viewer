@@ -369,7 +369,7 @@ function openerOf(el) {
 function focusPanel(id) {
   const p = $(id);
   if (document.activeElement && document.activeElement !== document.body && !p.contains(document.activeElement)) opener.set(id, openerOf(document.activeElement));
-  const f = p.querySelector('input:not([readonly]), textarea') || p.querySelector('button'); // (a field first: × came first in the document, and Enter there closed the shelf)
+  const f = p.querySelector('input:not([readonly]), textarea:not([readonly])') || p.querySelector('button'); // (the schema shown read-only is no field to type in) // (a field first: × came first in the document, and Enter there closed the shelf)
   if (f) f.focus();
 }
 // Undo/Redo only act in edit mode; they show (and work) only while editing.
@@ -625,12 +625,15 @@ function applyParsed(res, text, opts = {}) {
 let loadDone = null;
 // (a load from the start page, read-only: the focus was on its card, hidden
 // now -- to the body, Tab starting over at the top; the document's view takes it)
-function focusLoaded() {
+function focusLoaded(text = null) {
   const a = document.activeElement;
   if (a && a !== document.body && !$('empty').contains(a)) return;
+  // (the paste box typed into while another document loaded -- a ?src= link: left there; keys went to the tree)
+  if (a && a.id === 'paste' && a.value.trim() && (text == null || a.value.trim() !== text.trim())) return;
   for (const id of ['tree', 'code']) { const el = $(id); if (el && el.getClientRects().length && !el.closest('[hidden]')) { el.focus(); return; } }
 }
 function loadBusy(label, stoppable = false) {
+  $('status').setAttribute('aria-live', 'polite');
   const d1 = busyAfter($('status'), label, 150, $('loadbar'));
   const d2 = !$('empty') || $('empty').hidden ? () => {} : ($('emptystop').hidden = !stoppable, busyAfter($('emptybusytext'), label, 150));
   const done = () => { d1(); d2(); $('emptystop').hidden = true; if (loadDone === done) loadDone = null; };
@@ -640,6 +643,7 @@ function loadBusy(label, stoppable = false) {
 $('emptystop').addEventListener('click', () => { worker.postMessage({ cmd: 'abortFetch', why: 'stopped' }); $('emptystop').hidden = true; });
 // a worker request the user waits on: the loader (busy.js) if it runs long
 async function work(label, cmd, data) {
+  $('status').setAttribute('aria-live', 'polite'); // (said again: typing left the bar silent, and "writing YAML…" after it unsaid)
   const done = busyAfter($('status'), label, 150, $('loadbar'));
   try { return await ask(cmd, data); } finally { done(); }
 }
@@ -718,7 +722,7 @@ function keepShown() {
   const dirty = docUnsaved(), orig = dirty ? (typedDoc ? '' : state.orig ?? '') : undefined;
   // (an edited one kept whatever its size, and dropped last: a 9 MB edit, or
   // one under 8 pastes after it, went unasked)
-  if (text && (dirty || text.length <= ENTRY_MAX)) entryDocs.set(shownEntry, { text, bom: state.bom, kind: state.kind, name: state.name, nameUrl: state.nameUrl, parts: state.selectedParts ? [...state.selectedParts] : [], dirty, orig, pos: posOf.get(shownEntry) ?? shownPos }); // (and the node selected)
+  if (text && (dirty || text.length <= ENTRY_MAX)) entryDocs.set(shownEntry, { text, bom: state.bom, kind: state.kind, name: state.name, nameUrl: state.nameUrl, parts: state.selectedParts ? [...state.selectedParts] : [], dirty, orig, pos: posOf.get(shownEntry) ?? shownPos, jsonlAs: state.jsonlAs, jsonlFrom: state.jsonlFrom }); // (and the node selected; a JSON Lines file's lines, for Download)
   while (entryDocs.size > ENTRY_KEEP) {
     let drop = null;
     for (const [id, e] of entryDocs) if (!e.dirty) { drop = id; break; }
@@ -738,7 +742,7 @@ async function loadText1(text, opts) {
   // for the tests: which parser ran in the worker (wasm | js), and its ms
   Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps) });
   applyParsed(res, res.from ? res.text : text, opts);
-  focusLoaded(); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ // (Download writes it back as lines while unedited)
+  focusLoaded(text); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ // (Download writes it back as lines while unedited)
   if (res.from) toldFrom(res.from);
   mark('jp:load-applied');
   return true;
@@ -758,7 +762,7 @@ function unwrapPasted(text) {
   if (/^\s*```/.test(head) && /```\s*$/.test(tail) && (m = /^\s*```[\w+-]*[ \t]*\r?\n([^]*?)\r?\n[ \t]*```\s*$/.exec(text)) && !/^[ \t]*```/m.test(m[1])) return { text: m[1], what: 'the ``` code fence around it' };
   if ((m = /^\s*\)\]\}'?,?[ \t]*\r?\n?/.exec(head)) && /^\s*[[{]/.test(text.slice(m[0].length, m[0].length + 64))) return { text: text.slice(m[0].length), what: `the ${m[0].trim()} prefix before it` };
   // (a call around JSON: what is inside must be JSON -- "Results ([a] and [b])" and two calls were cut into broken JSON)
-  if (/^\s*[A-Za-z_$][\w$.]*\s*\(\s*[[{]/.test(head) && /[\]}]\s*\)\s*;?\s*$/.test(tail)) { const a = text.indexOf('('), b = text.lastIndexOf(')'); try { JSON.parse(text.slice(a + 1, b)); } catch { const inner = text.slice(a + 1, b).trim(); if (!/^\s*[A-Za-z_$][\w$.]*\(\s*\{/.test(head) || !inner.endsWith('}') || /\)\s*[-+*/%,;|&]?\s*[A-Za-z_$][\w$.]*\s*\(/.test(inner)) return null; } /* (an object's only: "f([1,2]) + g([3])" and a CSV "id([x],…)" were cut) */ /* (not JSON inside: still a callback's, written name( -- broken JSON or JSON Lines in it shown as such -- but no second call) */ return { text: text.slice(a + 1, b).trim(), what: `the ${text.slice(0, a).trim()}( … ) call around it` }; }
+  if (/^\s*[A-Za-z_$][\w$.]*\s*\(\s*[[{]/.test(head) && /[\]}]\s*\)\s*;?\s*$/.test(tail)) { const a = text.indexOf('('), b = text.lastIndexOf(')'); try { JSON.parse(text.slice(a + 1, b)); } catch { const inner = text.slice(a + 1, b).trim(); if (!/^\s*[A-Za-z_$][\w$.]*\(\s*\{/.test(head) || !inner.endsWith('}') || /\)\s*[-+*/%,;|&^<>!=?:]*\s*[A-Za-z_$][\w$.]*\s*\(/.test(inner)) return null; } /* (an object's only: "f([1,2]) + g([3])" and a CSV "id([x],…)" were cut) */ /* (not JSON inside: still a callback's, written name( -- broken JSON or JSON Lines in it shown as such -- but no second call) */ return { text: text.slice(a + 1, b).trim(), what: `the ${text.slice(0, a).trim()}( … ) call around it` }; }
   return null;
 }
 const loadPasted = (text) => {
@@ -999,6 +1003,7 @@ async function onNav1() {
     if (await asLoad(() => loadText1(kept.text, { yaml: kept.kind === 'yaml', name: kept.name ?? undefined, nameUrl: kept.nameUrl, parts: kept.parts, bom: kept.bom }))) {
       shownEntry = id; posOf.set(id, kept.pos);
       if (kept.dirty) { state.orig = kept.orig; typedDoc = false; keptText = null; } // (still edited: leaving asks)
+      if (kept.jsonlFrom) { state.jsonlAs = kept.jsonlAs; state.jsonlFrom = kept.jsonlFrom; } // (Back to a JSON Lines file: it downloaded as a .json array)
     }
   } else if (frag) {
     navLoad = true;
@@ -1050,6 +1055,7 @@ async function boot() {
   const url = params.get('src') || params.get('url');
   if (url) { openSrc(url, params.get('path')); return; }
   $('empty').hidden = false;
+  if (history.state && history.state.jp) notKept(history.state.jp); // (reloaded on a document's entry: said, as Back to one says -- an empty page, no word)
 }
 
 // -- actions ---------------------------------------------------------------
@@ -2144,7 +2150,7 @@ async function refreshShelf() {
   if (shelfUndo) {
     const li = document.createElement('li'), u = document.createElement('button'), rec = shelfUndo;
     u.textContent = `Undo delete of ${plainName(rec.name) || 'document'}`; u.dataset.id = 'undo';
-    u.addEventListener('click', async () => { shelfUndo = null; try { await shelfSave(rec.name, rec.text, rec.kind || 'json', { bom: !!rec.bom }); tell(`put back ${plainName(rec.name) || 'document'}`); } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); });
+    u.addEventListener('click', async () => { shelfUndo = null; try { await shelfSave(rec.name, rec.text, rec.kind || 'json', { bom: !!rec.bom, savedAt: rec.savedAt }); tell(`put back ${plainName(rec.name) || 'document'}`); } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); });
     li.append(u); box.append(li);
   }
   if (!items.length) { box.append(fineLi('no saved documents')); return; }
@@ -2157,7 +2163,7 @@ async function refreshShelf() {
       if (gen !== loadGen) return;
       if (!rec) { tell('that document is no longer on the shelf'); refreshShelf(); return; }
       if (typeof rec.text !== 'string') { tell('that shelf entry holds no document — it may be from an older version; delete it'); return; }
-      loadText(rec.text, { name: rec.name ?? undefined, yaml: rec.kind === 'yaml', bom: !!rec.bom }); $('shelfpanel').hidden = true; syncPressed(); $('tree').focus();
+      loadText(rec.kind === 'jsonl' && rec.bom ? '\ufeff' + rec.text : rec.text, { name: rec.name ?? undefined, yaml: rec.kind === 'yaml', jsonl: rec.kind === 'jsonl', bom: !!rec.bom }); $('shelfpanel').hidden = true; syncPressed(); $('tree').focus();
     });
     const del = document.createElement('button'); del.dataset.id = it.id; del.textContent = '×'; del.className = 'x'; del.setAttribute('aria-label', 'Delete ' + (plainName(it.name) || 'document'));
     del.addEventListener('click', async () => { try { const rec = await shelfLoad(it.id).catch(() => null); await shelfDelete(it.id); shelfUndo = rec && typeof rec.text === 'string' ? rec : null; tell(`deleted ${plainName(it.name) || 'document'} from the shelf${shelfUndo ? ' — Undo at the top of the list' : ''}`); } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); const box = $('shelflist'); if (box.querySelector('button')) { box.tabIndex = -1; box.focus(); } else $('shelfname').focus(); }); // (none left: the name field, not an empty list; the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
@@ -2182,7 +2188,9 @@ function shelfError(err) {
 async function doShelfSave() {
   if (!state.len) { tell('no document open — open, paste or drop one first'); return; }
   const name = $('shelfname').value.trim() || 'document';
-  try { const kept = currentText(); await shelfSave(name, asLoaded(kept), state.kind, { bom: !!state.bom }); keptText = kept; tell('saved to shelf'); refreshShelf(); } catch (err) { tell('shelf: ' + shelfError(err)); }
+  // (a JSON Lines file unedited: its lines, as Download writes them -- reopened it was a .json array)
+  const asJsonl = state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs));
+  try { const kept = currentText(); await shelfSave(name, asJsonl ? jsonlBack(state.jsonlAs, state.jsonlFrom.endNl) : asLoaded(kept), asJsonl ? 'jsonl' : state.kind, { bom: asJsonl ? !!state.jsonlFrom.bom : !!state.bom }); keptText = kept; tell('saved to shelf'); refreshShelf(); } catch (err) { tell('shelf: ' + shelfError(err)); }
 }
 
 // -- theme / help / tell ---------------------------------------------------
@@ -2313,7 +2321,7 @@ $('lintlist').addEventListener('keydown', (e) => {
   for (const li of l) li.tabIndex = li === l[n] ? 0 : -1;
   l[n].focus();
 });
-$('linttoggle').addEventListener('click', () => { $('lintlist').hidden = !$('lintlist').hidden; $('linttoggle').setAttribute('aria-expanded', String(!$('lintlist').hidden)); });
+$('linttoggle').addEventListener('click', () => { $('lintlist').hidden = !$('lintlist').hidden; $('linttoggle').setAttribute('aria-expanded', String(!$('lintlist').hidden && !$('lint').hidden)); }); // (as shown: no problems, nothing expanded)
 $('emptyopen').addEventListener('click', () => $('file').click());
 $('emptyurl').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('emptyurlgo').click(); } }); // (Enter in the box: it did nothing)
 $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sample.json' }));

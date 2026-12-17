@@ -294,18 +294,20 @@ export function refFanOut(s) {
     // to every name in it: a new map a sibling -- allOf of 500 with 200 names
     // each -- took 19 s and 200 MB. A name not in it: the rest's. Past
     // NAMES_MAX names, every name read as the most of them)
-    let here = 1, M = null, owned = false, off = 0, rest = 0, arr = 0, flat = false;
+    let here = 1, M = null, owned = false, off = 0, rest = 0, arr = 0, flat = false, top = 0, seen = null; // (flat: top, the most of any name listed -- seen -- and rest, one not)
     const plus = (n2, r2, a2) => {
-      if (n2 && flat) { let m = 0; for (const x of n2.values()) if (x > m) m = x; rest = cap(rest + Math.max(r2, m)); arr = cap(arr + a2); return; }
+      // (a sibling after the collapse: its names on what they had -- the most, if listed before; the rest's, if not -- each sibling's most added up made 100 x 100 names 100001 for 2557)
+      if (n2 && flat) { let t2 = top + r2; for (const [k, x] of n2) { const b = seen.has(k) ? top : rest; if (b + x > t2) t2 = b + x; seen.add(k); } top = cap(t2); rest = cap(rest + r2); arr = cap(arr + a2); return; }
       if (n2) {
         if (!M && rest === 0 && off === 0) { M = n2; owned = false; off = -r2; } // (the first taken as it is, shared: its names are n2's, not n2's plus r2)
         else {
           if (!owned) { const c = new Map(); if (M) for (const [k, x] of M) c.set(k, x); M = c; owned = true; }
           for (const [k, x] of n2) M.set(k, (M.has(k) ? M.get(k) : rest - off) + x - r2);
-          if (M.size > NAMES_MAX) { let m = -Infinity; for (const x of M.values()) if (x > m) m = x; const top = cap(Math.max(rest + r2, m + off + r2)); M = null; flat = true; rest = top; arr = cap(arr + a2); return; }
+          if (M.size > NAMES_MAX) { let m = -Infinity; for (const x of M.values()) if (x > m) m = x; top = cap(m + off + r2); seen = new Set(M.keys()); M = null; flat = true; rest = cap(rest + r2); arr = cap(arr + a2); return; }
         }
       }
       if (M) off += r2;
+      if (flat) top = cap(top + r2);
       rest = cap(rest + r2); arr = cap(arr + a2);
     };
     const namesOut = () => { if (!M) return null; if (off === 0) return M; const o = new Map(); for (const [k, x] of M) o.set(k, cap(x + off)); return o; };
@@ -339,7 +341,7 @@ export function refFanOut(s) {
       }
     }
     open.delete(v); depth--;
-    const res = { here, names: namesOut(), rest, arr, deep: 0 };
+    const res = { here, names: namesOut(), rest: flat ? Math.max(rest, top) : rest, arr, deep: 0 };
     res.deep = deepOf(res);
     memo.set(v, res);
     return res;
