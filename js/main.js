@@ -350,7 +350,7 @@ function initA11y() {
   $('searchinput').setAttribute('aria-label', 'Fuzzy search keys and values');
   $('searchresults').setAttribute('aria-label', 'Search results');
   $('help').setAttribute('aria-label', 'Help');
-  $('linttoggle').setAttribute('aria-expanded', 'true');
+  $('linttoggle').setAttribute('aria-expanded', 'false'); // (no problems shown yet: renderLint says when there are)
   // (named by their placeholder alone, which goes as one types)
   const LABELS = { paste: 'Paste a JSON or YAML document', emptyurl: 'Address of a JSON document to open', validatetext: 'JSON Schema to validate against', jpathinput: 'JSONPath query', jqinput: 'jq filter', difftext: 'Second document to compare with', shareurl: 'Share link', shelfname: 'Name to save the document under' };
   for (const [id, label] of Object.entries(LABELS)) if ($(id) && !$(id).getAttribute('aria-label')) $(id).setAttribute('aria-label', label);
@@ -369,7 +369,7 @@ function openerOf(el) {
 function focusPanel(id) {
   const p = $(id);
   if (document.activeElement && document.activeElement !== document.body && !p.contains(document.activeElement)) opener.set(id, openerOf(document.activeElement));
-  const f = p.querySelector('input:not([readonly]), textarea, button');
+  const f = p.querySelector('input:not([readonly]), textarea') || p.querySelector('button'); // (a field first: × came first in the document, and Enter there closed the shelf)
   if (f) f.focus();
 }
 // Undo/Redo only act in edit mode; they show (and work) only while editing.
@@ -514,6 +514,8 @@ function applyParsed(res, text, opts = {}) {
   // said the same line ten times)
   const st = (state.kind === 'yaml' ? 'YAML · ' : '') + `${fmtBytes(res.stats.bytes)} · ${res.stats.nodes.toLocaleString()} node${res.stats.nodes === 1 ? '' : 's'} · depth ${res.stats.depth}` +
     (state.errorsTotal ? ` · ${state.errorsTotal.toLocaleString()} problem${state.errorsTotal > 1 ? 's' : ''}` : ' · valid');
+  // (typing: the bar written, not said -- a reader heard the size after every key; a load, a Format, said)
+  $('status').setAttribute('aria-live', opts.fromEdit ? 'off' : 'polite');
   if ($('status').textContent !== st) $('status').textContent = st;
   // (the document's name: kept across a Format, a Repair or an edit -- it
   // named the shelf entry and the downloads; a new load without one has none)
@@ -621,6 +623,13 @@ function applyParsed(res, text, opts = {}) {
 // the status bar is in the hidden viewer there: a 30 s hang said nothing
 // (New while one loads: its busy line and bar gone with it -- they stayed until the worker finished)
 let loadDone = null;
+// (a load from the start page, read-only: the focus was on its card, hidden
+// now -- to the body, Tab starting over at the top; the document's view takes it)
+function focusLoaded() {
+  const a = document.activeElement;
+  if (a && a !== document.body && !$('empty').contains(a)) return;
+  for (const id of ['tree', 'code']) { const el = $(id); if (el && el.getClientRects().length && !el.closest('[hidden]')) { el.focus(); return; } }
+}
 function loadBusy(label, stoppable = false) {
   const d1 = busyAfter($('status'), label, 150, $('loadbar'));
   const d2 = !$('empty') || $('empty').hidden ? () => {} : ($('emptystop').hidden = !stoppable, busyAfter($('emptybusytext'), label, 150));
@@ -729,7 +738,7 @@ async function loadText1(text, opts) {
   // for the tests: which parser ran in the worker (wasm | js), and its ms
   Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps) });
   applyParsed(res, res.from ? res.text : text, opts);
-  state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ // (Download writes it back as lines while unedited)
+  focusLoaded(); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ // (Download writes it back as lines while unedited)
   if (res.from) toldFrom(res.from);
   mark('jp:load-applied');
   return true;
@@ -739,6 +748,7 @@ async function loadText1(text, opts) {
 // (JSON as it is often copied: in a Markdown code fence, behind an XSSI
 // guard ")]}'", or as a JSONP call -- read as CSV, as YAML, as broken; the
 // wrapping taken off and said, the JSON inside opened)
+let lintClick = 0;
 let unwrapNote = null; // (an unwrapped paste's note, said with a conversion's: the CSV one was overwritten)
 function unwrapPasted(text) {
   if (text.length > 64 << 20) return null;
@@ -748,7 +758,7 @@ function unwrapPasted(text) {
   if (/^\s*```/.test(head) && /```\s*$/.test(tail) && (m = /^\s*```[\w+-]*[ \t]*\r?\n([^]*?)\r?\n[ \t]*```\s*$/.exec(text)) && !/^[ \t]*```/m.test(m[1])) return { text: m[1], what: 'the ``` code fence around it' };
   if ((m = /^\s*\)\]\}'?,?[ \t]*\r?\n?/.exec(head)) && /^\s*[[{]/.test(text.slice(m[0].length, m[0].length + 64))) return { text: text.slice(m[0].length), what: `the ${m[0].trim()} prefix before it` };
   // (a call around JSON: what is inside must be JSON -- "Results ([a] and [b])" and two calls were cut into broken JSON)
-  if (/^\s*[A-Za-z_$][\w$.]*\s*\(\s*[[{]/.test(head) && /[\]}]\s*\)\s*;?\s*$/.test(tail)) { const a = text.indexOf('('), b = text.lastIndexOf(')'); try { JSON.parse(text.slice(a + 1, b)); } catch { if (!/^\s*[A-Za-z_$][\w$.]*\(/.test(head) || /\)\s*;?\s*[A-Za-z_$][\w$.]*\s*\(/.test(text.slice(a + 1, b))) return null; } /* (not JSON inside: still a callback's, written name( -- broken JSON or JSON Lines in it shown as such -- but no second call) */ return { text: text.slice(a + 1, b).trim(), what: `the ${text.slice(0, a).trim()}( … ) call around it` }; }
+  if (/^\s*[A-Za-z_$][\w$.]*\s*\(\s*[[{]/.test(head) && /[\]}]\s*\)\s*;?\s*$/.test(tail)) { const a = text.indexOf('('), b = text.lastIndexOf(')'); try { JSON.parse(text.slice(a + 1, b)); } catch { const inner = text.slice(a + 1, b).trim(); if (!/^\s*[A-Za-z_$][\w$.]*\(\s*\{/.test(head) || !inner.endsWith('}') || /\)\s*[-+*/%,;|&]?\s*[A-Za-z_$][\w$.]*\s*\(/.test(inner)) return null; } /* (an object's only: "f([1,2]) + g([3])" and a CSV "id([x],…)" were cut) */ /* (not JSON inside: still a callback's, written name( -- broken JSON or JSON Lines in it shown as such -- but no second call) */ return { text: text.slice(a + 1, b).trim(), what: `the ${text.slice(0, a).trim()}( … ) call around it` }; }
   return null;
 }
 const loadPasted = (text) => {
@@ -784,15 +794,20 @@ function renderLint() {
     // a line break there; the editor makes every break a \n)
     const lc = !code.isEditor && code.lineCol && e.offset != null ? code.lineCol(e.offset) : e;
     li.textContent = `${e.severity === 'warning' ? '⚠' : '✕'} line ${lc.line}, col ${lc.col}: ${e.message}`;
+    li.setAttribute('aria-label', `${e.severity === 'warning' ? 'warning' : 'error'}, line ${lc.line}, column ${lc.col}: ${e.message}`); // (the glyph and colour alone said which)
     // (typed since the list: its place there -- the edit sent and read first, the
     // same problem then; the old offset put the caret inside the new text)
     actionable(li, async () => {
+      const my = ++lintClick; // (the last click's place: three quick ones ended on the first)
       let off = e.offset;
-      if (code.isEditor && code.hasChanges && code.hasChanges()) {
+      if (code.isEditor && (flushing || (code.hasChanges && code.hasChanges()))) {
         const i = errs.indexOf(e);
         await sendEdits();
-        const e2 = state.errors && state.errors[i];
-        if (!e2 || e2.message !== e.message) { tell('the problems changed with the edit — the list is new'); return; }
+        if (my !== lintClick) return;
+        // (the same problem: its message, the nearest in the list to where it was -- by index alone, one deleted before it said "the list is new")
+        const now = state.errors || [];
+        let e2 = null; for (let d = 0; d < now.length && !e2; d++) for (const j of [i - d, i + d]) if (now[j] && now[j].message === e.message) { e2 = now[j]; break; }
+        if (!e2) { tell('the problems changed with the edit — the list is new'); return; }
         off = e2.offset;
       }
       code.scrollToOffset(off); code.selectRange(off, off + 1);
@@ -837,7 +852,7 @@ async function loadBytes1(src, opts, failed) {
     if (host) { hideTell('fetching…'); askLocal(host, res.finalUrl, opts.path, true); return false; }
   }
   applyParsed(res, res.text, opts);
-  state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ if (res.from) toldFrom(res.from);
+  focusLoaded(); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ if (res.from) toldFrom(res.from);
   else if (res.encoding === 'utf-8') tell(`not valid UTF-8: ${res.badBytes.toLocaleString()} bad byte${res.badBytes === 1 ? '' : 's'} shown as �`, 8000);
   else if (res.encoding) tell(`not UTF-8: read as ${res.encoding} — Download saves it as UTF-8`, 8000);
   mark('jp:load-applied');
@@ -1115,7 +1130,9 @@ async function formatOnce(minify) {
   // (all CRLF: a mixed one is made CRLF by a Format)
   if (res.text === currentText() || (state.crlf && !/(?:^|[^\r])\n/.test(currentText()) && res.text === toLF(currentText()))) { tell(minify ? 'already minified — nothing changed' : 'already formatted — nothing changed'); return; }
   // (its line ends the file's: a CRLF file formatted read-only went out LF, the editor's CRLF)
+  const wasTyped = typedDoc; // (a typed paste formatted read-only: still nowhere else -- leaving asked no more)
   applyParsed(res, res.text, { keepTree: true, parts: keepParts, undoable: true, keepCrlf: true });
+  if (wasTyped) typedDoc = true;
   // (a Repair's or a Format's before it kept: the oldest -- Repair then Format, Ctrl+Z gave the repaired text)
   // (a second change: Ctrl+Z gives the text before the first -- said so; "undoes it" promised one step)
   const second = before && preRepair;
@@ -2298,6 +2315,7 @@ $('lintlist').addEventListener('keydown', (e) => {
 });
 $('linttoggle').addEventListener('click', () => { $('lintlist').hidden = !$('lintlist').hidden; $('linttoggle').setAttribute('aria-expanded', String(!$('lintlist').hidden)); });
 $('emptyopen').addEventListener('click', () => $('file').click());
+$('emptyurl').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('emptyurlgo').click(); } }); // (Enter in the box: it did nothing)
 $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sample.json' }));
 // ("example.com/data.json": https:// before it -- read as a path on this page's site, "HTTP 404")
 // (a local server -- localhost:8080/x.json, 127.0.0.1:5000 -- by http://: read
@@ -2468,7 +2486,7 @@ window.addEventListener('keydown', (e) => {
   else if (mod && e.key.toLowerCase() === 'f' && (state.rootDesc || state.len)) {
     e.preventDefault();
     if (document.activeElement && document.activeElement !== document.body && !$('search').contains(document.activeElement)) opener.set('search', document.activeElement);
-    $('search').hidden = false; searchShown(); $('searchinput').focus();
+    $('search').hidden = false; searchShown(); syncPressed(); $('searchinput').focus();
     // (results left out while it was closed: this document's, now)
     const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q);
   }
@@ -2515,7 +2533,7 @@ function focusShownView() {
     el.focus(); if (document.activeElement === el || el.contains(document.activeElement)) return;
   }
 }
-function closePanels() { $('search').hidden = true; $('searchinput').setAttribute('aria-expanded', 'false'); $('searchinput').removeAttribute('aria-activedescendant'); $('helpbox').hidden = true; $('share').hidden = true; $('insightpanel').hidden = true; $('schemapanel').hidden = true; $('transformpanel').hidden = true; $('diffpanel').hidden = true; $('shelfpanel').hidden = true; }
+function closePanels() { $('search').hidden = true; $('searchinput').setAttribute('aria-expanded', 'false'); $('searchinput').removeAttribute('aria-activedescendant'); $('helpbox').hidden = true; $('share').hidden = true; $('insightpanel').hidden = true; $('schemapanel').hidden = true; $('transformpanel').hidden = true; $('diffpanel').hidden = true; $('shelfpanel').hidden = true; syncPressed(); } // (the toggles told: Escape left Search, Transform, Insight "pressed")
 
 const SAMPLE = JSON.stringify({
   name: 'json.place', kind: 'viewer', private: true,

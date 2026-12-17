@@ -287,6 +287,8 @@ export function createTree(container, opts = {}) {
     // (type-ahead, as the ARIA tree pattern has it: the next row whose key starts with what was typed)
     // (letters and digits only: "?" is the page's help, taken here it never opened)
     if (/^[\p{L}\p{N}_$@.#:~+-]$/u.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); typeAhead(e.key); return; }
+    // (Enter opens or closes the row, as a click on its toggle; * opens its siblings is not had here)
+    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey) { const r0 = rowInfo(cursorRow); if (r0 && r0.desc && r0.parts && isOpenable(r0.desc)) { e.preventDefault(); toggleRow(r0.parts, r0.desc, r0.childIndex, r0.seg); } return; }
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
     const r = rowInfo(cursorRow);
     if (!r || !r.desc || !r.parts) return;

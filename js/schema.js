@@ -275,7 +275,7 @@ export function refFanOut(s) {
   // than DEEP refs read so too: a 20,000-long chain ran out of stack, and
   // that was flagged)
   let memo = new Map(), prev = new Map(), depth = 0;
-  const open = new Set(), DEEP = 300; // (in calls: 1500 ran out of a worker's stack first, and that was flagged)
+  const open = new Set(), DEEP = 300, NAMES_MAX = 4096; // (in calls: 1500 ran out of a worker's stack first, and that was flagged)
   const CAP = REF_FANOUT + 1, cap = (n) => Math.min(n, CAP);
   // A node's counts: here; an object member's, by name -- {names, rest}, a
   // name not listed the rest's -- and an array item's. In-place ones add up
@@ -290,20 +290,25 @@ export function refFanOut(s) {
     if (memo.has(v)) return memo.get(v);
     if (open.has(v) || depth > DEEP) return prev.get(v) || ONE;
     open.add(v); depth++;
-    let here = 1, names = null, rest = 0, arr = 0;
-    // (a sum by name: a name one side lists, the other's rest for it)
+    // (the sum by name kept in one map this node owns, with an offset added
+    // to every name in it: a new map a sibling -- allOf of 500 with 200 names
+    // each -- took 19 s and 200 MB. A name not in it: the rest's. Past
+    // NAMES_MAX names, every name read as the most of them)
+    let here = 1, M = null, owned = false, off = 0, rest = 0, arr = 0, flat = false;
     const plus = (n2, r2, a2) => {
-      // (shared, not copied, where the sum leaves a map as it is -- a $ref
-      // wrapper, a schema with no in-place ones: copies at each took 2.1 s on 6 MB)
-      if (n2 && !names && rest === 0 && r2 === 0) names = n2; // (the first: taken as it is -- a second of the same map is summed below)
-      else if (!n2 && r2 === 0) { /* names as they are */ } else if (n2 || names) {
-        const out = new Map();
-        const keys = new Set([...(names ? names.keys() : []), ...(n2 ? n2.keys() : [])]);
-        for (const k of keys) out.set(k, cap((names && names.has(k) ? names.get(k) : rest) + (n2 && n2.has(k) ? n2.get(k) : r2)));
-        names = out;
+      if (n2 && flat) { let m = 0; for (const x of n2.values()) if (x > m) m = x; rest = cap(rest + Math.max(r2, m)); arr = cap(arr + a2); return; }
+      if (n2) {
+        if (!M && rest === 0 && off === 0) { M = n2; owned = false; off = -r2; } // (the first taken as it is, shared: its names are n2's, not n2's plus r2)
+        else {
+          if (!owned) { const c = new Map(); if (M) for (const [k, x] of M) c.set(k, x); M = c; owned = true; }
+          for (const [k, x] of n2) M.set(k, (M.has(k) ? M.get(k) : rest - off) + x - r2);
+          if (M.size > NAMES_MAX) { let m = -Infinity; for (const x of M.values()) if (x > m) m = x; const top = cap(Math.max(rest + r2, m + off + r2)); M = null; flat = true; rest = top; arr = cap(arr + a2); return; }
+        }
       }
+      if (M) off += r2;
       rest = cap(rest + r2); arr = cap(arr + a2);
     };
+    const namesOut = () => { if (!M) return null; if (off === 0) return M; const o = new Map(); for (const [k, x] of M) o.set(k, cap(x + off)); return o; };
     const add = (x) => { const n = node(x); here = cap(here + n.here); plus(n.names, n.rest, n.arr); };
     if (Array.isArray(v)) for (const x of v) add(x);
     else {
@@ -323,7 +328,7 @@ export function refFanOut(s) {
         const ent = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.entries(x) : []);
         // (no pattern run here: "^(a+)+$" on a property name held the page 4 s.
         // A plain prefix -- "^x-" -- read as one; any other counted for every name)
-        const pats = ent(v.patternProperties).map(([p, s]) => [/^\^[\w\-.@/:~]+$/.test(p) ? p.slice(1) : null, dp(s)]);
+        const pats = ent(v.patternProperties).map(([p, s]) => [/^\^[\w\-@/:~]+$/.test(p) ? p.slice(1) : null, dp(s)] /* (no ".": unescaped it is any character) */);
         const every = dp(v.unevaluatedProperties) + dp(v.propertyNames);
         let own = null;
         for (const [name, s] of ent(v.properties)) { let k = dp(s) + every; for (const [pre, pc] of pats) if (pre === null || name.startsWith(pre)) k += pc; (own ??= new Map()).set(name, k); }
@@ -334,7 +339,7 @@ export function refFanOut(s) {
       }
     }
     open.delete(v); depth--;
-    const res = { here, names, rest, arr, deep: 0 };
+    const res = { here, names: namesOut(), rest, arr, deep: 0 };
     res.deep = deepOf(res);
     memo.set(v, res);
     return res;

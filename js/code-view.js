@@ -311,6 +311,8 @@ export function createCode(container, opts = {}) {
       el.id = idBase + i; // (the focus is the list's: aria-activedescendant names the cursor's line)
       // (no name of its own: "line N" hid the line's text; its gutter says the number)
       el.setAttribute('aria-selected', String(i === cursorLine));
+      el.setAttribute('aria-setsize', String(lineCount)); el.setAttribute('aria-posinset', String(i + 1)); // (41 rows in the page of 400,002: "of 41" without these)
+      if (errorLines.has(i)) el.setAttribute('aria-description', 'problem: ' + errorLines.get(i).join('; ')); // (the gutter's title alone: no reader nor key reached it)
       if (i === cursorLine) { el.setAttribute('aria-current', 'true'); container.setAttribute('aria-activedescendant', el.id); }
       const gut = document.createElement('span');
       gut.className = 'code-gutter';
