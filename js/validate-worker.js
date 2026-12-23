@@ -239,7 +239,7 @@ function childrenOf(o) {
   for (const [k, x] of Object.entries(o)) {
     if (!x || typeof x !== 'object') continue;
     if (NAME_MAPS.has(k) && !Array.isArray(x)) { for (const [nk, s] of Object.entries(x)) out.push([nk, s, k]); continue; }
-    if (SUB_WORDS.has(k)) out.push([k, x]); // (only the words that hold subschemas: an "x-ext" the validator never reads held a loop said as the cause)
+    if (SUB_WORDS.has(k) && (k === 'if' ? 'then' in o || 'else' in o : k === 'then' || k === 'else' ? 'if' in o : true)) out.push([k, x]); // (only the words that hold subschemas: an "x-ext" the validator never reads held a loop said as the cause)
   }
   return out;
 }
@@ -272,7 +272,9 @@ function refLoop(schema) {
 // (data, not schemas: a const, enum, default or examples holding "$ref" or "$anchor" is a value)
 const DATA_WORDS = new Set(['const', 'enum', 'default', 'examples']);
 // (keywords holding a subschema or a list of them -- 2020-12's, and older drafts' the hints read)
-const SUB_WORDS = new Set(['allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else', 'items', 'prefixItems', 'additionalItems', 'contains', 'additionalProperties', 'propertyNames', 'unevaluatedProperties', 'unevaluatedItems', 'contentSchema']);
+const SUB_WORDS = new Set(['allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else', 'items', 'prefixItems', 'contains', 'additionalProperties', 'propertyNames', 'unevaluatedProperties', 'unevaluatedItems']);
+// (not 2020-12's additionalItems, nor contentSchema -- an annotation: the validator runs neither; "if" runs only with a
+// "then" or an "else", and they only with an "if" -- a loop under one alone was said as the cause)
 // (maps of names to subschemas: their keys are names -- "default", "items" -- not words)
 const NAME_MAPS = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas', 'dependencies']); // (dependencies: draft-07's, names to schemas or name lists)
 // (each subschema once, by its place in the schema: from the root, or -- refs

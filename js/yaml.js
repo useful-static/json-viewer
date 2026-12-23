@@ -75,6 +75,18 @@ const DEFAULT_MIN_SPAN = 16384;
 // reads the text itself (the tests compare the two)
 // (collections nested some thousands deep: the library composes them
 // recursively, and the stack runs out -- said so, not as a RangeError)
+// (an explicit !!float on any number: the library's core float tags read
+// only text with a point or an exponent -- "!!float 1" stayed the string
+// "1", exported so, one warning in Problems. Its .inf and .nan as theirs;
+// text that is no number an error, as the library says of other tags)
+const FLOAT_TAG = { tag: 'tag:yaml.org,2002:float', resolve(s, onError) {
+  const v = s.replace(/_/g, '').trim();
+  if (/^[-+]?\.(?:inf|Inf|INF)$/.test(v)) return v[0] === '-' ? -Infinity : Infinity;
+  if (/^\.(?:nan|NaN|NAN)$/.test(v)) return NaN;
+  const n = v === '' ? NaN : Number(v);
+  if (Number.isNaN(n)) { onError(`!!float of "${s}", which is not a number`); return s; }
+  return n;
+} };
 export function yamlDocument(Y, text, maxLen, opts) {
   try { return yamlDocument0(Y, text, maxLen, opts); } catch (err) {
     // (V8 and JavaScriptCore: a RangeError; Firefox: InternalError, too much recursion)
@@ -198,13 +210,13 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
   // before it, quadratic: duplicateKeys finds them in one pass, where the
   // library would)
   if (nestBound(text) > YAML_NEST) throw new Error('YAML: nested too deeply to convert');
-  let docs = quiet(() => [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: false, keepSourceTokens: true, prettyErrors: false })]);
+  let docs = quiet(() => [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: false, keepSourceTokens: true, customTags: [FLOAT_TAG], prettyErrors: false })]);
   let dups = docs.map((d) => duplicateKeys(Y, d));
   // (the library's own check, where it orders them among other errors -- a
   // pass per key, quadratic: a small text only; a larger keeps the offsets
   // found in one pass, its problems in another order)
   if (dups.includes(null) && text.length <= EXACT_DUPS_MAX) {
-    docs = quiet(() => [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: sameKey, keepSourceTokens: true, prettyErrors: false })]);
+    docs = quiet(() => [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: sameKey, keepSourceTokens: true, customTags: [FLOAT_TAG], prettyErrors: false })]);
     dups = docs.map(() => []);
   } else if (dups.includes(null)) dups = docs.map((d) => duplicateKeys(Y, d, true));
   // (a problem's line and column: counted in the text -- the library's

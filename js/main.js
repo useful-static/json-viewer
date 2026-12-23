@@ -435,6 +435,7 @@ function syncEditButtons() {
 // carries the state); only the visible label reads Done while editing
 function setEditLabel() {
   $('edit').querySelector('.lbl').textContent = state.editMode ? 'Done' : 'Edit';
+  $('edit').setAttribute('aria-label', state.editMode ? 'Edit: Done' : 'Edit'); // (the name holds the label shown -- "Done" said as "Edit")
 }
 
 // (a Hero-style "a.0.b": the 0 a key where the document has an object there --
@@ -1303,7 +1304,7 @@ async function formatOnce(minify) {
       if (code.isFilling()) state.text = old.slice(0, res.from) + res.mid + old.slice(res.to); // (a large span goes in by parts: Download and Copy read this meanwhile)
       tree.select(keepParts || []);
       // (nothing changed, said -- after the version step: returned before it, the next key was reparsed whole)
-      tell(sameText ? (minify ? 'already minified — nothing changed' : 'already formatted — nothing changed') : minify ? 'minified' : 'formatted');
+      tell(sameText ? (minify ? 'already minified — nothing changed' : 'already formatted — nothing changed') : (minify ? 'minified' : 'formatted') + linesNote());
       return;
     }
     res = null; // it does not: the whole formatted text
@@ -1335,7 +1336,13 @@ async function formatOnce(minify) {
   // (a second change: Ctrl+Z gives the text before the first -- said so; "undoes it" promised one step)
   const second = before && preRepair;
   if (before) { if (!preRepair) setPre(before); preRepair.after = currentText(); }
-  tell((minify ? 'minified' : 'formatted') + (second ? ' — Ctrl+Z puts back the document as it was before the first change' : before ? ' — Ctrl+Z undoes it' : ''));
+  tell((minify ? 'minified' : 'formatted') + linesNote() + (second ? ' — Ctrl+Z puts back the document as it was before the first change' : before ? ' — Ctrl+Z undoes it' : ''));
+}
+// (a JSON Lines file laid out so its values are no longer one a line: Download saves the JSON array, .json -- said only by Share before)
+function linesNote() {
+  if (state.jsonlAs == null || state.kind === 'yaml') return '';
+  const t = currentText();
+  return t === state.jsonlAs || sameButCR(t, state.jsonlAs) || editedLines(t) != null ? '' : ' — its values are no longer one a line, so Download saves it as a JSON array (.json)';
 }
 // the selected node: its path (the status bar's button), or its JSON exactly
 // as written (Ctrl/Cmd+C in the tree, when no text is selected)
@@ -1623,6 +1630,13 @@ async function doExportYaml() {
   if (state.kind === 'yaml') {
     try { res = await work('writing JSON…', 'json'); } catch (err) { tell(err.message); return; }
     saveAs(res.text, 'application/json', docBase() + '.json');
+    // (said as it is saved: three documents became one array, comments and the Problems' warnings -- an unresolved tag, a "<<" kept as a key -- silent before)
+    const notes = [];
+    if (res.documents > 1) notes.push(`its ${res.documents.toLocaleString()} documents are one array`);
+    if (res.comments) notes.push('comments are left out (JSON has none)');
+    const warns = (state.errors || []).filter((e) => e.severity === 'warning').length;
+    if (warns) notes.push(warns === 1 ? 'a warning in Problems applies to it' : `${warns.toLocaleString()} warnings in Problems apply to it`);
+    if (notes.length) tell(`saved as ${docBase()}.json — ${notes.join('; ')}`, 8000);
     document.documentElement.dataset.jsonOut = res.text.length <= 1 << 16 ? res.text : ''; // for the tests (a 100 MB one stayed held on <html>)
     return;
   }
@@ -1788,7 +1802,7 @@ function insightFollows() {
 async function updateInsight(parts) {
   const body = $('insightbody'), my = ++insightSeq;
   body.replaceChildren();
-  if (!state.rootDesc) { body.append(fineText('no document open')); return; }
+  if (!state.rootDesc) { body.append(fineText('no document open')); body.removeAttribute('aria-busy'); return; } // (a wait cut short by New: busy, said so, until the next update)
   body.append(fineText('reading…')); body.setAttribute('aria-busy', 'true'); // (a blank panel while it worked)
   // (a moment's pause: arrows held through a 1M-item array asked for each row passed -- 7 moves, 5.8 s before the last one's)
   await new Promise((r) => setTimeout(r, 120)); if (my !== insightSeq) return;

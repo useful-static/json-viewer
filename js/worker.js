@@ -1027,7 +1027,10 @@ const handle = async (e) => {
       send({ id, text: t });
     } else if (cmd === 'json') {
       // the document as JSON text (a YAML document: what it converts to)
-      send({ id, text: flat() });
+      // (a YAML document's: what the JSON leaves out or joins, said with "saved as" -- several documents one array, comments dropped)
+      let about = {};
+      if (ysrc !== null) { let comments = false; if (ysrc.includes('#')) { const Y = await loadYaml(); for (const t of new Y.Lexer().lex(ysrc)) if (t[0] === '#') { comments = true; break; } } about = { documents: ylast?.documents ?? 1, comments }; }
+      send({ id, text: flat(), ...about });
     } else if (cmd === 'yaml') {
       const text = compact ? (flat(), jsonToYamlC(compact)) : jsonToYaml(R());
       // (deep: read back as a file of it opens -- the page's "past 800 levels" guess said nothing for 790 objects

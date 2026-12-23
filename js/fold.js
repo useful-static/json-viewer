@@ -103,10 +103,10 @@ export function createFold({ row, more, btn, panel }) {
     requestAnimationFrame(() => { const l = shown(); if (l[0]) l[0].focus(); });
   });
   panel.addEventListener('keydown', (e) => {
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return; // (Home and End as the bar's menus)
     e.preventDefault();
     const l = shown(), i = l.indexOf(document.activeElement);
-    const n = e.key === 'ArrowDown' ? (i + 1) % l.length : (i - 1 + l.length) % l.length;
+    const n = e.key === 'Home' ? 0 : e.key === 'End' ? l.length - 1 : e.key === 'ArrowDown' ? (i + 1) % l.length : (i - 1 + l.length) % l.length;
     if (l[n]) l[n].focus();
   });
   document.addEventListener('click', (e) => { if (!panel.hidden && !more.contains(e.target)) setOpen(false); });
