@@ -192,7 +192,7 @@ export function createGraph(container, opts = {}) {
       g.append(rect, text, tip);
       if (hidden > 0) { const more = document.createElementNS('http://www.w3.org/2000/svg', 'text'); more.setAttribute('class', 'graph-more'); more.setAttribute('x', NODE_W + 4); more.setAttribute('y', 6); /* (above the links' line at mid-height: struck through at 17) */ more.textContent = `+${hidden.toLocaleString()}`; g.append(more); }
       g.dataset.parts = pk(n.parts); byParts.set(g.dataset.parts, g);
-      if (hidden > 0 && drawn < Math.min(n.size, SEL_KIDS)) g.dataset.kids = '0'; // (fewer than a selection draws -- only the child it was reached from: "+2" stayed)
+      if (hidden > 0 && (children.get(n.id) || []).filter((c) => (byId.get(c).pos ?? SEL_KIDS) < SEL_KIDS).length < Math.min(n.size, SEL_KIDS)) g.dataset.kids = '0'; // (its first members, not as many: m0..m10 and m15 left m11 out) // (fewer than a selection draws -- only the child it was reached from: "+2" stayed)
       g.setAttribute('aria-level', String(n.parts.length + 1)); // (the document's level: deep, the graph starts at an ancestor, and its first node said 1)
       // (which have children, and where it stands among its siblings: a reader heard levels only)
       // (expanded only with its children drawn: "false" promised an expand no key does; set

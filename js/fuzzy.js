@@ -169,11 +169,11 @@ export function matchPreview(text, at) {
   // "needle" were 20 characters, 160 shown, and the cut at 120 dropped it)
   let from = 0;
   // (past 60 as written, or as shown -- a CRLF shows as one ⏎: "x"*1000 + CRLF + "needle" kept from 0, the match cut off)
-  if (at > 60 || shownText(text.slice(0, at)).length > 60) { from = at; for (let w = 0; from > 0 && w < 20;) w += shownText(text[--from]).length; }
+  if (at > 60 || shownText(text.slice(0, at)).length > 60) { from = at; for (let w = 0; from > 0 && w < 20;) { from -= text[from - 1] === '\n' && text[from - 2] === '\r' ? 2 : 1; w += shownText(text[from]).length; } } // (a CRLF one ⏎, as shown)
   if (from && (text.charCodeAt(from) & 0xfc00) === 0xdc00) from--;
   const s = shownText((from ? text.slice(from, from + 240) : text.slice(0, 240)));
   const long = s.length > 120 || text.length - from > 240;
-  let cut = s.length > 120 ? s.slice(0, 120) : s;
+  let cut = s.length > 120 ? s.slice(0, (s.charCodeAt(119) & 0xfc00) === 0xd800 ? 119 : 120) : s; // (not half a 😀 at the cut)
   const lt = cut.lastIndexOf('<U+'); if (lt >= 0 && lt > cut.length - 9 && cut.indexOf('>', lt) < 0) cut = cut.slice(0, lt);
   return (from ? '…' : '') + (s.length > 120 ? cutText(cut, cut.length) : cut) + (long ? '…' : '');
 }

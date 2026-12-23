@@ -127,3 +127,11 @@ test('CSV export: arrays of arrays as rows; every column; formulas defused; ; qu
 test('CSV import: a row longer than the header names its extra columns apart from the header', () => {
   assert.deepEqual(JSON.parse(csvToJson('column 3,b\n1,2,3\n4,5,6\n').text), [{ 'column 3': 1, b: 2, 'column 3 (2)': 3 }, { 'column 3': 4, b: 5, 'column 3 (2)': 6 }]);
 });
+
+// (prose is not a table -- a space after each comma, a stop at each end; a survey's question header and sentence answers are)
+test('looksLikeCsv: prose lines are not a table; a survey with a question header and sentences is', () => {
+  assert.equal(looksLikeCsv('Hello there, how are you?\nFine, thanks.\n'), false);
+  assert.equal(looksLikeCsv('Timestamp,Name,What did you think of the event?\n2026-12-01 10:00,Bob,It was great.\n2026-12-01 11:00,Ann,Too long.\n'), true);
+  assert.equal(looksLikeCsv('1,The cat sat.\n2,The dog ran.\n'), true);
+  assert.equal(looksLikeCsv('a\tAny comments?\nx\tYes.\n'), true);
+});

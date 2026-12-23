@@ -204,6 +204,8 @@ button.selpath:hover { text-decoration: underline; }
 .help { width: 100%; border-collapse: collapse; padding: 8px 12px; }
 .help td { padding: 3px 12px; font-size: 13px; }
 .help td:first-child { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--accent-text); white-space: nowrap; }
+/* (a phone: the keys above what they do -- a 40% column broke "Ctrl/Cmd + / O") */
+@media (max-width: 499px) { .help tr { display: block; padding: 3px 0; } .help td { display: block; padding: 0 12px; } .help td:first-child { white-space: normal; } }
 @media (max-width: 400px) { .help td:first-child { white-space: normal; } } /* (320 px: the dialog scrolled sideways) */
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
@@ -390,5 +392,6 @@ button.selpath:hover { text-decoration: underline; }
   html.printing-doc body > :not(#printdoc) { display: none !important; }
   #tell { display: none !important; } /* (a toast printed over the page) */
   html:not(.printing-doc) body * { background: transparent !important; color: #000 !important; border-color: #888 !important; } /* (no document: the dark theme's bar and boxes printed dark, its headings white on white) */
+  html:not(.printing-doc) :is(header.toolbar, button, input, textarea, select) { display: none !important; } /* (no document: the bar, the paste box and buttons printed) */
   html.printing-doc #printdoc { display: block; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 9pt/1.35 ui-monospace, Menlo, Consolas, monospace; color: #000; }
 }

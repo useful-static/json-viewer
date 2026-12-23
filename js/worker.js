@@ -488,15 +488,16 @@ async function yamlResult(src, converted, res) {
 // 500,000 never said. Each line kept on its line: a problem's line number
 // is the file's
 function looksLikeJsonl(t, named = false) {
-  const lines = [];
+  const lines = []; let comments = 0;
   for (let i = 0, n = 0; i < t.length && lines.length < 2 && n < 1e6; n++) {
     let j = t.indexOf('\n', i); if (j < 0) j = t.length;
     const line = t.slice(i, j).trim(); i = j + 1;
-    if (line && !/^\/[/*]/.test(line.replace(/^\uFEFF/, ''))) lines.push(line); // (comments passed over: two at the top read the file as one value)
+    if (line && /^\/[/*]/.test(line.replace(/^\uFEFF/, ''))) comments++; // (one record and a comment: not lines -- the comment became an item, kept as its text)
+    else if (line) lines.push(line); // (comments passed over: two at the top read the file as one value)
   }
   // (named JSON Lines -- .jsonl, application/x-ndjson: a line a number or a string too)
   // (named so, one line is one too: {"a":1} in a .jsonl was an object, two lines an array)
-  if (!(lines.length >= 2 || (named && lines.length === 1)) || !(named || lines.every((l) => /^[[{]/.test(l)))) return false;
+  if (!(lines.length >= 2 || (named && lines.length === 1 && !comments)) || !(named || lines.every((l) => /^[[{]/.test(l)))) return false;
   // (one of the first two a whole value: a first line cut short was the whole file read as one value)
   if (!lines.slice(0, 2).some((l) => lineWhole(l.replace(/^\uFEFF/, '')) && /^[[{]/.test(l) ? isJsonValue(l.replace(/^\uFEFF/, '')) : isJsonScalar(l))) return false;
   // (its lines one value's shape each -- opened and closed on it, or a

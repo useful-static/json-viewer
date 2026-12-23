@@ -96,7 +96,7 @@
   <!-- the family's global group: theme · ? · full screen (theme.js) -->
   <div id="hdend" data-us-globals>
     <button id="theme" data-us="theme" aria-label="Theme"></button>
-    <button id="help" data-us="help" title="Help (?)">?</button>
+    <button id="help" data-us="help" title="Help (?)" aria-haspopup="dialog">?</button>
   </div>
 </header>
 
@@ -163,7 +163,7 @@
   <table class="help">
     <tr><td>Ctrl/Cmd + O</td><td>Open a file</td></tr>
     <tr><td>Ctrl/Cmd + F</td><td>Search the document (in the editor: the editor’s find; with no document open: the browser’s)</td></tr>
-    <tr><td>Ctrl/Cmd + Z</td><td>Undo while editing (Ctrl/Cmd + Shift + Z: redo). After Repair or a jq Replace: the document before it back</td></tr>
+    <tr><td>Ctrl/Cmd + Z</td><td>Undo while editing (Ctrl/Cmd + Shift + Z or Ctrl + Y: redo). After Repair or a jq Replace: the document before it back</td></tr>
     <tr><td>Ctrl/Cmd + S</td><td>Download</td></tr>
     <tr><td>Ctrl/Cmd + Shift + M</td><td>Minify</td></tr>
     <tr><td>Ctrl/Cmd + Shift + C</td><td>Copy text</td></tr>
@@ -172,7 +172,10 @@
     <tr><td>?</td><td>This help · <a href="/help/">how-to guides</a></td></tr>
     <tr><td>Tree ↑ ↓ ← →</td><td>Move / out or collapse / expand or in</td></tr>
     <tr><td>Tree Home End PgUp PgDn</td><td>First / last / a screen up / down</td></tr>
+    <tr><td>Tree Enter, a–z 0–9</td><td>Select the row / go to the next key that starts with what you type</td></tr>
     <tr><td>Tree Ctrl/Cmd + C</td><td>Copy the selected value</td></tr>
+    <tr><td>Table ↑ ↓ ← → Home End PgUp PgDn</td><td>Move between cells (Ctrl/Cmd + Home / End: first / last row); Enter or Space: select its node; Ctrl/Cmd + C: copy the cell</td></tr>
+    <tr><td>Graph ↑ ↓ ← → Home End, + − 0</td><td>Move between nodes, Enter selects; zoom in / out / fit; Esc closes the graph</td></tr>
     <tr><td>Click the path (bottom left)</td><td>Copy the path</td></tr>
     <tr><td>Search ↑ ↓ Enter</td><td>Pick a result</td></tr>
   </table>

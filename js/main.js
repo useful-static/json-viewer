@@ -805,7 +805,8 @@ async function loadText1(text, opts) {
   applyParsed(res, res.from ? res.text : text, opts);
   focusLoaded(text); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ // (Download writes it back as lines while unedited)
   if (res.from) toldFrom(res.from);
-  else if (res.documents > 1) tell(`YAML: ${res.documents.toLocaleString()} documents read as an array`);
+  // (with a fence's note, as toldFrom joins it -- the fence's alone was said over it; not again on Back, as JSON Lines)
+  else if (res.documents > 1 && !opts.noNote) { const also = unwrapNote ? ` — ${unwrapNote}` : ''; unwrapNote = null; tell(`YAML: ${res.documents.toLocaleString()} documents read as an array${also}`, also ? 8000 : undefined); }
   mark('jp:load-applied');
   return true;
 }
@@ -1150,7 +1151,7 @@ async function onNav1() {
   if (kept) {
     // (as it was left; the address stays the entry's own)
     navLoad = true;
-    if (await asLoad(() => loadText1(kept.text, { yaml: kept.kind === 'yaml', name: kept.name ?? undefined, nameUrl: kept.nameUrl, parts: kept.parts, bom: kept.bom }))) {
+    if (await asLoad(() => loadText1(kept.text, { yaml: kept.kind === 'yaml', name: kept.name ?? undefined, nameUrl: kept.nameUrl, parts: kept.parts, bom: kept.bom, noNote: true }))) {
       shownEntry = id; posOf.set(id, kept.pos);
       if (kept.dirty) { state.orig = kept.orig; typedDoc = false; keptText = null; } // (still edited: leaving asks)
       if (kept.asShelf) shelfOrigSeq = origSeq;
@@ -2713,7 +2714,7 @@ $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sampl
 // ("example.com/data.json": https:// before it -- read as a path on this page's site, "HTTP 404")
 // (a local server -- localhost:8080/x.json, 127.0.0.1:5000 -- by http://: read
 // as a scheme "localhost:", it failed as no address)
-$('emptyurlgo').addEventListener('click', () => { const v0 = $('emptyurl').value.trim(); const v = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(v0) ? 'http://' + v0 : v0; loadUrl(/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) || /^[./]/.test(v) || !/^[^/\s:?#]+\.[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(v) || /^[^/\s:?#]+\.(?:json[c5l]?|geojson|ndjson|ya?ml|csv|tsv|txt|webmanifest|xml|html?|m?js|toml|png|gz)(?:[?#]|$)/i.test(v) ? v : 'https://' + v); }); // (a bare file name -- robots.txt, data.json -- stays this site's file; example.com is a site)
+$('emptyurlgo').addEventListener('click', () => { const v0 = $('emptyurl').value.trim(); if (/\s/.test(v0) && !/^[a-z][a-z0-9+.-]*:/i.test(v0)) { tell('not a web address — a document goes in the box above'); return; } /* ("hello world" was fetched as this site's /hello%20world: HTTP 404) */ const v = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(v0) ? 'http://' + v0 : v0; loadUrl(/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) || /^[./]/.test(v) || !/^[^/\s:?#]+\.[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(v) || /^[^/\s:?#]+\.(?:json[c5l]?|geojson|ndjson|ya?ml|csv|tsv|txt|webmanifest|xml|html?|m?js|toml|png|gz)(?:[?#]|$)/i.test(v) ? v : 'https://' + v); }); // (a bare file name -- robots.txt, data.json -- stays this site's file; example.com is a site)
 $('paste').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); loadPasted($('paste').value); } });
 $('pastego').addEventListener('click', () => loadPasted($('paste').value));
 $('paste').addEventListener('input', (e) => { if (!$('paste').value) pasteTyped = false; else if (e.inputType && !/^insertFrom(?:Paste|Drop)/.test(e.inputType)) pasteTyped = true; });
