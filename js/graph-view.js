@@ -60,21 +60,42 @@ export function createGraph(container, opts = {}) {
     const d = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
     zoomTo(zoom * Math.exp(-Math.max(-300, Math.min(300, d)) * 0.0015), e.clientX, e.clientY);
   }, { passive: false });
+  // (fit: all of it in the pane, width and height -- it fitted the width alone,
+  // 23 of 200 nodes of a 1000-item array seen; then its top-left shown)
+  const fit = () => { if (!gw) return; const h = container.clientHeight - head.offsetHeight - 8; zoomTo(Math.min(1, (container.clientWidth - 8) / gw, h / gh)); container.scrollTop = 0; container.scrollLeft = 0; };
   container.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || !gw) return;
-    if (e.key === '+' || e.key === '=') zoomTo(zoom * 1.25);
+    if (e.key === 'Escape' && opts.onClose) { opts.onClose(); }
+    else if (e.target.closest && e.target.closest('.graph-head')) return; // (its buttons' own keys)
+    else if (e.key === '+' || e.key === '=') zoomTo(zoom * 1.25);
     else if (e.key === '-') zoomTo(zoom / 1.25);
-    else if (e.key === '0') zoomTo(Math.min(1, (container.clientWidth - 8) / gw));
+    else if (e.key === '0') fit();
     else return;
     e.preventDefault();
   });
+  // (two fingers zoom it: on a phone only the root was seen, the page's pinch did nothing to it)
+  let pinch = null;
+  const span = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  container.addEventListener('touchstart', (e) => { if (e.touches.length === 2 && gw) pinch = { d: span(e.touches), z: zoom }; }, { passive: true });
+  container.addEventListener('touchmove', (e) => {
+    if (!pinch || e.touches.length !== 2) return;
+    e.preventDefault();
+    zoomTo(pinch.z * span(e.touches) / pinch.d, (e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2);
+  }, { passive: false });
+  container.addEventListener('touchend', (e) => { if (e.touches.length < 2) pinch = null; });
+  // (buttons, for a pointer with no wheel and no keys: a phone had no way to see more)
+  const head = document.createElement('div'); head.className = 'graph-head';
+  const zb = (label, text, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.setAttribute('aria-label', label); b.title = label; b.addEventListener('click', f); return b; };
+  const ctrls = document.createElement('div'); ctrls.className = 'graph-ctrls';
+  ctrls.append(zb('Zoom out', '−', () => zoomTo(zoom / 1.25)), zb('Zoom in', '+', () => zoomTo(zoom * 1.25)), zb('Fit the graph to the pane', 'Fit', fit));
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('class', 'graph-svg');
   svg.setAttribute('role', 'tree'); svg.setAttribute('aria-label', 'Nodes of the document'); // (unnamed, to a reader)
   // (what was drawn, said where the graph is -- a toast gone in 5 s, and the
   // root's "[500]" over 199 children)
   const note = document.createElement('p'); note.className = 'graph-note'; note.hidden = true;
-  container.append(note, svg);
+  head.append(note, ctrls);
+  container.append(head, svg);
   const byParts = new Map(); let selKey = null;
   // (a step as the worker writes it -- nth 0 left out: a table's pick, {key, nth: 0}, matched no node)
   const pk = (parts) => JSON.stringify((parts || []).map((p) => (p.index !== undefined ? { index: p.index } : p.nth ? { key: p.key, nth: p.nth } : { key: p.key })));
@@ -86,7 +107,7 @@ export function createGraph(container, opts = {}) {
     note.hidden = !model.truncated && !model.from;
     // (started above a deep selection: said -- its first node looked like the root)
     const up = model.from ? `starts ${model.from} level${model.from === 1 ? '' : 's'} down, above the selection; ` : '';
-    if (!note.hidden) note.textContent = up + (model.truncated ? `${nodes.length} nodes drawn, breadth first, with the selected node and its parents — the tree shows all; nodes marked +N have more not drawn` : 'the tree shows all');
+    if (!note.hidden) note.title = note.textContent = up + (model.truncated ? `${nodes.length} nodes drawn, breadth first, with the selected node and its parents — the tree shows all; nodes marked +N have more not drawn` : 'the tree shows all');
     svg.setAttribute('aria-label', model.truncated || model.from ? `Nodes of the document: ${nodes.length} drawn${model.from ? `, from ${model.from} levels down` : ''}` : 'Nodes of the document');
     if (!nodes.length) return;
     const children = new Map();
@@ -149,11 +170,14 @@ export function createGraph(container, opts = {}) {
       const tip = document.createElementNS('http://www.w3.org/2000/svg', 'title');
       // (its type said: "s: 1" and "n: 1" were one to a reader; children not drawn said)
       const drawn = (children.get(n.id) || []).length, hidden = (n.type === 'object' || n.type === 'array') ? n.size - drawn : 0;
-      tip.textContent = tipCut(n.preview !== undefined ? `${label}: ${n.type === 'string' ? shown(JSON.stringify(n.preview)) : n.preview} (${n.type})` : `${label}${size}`) + (hidden > 0 ? ` — ${hidden.toLocaleString()} not drawn` : '');
+      tip.textContent = (n.preview !== undefined ? `${tipCut(label)}: ${tipCut(n.type === 'string' ? shown(JSON.stringify(n.preview)) : String(n.preview))} (${n.type})` : `${tipCut(label)}${size}`) + (hidden > 0 ? ` — ${hidden.toLocaleString()} not drawn` : '');
       g.append(rect, text, tip);
-      if (hidden > 0) { const more = document.createElementNS('http://www.w3.org/2000/svg', 'text'); more.setAttribute('class', 'graph-more'); more.setAttribute('x', NODE_W + 4); more.setAttribute('y', 17); more.textContent = `+${hidden.toLocaleString()}`; g.append(more); }
+      if (hidden > 0) { const more = document.createElementNS('http://www.w3.org/2000/svg', 'text'); more.setAttribute('class', 'graph-more'); more.setAttribute('x', NODE_W + 4); more.setAttribute('y', 6); /* (above the links' line at mid-height: struck through at 17) */ more.textContent = `+${hidden.toLocaleString()}`; g.append(more); }
       g.dataset.parts = pk(n.parts); byParts.set(g.dataset.parts, g);
       g.setAttribute('aria-level', String(n.depth + 1));
+      // (which have children, and where it stands among its siblings: a reader heard levels only)
+      if (n.type === 'object' || n.type === 'array') { if (n.size > 0) g.setAttribute('aria-expanded', drawn > 0 ? 'true' : 'false'); }
+      { const pl = links.find((l) => l.target === n.id), sib = pl ? children.get(pl.source) || [] : [n.id]; g.setAttribute('aria-setsize', String(sib.length)); g.setAttribute('aria-posinset', String(sib.indexOf(n.id) + 1)); }
       g.addEventListener('click', () => onSelect(n.parts));
       // (by keyboard too: one Tab stop for the graph -- every node was one,
       // 200 for a large graph -- and the arrows move between nodes; Enter
@@ -196,6 +220,7 @@ export function createGraph(container, opts = {}) {
 
   return {
     setModel, select,
+    focus() { const f = svg.querySelector('g[tabindex="0"]'); if (f) f.focus({ preventScroll: true }); return !!f; },
     clear() { svg.replaceChildren(); byParts.clear(); note.hidden = true; gw = 0; zoom = 1; },
     resetZoom() { zoom = 1; applyZoom(); }, // (another document: at its own size)
   };

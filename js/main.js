@@ -118,7 +118,7 @@ const table = createTable($('tablepane'), { query, onPick: ({ parts, row, col, i
   const want = at.length > item.length ? ask('lastParts', { parts: [...at.slice(0, -1).map((p) => (p.index !== undefined || p.nth !== undefined ? p : { key: p.key, nth: 0 })), at[at.length - 1]] }).then((r) => (r && r.parts) || at, () => at) : Promise.resolve(at);
   want.then((p) => tree.select(p)).then((d) => (d || at === item ? d : tree.select(item))).then((d) => { if (!d) tablePick = null; }, () => { tablePick = null; }); // (nothing selected: not left for the next selection to take)
 } });
-const graph = createGraph($('graphpane'), { onSelect: (parts) => tree.select(parts) });
+const graph = createGraph($('graphpane'), { onSelect: (parts) => tree.select(parts), onClose: () => { if (state.graphView) toggleGraph(); } });
 
 // A document up to EDIT_DEFAULT_MAX opens in the CodeMirror editor; a larger
 // one opens in the fast read-only virtualized view, and editing it is opt-in
@@ -383,8 +383,10 @@ if (matchMedia('(pointer: coarse)').matches) {
 function focusPanel(id) {
   const p = $(id);
   if (document.activeElement && document.activeElement !== document.body && !p.contains(document.activeElement)) opener.set(id, openerOf(document.activeElement));
-  // (on touch its first button: a field focused raised the keyboard over the panel as it opened)
-  const f = (matchMedia('(pointer: coarse)').matches ? null : p.querySelector('input:not([readonly]), textarea:not([readonly])')) || p.querySelector('button'); // (the schema shown read-only is no field to type in) // (a field first: × came first in the document, and Enter there closed the shelf)
+  // (on touch the panel itself: a field focused raised the keyboard over it as it
+  // opened, and its first button is x -- Enter from a keyboard closed it)
+  if (matchMedia('(pointer: coarse)').matches) { p.tabIndex = -1; p.focus(); return; }
+  const f = p.querySelector('input:not([readonly]), textarea:not([readonly])') || p.querySelector('button'); // (the schema shown read-only is no field to type in) // (a field first: × came first in the document, and Enter there closed the shelf)
   if (f) f.focus();
 }
 // Undo/Redo only act in edit mode; they show (and work) only while editing.
@@ -2140,7 +2142,7 @@ async function runJq(retried = null) {
 function jqPre() { const li = document.createElement('li'); li.className = 'jqout'; const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.tabIndex = 0; pre.setAttribute('aria-label', 'jq output'); li.append(pre); return pre; }
 const LOOK_SPACE = /[\u00a0\u1680\u2000-\u200b\u202f\u205f\u3000]/g;
 const looksPath = (p) => p.normalize('NFC').replace(LOOK_SPACE, ' ');
-function toggleDiff() { const p = $('diffpanel'); p.hidden = !p.hidden; if (!p.hidden) { focusPanel('diffpanel'); $('difftext').focus(); } syncPressed(); } // (in the box to paste into, not on ×)
+function toggleDiff() { const p = $('diffpanel'); p.hidden = !p.hidden; if (!p.hidden) { focusPanel('diffpanel'); if (!matchMedia('(pointer: coarse)').matches) $('difftext').focus(); } syncPressed(); } // (in the box to paste into, not on ×)
 // the second document: what the box holds -- or, kept out of it, a picked
 // file or a paste too large for a textarea (a 60 MB value took the browser
 // 28 s to set and read back)
@@ -2211,12 +2213,15 @@ async function runDiff() {
   if (diffOther !== askedOther || $('difftext').value !== askedText) markDiffStale();
 }
 function toggleGraph() {
+  // (the focus with it: from the tree into the graph, and back -- it fell to the page both ways)
+  const a = document.activeElement, fromTree = a && $('tree').contains(a), inGraph = a && $('graphpane').contains(a);
   state.graphView = !state.graphView;
   if (state.graphView) state.tableView = false;
   $('graphpane').hidden = !state.graphView;
   $('tablepane').hidden = true;
   $('tree').hidden = state.graphView || state.tableView;
-  if (state.graphView) refreshGraph();
+  if (state.graphView) { const p = refreshGraph(); if (fromTree) Promise.resolve(p).then(() => { if (state.graphView && !graph.focus()) $('graphpane').focus(); }); }
+  else if (inGraph || fromTree) $('tree').focus();
   syncPressed();
 }
 let graphSeq = 0;
@@ -2237,7 +2242,9 @@ function toggleShelf() { const p = $('shelfpanel'); p.hidden = !p.hidden; if (!p
 // (one list at a time, built after it is read: three saves in another tab
 // at once listed 18 rows for 6; the row focused kept focused)
 let shelfGen = 0;
-let shelfUndo = null;
+// (the deleted, last first, each put back by Undo: one kept, a second delete lost the first)
+const shelfUndos = [];
+let shelfFocusId = null; // (put back: its row focused, not the list)
 async function refreshShelf() {
   const box = $('shelflist'), g = ++shelfGen;
   // (by the document and the button, not the place in the list: a save in
@@ -2248,19 +2255,32 @@ async function refreshShelf() {
   let items, fail = null; try { items = await shelfList(); } catch (err) { fail = err; }
   if (g !== shelfGen) return;
   box.replaceChildren();
-  if (had) queueMicrotask(() => { const b = [...box.querySelectorAll('button')].find((x) => x.dataset.id === had.id && x.classList.contains('x') === had.x); if (b) b.focus(); else { box.tabIndex = -1; box.focus(); } }); // (gone: the list itself -- Enter on another's button opened or deleted it)
+  const want = shelfFocusId; shelfFocusId = null;
+  if (want) queueMicrotask(() => { const b = [...box.querySelectorAll('button')].find((x) => x.dataset.id === want && !x.classList.contains('x')); if (b) b.focus(); });
+  else if (had) queueMicrotask(() => { const b = [...box.querySelectorAll('button')].find((x) => x.dataset.id === had.id && x.classList.contains('x') === had.x); if (b) b.focus(); else { box.tabIndex = -1; box.focus(); } }); // (gone: the list itself -- Enter on another's button opened or deleted it)
   if (fail) { box.append(fineLi('shelf: ' + fail.message)); return; }
+  // (named, with its count: focused after a delete, a reader heard all its rows as its name)
+  box.setAttribute('aria-label', `Saved documents: ${items.length}`);
   // (the last one deleted, put back by Undo: a slip of × lost a document)
-  if (shelfUndo) {
-    const li = document.createElement('li'), u = document.createElement('button'), rec = shelfUndo;
+  if (shelfUndos.length) {
+    const li = document.createElement('li'), u = document.createElement('button'), rec = shelfUndos[shelfUndos.length - 1];
     u.textContent = `Undo delete of ${plainName(rec.name) || 'document'}`; u.dataset.id = 'undo';
-    u.addEventListener('click', async () => { shelfUndo = null; try { await shelfSave(rec.name, rec.text, rec.kind || 'json', { bom: !!rec.bom, savedAt: rec.savedAt }); tell(`put back ${plainName(rec.name) || 'document'}`); } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); });
+    u.addEventListener('click', async () => {
+      if (shelfUndos[shelfUndos.length - 1] === rec) shelfUndos.pop();
+      // (under its own id: another tab's Undo of the same delete writes the same record, not a second)
+      try { shelfFocusId = await shelfSave(rec.name, rec.text, rec.kind || 'json', { bom: !!rec.bom, savedAt: rec.savedAt, id: rec.id }); tell(`put back ${plainName(rec.name) || 'document'}`); } catch (err) { tell('shelf: ' + err.message); }
+      await refreshShelf();
+    });
     li.append(u); box.append(li);
   }
   if (!items.length) { box.append(fineLi('no saved documents')); return; }
   for (const it of items) {
     const li = document.createElement('li');
-    const load = document.createElement('button'); load.dataset.id = it.id; load.textContent = plainName(it.name) || 'document'; load.title = new Date(it.savedAt).toLocaleString();
+    // (its size and date seen, not in a tooltip a touch never shows; the whole name its tooltip -- a long one was cut)
+    const load = document.createElement('button'); load.dataset.id = it.id; load.className = 'shelf-open';
+    const nm = document.createElement('span'); nm.className = 'shelf-name'; nm.textContent = plainName(it.name) || 'document';
+    const meta = document.createElement('span'); meta.className = 'shelf-meta'; meta.textContent = `${typeof it.size === 'number' ? fmtBytes(it.size) + ' · ' : ''}${new Date(it.savedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`;
+    load.append(nm, ' ', meta); load.title = plainName(it.name) || 'document';
     load.addEventListener('click', async () => {
       const gen = loadGen; // (New while it is read: not wanted)
       let rec; try { rec = await shelfLoad(it.id); } catch (err) { tell('shelf: ' + err.message); return; }
@@ -2270,14 +2290,15 @@ async function refreshShelf() {
       loadText(rec.kind === 'jsonl' && rec.bom ? '\ufeff' + rec.text : rec.text, { name: rec.name ?? undefined, yaml: rec.kind === 'yaml', jsonl: rec.kind === 'jsonl', jsonlNamed: rec.kind === 'jsonl', bom: !!rec.bom }); $('shelfpanel').hidden = true; syncPressed(); $('tree').focus();
     });
     const del = document.createElement('button'); del.dataset.id = it.id; del.textContent = '×'; del.className = 'x'; del.setAttribute('aria-label', 'Delete ' + (plainName(it.name) || 'document'));
-    del.addEventListener('click', async () => { try { const rec = await shelfLoad(it.id).catch(() => null); await shelfDelete(it.id); shelfUndo = rec && typeof rec.text === 'string' ? rec : null; tell(`deleted ${plainName(it.name) || 'document'} from the shelf${shelfUndo ? ' — Undo at the top of the list' : ''}`); } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); const box = $('shelflist'); if (box.querySelector('button')) { box.tabIndex = -1; box.focus(); } else $('shelfname').focus(); }); // (none left: the name field, not an empty list; the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
+    del.addEventListener('click', async () => { try { const rec = await shelfLoad(it.id).catch(() => null); await shelfDelete(it.id); const ok = rec && typeof rec.text === 'string'; if (ok) { shelfUndos.push(rec); if (shelfUndos.length > 20) shelfUndos.shift(); } tell(`deleted ${plainName(it.name) || 'document'} from the shelf${ok ? ' — Undo at the top of the list' : ''}`); } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); const box = $('shelflist'); if (box.querySelector('button')) { box.tabIndex = -1; box.focus(); } else $('shelfname').focus(); }); // (none left: the name field, not an empty list; the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
     li.append(load, del); box.append(li);
   }
 }
 function doSaveShelf() {
   if (!state.len) { tell('no document open — open one to save it to the shelf'); return; }
   $('shelfpanel').hidden = false;
-  $('shelfname').value = plainName(docName()) || 'document';
+  // (a converted table: named as its JSON, as Download names it -- "d.csv" held JSON)
+  $('shelfname').value = (state.kind !== 'yaml' && /\.(csv|tsv|tab|psv)(\.gz)?$/i.test(docName() || '') ? docBase() + '.json' : plainName(docName())) || 'document';
   refreshShelf();
   syncPressed();
   $('shelfname').focus();
@@ -2294,7 +2315,16 @@ async function doShelfSave() {
   const name = $('shelfname').value.trim() || 'document';
   // (a JSON Lines file unedited: its lines, as Download writes them -- reopened it was a .json array)
   const asJsonl = state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs));
-  try { const kept = currentText(); await shelfSave(name, asJsonl ? jsonlBack(state.jsonlAs, state.jsonlFrom.endNl) : asLoaded(kept), asJsonl ? 'jsonl' : state.kind, { bom: asJsonl ? !!state.jsonlFrom.bom : !!state.bom }); keptText = kept; tell('saved to shelf'); refreshShelf(); } catch (err) { tell('shelf: ' + shelfError(err)); }
+  try {
+    const kept = currentText(), text = asJsonl ? jsonlBack(state.jsonlAs, state.jsonlFrom.endNl) : asLoaded(kept), kind = asJsonl ? 'jsonl' : state.kind, bom = asJsonl ? !!state.jsonlFrom.bom : !!state.bom;
+    // (saved again unchanged, under its name: the row dated now, not a second
+    // one -- two identical rows; another text under the name is another row)
+    const same = [];
+    for (const it of await shelfList()) if (it.name === name && it.size === text.length && (it.kind || 'json') === kind) { const r = await shelfLoad(it.id).catch(() => null); if (r && r.text === text && !!r.bom === bom) same.push(it.id); }
+    await shelfSave(name, text, kind, { bom });
+    for (const id of same) await shelfDelete(id);
+    keptText = kept; tell(same.length ? 'saved to shelf (in place of the same document)' : 'saved to shelf'); refreshShelf();
+  } catch (err) { tell('shelf: ' + shelfError(err)); }
 }
 
 // -- theme / help / tell ---------------------------------------------------
@@ -2376,6 +2406,14 @@ $('shelf').addEventListener('click', toggleShelf);
 $('shelfclose').addEventListener('click', () => closePanel('shelfpanel'));
 $('saveshelf').addEventListener('click', doSaveShelf);
 $('shelfsave').addEventListener('click', doShelfSave);
+// (the list by keys: Up/Down, Home/End between its documents, Delete deletes one -- Tab through every × was the only way)
+$('shelflist').addEventListener('keydown', (e) => {
+  const opens = [...$('shelflist').querySelectorAll('button:not(.x)')], i = opens.indexOf(document.activeElement);
+  if (e.key === 'Delete' && i >= 0 && document.activeElement.dataset.id !== 'undo') { e.preventDefault(); const x = document.activeElement.parentElement.querySelector('button.x'); if (x) x.click(); return; }
+  const to = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? opens.length - 1 : null;
+  if (to === null || !opens.length) return;
+  e.preventDefault(); opens[Math.max(0, Math.min(opens.length - 1, i < 0 ? 0 : to))].focus();
+});
 $('shelfname').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doShelfSave(); } });
 $('help').addEventListener('click', () => { $('helpbox').hidden = !$('helpbox').hidden; if (!$('helpbox').hidden) focusPanel('helpbox'); });
 $('helpclose').addEventListener('click', () => closePanel('helpbox'));

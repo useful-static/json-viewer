@@ -553,7 +553,9 @@ function jsonlToJson(t) {
   for (let i = 0; i < out.length; i++) {
     if (!out[i].trim()) continue;
     const cr = /\r$/.test(out[i]), body = cr ? out[i].slice(0, -1) : out[i];
-    const open = !lineWhole(body);
+    // (a comment alone on its line: kept as its text, as a broken line -- read raw,
+    // "unexpected /" and a false "expected , or ]" after each; this parser takes no comments)
+    const open = !lineWhole(body) || !body.slice(0, valueEnd(body)).trim();
     let pre = '';
     if (last < 0) pre = '['; else if (lastOpen) pre = ','; else out[last] = out[last].replace(/(\r?)$/, ',$1');
     if (open) { out[i] = JSON.stringify(out[i]).slice(0, -1); broken++; } // (its CR in it, escaped: a raw one is a problem of its own)

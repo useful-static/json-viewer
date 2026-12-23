@@ -45,17 +45,24 @@ function splitHelps(line) {
   let s = false;
   for (let i = 0; i < LINE_CAP; i++) { const c = line.charCodeAt(i); if (s) { if (c === 92) i++; else if (c === 34) s = false; } else if (c === 34) s = true; }
   let e = LINE_CAP;
-  // (out of a string at the cut: the same if one only starts there, after spaces --
-  // {"k": and 9,996 spaces, then 300,000 x's, was told Format splits it)
-  if (!s) { while (e < line.length && /[ \t:]/.test(line[e])) e++; if (line.charCodeAt(e) !== 34) return true; e++; }
-  for (;;) {
-    e = line.indexOf('"', e); if (e < 0) return false; // (never closed: one broken string)
-    let k = e - 1, bs = 0; while (k >= 0 && line.charCodeAt(k) === 92) { bs++; k--; }
-    if (bs % 2 === 0) break;
-    e++;
+  // (out of a string at the cut: the same if one only starts there -- after
+  // spaces, a ":" or a ",", or a key and its ":" ({"k": and 9,996 spaces, then
+  // 300,000 x's; "key":"x..." at the cut) were told Format splits it)
+  for (let hop = 0; hop < 3; hop++) {
+    // (and a few short values before it: "1," then the key -- after Format still one long line)
+    if (!s) { const e0 = e; while (e < line.length && e - e0 < 1000 && /[\s,:\w.+-]/.test(line[e])) e++; if (line.charCodeAt(e) !== 34) return true; e++; }
+    for (;;) {
+      e = line.indexOf('"', e); if (e < 0) return false; // (never closed: one broken string)
+      let k = e - 1, bs = 0; while (k >= 0 && line.charCodeAt(k) === 92) { bs++; k--; }
+      if (bs % 2 === 0) break;
+      e++;
+    }
+    let a = e + 1; while (a < line.length && /\s/.test(line[a])) a++;
+    if (line[a] === ':') { s = false; e = a; continue; } // (a key: its value next)
+    const rest = line.slice(e + 1);
+    return rest.length > 1000 || !/^[\s,\]}]*$/.test(rest);
   }
-  const rest = line.slice(e + 1);
-  return rest.length > 1000 || !/^[\s,\]}]*$/.test(rest);
+  return true;
 }
 let codeViews = 0; // (row ids unique across views)
 export function highlightLine(line, top = true) {
