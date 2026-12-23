@@ -820,7 +820,12 @@ function openOwnShare(text) {
   if (u.origin !== location.origin || u.pathname !== location.pathname || !readShareFragment(u.hash)) return false;
   // (the link open now: said -- its hash set to '' and back made two entries,
   // the second's cancelled run left the address bare, and a reload lost it)
-  if (u.search === location.search && u.hash === location.hash) { tell('that share link is the one open'); return true; }
+  if (u.search === location.search && u.hash === location.hash) {
+    // (edited: the link's own document on an entry of its own, the edits a Back
+    // away -- "the one open" left no way to it but a reload)
+    if (state.rootDesc && docUnsaved()) { history.pushState(null, '', u.href); onNav(); return true; }
+    tell('that share link is the one open'); return true;
+  }
   // (another query -- an old ?path=, or this page on a ?src= -- the link in
   // full: its hash alone kept this page's query, two documents in one address)
   if (u.search !== location.search) { location.assign(u.href); return true; }
@@ -1121,12 +1126,18 @@ async function boot() {
   const params = new URLSearchParams(location.search);
   // (reloaded: the node and the view this entry had, over the address's path)
   const hs = history.state && history.state.jp ? history.state : null;
-  const keptPath = hs && Array.isArray(hs.sel) && hs.sel.length ? formatPath(hs.sel) : null, keptView = hs && hs.view;
-  const viewBack = (ok) => { if (ok && keptView === 'table' && !state.tableView) toggleTable(); else if (ok && keptView === 'graph' && !state.graphView) toggleGraph(); };
-  if (frag) { const ok = await openShare(frag, keptPath ?? frag.path ?? params.get('path')); if (ok) { shownEntry = nextEntry(); history.replaceState(hstate(), '', fragOnly(frag, params)); } viewBack(ok); return; }
+  // (not as the link's path: written into the address as &path= -- sent to the
+  // page's server on the next reload -- and one gone said "the link's path is
+  // not one this document has"; selected after, silently, if it is still there)
+  const kept = hs && Array.isArray(hs.sel) && hs.sel.length ? hs.sel : null, keptView = hs && hs.view;
+  const viewBack = (ok) => {
+    if (ok && kept) tree.select(kept).catch(() => {});
+    if (ok && keptView === 'table' && !state.tableView) toggleTable(); else if (ok && keptView === 'graph' && !state.graphView) toggleGraph();
+  };
+  if (frag) { const ok = await openShare(frag, kept ? null : frag.path ?? params.get('path')); if (ok) { shownEntry = nextEntry(); history.replaceState(hstate(), '', fragOnly(frag, params)); } viewBack(ok); return; }
   // src is the name, as on cad.place. url still opens a link already shared.
   const url = params.get('src') || params.get('url');
-  if (url) { Promise.resolve(openSrc(url, keptPath ?? params.get('path'))).then(viewBack, () => {}); return; }
+  if (url) { Promise.resolve(openSrc(url, kept ? null : params.get('path'))).then(viewBack, () => {}); return; }
   $('empty').hidden = false;
   if (history.state && history.state.jp) notKept(history.state.jp); // (reloaded on a document's entry: said, as Back to one says -- an empty page, no word)
 }

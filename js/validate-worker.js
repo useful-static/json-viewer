@@ -38,9 +38,16 @@ function loneKey(s, seen = new Set()) {
 // (a keyword's place in the schema: "contains" a keyword, not a property
 // named so -- after properties, $defs and the like a segment is a name)
 const NAMED = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas', 'dependentRequired']);
+// (read keyword by keyword: after properties a name, after allOf an index --
+// a property named "properties" made the "contains" under it read as a name)
+const INDEXED = new Set(['allOf', 'anyOf', 'oneOf', 'prefixItems']);
 function underContains(schemaPath) {
   const seg = String(schemaPath || '').split('/');
-  for (let i = 1; i < seg.length - 1; i++) if (seg[i] === 'contains' && !NAMED.has(seg[i - 1])) return true;
+  for (let i = 1; i < seg.length - 1;) {
+    const k = seg[i];
+    if (k === 'contains') return true;
+    i += NAMED.has(k) || INDEXED.has(k) ? 2 : 1;
+  }
   return false;
 }
 // (a value at an error's place, for its message: as the document has it)
@@ -53,8 +60,12 @@ function valueAt(doc, ptr) {
 function shownValue(v) {
   let s; try { s = typeof v === 'string' ? shownName(v) : JSON.stringify(v); } catch { s = String(v); }
   if (s === undefined) s = String(v);
-  return s.length > 80 ? s.slice(0, 79) + '…' : s;
+  if (s.length <= 80) return s;
+  const c = (s.charCodeAt(78) & 0xfc00) === 0xd800 ? 78 : 79; // (not between a pair's halves: a lone \ud83d)
+  return s.slice(0, c) + '…';
 }
+// (the first SHOWN_ERRORS placed only: each error's value said cost every one of 500,000 its text)
+function shownErrors(all, doc) { const out = []; for (const e of all) { if (out.length >= SHOWN_ERRORS) break; const p = placed(e, doc); if (p) out.push(p); } return out; }
 function placed(e, doc) {
   const p = e.params || {};
   // (an item checked against "contains" and not matching is no error of its
@@ -62,7 +73,7 @@ function placed(e, doc) {
   if (underContains(e.schemaPath)) return null;
   // (the constant and the value found: "must be equal to constant" hid a
   // U+200B at the end of "admin" -- now: equal to "admin", is "admin\u200b")
-  if (e.keyword === 'const' || e.keyword === 'enum') {
+  if ((e.keyword === 'const' || e.keyword === 'enum') && e.propertyName == null) { // (a key failing propertyNames: said by the key, below -- "$ must be one of" four times, no key named)
     const want = e.keyword === 'const' ? 'equal to ' + shownValue(p.allowedValue) : 'one of ' + (Array.isArray(p.allowedValues) ? p.allowedValues.slice(0, 5).map(shownValue).join(', ') + (p.allowedValues.length > 5 ? ` (and ${p.allowedValues.length - 5} more)` : '') : 'the allowed values');
     return { message: `must be ${want}; it is ${shownValue(valueAt(doc, e.instancePath))}`, path: e.instancePath };
   }
@@ -155,7 +166,7 @@ export async function runValidate(schemaText, doc, ready) {
   const valid = validateFn(doc);
   const all = validateFn.errors || [];
   const unknown = unknownKeywords(schema);
-  return { valid, errors: all.map((e) => placed(e, doc)).filter(Boolean).slice(0, SHOWN_ERRORS), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
+  return { valid, errors: shownErrors(all, doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
 }
 
 if (typeof WorkerGlobalScope !== 'undefined' && typeof self !== 'undefined' && !self.__jpDocWorker) {

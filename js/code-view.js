@@ -50,7 +50,7 @@ function formattedLen(line, from, e) {
   while (k >= 0 && /\s/.test(line[k])) k--;
   if (line[k] === ':') {
     k--; while (k >= 0 && /\s/.test(line[k])) k--;
-    if (line.charCodeAt(k) === 34) { let j = k - 1; for (; j >= 0; j--) { if (line.charCodeAt(j) !== 34) continue; let b = 0, q = j - 1; while (q >= 0 && line.charCodeAt(q) === 92) { b++; q--; } if (b % 2 === 0) break; } if (j >= 0) key = k - j + 1 + 2; }
+    if (line.charCodeAt(k) === 34) { let j = k - 1; for (; j >= 0; j--) { if (line.charCodeAt(j) !== 34) continue; let b = 0, q = j - 1; while (q >= 0 && line.charCodeAt(q) === 92) { b++; q--; } if (b % 2 === 0) break; } if (j >= 0) { key = k - j + 1 + 2; try { key = JSON.stringify(JSON.parse(line.slice(j, k + 1))).length + 2; } catch { /* as written */ } } } // (as Format writes it: 300 \u00e9 escapes are 300 characters there)
   }
   const lead = /^\s*/.exec(line)[0].length; // (the levels open on lines before: this line's indent)
   return lead + 2 * Math.max(0, depth) + key + (e - from + 1) + 1;

@@ -28,7 +28,7 @@ export function inferSchema(node, opts = {}) {
   const acc = newAcc();
   add(acc, node, run);
   const s = write(acc);
-  if (run.deep) s.$comment = `nested past ${INFER_DEPTH} levels: deeper values are not described`;
+  if (run.deep) s.$comment = (s.$comment ? s.$comment + '; ' : '') + `nested past ${INFER_DEPTH} levels: deeper values are not described`; // (the root's own note kept: a half-surrogate key's)
   return s;
 }
 
@@ -46,6 +46,10 @@ function add(acc, node, run, depth = 0) {
     case 'boolean': slot(acc, 'boolean', () => ({})); return;
     case 'number': slot(acc, /^-?\d+$/.test(node.raw) ? 'integer' : 'number', () => ({})); return;
     case 'string': {
+      // (a place whose strings already differ in format: none to look for -- each
+      // string's tests were most of the time on 95 MB)
+      const x0 = acc.types.get('string');
+      if (x0 && x0.format === undefined) return;
       const f = stringSchema(node.value).format;
       const x = slot(acc, 'string', () => ({ format: f }));
       if (x.format !== f) x.format = undefined;
