@@ -17,11 +17,11 @@
 
 const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 
-// a file name's table kind: TAB for .tsv/.tab, true (sniff it: a .csv is
-// often ;-separated) for .csv, null for neither
+// a file name's table kind: TAB for .tsv/.tab, | for .psv, true (sniff it: a
+// .csv is often ;-separated) for .csv, null for none
 export const csvDelimiterOfName = (name) => {
   const n = String(name || '').replace(/[?#].*$/, '');
-  return /\.(tsv|tab)$/i.test(n) ? '\t' : /\.csv$/i.test(n) ? true : null;
+  return /\.(tsv|tab)$/i.test(n) ? '\t' : /\.psv$/i.test(n) ? '|' : /\.csv$/i.test(n) ? true : null;
 };
 
 // the delimiter of a table: the one of , ; TAB seen most in its first row

@@ -41,7 +41,9 @@ let reqId = 0;
 const pending = new Map();
 const REQ_TIMEOUT = 120000;
 function rejectAll(err) { for (const [, p] of pending) p.reject(err); pending.clear(); }
+let onStoppable = null; // (the validation running can be stopped: it runs apart)
 worker.onmessage = (e) => {
+  if (e.data && e.data.validateStoppable) { if (onStoppable) onStoppable(); return; }
   const p = pending.get(e.data.id);
   if (!p) return;
   pending.delete(e.data.id); clearTimeout(p.timer);
@@ -1445,7 +1447,7 @@ function editedLines(t) {
   }
   return jsonlBack(state.crlf && !t.includes('\r') ? t.replace(/\n/g, '\r\n') : t, state.jsonlFrom.endNl);
 }
-function doDownload() { if (!haveDoc()) return; keptText = currentText(); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs))) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + jsonlBack(state.jsonlAs, state.jsonlFrom.endNl), 'application/x-ndjson', `${docBase()}.${ext}`); return; } { const l = state.jsonlAs != null && state.kind !== 'yaml' ? editedLines(currentText()) : null; if (l != null) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + l, 'application/x-ndjson', `${docBase()}.${ext}`); return; } } if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + (/\.yml(?:\.gz)?$/i.test(docName() || '') ? '.yml' : '.yaml')); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else { const ext = (/\.(jsonc|json5)(\.gz)?$/i.exec(docName() || '') || [])[1]; saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.' + (ext && state.hasError ? ext.toLowerCase() : 'json')); } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
+function doDownload() { if (!haveDoc()) return; keptText = currentText(); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs))) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + jsonlBack(state.jsonlAs, state.jsonlFrom.endNl), 'application/x-ndjson', `${docBase()}.${ext}`); return; } { const l = state.jsonlAs != null && state.kind !== 'yaml' ? editedLines(currentText()) : null; if (l != null) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + l, 'application/x-ndjson', `${docBase()}.${ext}`); return; } } if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + (/\.yml(?:\.gz)?$/i.test(docName() || '') ? '.yml' : '.yaml')); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else { const ext = (/\.(jsonc|json5|jsonl|ndjson)(\.gz)?$/i.exec(docName() || '') || [])[1]; /* (a .jsonl not read as lines -- too many broken -- its own text: as .json it was misnamed; one read as lines is an array here, .json) */ if (ext && /^(jsonl|ndjson)$/i.test(ext) && state.jsonlAs != null) { saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.json'); return; } saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.' + (ext && state.hasError ? ext.toLowerCase() : 'json')); } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
 // the document in the other language: a JSON one as YAML (worker: yaml.js
 // jsonToYaml; numbers as written, an exponent as YAML 1.1 reads it too), a YAML one as the JSON it converts to
 async function doExportYaml() {
@@ -1807,12 +1809,18 @@ async function validateOnce() {
   if (state.hasError) { const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = 'fix the syntax errors before validating — the tree is a guess at what was meant'; box.append(li); return; } // (in the list, where its verdict goes: a passing message went unseen)
   let r;
   // (a Stop while it runs: a pattern that backtracks held it 30 s, nothing to end it but a new document)
-  const stop = document.createElement('button'); stop.type = 'button'; stop.textContent = 'Stop'; stop.className = 'validate-stop';
+  // (in an item of the list -- a button in a <ul> is no list's; offered only once
+  // the worker says it runs apart: in place nothing reads the Stop till it is done)
+  const stopLi = document.createElement('li'); stopLi.className = 'validate-stop-item';
+  const stop = document.createElement('button'); stop.type = 'button'; stop.textContent = 'Stop'; stop.className = 'validate-stop'; stopLi.append(stop);
+  let canStop = false, late = false;
+  const offer = () => { if (canStop && late && gen === loadGen && seq === validateSeq && !stopLi.isConnected) box.append(stopLi); };
+  onStoppable = () => { canStop = true; offer(); };
   stop.addEventListener('click', () => worker.postMessage({ cmd: 'abortValidate', why: 'validation stopped' }));
-  const stopT = setTimeout(() => { if (gen === loadGen && seq === validateSeq) box.append(stop); }, 400);
-  try { r = await work('validating…', 'validate', { schemaText }); if (gen !== loadGen || seq !== validateSeq) return; } // (New or another document since: not its answer)
+  const stopT = setTimeout(() => { late = true; offer(); }, 400);
+  try { r = await work('validating…', 'validate', { schemaText, notifyStop: true }); if (gen !== loadGen || seq !== validateSeq) return; } // (New or another document since: not its answer)
   catch (err) { if (gen !== loadGen || seq !== validateSeq) return; const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = err.message; box.append(li); announce(err.message); return; } // (announced: the live region still said the last run's "valid")
-  finally { clearTimeout(stopT); stop.remove(); }
+  finally { clearTimeout(stopT); onStoppable = null; const had = document.activeElement === stop; stopLi.remove(); if (had) $('validatebtn').focus(); } // (its focus not dropped to the page)
   // (what the validator does not check, said beside its verdict)
   const notes = () => {
     if (r.inexact) box.append(fineLi('numbers of 16 digits or more are compared as doubles here: maximum, minimum, const, enum and uniqueItems on them may be wrong'));
@@ -1862,13 +1870,20 @@ function linesForRepair(t) {
   let prev = -1, prevOpen = false;
   for (let i = 0; i < ls.length; i++) {
     if (!ls[i].trim()) continue;
-    let line = ls[i];
-    // (the separator back at the end of the line before, before its CR)
-    if (prevOpen && line.startsWith(',')) { ls[prev] = ls[prev].replace(/(\r?)$/, ',$1'); line = line.slice(1); }
+    let line = ls[i], lead = '';
+    // (the separator back at the end of the line before, before its CR -- not
+    // after a backslash there, which made it a character of the string: "x,"
+    // saved as "repaired"; and not a second one after its own comma: ",,"
+    // failed the repair)
+    if (prevOpen && line.startsWith(',')) {
+      line = line.slice(1);
+      if (/(?:^|[^\\])(?:\\\\)*\\\r?$/.test(ls[prev])) lead = ',';
+      else if (!/,[ \t]*\r?$/.test(ls[prev])) ls[prev] = ls[prev].replace(/(\r?)$/, ',$1');
+    }
     const head = prev < 0 ? (/^\s*\[/.exec(line) || [''])[0] : '';
     const body = line.slice(head.length);
     prevOpen = isOpenLine(body) && decodes(body);
-    ls[i] = prevOpen ? head + JSON.parse(body + '"') : line;
+    ls[i] = lead + (prevOpen ? head + JSON.parse(body + '"') : line);
     prev = i;
   }
   return ls.join('\n');
@@ -2437,7 +2452,11 @@ window.addEventListener('dragend', () => { dragInside = false; });
 // (the on-screen keyboard opening, the page shortened: a focused box in a
 // panel was left under it -- the jq box on a landscape phone -- the panel
 // scrolled to it)
+// (and the keyboard's height kept as --kb: a toast at the bottom was drawn under it)
+const kbHeight = () => { const v = window.visualViewport; document.documentElement.style.setProperty('--kb', Math.max(0, Math.round(innerHeight - v.height - v.offsetTop)) + 'px'); };
+if (window.visualViewport) window.visualViewport.addEventListener('scroll', kbHeight);
 if (window.visualViewport) window.visualViewport.addEventListener('resize', () => {
+  kbHeight();
   const el = document.activeElement;
   if (el && el.closest && el.closest('.panel') && /^(INPUT|TEXTAREA)$/.test(el.tagName)) el.scrollIntoView({ block: 'nearest' });
 });

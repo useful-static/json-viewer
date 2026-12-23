@@ -102,16 +102,45 @@ export async function createEditor(container, opts = {}) {
   // that looked the same as plain ones -- marked by code point as the
   // read-only view does; its own: the rest)
   const EXTRA_HID = /[\u115f\u1160\u180e\u202a-\u202c\u2060-\u2064\u2068\u3164\uffa0]/g;
+  // (each drawn in place of its character, as the editor's own special
+  // characters are: as a mark around it -- its label in a box of no text --
+  // the caret before it was drawn after the label, one arrow press moved
+  // nothing seen. The editor's WidgetType is not in the bundle's exports:
+  // its members, as it has them -- vendor/codemirror.mjs, WidgetType)
+  class HidWidget {
+    constructor(u) { this.u = u; }
+    eq(o) { return o.u === this.u; }
+    compare(o) { return this === o || (this.constructor === o.constructor && this.eq(o)); }
+    toDOM() { const s = document.createElement('span'); s.className = 'code-hid'; s.dataset.u = this.u; s.title = 'U+' + this.u; return s; }
+    updateDOM() { return false; }
+    get estimatedHeight() { return -1; }
+    get lineBreaks() { return 0; }
+    ignoreEvent() { return false; }
+    coordsAt() { return null; }
+    get isHidden() { return false; }
+    get editable() { return false; }
+    destroy() {}
+  }
+  const hidDeco = Object.create(null);
+  const hidOf = (u) => hidDeco[u] || (hidDeco[u] = Decoration.replace({ widget: new HidWidget(u) }));
   const hidMarks = ViewPlugin.fromClass(class {
-    constructor(view) { this.decorations = this.build(view); }
-    update(u) { if (u.docChanged || u.viewportChanged) this.decorations = this.build(u.view); }
+    constructor(view) { this.cover = [0, -1]; this.decorations = this.build(view); }
+    // (built for the viewport and as much again each side, built again only
+    // once the viewport leaves that: built at each scroll step, every marked
+    // line was drawn again -- 120,000 such lines scrolled at 2 frames a step)
+    update(u) {
+      if (u.docChanged) { this.cover = [0, -1]; this.decorations = this.build(u.view); return; }
+      if (u.viewportChanged) { const { from, to } = u.view.viewport; if (from < this.cover[0] || to > this.cover[1]) this.decorations = this.build(u.view); }
+    }
     build(view) {
-      const marks = [], doc = view.state.doc;
-      for (const { from, to } of view.visibleRanges) {
+      const marks = [], doc = view.state.doc, { from: vf, to: vt } = view.viewport, w = vt - vf;
+      const from = Math.max(0, vf - w), to = Math.min(doc.length, vt + w);
+      this.cover = [from, to];
+      {
         const t = doc.sliceString(from, to);
         for (const m of t.matchAll(EXTRA_HID)) {
-          if (marks.length >= 2000) break; // (a screen's worth)
-          marks.push(Decoration.mark({ class: 'code-hid', attributes: { 'data-u': m[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') } }).range(from + m.index, from + m.index + 1));
+          if (marks.length >= 6000) { this.cover = [vf, vt]; break; } // (three screens' worth: past it, the viewport alone kept)
+          marks.push(hidOf(m[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')).range(from + m.index, from + m.index + 1));
         }
       }
       return Decoration.set(marks, true);

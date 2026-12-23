@@ -44,8 +44,10 @@ function esc(s) {
 function splitHelps(line) {
   let s = false;
   for (let i = 0; i < LINE_CAP; i++) { const c = line.charCodeAt(i); if (s) { if (c === 92) i++; else if (c === 34) s = false; } else if (c === 34) s = true; }
-  if (!s) return true;
   let e = LINE_CAP;
+  // (out of a string at the cut: the same if one only starts there, after spaces --
+  // {"k": and 9,996 spaces, then 300,000 x's, was told Format splits it)
+  if (!s) { while (e < line.length && /[ \t:]/.test(line[e])) e++; if (line.charCodeAt(e) !== 34) return true; e++; }
   for (;;) {
     e = line.indexOf('"', e); if (e < 0) return false; // (never closed: one broken string)
     let k = e - 1, bs = 0; while (k >= 0 && line.charCodeAt(k) === 92) { bs++; k--; }

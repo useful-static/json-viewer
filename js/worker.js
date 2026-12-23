@@ -513,7 +513,9 @@ function looksLikeJsonl(t, named = false) {
   }
   // (a broken line kept as its text now, not spread into the next: a quarter
   // of them -- 2 of 50 read the file as one value, 48 records lost)
-  return bad <= Math.max(1, n / 4);
+  // (named so, half: its name says lines -- 2 of 4 broken read it as one value,
+  // Repair nested the records; pretty-printed JSON is still all lines broken)
+  return bad <= Math.max(1, n / (named ? 2 : 4));
 }
 // where a line's value ends: before a comment after it ("{…} // see [x"),
 // its brackets not counted
@@ -696,6 +698,7 @@ const VALIDATE_MS = 30000, SMALL_DOC = 20 * 1048576; // (up to it apart, so a ne
 let vWorker = null; // (kept between validations: a new one and its validator loaded each time cost 60 ms)
 let abortGen = 0; // (a validation asked before a new load: not run on the document gone)
 let validating = null; // (the running one's stop: a new load ends it)
+let notifyStop = false; // (the request asked to be told when it can be stopped)
 function validateApart(schemaText, doc) {
   // (by the schema's keys as parsed: "pat\u0074ern" passed the text's test.
   // And any schema on a document under SMALL_DOC: its copy is cheap, and a
@@ -717,6 +720,7 @@ function validateApart(schemaText, doc) {
     // (ended -- a timeout, a new load, a failure -- it is let go; done, kept)
     const end = (f, v, keep) => { clearTimeout(t); if (!keep) { w.terminate(); if (vWorker === w) vWorker = null; } w.onmessage = w.onerror = null; validating = null; f(v); };
     validating = (why) => end(reject, new Error(why || 'validation stopped — another document'));
+    if (notifyStop) self.postMessage({ validateStoppable: true }); // (the page's Stop: only for one run apart -- in place this worker reads no message till it is done, and Stop did nothing for 51 s; said only to a page that asked: one answer a request, to any other)
     w.onmessage = (e) => {
       // (the clock from when it is ready: the validator's own load, slow on a
       // slow link, is no pattern's cost)
@@ -824,8 +828,8 @@ const handle = async (e) => {
       // a CSV file: its JSON text is the document (no bytes of it to hand the parser)
       // (and a table, by its text, as a paste's)
       // (only for a path that says nothing of its kind: a .json served as text/csv is JSON)
-      const asCsv = !e.data.csv && e.data.sniff && (/^text\/(csv|tab-separated-values)$/.test(fetchType) ? !(startsAsJson(t) && jsonish(t)) && (fetchType.endsWith('values') ? '\t' : true) : looksLikeCsv(t, true)); // (the delimiter last: '\t' && x was x, the tab lost)
-      const y = await convertIn(asCsv ? { ...e.data, csv: asCsv, csvPipe: true } : { ...e.data, ...(e.data.csv && startsAsJson(t) && jsonish(t) ? { csv: false } : null), jsonl: e.data.sniff || e.data.jsonlHint || (e.data.csv && startsAsJson(t)), csvPipe: true } /* (a .csv of JSON lines: lines, as a .txt) */, t); // (a .csv whose text is JSON: JSON, as a fetch's -- it became [] of no rows)
+      const asCsv = !e.data.csv && e.data.sniff && (/^text\/(csv|tab-separated-values)$/.test(fetchType) ? !(startsAsJson(t) && jsonish(t)) && (fetchType.endsWith('values') ? '\t' : true) : looksLikeCsv(t)); // (| not sniffed here: a .txt of shell lines, a log, a markdown table read as tables) (the delimiter last: '\t' && x was x, the tab lost)
+      const y = await convertIn(asCsv ? { ...e.data, csv: asCsv, csvPipe: /^text\/csv$/.test(fetchType) } : { ...e.data, ...(e.data.csv && startsAsJson(t) && jsonish(t) ? { csv: false } : null), jsonl: e.data.sniff || e.data.jsonlHint || (e.data.csv && startsAsJson(t)), csvPipe: true } /* (a .csv of JSON lines: lines, as a .txt) */, t); // (a .csv whose text is JSON: JSON, as a fetch's -- it became [] of no rows)
       if (y) { t = y.text; utf8 = null; }
       const runs = wasmParse.runs, t1 = performance.now();
       const res = parseResult(t, { utf8 });
@@ -1019,6 +1023,7 @@ const handle = async (e) => {
       const { parts, from, count } = e.data;
       send({ id, ...(compact ? tableWindowC(compact, parts, from, count) : tableWindow(root, parts, from, count)) });
     } else if (cmd === 'validate') {
+      notifyStop = !!e.data.notifyStop;
       send({ id, ...(await validate(e.data.schemaText, e.data.ag)) });
     } else if (cmd === 'jsonpath') {
       // (the first 1000, each a short preview -- not its value: the page shows
