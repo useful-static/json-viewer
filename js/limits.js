@@ -116,16 +116,17 @@ export function repairNote(before, after) {
 // (the text cut off -- a string, an array or an object still open at its end:
 // Repair closed them, and said only "repaired"; and comments, which it drops)
 function endScan(t) {
-  let depth = 0, inStr = false, comments = false;
+  // (a '…' string too, as Repair reads it: "http://" or "{[" inside one read as a comment or as open)
+  let depth = 0, inStr = 0, comments = false;
   for (let i = 0; i < t.length; i++) {
     const c = t.charCodeAt(i);
-    if (inStr) { if (c === 92) i++; else if (c === 34) inStr = false; continue; }
-    if (c === 34) inStr = true;
+    if (inStr) { if (c === 92) i++; else if (c === inStr) inStr = 0; continue; }
+    if (c === 34 || c === 39) inStr = c;
     else if (c === 123 || c === 91) depth++;
     else if (c === 125 || c === 93) { if (depth) depth--; }
     else if (c === 47 && (t.charCodeAt(i + 1) === 47 || t.charCodeAt(i + 1) === 42)) { comments = true; const j = t.indexOf(t.charCodeAt(i + 1) === 47 ? '\n' : '*/', i + 2); if (j < 0) break; i = j; }
   }
-  return { open: inStr || depth > 0, comments };
+  return { open: !!inStr || depth > 0, comments };
 }
 export function matchOutsideStrings(t, re) {
   re.lastIndex = 0;

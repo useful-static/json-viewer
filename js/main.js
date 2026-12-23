@@ -153,6 +153,8 @@ const graph = createGraph($('graphpane'), { onSelect: (parts) => tree.select(par
 const reparse = (text, kind = state.kind) => ask('parse', { text, yaml: kind === 'yaml' });
 let editTimer = null, formatHold = 0;
 function scheduleEdit() {
+  state.fmtNl = false; // (edited: its line ends the user's)
+  { const t = $('tell'); if (!t.hidden && /^(formatted|minified|repaired)\b/.test(t.textContent)) t.hidden = true; } // (the text changed since -- typed, undone, redone: "formatted" no longer says what it is)
   searchEdit++; { const box = $('searchresults'); if (box.children.length && box.dataset.q) box.dataset.stale = '1'; } // (stale from the key: a row clicked before the re-parse selected the text where its node was)
   clearTimeout(editTimer);
   editTimer = setTimeout(sendEdits, 300);
@@ -287,7 +289,7 @@ async function toggleEdit(ev) {
     if (code && code.destroy) code.destroy(); // (the read-only view: its listeners on #code)
     $('code').replaceChildren();
     let ed;
-    try { ed = await createEditor($('code'), { language: state.kind, onChange: scheduleEdit, onCaret, onUndone: () => { const t = $('tell'); if (!t.hidden && /^(formatted|minified|repaired)\b/.test(t.textContent)) tell('undone'); }, onUndoPast: () => (preRepair ? (undoRepair(), true) : false), onMinify: () => doFormat(true) }); } finally { entering = false; }
+    try { ed = await createEditor($('code'), { language: state.kind, onChange: scheduleEdit, onCaret, onUndoPast: () => (preRepair ? (undoRepair(), true) : false), onMinify: () => doFormat(true) }); } finally { entering = false; }
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); tell(navigator.onLine === false ? 'the editor is not available offline — it was not kept from an online visit; read-only here' : 'the editor could not be loaded — try Edit again'); return; } // (fetch-deps.sh: the developer's words, not a visitor's)
     mark('jp:edit-created');
     // (a YAML past the limit opened while the editor loaded -- not asked for
@@ -522,7 +524,7 @@ function applyParsed(res, text, opts = {}) {
   // Ctrl+Z -- comes as opts.bom)
   // (an undoable change in the editor -- Repair, Format -- keeps them: its own
   // Ctrl+Z gives back the original, which then went out as LF, no BOM)
-  if (!opts.fromEdit && !opts.lfCopy && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : text.includes('\r\n'); if (!opts.keepCrlf) state.endNl = /[\r\n]$/.test(text); if (!opts.keepCrlf) state.crOnly = !state.crlf && text.includes('\r') && !text.includes('\n'); state.orig = opts.keepCrlf && state.crlf && !text.includes('\r') ? text.replace(/\n/g, '\r\n') : opts.keepCrlf && state.crOnly && !text.includes('\r') ? text.replace(/\n/g, '\r') : text; /* (CR alone too: read-only Format wrote LF) */ origSeq++; typedDoc = false; keptText = null; pasteTyped = false; /* (what the box held is not this document) */ state.bom = !!(res.bom || opts.bom || (opts.undoable && state.bom)) && !res.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
+  if (!opts.fromEdit && !opts.lfCopy && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : text.includes('\r\n'); if (!opts.keepCrlf) { state.endNl = /[\r\n]$/.test(text); state.fmtNl = false; } if (!opts.keepCrlf) state.crOnly = !state.crlf && text.includes('\r') && !text.includes('\n'); state.orig = opts.keepCrlf && state.crlf && !text.includes('\r') ? text.replace(/\n/g, '\r\n') : opts.keepCrlf && state.crOnly && !text.includes('\r') ? text.replace(/\n/g, '\r') : text; /* (CR alone too: read-only Format wrote LF) */ origSeq++; typedDoc = false; keptText = null; pasteTyped = false; /* (what the box held is not this document) */ state.bom = !!(res.bom || opts.bom || (opts.undoable && state.bom)) && !res.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
   if (!opts.fromEdit && code.isEditor && text.includes('\r')) {
     const lf = toLF(text);
     // (a load still, to its end: an edit to the old text meanwhile is dropped,
@@ -1306,10 +1308,13 @@ async function formatOnce(minify) {
   // (nothing changed -- a minified text minified: said, and no copy kept for an Undo of nothing)
   // (a CRLF one too: the worker's text has LF)
   // (all CRLF: a mixed one is made CRLF by a Format)
-  if (res.text === currentText() || (state.crlf && !/(?:^|[^\r])\n/.test(currentText()) && res.text === toLF(currentText()))) { tell(minify ? 'already minified — nothing changed' : 'already formatted — nothing changed'); return; }
+  // (and the same but its final line end, which a Format writes back on saving: "formatted" said of a formatted file)
+  const curT = currentText(), curNoNl = curT.replace(/(?:\r\n|\n|\r)$/, '');
+  if (res.text === curT || res.text === curNoNl || (state.crlf && !/(?:^|[^\r])\n/.test(curT) && (res.text === toLF(curT) || res.text === toLF(curNoNl)))) { tell(minify ? 'already minified — nothing changed' : 'already formatted — nothing changed'); return; }
   // (its line ends the file's: a CRLF file formatted read-only went out LF, the editor's CRLF)
   const wasTyped = typedDoc; // (a typed paste formatted read-only: still nowhere else -- leaving asked no more)
   applyParsed(res, res.text, { keepTree: true, parts: keepParts, undoable: true, keepCrlf: true });
+  state.fmtNl = true; // (its text has no final line end: the file's put back on saving, until an edit)
   if (wasTyped) typedDoc = true;
   // (a Repair's or a Format's before it kept: the oldest -- Repair then Format, Ctrl+Z gave the repaired text)
   // (a second change: Ctrl+Z gives the text before the first -- said so; "undoes it" promised one step)
@@ -1538,7 +1543,7 @@ function asLoaded(t, { bom = false } = {}) {
   if (state.orig != null && (t === state.orig || sameButCR(t, state.orig))) out = state.orig; // (unedited: as it came)
   else out = state.crlf && !t.includes('\r') ? t.replace(/\n/g, '\r\n') : state.crOnly && !t.includes('\r') ? t.replace(/\n/g, '\r') : t; // (CR alone too: an old Mac file's edits came out LF)
   // (its final line end, as its line ends: a Format writes none, and a file that had one lost it)
-  if (out !== state.orig && state.endNl && out && !/[\r\n]$/.test(out)) out += state.crlf ? '\r\n' : state.crOnly ? '\r' : '\n';
+  if (state.fmtNl && state.endNl && out && !/[\r\n]$/.test(out)) out += state.crlf ? '\r\n' : state.crOnly ? '\r' : '\n'; // (a Format's text only: a line end the user took off stays off)
   return bom && state.bom ? '\uFEFF' + out : out;
 }
 // (a JSON Lines file unedited: its lines back, as opened -- it went out as a .json array; the brackets and commas jsonlToJson added taken off)
@@ -2095,7 +2100,7 @@ async function doRepair() {
     tell('the text changed while repairing; repair again');
     return;
   }
-  applyParsed(res, rep.text, { keepTree: true, undoable: true, parts: state.selectedPath !== null ? state.selectedParts : null }); // (the parse's reply has no text: the repairer's) (the selection kept, as Format keeps it: it went to $)
+  applyParsed(res, rep.text, { keepTree: true, undoable: true, parts: state.selectedPath !== null && rep.emptyAt == null ? state.selectedParts : null }); // (the parse's reply has no text: the repairer's) (an empty element (,,) put the items before it in an array of their own: the same path, another value -- $ then) (the selection kept, as Format keeps it: it went to $)
   if (!code.isEditor) typedDoc = true; // (read-only, the repaired text is nowhere else: leaving asks, as in the editor -- Ctrl+Z's reload clears it)
   setPre(before); if (before) before.after = currentText();
   // (said by the text before and after: limits.js repairNote)

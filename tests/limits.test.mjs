@@ -31,3 +31,12 @@ test('Repair note: a text that ended early, and comments', () => {
   assert.deepEqual(pick('{"u": "http://x/*y", "b": 2,}'), { cut: false, comments: false });
   assert.deepEqual(pick('[1, 2,]'), { cut: false, comments: false });
 });
+
+// (a '…' string read as a string: "//" or "{[" inside one is no comment and nothing open)
+test('repairNote: single-quoted strings are strings', () => {
+  const pick = (t) => { const { cut, comments } = repairNote(t, jsonrepair(t)); return { cut, comments }; };
+  assert.deepEqual(pick("{'u':'http://x.y/z', 'b':1,}"), { cut: false, comments: false });
+  assert.deepEqual(pick("{'s':'{[', 'b':1,}"), { cut: false, comments: false });
+  assert.deepEqual(pick("{'s':'it\\'s // ok', 'b':1}"), { cut: false, comments: false });
+  assert.deepEqual(pick("{'s':']}', 'b':[1,2,"), { cut: true, comments: false });
+});
