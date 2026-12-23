@@ -41,11 +41,14 @@ test('repairNote: single-quoted strings are strings', () => {
   assert.deepEqual(pick("{'s':']}', 'b':[1,2,"), { cut: true, comments: false });
 });
 
-// (an apostrophe in a word, a backtick string, a # comment: no string to the end)
+// (an apostrophe in a word, a backtick string, # (data to jsonrepair), a string after a comment or a value)
 test('repairNote: apostrophes in words, backticks, # comments', () => {
   const pick = (t) => { const { cut, comments } = repairNote(t, jsonrepair(t)); return { cut, comments }; };
   assert.equal(pick("[it's, 1,]").cut, false);
   assert.equal(pick("{a:`it's`, b:1,}").cut, false);
-  assert.deepEqual(pick('{"a":1, # it\'s\n "b":2}'), { cut: false, comments: true });
+  assert.deepEqual(pick('{"a":1, # it\'s\n "b":2}'), { cut: false, comments: false });
+  assert.equal(pick("[ // c\n '[x', 1]").cut, false);
+  assert.equal(pick("[ /* c */ '{x', 1]").cut, false);
+  assert.equal(pick("[1 'x[', 2]").cut, false);
   assert.equal(pick("{'a':'x', 'b':[1,").cut, true);
 });

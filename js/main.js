@@ -305,10 +305,12 @@ async function toggleEdit(ev) {
     if (hadCR) {
       // the editor holds \n line breaks only; the worker must hold the same text
       const lf = toLF(state.text);
-      // (New or another document while it re-parsed: that one stays -- the old came back over an empty page)
+      // (New while it re-parsed -- the read-only view back: that stays, the old came back over an empty page;
+      // another document -- Back -- loaded into this editor meanwhile: it is there, the button still said "Edit")
       const g = loadGen;
-      try { const r = await reparse(lf); if (code !== ed || g !== loadGen) return; applyParsed(r, lf, { fromEdit: true, keepTree: true, sameText: true }); } // (its line ends only)
-      catch (err) { if (code !== ed || g !== loadGen) return; tell(err.message); }
+      const later = () => { if (code !== ed) return true; if (g === loadGen) return false; $('edit').setAttribute('aria-pressed', 'true'); setEditLabel(); syncEditButtons(); return true; };
+      try { const r = await reparse(lf); if (later()) return; applyParsed(r, lf, { fromEdit: true, keepTree: true, sameText: true }); } // (its line ends only)
+      catch (err) { if (later()) return; tell(err.message); }
     }
     // (a key or a click while it fills -- a large document's editor came 190 ms
     // after it showed: Ctrl+F's "item" ended "m" typed into the document)
