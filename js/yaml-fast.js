@@ -104,6 +104,7 @@ const NOT_HERE = /[\t\r\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028
 // (a document marker)
 const MARK = /^---(?=[ \n]|$)/gm;
 
+import { YAML_NEST } from './limits.js';
 const BAIL = { bail: true };
 const bail = () => { throw BAIL; };
 
@@ -353,6 +354,10 @@ function flowWs(q) {
 // a flow scalar or collection at p (a plain or quoted scalar on one line),
 // written; its end
 function flowValue(p, padN, k) {
+  if (++DEPTH > YAML_NEST) bail();
+  try { return flowValue1(p, padN, k); } finally { DEPTH--; }
+}
+function flowValue1(p, padN, k) {
   const c = T[p];
   if (c === '&') {
     const name = anchorAt(p), idx0 = nv, i0 = out.length;
@@ -621,8 +626,13 @@ const isDash = (p) => T.charCodeAt(p) === 45 && sep(p + 1);
 
 // a block collection whose first entry is at x (column col, on the line
 // starting at ls), written; its segs or null; NEXT after it
+// (nested past YAML_NEST: declined, to the library's path, which refuses it
+// -- read here, recursively, a file 750-800 deep opened or ran out of stack,
+// "nested too deeply", from one try to the next)
+let DEPTH = 0;
 function collection(x, ls, col, padN, k) {
-  return isDash(x) ? seq(x, ls, col, padN, k) : map(x, ls, col, padN, k);
+  if (++DEPTH > YAML_NEST) bail();
+  try { return isDash(x) ? seq(x, ls, col, padN, k) : map(x, ls, col, padN, k); } finally { DEPTH--; }
 }
 // a node starting its own line at x, under a parent at parentCol: a block
 // collection there, or a scalar or flow collection
@@ -775,7 +785,7 @@ function fastYaml1(text, maxLength, { pad: rootPad = 0, minSpan: span = 16384 } 
   // (a "<<" key only -- at a line's start, after "- ", or in a flow map: one in a comment took a 0.9 MB text off this path, 4x the time)
   if (!V11 && /^[ \t]*(?:-[ \t]+)*<<[ \t]*:|[{,][ \t]*<<[ \t]*:/m.test(text)) return null; // (its value anywhere: on the next line, as a list, after a comment) // (1.2's "<<: *base", a plain key: the library's path says how to merge it)
   T = text; N = text.length; NEXT = -1; maxLen = maxLength; minSpan = span;
-  out = []; len = 0; nv = 0; ep = 0; dp = 0; ANCH = new Map(); OPEN = new Set(); ANCHORS = []; ANCH_OFF = false;
+  out = []; len = 0; nv = 0; ep = 0; dp = 0; DEPTH = 0; ANCH = new Map(); OPEN = new Set(); ANCHORS = []; ANCH_OFF = false;
   cap = 1024; S = new Int32Array(cap); E = new Int32Array(cap); K = new Int32Array(cap);
   ecap = 256; EL = new Int32Array(ecap); EJ = new Int32Array(ecap); EJE = new Int32Array(ecap); ES = new Int32Array(ecap);
   try {

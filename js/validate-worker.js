@@ -62,7 +62,8 @@ function shownValue(v) {
   if (s === undefined) s = String(v);
   if (s.length <= 80) return s;
   let c = (s.charCodeAt(78) & 0xfc00) === 0xd800 ? 78 : 79; // (not between a pair's halves: a lone \ud83d)
-  const b = s.lastIndexOf('\\', c - 1); if (b >= 0 && c - b < 6) c = b; // (nor inside an escape: "…aaaa\u…")
+  // (nor inside an escape: "…aaaa\u…" -- read from the start, as \\ is one escape: its second \ looked like one's start, and \\ was cut to a lone \)
+  for (let i = 0; i < c; i++) if (s.charCodeAt(i) === 92) { const e = i + (s[i + 1] === 'u' ? 6 : 2); if (e > c) { c = i; break; } i = e - 1; }
   return s.slice(0, c) + '…';
 }
 // (the first SHOWN_ERRORS placed only: each error's value said cost every one of 500,000 its text)

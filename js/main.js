@@ -5,7 +5,7 @@
 import { parsePath, formatPath, jsonPath, partsKey } from './path.js';
 import { shownText, jsonShown } from './fuzzy.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP } from './share.js';
-import { MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_NEST, YAML_VALUE_ERR, tooLarge, firstProblems, cutText, repairNote } from './limits.js';
+import { MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_VALUE_ERR, tooLarge, firstProblems, cutText, repairNote } from './limits.js';
 import { createTree, showHidden } from './tree-view.js';
 import { createCode, LINE_CAP as CODE_LINE_CAP } from './code-view.js';
 import { createTable } from './table-view.js';
@@ -850,8 +850,8 @@ const loadPasted = (text) => {
 // (a table converted to JSON says so)
 function toldFrom(f, enc = '') {
   const also = (unwrapNote ? ` — ${unwrapNote}` : '') + (enc ? ` — ${enc}` : ''); unwrapNote = null; // (enc: its bytes' note -- not UTF-8, bad bytes -- said with it: the conversion's alone hid them)
-  if (f.kind === 'JSON Lines') { tell(`JSON Lines: ${f.rows.toLocaleString()} line${f.rows === 1 ? '' : 's'} read as an array${f.broken ? ` — ${f.broken.toLocaleString()} not a whole JSON value, kept as ${f.broken === 1 ? 'its' : 'their'} text` : ''}${also}`); return; }
-  if (f.kind === 'JSON text sequence') { tell(`JSON text sequence: ${f.rows.toLocaleString()} record${f.rows === 1 ? '' : 's'} read as an array${also}`); return; }
+  if (f.kind === 'JSON Lines') { tell(`JSON Lines: ${f.rows.toLocaleString()} line${f.rows === 1 ? '' : 's'} read as an array${f.broken ? ` — ${f.broken.toLocaleString()} not a whole JSON value, kept as ${f.broken === 1 ? 'its' : 'their'} text` : ''}${also}`, also ? 8000 : undefined); return; } // (longer with a note joined: the encoding's went at 4 s)
+  if (f.kind === 'JSON text sequence') { tell(`JSON text sequence: ${f.rows.toLocaleString()} record${f.rows === 1 ? '' : 's'} read as an array${also}`, also ? 8000 : undefined); return; }
   const made = [f.renamed ? `${f.renamed.toLocaleString()} header${f.renamed === 1 ? '' : 's'} renamed (empty or repeated)` : '', f.extraCols ? `${f.extraCols.toLocaleString()} column${f.extraCols === 1 ? '' : 's'} past the header named "column N"` : '', f.jsonCells ? `${f.jsonCells.toLocaleString()} cell${f.jsonCells === 1 ? '' : 's'} of JSON text read as ${f.jsonCells === 1 ? 'its value' : 'their values'}` : ''].filter(Boolean).join('; ');
   tell(`converted from ${f.kind}: ${f.rows.toLocaleString()} row${f.rows === 1 ? '' : 's'}, ${f.columns.toLocaleString()} column${f.columns === 1 ? '' : 's'}${made ? ` (${made})` : ''}${also}`, made || enc ? 8000 : undefined);
 }
@@ -1150,7 +1150,9 @@ async function boot() {
   const viewBack = (ok) => {
     // (the address as the link wrote it: its own &path= went -- a bookmark of it then selected nothing)
     if (ok && kept && location.href !== bootHref && new URL(bootHref).searchParams.get('path') != null) history.replaceState(history.state, '', bootHref);
-    if (ok && kept) tree.select(kept).catch(() => {});
+    // (the node kept gone -- the file changed: the link's own path, as a first open selects it; $ the first reload, the path the second)
+    const linkPath = frag ? frag.path ?? params.get('path') : params.get('path');
+    if (ok && kept) tree.select(kept).then((d) => { if (d == null && linkPath) { let p = []; try { p = parsePath(linkPath); } catch {} if (p.length) tree.select(p).catch(() => {}); } }, () => {});
     if (ok && keptView === 'table' && !state.tableView) toggleTable(); else if (ok && keptView === 'graph' && !state.graphView) toggleGraph();
   };
   if (frag) { const ok = await openShare(frag, kept ? null : frag.path ?? params.get('path')); if (ok) { shownEntry = nextEntry(); history.replaceState(hstate(), '', fragOnly(frag, params)); } viewBack(ok); return; }
@@ -1536,12 +1538,15 @@ async function doExportYaml() {
     document.documentElement.dataset.jsonOut = res.text.length <= 1 << 16 ? res.text : ''; // for the tests (a 100 MB one stayed held on <html>)
     return;
   }
-  try { res = await work('writing YAML…', 'yaml'); } catch (err) { tell(err.message); return; }
+  try { res = await work('writing YAML…', 'yaml', { depth: state.depth }); } catch (err) { tell(err.message); return; }
   saveAs(res.text, 'application/yaml', docBase() + '.yaml');
   // (written, but deeper than YAML is read here: its own file would not open again, unsaid)
-  if (state.depth > YAML_NEST) tell(`saved as ${docBase()}.yaml — nested ${state.depth.toLocaleString()} levels deep: json.place reads YAML only to ${YAML_NEST} levels, so it will not open here again (other YAML readers may)`, 8000);
+  // (both said, in one: the second tell took the first's place)
+  const notes = [];
+  if (res.reopens === false) notes.push(`nested ${state.depth.toLocaleString()} levels deep, it is deeper than json.place reads YAML, so it will not open here again (other YAML readers may)`);
   // (written as they are: YAML readers refuse a repeated key)
-  if ((state.errors || []).some((e) => /^duplicate key/.test(e.message))) tell('the document repeats keys — the YAML keeps each key’s last member, as JSON reads it; the earlier ones are left out', 8000);
+  if ((state.errors || []).some((e) => /^duplicate key/.test(e.message))) notes.push('the document repeats keys — the YAML keeps each key’s last member, as JSON reads it; the earlier ones are left out');
+  if (notes.length) tell(`saved as ${docBase()}.yaml — ${notes.join('; ')}`, 8000);
   document.documentElement.dataset.yamlOut = res.text.length <= 1 << 16 ? res.text : ''; // for the tests (a 100 MB one stayed held on <html>)
 }
 async function doShare() {
@@ -1936,7 +1941,7 @@ async function doCSV() {
   // (a BOM: Excel reads UTF-8 without one as its own code page -- Ünïcödé as
   // mojibake; and "ID" first read as SYLK. json.place drops it on import)
   saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', docBase() + '.csv');
-  if (r.defused) tell(`saved as ${docBase()}.csv — ${r.defused.toLocaleString()} cell${r.defused === 1 ? '' : 's'} starting with = + - or @ ${r.defused === 1 ? 'has' : 'have'} a ' put first, so a spreadsheet does not run ${r.defused === 1 ? 'it' : 'them'} as a formula`, 8000);
+  if (r.defused) tell(`saved as ${docBase()}.csv — ${r.defused.toLocaleString()} cell${r.defused === 1 ? '' : 's'} starting with = + - @, a tab or a carriage return ${r.defused === 1 ? 'has' : 'have'} a ' put first, so a spreadsheet does not run ${r.defused === 1 ? 'it' : 'them'} as a formula`, 8000);
 }
 
 // -- M3 workbench: edit / repair / transform / diff / graph / shelf ---------

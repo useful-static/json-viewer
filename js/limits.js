@@ -16,8 +16,10 @@ export const EDIT_DEFAULT_MAX = 10 * 1048576; // a document up to this opens in 
 // parse error converts the whole YAML again (the yaml library: ~1 MB/s --
 // 28 s a key at 10 MiB); a larger one opens read-only, and Edit warns
 export const YAML_EDIT_DEFAULT_MAX = 1048576;
-// (the deepest YAML read: the library nests recursively, and past it V8 aborted)
-export const YAML_NEST = 800;
+// (the deepest YAML read: the library nests recursively, and past it V8 aborted.
+// 700, under where its stack runs out: at 800 a file 750-800 deep opened or
+// failed from one try to the next -- all of 720 and 740 opened, twice)
+export const YAML_NEST = 700;
 // (a YAML problem of a value -- a repeated key, a .inf, a map as a key, an alias
 // JSON cannot hold -- not of its syntax: read as the converter reads it, said)
 export const YAML_VALUE_ERR = /^(?:Map keys must be unique|\.(?:inf|nan)\b|.* has no JSON form|a merge source|merges too many|a node JSON cannot hold|an alias to no anchor|a recursive alias|a map or list as a key)/i;

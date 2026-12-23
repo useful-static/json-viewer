@@ -1024,7 +1024,12 @@ const handle = async (e) => {
       // the document as JSON text (a YAML document: what it converts to)
       send({ id, text: flat() });
     } else if (cmd === 'yaml') {
-      send({ id, text: compact ? (flat(), jsonToYamlC(compact)) : jsonToYaml(R()) });
+      const text = compact ? (flat(), jsonToYamlC(compact)) : jsonToYaml(R());
+      // (deep: read back as a file of it opens -- the page's "past 800 levels" guess said nothing for 790 objects
+      // deep, which never opened, and "will not open" for 801 lists, which did; below 500 none fails)
+      let reopens = true;
+      if ((e.data.depth || 0) > 500) { try { yamlDocument(await loadYaml(), text, MAX_TEXT); } catch { reopens = false; } }
+      send({ id, text, reopens });
     } else if (cmd === 'csv') {
       defusedCount.n = 0;
       const text = compact ? (flat(), csvC(compact, resolveC(compact, e.data.parts))) : toCSV(resolve(e.data.parts, { all: true }));

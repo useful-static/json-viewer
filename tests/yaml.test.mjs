@@ -478,10 +478,16 @@ test('YAML numbers: -0 and 1e400 as JSON writes them, both paths; JSON -> YAML -
   assert.equal(jsonToYaml(parse('["\\u007f", "a\\u2028b"]').root), '- "\\u007f"\n- "a\\u2028b"\n');
 });
 
-test('YAML nested past 800 deep is refused before the library (which can abort the process)', () => {
+test('YAML nested past YAML_NEST (700) is refused before the library (which can abort the process), on either path', () => {
   assert.throws(() => yamlDocument(Y, '- '.repeat(999) + '!!str x\n'), /nested too deeply/);
-  const ok = yamlDocument(Y, '- '.repeat(700) + '!!str x\n');
+  const ok = yamlDocument(Y, '- '.repeat(600) + '!!str x\n');
   assert.equal(ok.errors.length, 0);
+  // (the fast path too: read recursively, it ran out of stack 750-800 deep in a browser's worker -- one try opened, the next did not)
+  for (const fast of [true, false]) {
+    assert.throws(() => yamlDocument(Y, '- '.repeat(750) + '1\n', Infinity, { fast }), /nested too deeply/);
+    assert.throws(() => yamlDocument(Y, Array.from({ length: 750 }, (_, i) => '  '.repeat(i) + 'a:').join('\n') + ' 1\n', Infinity, { fast }), /nested too deeply/);
+    assert.equal(yamlDocument(Y, Array.from({ length: 600 }, (_, i) => '  '.repeat(i) + 'a:').join('\n') + ' 1\n', Infinity, { fast }).errors.length, 0);
+  }
 });
 
 test('yamlEdit: an edit in an entry\'s indent that joins its line to a keep-chomp block above', () => {

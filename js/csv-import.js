@@ -37,7 +37,7 @@ export function sniffDelimiter(text, pipe = false) {
     if (ch === '"' && start) { q = true; start = false; }
     else if (ch === '\n' || ch === '\r') break;
     else if (ch in n) { n[ch]++; start = true; }
-    else start = false;
+    else if (ch !== ' ') start = false; // (spaces after the delimiter kept it a field's start: in id; "Smith, John" the commas in quotes were counted, and , picked)
   }
   // (| only when none of the others is in it: "a|b|c" was one column)
   if (pipe && n['|'] && !n[','] && !n[';'] && !n['\t']) return '|';
