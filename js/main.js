@@ -106,23 +106,28 @@ const tree = createTree($('tree'), { query, onSelect: (parts, desc) => selectNod
 // -- the table kept on this array while the tree selects it)
 let tablePick = null;
 // a cell's node: the member, or its row's item (a scalar item, a nested value, no such key)
-function cellNode({ parts, row, col, index, text, rowsMode }) {
+// (copy: the member even when it is a container -- picked, a nested cell selects its row)
+function cellNode({ parts, row, col, index, text, rowsMode }, copy = false) {
   const item = [...parts, { index: row }];
-  const nested = /^[[{]\d+[\]}]$/.test(text) || text === '';
+  const nested = !copy && (/^[[{]\d+[\]}]$/.test(text) || text === '');
   const at = rowsMode ? (nested || index < 0 ? item : [...item, { index }]) : col === null || nested ? item : [...item, { key: col }];
   // (a repeated key: its last member, the one the cell shows)
   return { item, at, want: at.length > item.length ? ask('lastParts', { parts: [...at.slice(0, -1).map((p) => (p.index !== undefined || p.nth !== undefined ? p : { key: p.key, nth: 0 })), at[at.length - 1]] }).then((r) => (r && r.parts) || at, () => at) : Promise.resolve(at) };
 }
 const table = createTable($('tablepane'), { query, onCopy: (cell) => {
-  // (a string as its text, any other value as its JSON -- as a spreadsheet takes a cell)
-  const gen = loadGen;
-  cellNode(cell).want.then((p) => ask('nodeJson', { parts: p })).then((r) => {
-    if (gen !== loadGen) return;
-    const j = r && r.text;
-    if (j == null) { copyText(cell.text, 'cell'); return; }
+  // (a string as its text, any other value as its JSON -- as a spreadsheet takes a
+  // cell. The text shown is already on the clipboard (table-view.js): written over
+  // when the value is read, kept when it is not or the clipboard refuses)
+  const gen = loadGen, c = cellNode(cell, true);
+  // (a scalar item is its row's one cell -- "value", or column 1 of rows: that member is none, the item is)
+  const itself = cell.rowsMode ? cell.index === 0 : cell.col === 'value';
+  const json = (p) => ask('nodeJson', { parts: p }).then((r) => (r && r.text != null ? r.text : null));
+  c.want.then(json).then((j) => (j == null && itself ? json(c.item) : j)).then((j) => {
+    if (gen !== loadGen || j == null) return;
     let v = j; if (j[0] === '"') { try { v = JSON.parse(j); } catch {} }
-    copyText(v, 'cell');
-  }, () => copyText(cell.text, 'cell'));
+    if (v === cell.text) return;
+    navigator.clipboard.writeText(v).catch(() => tell('copied the cell as shown — the clipboard did not take its whole value'));
+  }, () => {});
 }, onPick: (cell) => {
   const { item, at, want } = cellNode(cell);
   tablePick = { arr: cell.parts, row: cell.row };

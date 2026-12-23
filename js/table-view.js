@@ -128,8 +128,9 @@ export function createTable(container, opts = {}) {
     const t = cur.r >= 0 ? cellText(cur.r, cur.c) : ''; if (!t || !e.clipboardData) return;
     // (the value itself, read for it -- what the cell shows is cut at 120, its
     // line breaks and tabs marks, a string "null" quoted: those were copied)
-    if (opts.onCopy && parts) { e.preventDefault(); opts.onCopy({ parts, row: cur.r, col: cur.c < shownCols ? columns[cur.c] : null, index: cur.c, text: t, rowsMode }); return; }
+    // (the text shown first, now -- a clipboard that refuses a later write kept nothing)
     e.clipboardData.setData('text/plain', t); e.preventDefault();
+    if (opts.onCopy && parts) opts.onCopy({ parts, row: cur.r, col: cur.c < shownCols ? columns[cur.c] : null, index: cur.c, text: t, rowsMode });
   });
   // (focused by a press: the click that follows sets the cursor -- drawn again
   // here, its rows replaced between press and release, the click never came)

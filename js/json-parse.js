@@ -339,7 +339,7 @@ class Parser {
     if (this.eof()) { this.error('unterminated number', start); return this.errorNode(start); }
     if (this.peek() === '0' && /^0[xX][0-9a-fA-F]/.test(this.text.slice(this.pos, this.pos + 3))) {
       this.error('hexadecimal numbers are not valid JSON (write it in decimal)', start);
-      let e = this.pos + 2; while (e < this.text.length && /[0-9a-fA-F]/.test(this.text[e])) e++; // (all its digits: 80 read 64, and a second error after)
+      let e = this.pos + 2; for (let c; e < this.text.length && ((c = this.text.charCodeAt(e) | 32) >= 48 && c <= 57 || c >= 97 && c <= 102); e++); // (by code: a test a digit ran a 2 MB one at 433%) // (all its digits: 80 read 64, and a second error after)
       this.col += e - this.pos; this.pos = e;
       return this.errorNode(start);
     }

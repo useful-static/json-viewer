@@ -892,7 +892,7 @@ export function parseLoose(text, range = null) {
     if (pos >= n) { error('unterminated number', s); return errorNode(s); }
     if (text.charCodeAt(pos) === 48 && (text.charCodeAt(pos + 1) | 32) === 120 && /[0-9a-fA-F]/.test(text[pos + 2] || '')) {
       error('hexadecimal numbers are not valid JSON (write it in decimal)', s);
-      pos += 2; while (pos < n && /[0-9a-fA-F]/.test(text[pos])) pos++;
+      pos += 2; for (let c; pos < n && ((c = text.charCodeAt(pos) | 32) >= 48 && c <= 57 || c >= 97 && c <= 102); pos++);
       return errorNode(s);
     }
     const c = text.charCodeAt(pos);
