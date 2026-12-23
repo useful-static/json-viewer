@@ -31,6 +31,14 @@ function plainDecimal(v) {
   const body = e === 0 ? d : n > 0 ? d.slice(0, n) + '.' + d.slice(n) : '0.' + '0'.repeat(-n) + d;
   return (v.neg ? '-' : '') + body;
 }
+// (a Number of 1e21 or more written out, as an integer is in a document:
+// 10^29 beside 10^29 + 1 read "1e+29"; past 21 digits of zeros, shortInt's form)
+function plainNumber(n) {
+  const m = /^(-?)(\d)(?:\.(\d+))?e\+(\d+)$/.exec(String(n));
+  if (!m) return JSON.stringify(n);
+  const digits = m[2] + (m[3] || ''), e = +m[4];
+  return shortInt((m[1] ? '-' : '') + digits + '0'.repeat(e - digits.length + 1));
+}
 // a value as one short line: a container by its size, a scalar as JSON (capped)
 export function diffPreview(v) {
   const k = kind(v);
@@ -38,7 +46,7 @@ export function diffPreview(v) {
   if (k === 'object') return `{${Object.keys(v).length}}`;
   // (an integer of many trailing zeros -- 1e400 read exactly -- in its short
   // form, the same value: 401 digits filled the line)
-  const s = k === 'bigint' ? shortInt(v) : k === 'decimal' ? plainDecimal(v) : Object.is(v, -0) ? '-0' : JSON.stringify(v); // (-0 as written: "0 → 1")
+  const s = k === 'bigint' ? shortInt(v) : k === 'decimal' ? plainDecimal(v) : Object.is(v, -0) ? '-0' : typeof v === 'number' ? plainNumber(v) : JSON.stringify(v); // (-0 as written: "0 → 1")
   return s.length > PREVIEW ? cutText(s, PREVIEW - 1) + '…' : s;
 }
 

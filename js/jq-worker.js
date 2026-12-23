@@ -24,8 +24,14 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { //
     }
     // (a filter jq would read as its option -- "-n", "--version" -- read as
     // a filter: a space before it)
-    const out = await jq.raw(text, /^-/.test(filter) ? ' ' + filter : filter);
-    self.postMessage({ id, out: out === undefined ? '' : typeof out === 'string' ? out : JSON.stringify(out, null, 2) }); // (undefined: no output -- `empty` -- which threw on the page)
+    // (jq's stderr on a run that succeeds -- debug, stderr -- the library
+    // writes to the console only: kept, for the page to show)
+    let stderr = '';
+    const warn = console.warn;
+    console.warn = (...a) => { if (a[0] === '%cstderr%c: %c%s' && a.length > 4) stderr += String(a[4]) + '\n'; else warn.apply(console, a); };
+    let out;
+    try { out = await jq.raw(text, /^-/.test(filter) ? ' ' + filter : filter); } finally { console.warn = warn; }
+    self.postMessage({ id, out: out === undefined ? '' : typeof out === 'string' ? out : JSON.stringify(out, null, 2), ...(stderr && { stderr: stderr.length > 20000 ? stderr.slice(0, 20000) + '…' : stderr }) }); // (undefined: no output -- `empty` -- which threw on the page)
   } catch (err) {
     const msg = String((err && err.message) || err);
     // (the engine itself failed -- a wasm trap: "null function", "memory

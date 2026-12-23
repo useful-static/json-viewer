@@ -2148,6 +2148,8 @@ async function runJq(retried = null) {
   }
   const text = r.out ?? '';
   if (state.hasError) box.append(fineLi(YAML_GUESS)); // (jq read the YAML's JSON: a .inf as null)
+  // (debug and stderr: in the console only, as a worker's warning)
+  if (r.stderr) { const pre = jqPre(); pre.setAttribute('aria-label', 'jq stderr (debug)'); pre.classList.add('jq-stderr'); pre.textContent = jsonShown(r.stderr.replace(/\n+$/, '')); box.append(fineLi('jq stderr (debug, stderr):'), pre.parentNode); }
   if (!text.trim()) { box.append(fineLi('jq: no output')); announce('jq: no output'); return; } // (`empty`, `select(false)`)
   // (typed into while it ran: its result is of the text before -- said, as an
   // edit after it says)
@@ -2177,10 +2179,18 @@ async function runJq(retried = null) {
     const before = { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind, unsaved: docUnsaved() };
     // (the document's name and line ends: saved as "jq result.json", LF, from a CRLF file; and the result is nowhere else -- leaving asks)
     const crlf = state.crlf && before.kind !== 'yaml', out = resultDocument(vals);
-    loadText(crlf ? out.replace(/\r?\n/g, '\r\n') : out, { name: before.name ?? 'jq result', nameUrl: before.nameUrl }).then((ok) => { if (ok) { typedDoc = true; preRepair = before; preRepair.after = currentText(); tell('replaced' + (before.kind === 'yaml' ? ' (as JSON: jq writes JSON)' : '') + (vals.length > 1 ? ` (its ${vals.length.toLocaleString()} outputs as one array)` : '') + ' — Ctrl+Z puts the document back', 8000); } }); // (numbers as jq wrote them)
+    // (named as a result: it kept "ryd.yaml" -- Download then saved ryd.json, a
+    // re-save over the source's name; Undo gives the name back)
+    loadText(crlf ? out.replace(/\r?\n/g, '\r\n') : out, { name: before.name != null ? docBase() + '.jq.json' : 'jq result', nameUrl: null }).then((ok) => { if (ok) { typedDoc = true; preRepair = before; preRepair.after = currentText(); tell('replaced' + (before.kind === 'yaml' ? ' (as JSON: jq writes JSON)' : '') + (vals.length > 1 ? ` (its ${vals.length.toLocaleString()} outputs as one array)` : '') + ' — Ctrl+Z puts the document back', 8000); } }); // (numbers as jq wrote them)
     $('tree').focus(); // (the button goes with the results it replaced)
   });
-  box.append(apply);
+  // (the result out without replacing the document: a 20 MB result showed its
+  // first 38,883 characters, and Replace was the only way to all of it)
+  const copy = document.createElement('button'); copy.textContent = 'Copy result';
+  copy.addEventListener('click', () => copyText(text, 'jq result'));
+  const dl = document.createElement('button'); dl.textContent = 'Download result';
+  dl.addEventListener('click', () => { const one = collectTexts(text).length === 1; saveAs(text, one ? 'application/json' : 'text/plain', docBase() + (one ? '.jq.json' : '.jq.txt')); }); // (several outputs: jq's stream, as text)
+  box.append(apply, copy, dl);
 }
 // (a jq result's <pre>: in an <li>, as the list it is in wants; focusable -- a wide
 // one scrolls sideways, which the keyboard could not reach)
@@ -2211,7 +2221,7 @@ async function runDiff() {
   await flushEdits(); // (the worker compares its copy)
   // (this document with syntax errors: its tree is a guess -- "~ $.b[2]: null → 3" was of it, unsaid)
   if (my !== diffSeq) return; // (a later run since: its list, not this one's too)
-  if (state.hasError) { box.replaceChildren(errLi('fix the problems listed before diffing — the tree is a guess at what was meant')); return; } // (not "syntax": a YAML .inf, which JSON cannot hold, is one)
+  if (state.hasError && !yamlValuesOnly()) { box.replaceChildren(errLi('fix the problems listed before diffing — the tree is a guess at what was meant')); return; } // (not "syntax": a YAML .inf, which JSON cannot hold, is one)
   const gen = loadGen;
   let r; try { r = await work('comparing…', 'diff', req); } catch (err) { if (gen === loadGen && my === diffSeq) { box.replaceChildren(errLi(err.message)); announce(err.message); } return; }
   if (gen !== loadGen || my !== diffSeq) return; // (another document, or another run, since: not its diff)
@@ -2220,11 +2230,15 @@ async function runDiff() {
   if (!r.otherOk) { box.append(errLi(`the second document has a problem${r.otherWhy ? ' — ' + cutText(r.otherWhy, 200) : ''}; fix it before diffing (its tree is a guess at what was meant)`)); announce(box.lastChild.textContent); return; }
   box.append(fineLi(r.more ? `more than ${r.changes.length.toLocaleString()} changes (the first ${r.changes.length.toLocaleString()} found)` : `${r.changes.length.toLocaleString()} change${r.changes.length === 1 ? '' : 's'}`));
   announce(box.lastChild.textContent);
+  if (state.hasError) box.append(fineLi(YAML_GUESS)); // (a YAML .inf compared as its null, as jq reads it)
+  // (a repeated key: its last value compared -- {"a":1,"a":2} against {"a":2} was "0 changes", unsaid)
+  { const mine = (state.errors || []).find((e) => /^duplicate key "/.test(e.message)), dup = (w, k) => box.append(fineLi(`${w} repeats a key (${shownText(JSON.stringify(k))}): its last value is the one compared`));
+    if (mine) dup('this document', mine.message.slice(15, -1)); if (r.otherDup != null) dup('the second document', r.otherDup); }
   // (300 listed: say so -- 1,200 changes read as all of them listed)
   if (r.changes.length > 300) box.append(fineLi(`the first 300 listed`));
   // (arrays by position, as diff.js compares them: one item put in read as every one after it changed)
   if (r.changes.some((c) => c.parts.some((p) => p.index !== undefined))) box.append( // (an item's key too: $[0].a)
-    fineLi(r.positional ? 'arrays too unalike to align are compared item by item, by position' : 'arrays are aligned by their items: one put in or taken out is one change (an added item numbered as in the second document)'));
+    fineLi(r.positional ? 'arrays too long or too unalike to align here are compared item by item, by position' : /* ("too unalike" was said of 300,000 items 99% alike: the alignment's work ran out) */ 'arrays are aligned by their items: one put in or taken out is one change (an added item numbered as in the second document)'));
   // (a value that looks the same on both sides -- é composed and not, a
   // no-break space -- shown by its escapes: "café" → "café" said nothing)
   // (the preview's own cut mark, …, kept: "…xxx" read as in the value; a
@@ -2505,7 +2519,9 @@ $('jpathinput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$
 listKeys($('jpathinput'), $('transformresults'));
 // (a match picked, then the query typed over: Enter runs the new query)
 $('jpathinput').addEventListener('input', () => { for (const r of $('transformresults').querySelectorAll('li.active')) { r.classList.remove('active'); r.setAttribute('aria-selected', 'false'); } $('jpathinput').removeAttribute('aria-activedescendant'); });
-$('jqinput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runJq(); } });
+// (Enter runs it, Shift+Enter a new line; the box grows with its lines)
+$('jqinput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); runJq(); } });
+{ const grow = () => { const b = $('jqinput'); b.style.height = 'auto'; b.style.height = b.scrollHeight + b.offsetHeight - b.clientHeight + 'px'; }; $('jqinput').addEventListener('input', grow); }
 // (the problems list: Up/Down/Home/End move among its items, one Tab stop)
 $('linttoggle').setAttribute('aria-controls', 'lintlist');
 $('lintlist').addEventListener('keydown', (e) => {

@@ -1050,7 +1050,7 @@ const handle = async (e) => {
       // the second document: YAML (a .yaml/.yml file, or a text that reads as
       // YAML) through its JSON; a valid JSON one through the fast parser and
       // straight to a plain value (plainC); one with errors through parse()'s recovery
-      let otherPlain, otherOk = true, otherWhy = '';
+      let otherPlain, otherOk = true, otherWhy = '', otherDup = null; // (otherDup: a key it repeats -- its last value compared, said)
       // (a picked file: read here, as a load reads one)
       // (a .gz unpacked, as opening it does: its bytes were compared, "1 change")
       let otherBytes = e.data.otherFile ? new Uint8Array(await e.data.otherFile.arrayBuffer()) : null;
@@ -1070,11 +1070,12 @@ const handle = async (e) => {
         const oname = otherName; // (a .csv as CSV, as opening it reads it, whatever it holds)
         const conv = await convertIn({ jsonl: true, csv: /\.(csv|tsv)$/i.test(oname) ? (/\.tsv$/i.test(oname) ? '\t' : true) : !startsAsJson(otherText) && looksLikeCsv(otherText) }, otherText);
         const ot = conv ? conv.text : otherText;
-        try { otherPlain = plainC(parseFast(ot), 0, true); }
+        try { const oc = parseFast(ot); otherPlain = plainC(oc, 0, true); if (oc.dups && oc.dups.length) otherDup = oc.dups[0][1]; }
         catch (err) {
           if (err !== BAIL) throw err;
           const other = parse(ot);
           otherPlain = toPlain(other.root, true); otherOk = other.ok;
+          { const d = other.errors.find((x) => /^duplicate key "/.test(x.message)); if (d) otherDup = d.message.slice(15, -1); }
           // (its first error named: one nested too deep was "syntax errors")
           if (!otherOk) { const first = other.errors.find((x) => x.severity === 'error'); otherWhy = first ? `${first.message} (line ${first.line || '?'})` : ''; }
         }
@@ -1085,7 +1086,7 @@ const handle = async (e) => {
         kind: c.kind, path: c.path, parts: c.kind === 'added' ? [...lastOfDoc(c.parts.slice(0, -1)), ...c.parts.slice(-1)] : lastOfDoc(c.parts), // (this document's node, or an added one's parent: a repeated key's last)
         ...('old' in c && 'new' in c ? (([o, n]) => ({ old: o, new: n }))(diffPreviewPair(c.old, c.new)) : 'old' in c ? { old: diffPreview(c.old) } : 'new' in c ? { new: diffPreview(c.new) } : {}),
       }));
-      send({ id, changes, more: !!all.truncated, positional: !!all.positional, otherOk, otherWhy });
+      send({ id, changes, more: !!all.truncated, positional: !!all.positional, otherOk, otherWhy, otherDup });
     } else if (cmd === 'graph') {
       send({ id, ...(compact ? graphModelC(compact, e.data.parts, e.data.maxNodes ?? 200, e.data.sel || null) : graphModel(R(), e.data.parts, e.data.maxNodes ?? 200, e.data.sel || null)) });
     } else {
