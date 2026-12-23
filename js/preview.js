@@ -20,7 +20,7 @@ export function detectKind(value) {
     const comma = v.indexOf(','), b64 = comma > 0 && /;base64$/i.test(v.slice(0, comma));
     if (!b64 && comma > 0) return { kind: 'image', src: v };
     const b = comma > 0 ? v.slice(comma + 1).replace(/[\t\n\f\r ]+/g, '') : '';
-    if (b && /^[A-Za-z0-9+/]*={0,2}$/.test(b) && b.length % 4 !== 1) return { kind: 'image', src: v };
+    if (b && /^[A-Za-z0-9+/]*={0,2}$/.test(b) && (b.includes('=') ? b.length % 4 === 0 : b.length % 4 !== 1)) return { kind: 'image', src: v }; // (padded: whole; one = of two dropped is broken)
   }
   if (URL_RE.test(v)) {
     if (IMAGE_EXT.test(v)) return { kind: 'image', src: v };

@@ -1824,8 +1824,11 @@ function actionable(li, fn, role = 'button') {
 // selected under it, unseen; closed then, the list kept for the next opening)
 function showFrom(panel, parts) {
   tree.select(parts);
-  if (matchMedia('(max-width: 600px)').matches && !$(panel).hidden) { $(panel).hidden = true; syncPressed(); $(state.tableView ? 'tablepane' : state.graphView ? 'graphpane' : 'tree').focus(); tell('shown in the document — its list is kept: open it again for the next'); }
+  // (700 px: the dialogs' narrow layout's own width -- at 601-700 it stayed over the node; said, not a toast over the status path)
+  if (matchMedia('(max-width: 700px)').matches && !$(panel).hidden) { $(panel).hidden = true; syncPressed(); $(state.tableView ? 'tablepane' : state.graphView ? 'graphpane' : 'tree').focus(); announce('shown in the document — its list is kept: open it again for the next'); }
 }
+// (a listbox only while it holds options: "✓ valid" or a failure alone in one was a listbox of nothing)
+function listRole(box) { box.setAttribute('role', box.querySelector('li[role="option"]') ? 'listbox' : 'list'); }
 function rovingRows(rows) {
   rows.forEach((li, i) => {
     li.tabIndex = i === 0 ? 0 : -1;
@@ -1985,7 +1988,7 @@ async function doValidate() {
   } finally { validateBusy = false; validateAgain = false; }
 }
 async function validateOnce() {
-  const box = $('validateerrors'); box.replaceChildren();
+  const box = $('validateerrors'); box.replaceChildren(); listRole(box);
   const seq = ++validateSeq; // (clicked twice: the list once, the last one's)
   const schemaText = $('validatetext').value.trim();
   if (!schemaText) { tell('paste a JSON Schema to validate against'); return; }
@@ -2027,7 +2030,7 @@ async function validateOnce() {
     actionable(li, () => showFrom('schemapanel', e.parts), 'option'); // (by keyboard too)
     box.append(li);
   }
-  rovingRows([...box.querySelectorAll('li[role="option"]')]); // (one Tab stop, the arrows within: 200 errors were 200 Tabs)
+  rovingRows([...box.querySelectorAll('li[role="option"]')]); listRole(box); // (one Tab stop, the arrows within: 200 errors were 200 Tabs)
   notes();
 }
 async function doCSV() {
@@ -2439,7 +2442,7 @@ async function runDiff() {
     box.append(li);
   }
   // (one Tab stop for the list, the arrows within it: 300 rows were 300 Tabs to the next control)
-  rovingRows([...box.querySelectorAll('li[role="option"]')]);
+  rovingRows([...box.querySelectorAll('li[role="option"]')]); listRole(box);
   if (diffOther !== askedOther || $('difftext').value !== askedText) markDiffStale();
 }
 function toggleGraph() {

@@ -168,7 +168,7 @@ export async function runValidate(schemaText, doc, ready) {
   if (draft && !/draft\/2020-12\/schema/.test(draft)) {
     const name = /draft-0?(\d+)/.exec(draft) ? `draft-${/draft-0?(\d+)/.exec(draft)[1].padStart(2, '0')}` : /2019-09/.test(draft) ? 'draft 2019-09' : draft;
     // (the items hint only where items is an array: said of every draft-07 schema)
-    throw new Error(`this schema is ${name}: the validator here reads JSON Schema draft 2020-12 only — change its "$schema", and what differs${/"items"\s*:\s*\[/.test(JSON.stringify(schema)) ? ' (items as an array is prefixItems now)' : ''}`);
+    throw new Error(`this schema is ${name}: the validator here reads JSON Schema draft 2020-12 only — change its "$schema", and what differs${schemaHas(schema, (o) => Array.isArray(o.items)) ? ' (items as an array is prefixItems now)' : ''}`);
   }
   let validateFn;
   try { validateFn = ajv.compile(schema); } catch (err) {
@@ -192,7 +192,7 @@ export async function runValidate(schemaText, doc, ready) {
   }
   if (ready) ready();
   // (no $ref in it: not a loop -- 50,000 properties on a flat document were said as one, or as the document's depth)
-  let valid; try { valid = validateFn(doc); } catch (err) { if (err instanceof RangeError && /call stack/i.test(err.message) && !hasRef(schema)) throw new Error(depthOf(doc) < 1000 ? 'the schema is too large for the validator here (it ran out of stack checking it)' : 'the document nests too deeply for the validator here (it ran out of stack)'); if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the validator ran out of stack on this document — the schema refers to itself without end (a $ref to itself, with nothing to stop it), or the document nests too deeply for it' + recNote(schema)); throw err; } // ("Maximum call stack size exceeded" alone)
+  let valid; try { valid = validateFn(doc); } catch (err) { if (err instanceof RangeError && /call stack/i.test(err.message)) { const loop = refLoop(schema); if (loop) throw new Error(`the schema's "$ref" leads back to itself with nothing between (${loop}): it cannot be checked`); } if (err instanceof RangeError && /call stack/i.test(err.message) && !hasRef(schema)) throw new Error(depthOf(doc) < 1000 ? 'the schema is too large for the validator here (it ran out of stack checking it)' : 'the document nests too deeply for the validator here (it ran out of stack)'); if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the validator ran out of stack on this document — the schema refers to itself without end (a $ref to itself, with nothing to stop it), or the document nests too deeply for it' + recNote(schema)); throw err; } // ("Maximum call stack size exceeded" alone)
   const all = validateFn.errors || [];
   const unknown = unknownKeywords(schema);
   return { valid, errors: shownErrors(all, doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
@@ -219,7 +219,23 @@ function refLoop(schema) {
   }
   return null;
 }
-function hasRef(schema) { return /"\$(?:ref|dynamicRef|recursiveRef)"\s*:/.test(JSON.stringify(schema)); }
+// (schema words, not data: a property named "$ref", a const or enum holding one, is no reference)
+const DATA_WORDS = new Set(['const', 'enum', 'default', 'examples']);
+function schemaHas(schema, test) {
+  const stack = [schema]; let n = 0;
+  while (stack.length && n++ < 200000) {
+    const o = stack.pop();
+    if (o === null || typeof o !== 'object') continue;
+    if (!Array.isArray(o) && test(o)) return true;
+    for (const [k, x] of Array.isArray(o) ? o.entries() : Object.entries(o)) {
+      if (DATA_WORDS.has(k)) continue;
+      if (k === 'properties' && x && typeof x === 'object' && !Array.isArray(x)) { for (const s of Object.values(x)) stack.push(s); continue; } // (its keys are names)
+      if (x && typeof x === 'object') stack.push(x);
+    }
+  }
+  return false;
+}
+function hasRef(schema) { return schemaHas(schema, (o) => typeof o.$ref === 'string' || typeof o.$dynamicRef === 'string' || typeof o.$recursiveRef === 'string'); }
 function depthOf(v) { let max = 0; const st = [[v, 1]]; while (st.length) { const [o, d] = st.pop(); if (d > max) max = d; if (max >= 1000) return max; if (o && typeof o === 'object') for (const x of Object.values(o)) if (x && typeof x === 'object') st.push([x, d + 1]); } return max; }
 
 if (typeof WorkerGlobalScope !== 'undefined' && typeof self !== 'undefined' && !self.__jpDocWorker) {

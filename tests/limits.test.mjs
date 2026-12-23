@@ -62,6 +62,6 @@ test('repairNote: words with marks and emoji; digits and _ before a quote', () =
 // (Repair's quotes round a bare last value, a trailing comma or ... dropped: no cut; a comment's // inside the last string: no cut)
 test('repairNote: ordinary fixes are no cut-off; true cut-offs are', () => {
   const cut = (t) => repairNote(t, jsonrepair(t)).cut;
-  for (const t of ['["a","b",]', '{"a":"b",}', '[NaN, Infinity]', '[a, b, c]', "{a: 1, b: 'x',}", '["a","b",...]', '[\u201ca\u201d]', '// c\n{"a": "x // y"}', '[1] /* c */ // d', 'cb({"a":1});', '{"a":1}\n{"b":2}']) assert.equal(cut(t), false, t);
+  for (const t of ['["a","b",]', '{"a":"b",}', '[NaN, Infinity]', '[a, b, c]', "{a: 1, b: 'x',}", '["a","b",...]', '[\u201ca\u201d]', '// c\n{"a": "x // y"}', '[1] /* c */ // d', 'cb({"a":1});', '{"a":1}\n{"b":2}', '{"a":{"b":1},}', '[[1],]', '[{"a":1},]', '{"a":[1]//c\n}', '[[1] /* c */]']) assert.equal(cut(t), false, t);
   for (const t of ['{"a":"x', '[1,2,', '"abc', '[1, // c', '{"a":["x']) assert.equal(cut(t), true, t);
 });
