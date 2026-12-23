@@ -404,8 +404,9 @@ function focusPanel(id) {
   // (on touch the panel itself: a field focused raised the keyboard over it as it
   // opened, and its first button is x -- Enter from a keyboard closed it)
   if (matchMedia('(pointer: coarse)').matches) { p.tabIndex = -1; p.focus(); return; }
-  const f = p.querySelector('input:not([readonly]), textarea:not([readonly])') || p.querySelector('button'); // (the schema shown read-only is no field to type in) // (a field first: × came first in the document, and Enter there closed the shelf)
-  if (f) f.focus();
+  const f = p.querySelector('input:not([readonly]), textarea:not([readonly])'); // (the schema shown read-only is no field to type in) // (a field first: × came first in the document, and Enter there closed the shelf)
+  // (no field: the panel itself, as on touch -- its first button was ×, and the next Enter closed Insight)
+  if (f) f.focus(); else { p.tabIndex = -1; p.focus(); }
 }
 // Undo/Redo only act in edit mode; they show (and work) only while editing.
 function syncEditButtons() {
@@ -639,6 +640,7 @@ function applyParsed(res, text, opts = {}) {
           // (the tree too, quietly -- the caret stays: the bar said $.bb, the tree had none selected and its keyboard row elsewhere)
           tree.select(np, { quiet: true }).catch(() => {});
           if (state.graphView && !graph.select(np)) refreshGraph(); // (not drawn: drawn again, with it -- as selectNode)
+          if (!$('insightpanel').hidden) updateInsight(np);
           if (state.tableView) table.refresh(nearestArray(np)); // (the renamed array's: the old path read "Not an array")
         }, () => {});
       }
@@ -915,6 +917,7 @@ function renderLint() {
         showPath(np); saveView();
         tree.select(np, { quiet: true }).catch(() => {});
         if (state.graphView && !graph.select(np)) refreshGraph(); // (a problem far down the document: the graph stayed at the root, nothing marked)
+        if (!$('insightpanel').hidden) updateInsight(np); // (Insight too: it kept the node before)
         if (state.tableView) table.refresh(nearestArray(np));
       }, () => {});
       // (the editor focused, a caret at the problem: Enter on the item left the focus in the list; the
@@ -1711,19 +1714,19 @@ async function updateInsight(parts) {
   const body = $('insightbody'), my = ++insightSeq;
   body.replaceChildren();
   if (!state.rootDesc) { body.append(fineText('no document open')); return; }
-  body.append(fineText('reading…')); // (a blank panel while it worked)
+  body.append(fineText('reading…')); body.setAttribute('aria-busy', 'true'); // (a blank panel while it worked)
   let ins, cen, sch;
   // (a recovered tree's schema is a guess, as the Schema panel says)
   const schemaAsk = state.hasError && !yamlValuesOnly() ? Promise.resolve({ text: '(fix the syntax errors first — the tree is a guess)' }) : ask('schema', { parts }).catch((err) => ({ text: `(${err.message})` }));
   try { [ins, cen, sch] = await Promise.all([ask('inspect', { parts }), ask('census', { parts }), schemaAsk]); } // (a schema it cannot write: said in its place)
-  catch (err) { if (my === insightSeq) body.textContent = err.message; return; }
+  catch (err) { if (my === insightSeq) { body.textContent = err.message; body.removeAttribute('aria-busy'); } return; }
   if (my !== insightSeq) return; // (a later selection's sections are the ones shown: two quick moves stacked both)
-  body.replaceChildren();
+  body.replaceChildren(); body.removeAttribute('aria-busy');
   const pv = document.createElement('div'); pv.className = 'insight-sec';
   const h = document.createElement('h3'); h.textContent = 'Value'; pv.append(h);
   // (a plain value shown, not its type alone: "number" was all a number said)
   const plain = () => { const t = ins.desc ? ins.desc.type : 'no value'; if (ins.value == null || !ins.desc) return fineText(t); const p = fineText(`${t}: `); const b = document.createElement('bdi'); b.className = 'asis'; const v = ins.desc.type === 'string' ? JSON.stringify(String(ins.value)) : String(ins.value); b.textContent = showHidden(v.length > 300 ? cutText(v, 299) + '…' : v); p.append(b); return p; };
-  pv.append(ins.preview && ins.preview.kind !== 'none' ? renderPreview(ins.preview, ins.value) : plain());
+  pv.append((ins.preview && ins.preview.kind !== 'none' && renderPreview(ins.preview, ins.value)) || plain());
   body.append(pv);
   if (cen.census && cen.census.arrayPath !== null && cen.census.total > 1) {
     const cs = document.createElement('div'); cs.className = 'insight-sec';
@@ -1741,7 +1744,7 @@ async function updateInsight(parts) {
   }
   const ss = document.createElement('div'); ss.className = 'insight-sec';
   const sh = document.createElement('h3'); sh.textContent = 'Schema (this node)'; ss.append(sh);
-  const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.tabIndex = 0; pre.setAttribute('aria-label', 'Schema of this node'); pre.textContent = sch.text; ss.append(pre); // (focusable as it scrolls: it had no name)
+  const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.tabIndex = 0; pre.setAttribute('aria-label', 'Schema of this node'); pre.setAttribute('role', 'group'); pre.textContent = sch.text; /* (group: a name on a plain pre's role is not allowed) */ ss.append(pre); // (focusable as it scrolls: it had no name)
   body.append(ss);
 }
 // a list item that acts on a click -- and on Enter or Space, focused by Tab
@@ -1813,7 +1816,7 @@ function announce(t, { key = null, ms = 60 } = {}) {
 function errLi(t) { const li = fineLi(t); li.setAttribute('role', 'alert'); return li; }
 function renderPreview(p, value) {
   const wrap = document.createElement('div'); wrap.className = 'preview';
-  if (p.kind === 'color' && !(globalThis.CSS && CSS.supports('color', p.color))) return fineText('string'); // ("rgb(garbage)": no colour, an empty swatch)
+  if (p.kind === 'color' && !(globalThis.CSS && CSS.supports('color', p.color))) return null; // ("rgb(garbage)": no colour, an empty swatch -- a plain string, said as one, its value too)
   if (p.kind === 'color') { const sw = document.createElement('span'); sw.className = 'swatch'; sw.style.background = p.color; const t = document.createElement('span'); t.textContent = p.color; wrap.append(sw, t); }
   else if (p.kind === 'image') {
     const img = document.createElement('img'); img.className = 'preview-img'; img.alt = 'image preview'; img.referrerPolicy = 'no-referrer';
@@ -1833,7 +1836,9 @@ function renderPreview(p, value) {
   // (cut after its host, never in it: "https://good.example" + 290 a's +
   // "@evil/x" read as good.example's while it went to evil)
   else if (p.kind === 'url') {
-    const a = document.createElement('a'); a.href = p.href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = cutLink(p.href); wrap.append(a);
+    // (a password in it shown as …, as the note says it: the link text showed it whole)
+    let pw = ''; try { pw = new URL(p.href).password; } catch { /* (no URL) */ }
+    const a = document.createElement('a'); a.href = p.href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = pw ? cutLink(p.href).replace(':' + pw + '@', ':…@') : cutLink(p.href); wrap.append(a); /* (the … after cutLink: it writes the link as the browser does, one put in before was %E2%80%A6) */
     // (a name before an @ -- https://paypal.com@evil.example/ -- is a sign-in,
     // not the site: the site said, as the browser goes to it)
     // (a name that does not decode -- %E0%A4%A -- shown as written: the note was dropped)
@@ -1841,7 +1846,7 @@ function renderPreview(p, value) {
     if (u && (u.username || u.password)) { let name = u.username; try { name = decodeURIComponent(name); } catch { /* (as written) */ } wrap.append(fineText(`goes to ${u.host} — the “${plainName(name)}${u.password ? ':…' : ''}@” before it is a sign-in name, not the site`)); }
   }
   else if (p.kind === 'jwt') {
-    const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.tabIndex = 0; pre.setAttribute('aria-label', 'Decoded token'); pre.textContent = JSON.stringify({ header: p.header, payload: p.payload }, null, 2);
+    const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.tabIndex = 0; pre.setAttribute('aria-label', 'Decoded token'); pre.setAttribute('role', 'group'); pre.textContent = showHidden(p.json || JSON.stringify({ header: p.header, payload: p.payload }, null, 2)); // (its hidden and direction characters marked, as the rest of the panel: a U+202E in a claim turned it around)
     // (decoded, not checked: said, and alg "none" -- a token anyone can make)
     const note = fineText(typeof p.header.alg === 'string' && p.header.alg.toLowerCase() === 'none' ? 'decoded only — alg "none": this token is unsigned, anyone can make one' : 'decoded only — the signature is not checked');
     wrap.append(pre, note);

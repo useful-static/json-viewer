@@ -50,11 +50,15 @@ function tryJwt(v) {
   // (an unsigned token -- alg "none" -- has an empty signature: "h.p.")
   if (parts.length !== 3 || !parts.every((p, i) => (p.length > 0 || i === 2) && (!p || B64URL.test(p)))) return null;
   try {
-    const header = JSON.parse(b64urlDecode(parts[0]));
-    const payload = JSON.parse(b64urlDecode(parts[1]));
+    const ht = b64urlDecode(parts[0]), pt = b64urlDecode(parts[1]);
+    const header = JSON.parse(ht);
+    const payload = JSON.parse(pt);
     if (!isObj(header) || !isObj(payload)) return null; // (a JWT's header and claims are objects: "W10" is [])
     if (!Object.hasOwn(header, 'alg')) return null; // (and its header names its algorithm: "e30.e30.x", {} and {}, read as a token)
-    return { header, payload };
+    // (shown with its numbers as written, where the engine can: 9007199254740993 read 9007199254740992)
+    let json = null;
+    if (typeof JSON.rawJSON === 'function') { try { const keep = (k, v, c) => (typeof v === 'number' && c && typeof c.source === 'string' ? JSON.rawJSON(c.source) : v); json = JSON.stringify({ header: JSON.parse(ht, keep), payload: JSON.parse(pt, keep) }, null, 2); } catch { json = null; } }
+    return { header, payload, json };
   } catch { return null; }
 }
 
