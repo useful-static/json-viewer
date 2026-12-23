@@ -201,36 +201,59 @@ export async function runValidate(schemaText, doc, ready) {
 }
 
 // (a local $ref chain that comes back to where it began, nothing between: "#/$defs/a → #/$defs/a")
-// (an absolute ref to this schema's own $id -- with or without a fragment --
-// is local; "#name" is the $anchor of that name in the root's own resource:
-// not one inside a subschema with an $id of its own, as the validator reads
-// it -- the first of either, found walking across $ids, named a loop that
-// was none)
-const anchorMaps = new WeakMap();
-function anchorsOf(schema) {
-  let m = anchorMaps.get(schema);
-  if (m) return m;
-  m = new Map(); anchorMaps.set(schema, m); // (one walk a schema: a walk a ref, 12,000 of them, took 95 s)
-  const stack = [schema], seen = new Set(); let n = 0;
-  while (stack.length && n++ < 400000) {
-    const o = stack.pop();
+// A $ref is read against the resource it is in -- the root, or a subschema
+// with an $id of its own -- as the validator reads it: "#B" is that
+// resource's $anchor, "#/…" a pointer from that resource, an absolute ref the
+// resource with that $id. (Against the root alone, a loop inside a nested
+// resource went unnamed, and a pointer or anchor there named one that was none.)
+const ROOT_BASE = 'https://json.place.invalid/schema.json';
+const absURL = (ref, base) => { try { return new URL(ref, base).href; } catch { return null; } };
+const resCache = new WeakMap();
+function resourcesOf(root) {
+  let r = resCache.get(root);
+  if (r) return r;
+  r = { byId: new Map(), anchors: new Map(), base: new Map() }; resCache.set(root, r); // (one walk a schema: a walk a ref, 12,000 of them, took 95 s)
+  const b0 = (typeof root.$id === 'string' && absURL(root.$id, ROOT_BASE)) || ROOT_BASE;
+  r.base.set(root, b0.replace(/#.*$/, '')); r.byId.set(b0.replace(/#.*$/, ''), root); r.anchors.set(root, new Map());
+  const stack = [[root, root]], seen = new Set(); let n = 0;
+  while (stack.length && n++ < 2000000) {
+    let [o, res] = stack.pop();
     if (o === null || typeof o !== 'object' || seen.has(o)) continue;
     seen.add(o);
-    if (o !== schema && !Array.isArray(o) && typeof o.$id === 'string') continue; // (another resource)
-    if (!Array.isArray(o) && typeof o.$anchor === 'string' && !m.has(o.$anchor)) m.set(o.$anchor, o);
-    for (const [k, x] of Array.isArray(o) ? o.entries() : Object.entries(o)) if (x && typeof x === 'object' && !DATA_WORDS.has(k)) stack.push(x);
+    if (!Array.isArray(o)) {
+      if (o !== root && typeof o.$id === 'string') { const id = absURL(o.$id, r.base.get(res)); if (id) { const b = id.replace(/#.*$/, ''); r.base.set(o, b); if (!r.byId.has(b)) r.byId.set(b, o); r.anchors.set(o, new Map()); res = o; } }
+      if (typeof o.$anchor === 'string' && !r.anchors.get(res).has(o.$anchor)) r.anchors.get(res).set(o.$anchor, o);
+    }
+    // (anchors and $ids anywhere but in data -- the validator finds one under an unknown word too: #A in "x-ext" looped on {})
+    // (a map of names entered whatever its names -- a property named "default" is a schema)
+    for (const [k, x] of Array.isArray(o) ? o.entries() : Object.entries(o)) { if (!x || typeof x !== 'object') continue; if (!Array.isArray(o) && NAME_MAPS.has(k) && !Array.isArray(x)) { for (const s of Object.values(x)) if (s && typeof s === 'object') stack.push([s, res]); } else if (Array.isArray(o) || !DATA_WORDS.has(k)) stack.push([x, res]); }
   }
-  return m;
+  return r;
 }
-function refAt(schema, ref) {
-  const h = ref.indexOf('#'), base = typeof schema.$id === 'string' ? schema.$id.replace(/#.*$/, '') : null;
-  if (base && (h > 0 ? ref.slice(0, h) : ref) === base) ref = h > 0 ? ref.slice(h) : '#';
-  if (ref === '#') return schema;
-  if (/^#[A-Za-z_][\w.-]*$/.test(ref)) return anchorsOf(schema).get(ref.slice(1));
-  if (!ref.startsWith('#/')) return undefined;
-  let o = schema;
-  for (const p of ref.slice(2).split('/')) { let k; try { k = decodeURIComponent(p); } catch { return undefined; } k = k.replace(/~1/g, '/').replace(/~0/g, '~'); if (o === null || typeof o !== 'object' || !(k in o)) return undefined; o = o[k]; }
-  return o;
+// (the subschemas under a schema object: data -- const, enum, default,
+// examples -- passed over; a map of names -- properties, $defs -- entered
+// whatever its names: one named "default" or "enum" hid what was under it)
+function childrenOf(o) {
+  if (Array.isArray(o)) return o.entries();
+  const out = [];
+  for (const [k, x] of Object.entries(o)) {
+    if (!x || typeof x !== 'object') continue;
+    if (NAME_MAPS.has(k) && !Array.isArray(x)) { for (const [nk, s] of Object.entries(x)) out.push([nk, s, k]); continue; }
+    if (SUB_WORDS.has(k)) out.push([k, x]); // (only the words that hold subschemas: an "x-ext" the validator never reads held a loop said as the cause)
+  }
+  return out;
+}
+// -> [target, its resource] or null
+function refAt(root, ref, res = root) {
+  const R = resourcesOf(root), abs = absURL(ref, R.base.get(res) || R.base.get(root));
+  if (!abs) return null;
+  const h = abs.indexOf('#'), doc = R.byId.get(h < 0 ? abs : abs.slice(0, h)), frag = h < 0 ? '' : abs.slice(h + 1);
+  if (!doc) return null;
+  if (frag === '') return [doc, doc];
+  if (!frag.startsWith('/')) { let name; try { name = decodeURIComponent(frag); } catch { return null; } const a = R.anchors.get(doc).get(name); return a ? [a, doc] : null; }
+  let o = doc, in_ = doc; // (in_: the resource the pointer ends in -- through a subschema with its own $id it is that one's)
+  for (const p of frag.slice(1).split('/')) { let k; try { k = decodeURIComponent(p); } catch { return null; } k = k.replace(/~1/g, '/').replace(/~0/g, '~'); if (o === null || typeof o !== 'object' || !(k in o)) return null; o = o[k]; if (o && typeof o === 'object' && !Array.isArray(o) && o !== root && typeof o.$id === 'string') in_ = o; }
+  return [o, in_];
 }
 // (only a loop the schema uses -- reached from its root, through its
 // subschemas and its $refs -- compiling or checking: a loop in $defs no one
@@ -238,38 +261,39 @@ function refAt(schema, ref) {
 // cause; the validator, compiling, goes only where the root leads. Never
 // through data: a const, enum, default or examples holding "$ref" is a value)
 function refLoop(schema) {
-  for (const o of reachable(schema)) {
+  for (const [o, res] of reachable(schema)) {
     if (typeof o.$ref !== 'string') continue;
-    const seen = [o.$ref]; let cur = refAt(schema, o.$ref);
-    while (cur && typeof cur === 'object' && typeof cur.$ref === 'string' && seen.length < 50) { if (seen.includes(cur.$ref)) return [...seen, cur.$ref].join(' → '); seen.push(cur.$ref); cur = refAt(schema, cur.$ref); }
+    // (by the places reached, not the refs' text: "#B" in two resources is two places)
+    const seen = [o.$ref], at = []; let cur = refAt(schema, o.$ref, res);
+    while (cur && cur[0] && typeof cur[0] === 'object' && typeof cur[0].$ref === 'string' && seen.length < 50) { if (at.includes(cur[0])) return seen.join(' → '); at.push(cur[0]); seen.push(cur[0].$ref); cur = refAt(schema, cur[0].$ref, cur[1]); }
   }
   return null;
 }
-// (schema words, not data: a property named "$ref", a const or enum holding one, is no reference)
+// (data, not schemas: a const, enum, default or examples holding "$ref" or "$anchor" is a value)
 const DATA_WORDS = new Set(['const', 'enum', 'default', 'examples']);
+// (keywords holding a subschema or a list of them -- 2020-12's, and older drafts' the hints read)
+const SUB_WORDS = new Set(['allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else', 'items', 'prefixItems', 'additionalItems', 'contains', 'additionalProperties', 'propertyNames', 'unevaluatedProperties', 'unevaluatedItems', 'contentSchema']);
 // (maps of names to subschemas: their keys are names -- "default", "items" -- not words)
 const NAME_MAPS = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas', 'dependencies']); // (dependencies: draft-07's, names to schemas or name lists)
 // (each subschema once, by its place in the schema: from the root, or -- refs
-// true -- only those the root reaches, $defs entered through a $ref. A
-// $ref's target is gone into before what waits: under the cap's 200,000, a
-// 260,000-property schema's first property's $ref was never followed)
+// true -- only those the root reaches, $defs entered through a $ref, a
+// $ref's target gone into before what waits. No cap but 2,000,000 places: at
+// 200,000 a 260,000-property schema's first property's $ref, or its last's,
+// was never followed, by the order of the walk)
 function subschemas(schema, refs, visit) {
-  const stack = [schema], first = [], seen = new Set(); let n = 0;
-  while ((first.length || stack.length) && n++ < 200000) {
-    const o = first.length ? first.pop() : stack.pop();
+  const stack = [[schema, schema]], first = [], seen = new Set(); let n = 0;
+  while ((first.length || stack.length) && n++ < 2000000) {
+    let [o, res] = first.length ? first.pop() : stack.pop();
     if (o === null || typeof o !== 'object' || seen.has(o)) continue;
     seen.add(o);
-    if (!Array.isArray(o) && visit(o)) return true;
-    if (refs && !Array.isArray(o) && typeof o.$ref === 'string') { const to = refAt(schema, o.$ref); if (to && typeof to === 'object') first.push(to); }
-    for (const [k, x] of Array.isArray(o) ? o.entries() : Object.entries(o)) {
-      if (!x || typeof x !== 'object' || DATA_WORDS.has(k)) continue;
-      if (NAME_MAPS.has(k) && !Array.isArray(x)) { if (refs && (k === '$defs' || k === 'definitions')) continue; const v = Object.values(x); for (let i = v.length - 1; i >= 0; i--) stack.push(v[i]); continue; } // (in reverse: the first property first)
-      stack.push(x);
-    }
+    if (!Array.isArray(o) && o !== schema && typeof o.$id === 'string') res = o;
+    if (!Array.isArray(o) && visit(o, res)) return true;
+    if (refs && !Array.isArray(o) && typeof o.$ref === 'string') { const to = refAt(schema, o.$ref, res); if (to && to[0] && typeof to[0] === 'object') first.push(to); }
+    for (const [, x, map] of childrenOf(o)) { if (refs && (map === '$defs' || map === 'definitions')) continue; stack.push([x, res]); }
   }
   return false;
 }
-function reachable(schema) { const out = []; subschemas(schema, true, (o) => { out.push(o); return false; }); return out; }
+function reachable(schema) { const out = []; subschemas(schema, true, (o, res) => { out.push([o, res]); return false; }); return out; }
 function schemaHas(schema, test) { return subschemas(schema, false, test); }
 function hasRef(schema) { return schemaHas(schema, (o) => typeof o.$ref === 'string' || typeof o.$dynamicRef === 'string' || typeof o.$recursiveRef === 'string'); }
 function depthOf(v) { let max = 0; const st = [[v, 1]]; while (st.length) { const [o, d] = st.pop(); if (d > max) max = d; if (max >= 1000) return max; if (o && typeof o === 'object') for (const x of Object.values(o)) if (x && typeof x === 'object') st.push([x, d + 1]); } return max; }

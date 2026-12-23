@@ -770,12 +770,16 @@ const hstate = () => { posOf.set(shownEntry, shownPos); return { jp: shownEntry,
 let viewT = 0;
 function saveView() {
   clearTimeout(viewT);
-  viewT = setTimeout(() => {
-    // (not while a load is going: its selection is the next entry's -- pageUrl saves it once that is pushed)
-    const hs = history.state; if (!hs || hs.jp !== shownEntry || !state.rootDesc || loading || pushFor) return;
-    try { history.replaceState({ ...hs, sel: state.selectedParts || [], view: state.tableView ? 'table' : state.graphView ? 'graph' : null }, ''); } catch { /* a browser's limit on state changes: kept as it was */ }
-  }, 500);
+  // (not while a load is going: its selection is the next entry's -- pageUrl saves it once that is pushed)
+  viewT = setTimeout(() => { viewT = 0; if (!loading && !pushFor) writeView(); }, 500);
 }
+function writeView() {
+  const hs = history.state; if (!hs || hs.jp !== shownEntry || !state.rootDesc) return;
+  try { history.replaceState({ ...hs, sel: state.selectedParts || [], view: state.tableView ? 'table' : state.graphView ? 'graph' : null }, ''); } catch { /* a browser's limit on state changes: kept as it was */ }
+}
+// (a view changed less than 500 ms before another document opened: written now, for this entry --
+// Back gave the Table it was in before the Graph it was left in)
+function flushView() { if (viewT) { clearTimeout(viewT); viewT = 0; writeView(); } }
 function pushed() {
   for (const [id, e] of [...entryDocs]) if (e.pos > shownPos) { entryDocs.delete(id); posOf.delete(id); }
   shownPos++;
@@ -786,6 +790,7 @@ const ENTRY_RUN = Math.random().toString(36).slice(2, 10);
 const nextEntry = () => `${ENTRY_RUN}:${++entrySeq}`;
 const ENTRY_KEEP = 8, ENTRY_MAX = 8 * 1048576;
 function keepShown() {
+  flushView();
   if (!shownEntry || !state.rootDesc) return;
   const text = String(asLoaded(currentText() ?? '')); // (its line ends as it came: Back gave its \n copy)
   entryDocs.delete(shownEntry);
@@ -2571,7 +2576,7 @@ function notKeptOrShelf(id, hs = history.state, then = null) {
   }, () => notKept(id));
 }
 // (a converted table: named as its JSON, as Download names it -- "d.csv" held JSON)
-const shelfDefaultName = () => plainName(docName()).replace(/\.gz$/i, '').replace(state.kind !== 'yaml' ? /\.(csv|tsv|tab|psv)$/i : /$^/, '.json') || 'document'; // (the shelf holds it unzipped: d.json.gz was kept as "d.json.gz", as Download names it d.json)
+const shelfDefaultName = () => { const n = plainName(docName()).replace(/\.gz$/i, ''); return (state.kind !== 'yaml' ? n.replace(/\.(csv|tsv|tab|psv)$/i, '.json') : n) || 'document'; }; // (a pasted YAML's empty name: "/$^/" matched it -- ".json") // (the shelf holds it unzipped: d.json.gz was kept as "d.json.gz", as Download names it d.json)
 function doSaveShelf() {
   if (!state.len) { tell('no document open — open one to save it to the shelf'); return; }
   $('shelfpanel').hidden = false;
