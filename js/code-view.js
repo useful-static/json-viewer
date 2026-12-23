@@ -3,6 +3,7 @@
 // string never spans a raw newline, so per-line highlighting is exact). The
 // gutter marks lint errors; clicking a line reports its source offset.
 import { tallScroll } from './tall-scroll.js';
+import { hiddenRe } from './hidden.js';
 
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 const ROW_H = COARSE ? 44 : 20;
@@ -27,7 +28,7 @@ const TOKEN = /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)
 // length, offsets kept: 9,990 on a line were 9,990 boxes, 12 s to draw.
 // A NUL as U+FFFD, one unit too: the HTML parser drops it, and a click
 // past it landed one short)
-const HID = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+const HID = hiddenRe(); // (hidden.js: the one list)
 const HID_MAX = 64;
 // (a line's budget, not a call's: highlight escapes token by token -- 564 boxes a row)
 let hidLeft = HID_MAX;

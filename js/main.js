@@ -814,8 +814,9 @@ function renderLint() {
     // (read-only: line and column as the code view counts them -- a lone \r is
     // a line break there; the editor makes every break a \n)
     const lc = !code.isEditor && code.lineCol && e.offset != null ? code.lineCol(e.offset) : e;
-    li.textContent = `${e.severity === 'warning' ? '⚠' : '✕'} line ${lc.line}, col ${lc.col}: ${e.message}`;
-    li.setAttribute('aria-label', `${e.severity === 'warning' ? 'warning' : 'error'}, line ${lc.line}, column ${lc.col}: ${e.message}`); // (the glyph and colour alone said which)
+    // (shown, not as raised: a key's U+202E in "duplicate key …" turned the message around)
+    li.textContent = `${e.severity === 'warning' ? '⚠' : '✕'} line ${lc.line}, col ${lc.col}: ${shownText(e.message)}`;
+    li.setAttribute('aria-label', `${e.severity === 'warning' ? 'warning' : 'error'}, line ${lc.line}, column ${lc.col}: ${shownText(e.message)}`); // (the glyph and colour alone said which)
     // (typed since the list: its place there -- the edit sent and read first, the
     // same problem then; the old offset put the caret inside the new text)
     actionable(li, async () => {
@@ -1790,8 +1791,13 @@ async function validateOnce() {
   // it -- a guess: "{"a": , "b": 1}" said "$.a must be integer", as Schema says)
   if (state.hasError) { const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = 'fix the syntax errors before validating — the tree is a guess at what was meant'; box.append(li); return; } // (in the list, where its verdict goes: a passing message went unseen)
   let r;
+  // (a Stop while it runs: a pattern that backtracks held it 30 s, nothing to end it but a new document)
+  const stop = document.createElement('button'); stop.type = 'button'; stop.textContent = 'Stop'; stop.className = 'validate-stop';
+  stop.addEventListener('click', () => worker.postMessage({ cmd: 'abortValidate', why: 'validation stopped' }));
+  const stopT = setTimeout(() => { if (gen === loadGen && seq === validateSeq) box.append(stop); }, 400);
   try { r = await work('validating…', 'validate', { schemaText }); if (gen !== loadGen || seq !== validateSeq) return; } // (New or another document since: not its answer)
   catch (err) { if (gen !== loadGen || seq !== validateSeq) return; const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = err.message; box.append(li); announce(err.message); return; } // (announced: the live region still said the last run's "valid")
+  finally { clearTimeout(stopT); stop.remove(); }
   // (what the validator does not check, said beside its verdict)
   const notes = () => {
     if (r.inexact) box.append(fineLi('numbers of 16 digits or more are compared as doubles here: maximum, minimum, const, enum and uniqueItems on them may be wrong'));
@@ -1803,7 +1809,7 @@ async function validateOnce() {
   box.append(fineLi(`${r.total.toLocaleString()} error${r.total === 1 ? '' : 's'}${r.total > r.errors.length ? ` (the first ${r.errors.length} shown)` : ''}`)); announce(box.lastChild.textContent);
   for (const e of r.errors) {
     const li = document.createElement('li'); li.className = 'lint-error';
-    li.textContent = `${jsonPath(e.parts)} ${e.message}`;
+    li.textContent = `${jsonPath(e.parts)} ${shownText(e.message)}`;
     li.title = 'Show in the document';
     actionable(li, () => tree.select(e.parts)); // (by keyboard too)
     box.append(li);
@@ -2057,7 +2063,7 @@ async function runJq(retried = null) {
   // (and no more than JQ_LINES lines: 90,000 short lines laid out took 0.6 s)
   let shown = text.length > JQ_SHOWN ? cutText(text, JQ_SHOWN) : text;
   for (let i = 0, n = 0; (i = shown.indexOf('\n', i) + 1) > 0;) if (++n === JQ_LINES) { shown = shown.slice(0, i - 1); break; }
-  pre.textContent = shown.length < text.length ? shown + '\n…' : text; box.append(pre.parentNode);
+  pre.textContent = jsonShown(shown.length < text.length ? shown + '\n…' : text); box.append(pre.parentNode); // (its hidden characters as JSON escapes, as JSONPath's results: keys of U+202E drawn raw turned them around)
   // (said, as JSONPath's count is: a short result itself, a long one by its size)
   { const one = text.trim(); announce(one.length <= 120 && !one.includes('\n') ? `jq result: ${one}` : (() => { const n = (text.replace(/\n+$/, '').match(/\n/g) || []).length + 1; return `jq result: ${n.toLocaleString()} line${n === 1 ? '' : 's'}`; })()); }
   if (shown.length < text.length) box.append(fineLi(`the first ${shown.length.toLocaleString()} of ${text.length.toLocaleString()} characters shown — Replace document opens all of it`));

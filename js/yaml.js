@@ -53,7 +53,7 @@ export function looksLikeYaml(text) {
     return /^"(?:[^"\\\n]|\\.)*"[ \t]*:(?:[ \t]|\r?\n|$)/.test(head) && !/,[ \t]*(?:\r?\n|$)/.test(head) && !/^[^\n]*,[ \t]*"/.test(head) && !openValue;
   }
   // ("? key" then ": value": an explicit-key map, taken for broken JSON)
-  return /^---(\s|$)/.test(s) || /^[^\s#{[\]},][^\n]*?:(\s|$)/m.test(s) || /^\s*- \S/m.test(s) || /^(?:(?:#[^\n]*|%[^\n]*|---[ \t]*)?\r?\n)*(?:---[ \t]+)?\?[ \t][^\n]*\r?\n[ \t]*:(\s|$)/.test(s); // (at the start only -- after comments, directives, "---": a JS ternary, a "? " line of prose was YAML)
+  return /^---(\s|$)/.test(s) || /^[^\s#{[\]},][^\n]*?:(\s|$)/m.test(s) || /^[ \t]*- \S/m.test(s) /* ([ \t], not \s: the same lines -- ^ is tried at each -- and not quadratic: 160 KB of " \n" took 14 s) */ || /^(?:(?:#[^\n]*|%[^\n]*|---[ \t]*)?\r?\n)*(?:---[ \t]+)?\?[ \t][^\n]*\r?\n[ \t]*:(\s|$)/.test(s); // (at the start only -- after comments, directives, "---": a JS ternary, a "? " line of prose was YAML)
 }
 
 export const isYamlName = (name) => /\.ya?ml$/i.test(String(name || '').replace(/[?#].*$/, ''));

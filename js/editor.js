@@ -97,6 +97,26 @@ export async function createEditor(container, opts = {}) {
     // inside them the word was split and its letters reordered)
     provide: (pl) => { const get = (view) => { const v = view.plugin(pl); return v ? v.decorations : Decoration.none; }; return [EditorView.outerDecorations.of(get), EditorView.bidiIsolatedRanges.of(get)]; },
   });
+  // (the hidden characters the editor's own marking leaves out -- U+180E,
+  // U+2060-2064, the isolates' U+2068, U+202A-202C, the Hangul fillers: keys
+  // that looked the same as plain ones -- marked by code point as the
+  // read-only view does; its own: the rest)
+  const EXTRA_HID = /[\u115f\u1160\u180e\u202a-\u202c\u2060-\u2064\u2068\u3164\uffa0]/g;
+  const hidMarks = ViewPlugin.fromClass(class {
+    constructor(view) { this.decorations = this.build(view); }
+    update(u) { if (u.docChanged || u.viewportChanged) this.decorations = this.build(u.view); }
+    build(view) {
+      const marks = [], doc = view.state.doc;
+      for (const { from, to } of view.visibleRanges) {
+        const t = doc.sliceString(from, to);
+        for (const m of t.matchAll(EXTRA_HID)) {
+          if (marks.length >= 2000) break; // (a screen's worth)
+          marks.push(Decoration.mark({ class: 'code-hid', attributes: { 'data-u': m[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') } }).range(from + m.index, from + m.index + 1));
+        }
+      }
+      return Decoration.set(marks, true);
+    }
+  }, { decorations: (v) => v.decorations });
   // YAML's grammar tags every plain scalar alike (content): a number, a
   // true/false/null/~ and text are told apart here, as the read-only view does
   const yamlScalars = ViewPlugin.fromClass(class {
@@ -157,6 +177,7 @@ export async function createEditor(container, opts = {}) {
     lockC.of([]),
     lintGutter(),
     bidiIso,
+    hidMarks,
     EditorView.updateListener.of((u) => {
       // (plain, and edited: the long line may be gone -- an undo of a Minify --
       // asked again after a pause; it stayed plain until the next load)

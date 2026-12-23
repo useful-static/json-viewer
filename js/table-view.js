@@ -4,6 +4,7 @@
 // lets an element be tall (1.4 M at 24 px in Chromium) scroll by tall-scroll.js.
 import { tallScroll } from './tall-scroll.js';
 import { cutText } from './limits.js'; // (a pair kept whole: slice(0, 200) left a lone surrogate)
+import { hiddenRe } from './hidden.js';
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 const ROW_H = COARSE ? 44 : 24;
 const WINDOW = 64;
@@ -14,7 +15,7 @@ const COL_PAD = 4; // columns drawn past each side of the view
 // a header as the cells show text: hidden characters by code point, line
 // breaks and tabs as marks ("a\u200bb" and "ab" were two "ab" columns, the
 // RLO key read "live")
-const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff]/g;
+const HIDDEN = hiddenRe(); // (hidden.js: the one list)
 // ("" and " " both a blank header, "a" and "a " both a: quoted, as the graph does)
 // (invisible characters escaped wherever they are -- "aㅤb" read "a b";
 // a joiner or variation selector only where it joins -- after an emoji, a

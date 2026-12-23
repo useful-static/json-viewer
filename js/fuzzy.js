@@ -3,6 +3,7 @@
 // is not a subsequence of the text.
 import { keyPart } from './path.js';
 import { cutText } from './limits.js';
+import { hiddenRe, HIDDEN_CHARS } from './hidden.js';
 
 export function fuzzyScore(query, text) {
   return fuzzyScorer(query)(text);
@@ -142,8 +143,8 @@ function walkTo(text, at) {
 // "NEEDLE" after 5,000 z's showed z's only), hidden characters by code point
 // and line breaks as ⏎, as the tree shows them (a U+202E in a preview turned
 // "abc‮def" around)
-const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff]/g;
-const PLAIN_NOT = /[\n\r\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff]/;
+const HIDDEN = hiddenRe(); // (hidden.js: the one list)
+const PLAIN_NOT = new RegExp(`[\\n\\r${HIDDEN_CHARS}]`);
 export const shownText = (s) => s.replace(/\r\n|[\n\r]/g, '⏎').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
 // (shown first, then cut: 200 NULs made a 961-character preview)
 export function matchPreview(text, at) {

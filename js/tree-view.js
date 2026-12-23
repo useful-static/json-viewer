@@ -6,11 +6,12 @@
 import { partsKey } from './path.js';
 import { tallScroll } from './tall-scroll.js';
 import { buildModel, segmentAt, rowIndexForPath, parentPathOf } from './tree-model.js';
+import { hiddenRe } from './hidden.js';
 // (a character that draws nothing -- NUL, a zero-width space, a BOM, a bidi
 // control -- by its code point, <U+0000> (a \\u0000 was the same as the text \\u0000): keys "k", "k\u0000" and "k\u200b" were three rows
 // called k; the joiners an emoji is made of are left as they are)
 const LOOKS_TYPED = /^(?:|null|true|false|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?(?:NaN|Infinity))$/;
-const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff]/g;
+const HIDDEN = hiddenRe(); // (hidden.js: the one list)
 export const showHidden = (t) => (HIDDEN.test(t) ? (HIDDEN.lastIndex = 0, t.replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>')) : t);
 
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;

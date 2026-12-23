@@ -6,6 +6,7 @@ import { resolvePath, formatPath, partsKey, keyPart, memberAt, lastMember } from
 import { parse } from './json-parse.js';
 import { pickHint, HINT_SCAN } from './hint.js';
 import { cutText, TABLE_MAX_COLS } from './limits.js';
+import { hiddenRe } from './hidden.js';
 
 const PREVIEW = 200;
 
@@ -271,7 +272,7 @@ function tableCell(el, col) {
 // tested, so 200 digits are quoted as the tree quotes them)
 // (and "{3}", "[2]": a nested object's and array's own marks)
 const LOOKS_TYPED = /^(?:|null|true|false|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?(?:NaN|Infinity)|\{\d+\}|\[\d+\])$/;
-const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff]/g;
+const HIDDEN = hiddenRe(); // (hidden.js: the one list)
 const cellString = (v) => {
   const long = v.length > 120, t = long ? cutText(v, 120) : v;
   if (LOOKS_TYPED.test(t.trim())) { const q = JSON.stringify(t); return long ? q.slice(0, -1) + '…' : q; }

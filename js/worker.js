@@ -716,7 +716,7 @@ function validateApart(schemaText, doc) {
     let t = null;
     // (ended -- a timeout, a new load, a failure -- it is let go; done, kept)
     const end = (f, v, keep) => { clearTimeout(t); if (!keep) { w.terminate(); if (vWorker === w) vWorker = null; } w.onmessage = w.onerror = null; validating = null; f(v); };
-    validating = () => end(reject, new Error('validation stopped — another document'));
+    validating = (why) => end(reject, new Error(why || 'validation stopped — another document'));
     w.onmessage = (e) => {
       // (the clock from when it is ready: the validator's own load, slow on a
       // slow link, is no pattern's cost)
@@ -764,7 +764,7 @@ self.onmessage = (e) => {
   // that this worker is alive, and a new load cancelling a fetch)
   if (e.data.cmd === 'ping') { send({ id: e.data.id, pong: true }); return; }
   if (e.data.cmd === 'abortFetch') { if (fetching) { fetching.why = e.data.why; fetching.abort(); } return; }
-  if (e.data.cmd === 'abortValidate') { abortGen++; if (validating) validating(); return; }
+  if (e.data.cmd === 'abortValidate') { abortGen++; if (validating) validating(e.data.why); return; } // (why: Stop pressed -- else a new document)
   if (e.data.cmd === 'validate') e.data.ag = abortGen; // (a validation running: a new load ends it, not waits it out)
   // (New: the document let go -- a 100 MB one stayed held, 300 MB, until the
   // next load. In the queue: out of it, a load still running set it again)

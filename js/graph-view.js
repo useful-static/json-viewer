@@ -2,6 +2,7 @@
 // the worker's bounded graph model. x is depth, y is a tidy leaf-order layout.
 // Clicking a node selects its path. The pane scrolls for a large graph.
 import { cutText } from './limits.js';
+import { hiddenRe } from './hidden.js';
 const X_GAP = 190, Y_GAP = 34, NODE_W = 150, NODE_H = 26, PAD = 24;
 // (in cells: a wide character -- CJK, Hangul, fullwidth, an emoji -- two;
 // counted as one, a CJK label ran 154-197 px in the 150 px box)
@@ -29,7 +30,7 @@ function cutCells(s, max) {
 // a label as the tree shows text: hidden characters by code point, line
 // breaks and tabs as marks (U+202E drew "pay\u202Eusd" as "paydsu"; SVG
 // folds spaces: "a  b" was "a b"); a key of spaces or none quoted
-const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff]/g;
+const HIDDEN = hiddenRe(); // (hidden.js: the one list)
 const shown = (s) => String(s).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
 // (quoted, shown too: " \u202Eabc" was drawn reversed, "\t" as a tab; a no-break space as itself is " ")
 const shownKey = (k) => (/^\s*$/.test(k) || /^\s|\s$/.test(k) ? '"' + shown(k).replace(/\u00a0/g, '<U+00A0>') + '"' : shown(k));
@@ -148,7 +149,7 @@ export function createGraph(container, opts = {}) {
       const tip = document.createElementNS('http://www.w3.org/2000/svg', 'title');
       // (its type said: "s: 1" and "n: 1" were one to a reader; children not drawn said)
       const drawn = (children.get(n.id) || []).length, hidden = (n.type === 'object' || n.type === 'array') ? n.size - drawn : 0;
-      tip.textContent = tipCut(n.preview !== undefined ? `${label}: ${n.type === 'string' ? JSON.stringify(n.preview) : n.preview} (${n.type})` : `${label}${size}`) + (hidden > 0 ? ` — ${hidden.toLocaleString()} not drawn` : '');
+      tip.textContent = tipCut(n.preview !== undefined ? `${label}: ${n.type === 'string' ? shown(JSON.stringify(n.preview)) : n.preview} (${n.type})` : `${label}${size}`) + (hidden > 0 ? ` — ${hidden.toLocaleString()} not drawn` : '');
       g.append(rect, text, tip);
       if (hidden > 0) { const more = document.createElementNS('http://www.w3.org/2000/svg', 'text'); more.setAttribute('class', 'graph-more'); more.setAttribute('x', NODE_W + 4); more.setAttribute('y', 17); more.textContent = `+${hidden.toLocaleString()}`; g.append(more); }
       g.dataset.parts = pk(n.parts); byParts.set(g.dataset.parts, g);
