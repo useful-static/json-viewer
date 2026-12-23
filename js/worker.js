@@ -1001,7 +1001,7 @@ const handle = async (e) => {
       // JSON.stringify's stack -- an error said, not a RangeError in the page)
       let text;
       try { text = JSON.stringify(schema, null, 2); if (text.length > (e.data.whole ? MAX_TEXT : SCHEMA_MAX)) text = JSON.stringify(schema); } catch (err) { if (!(err instanceof RangeError)) throw err; send({ id, error: 'the schema nests too deeply to write out' }); return; } // (too large indented -- 300 levels: 1.4 MB of spaces for 16 KB -- written on one line)
-      if (text.length > (e.data.whole ? MAX_TEXT : SCHEMA_MAX)) { send({ id, error: `the schema is ${(text.length / 1048576).toFixed(1)} MB — too large to show (it lists every member, and nests as deep as the document)` }); return; }
+      if (text.length > (e.data.whole ? MAX_TEXT : SCHEMA_MAX)) { send({ id, error: `the schema is ${(text.length / 1048576).toFixed(1)} MB${e.data.whole ? '' : ' or more'} — too large to show here (it lists every member, and nests as deep as the document)${e.data.whole ? '' : '; Download schema saves it'}` }); return; } // (its size on one line, the download's indented: "or more")
       send({ id, text });
     } else if (cmd === 'census') {
       send({ id, census: relatedValues(R(), e.data.parts) });

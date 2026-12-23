@@ -29,6 +29,15 @@ const JOINER_SHOWN = /(?<=(?!\p{Script=Latin})(?:\p{L}|\p{M}|\p{Extended_Pictogr
 const shownName = (k) => JSON.stringify(String(k)).replace(/[\u200c\u200d]/g, (c, at, s) => (JOINER_SHOWN.test(s.slice(Math.max(0, at - 2), at + 3)) ? c : '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))).replace(/[\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 // (the first key under a "properties" with half a surrogate pair)
 const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+// the first "pattern" or patternProperties key the engine refuses, and where
+function badPattern(s, at = '#', seen = new Set()) {
+  if (!s || typeof s !== 'object' || seen.has(s)) return null; seen.add(s);
+  const bad = (src) => { try { new RegExp(src, 'u'); return false; } catch { return true; } };
+  if (typeof s.pattern === 'string' && bad(s.pattern)) return `${at}/pattern ${JSON.stringify(s.pattern)}`;
+  if (s.patternProperties && typeof s.patternProperties === 'object') for (const k of Object.keys(s.patternProperties)) if (bad(k)) return `${at}/patternProperties ${JSON.stringify(k)}`;
+  for (const [k, v] of Object.entries(s)) { const r = badPattern(v, `${at}/${k.replace(/~/g, '~0').replace(/\//g, '~1')}`, seen); if (r) return r; }
+  return null;
+}
 function loneKey(s, seen = new Set()) {
   if (!s || typeof s !== 'object' || seen.has(s)) return null; seen.add(s);
   if (s.properties && typeof s.properties === 'object' && !Array.isArray(s.properties)) for (const k of Object.keys(s.properties)) if (LONE.test(k)) return k;
@@ -160,11 +169,14 @@ export async function runValidate(schemaText, doc, ready) {
     if (ref && !ref[1].startsWith('#')) throw new Error(`${err.message} — references to other files or URLs are not fetched here: put the referenced schema in "$defs"`);
     // (each failing place said once -- "data/items must be object,boolean" came
     // eight times -- and an items array named as the older drafts' form)
+    // (a pattern this engine cannot read: named with its place, not "/[/u: Unterminated character class" alone)
+    if (err instanceof SyntaxError && /regular expression/i.test(err.message)) { const b = badPattern(schema); throw new Error(`a pattern in the schema is not a regular expression this validator reads${b ? ` — ${b}` : ''}: ${err.message}`); }
     const m = /^schema is invalid: (.*)$/s.exec(String(err && err.message));
     if (!m) throw err;
     const parts = [...new Set(m[1].split(/, (?=data)/))];
     const old = parts.some((p) => /items must be object,boolean/.test(p)) && /"items"\s*:\s*\[/.test(JSON.stringify(schema)); // (anywhere: under properties/a too)
-    throw new Error(`schema is invalid: ${parts.join('; ')}${old ? ' — "items" as an array is draft-07\'s form: 2020-12 calls it "prefixItems"' : ''}`);
+    const rec = parts.some((p) => /\$recursive(Anchor|Ref)/.test(p)); // (2019-09's: named, its 2020-12 form too)
+    throw new Error(`schema is invalid: ${parts.join('; ')}${old ? ' — "items" as an array is draft-07\'s form: 2020-12 calls it "prefixItems"' : ''}${rec ? ' — $recursiveAnchor and $recursiveRef are draft 2019-09\'s: 2020-12 has $dynamicAnchor and $dynamicRef' : ''}`);
   }
   if (ready) ready();
   const valid = validateFn(doc);

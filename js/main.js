@@ -591,7 +591,7 @@ function applyParsed(res, text, opts = {}) {
     else if (box.children.length) { searchSeq++; box.replaceChildren(); box.dataset.q = ''; } }
   // (the Transform list is the last document's: a load drops it -- its
   // matches selected nodes of this one; a jq result replaced this one)
-  if (!opts.fromEdit) { $('transformresults').replaceChildren(); $('diffresults').replaceChildren(...(diffBusy && diffBusy === diffSeq ? [fineLi('another document was opened while comparing — Diff again')] : [])); diffBusy = 0; } // (another document's diff: not shown over this one)
+  if (!opts.fromEdit) { $('transformresults').replaceChildren(); $('diffresults').replaceChildren(...(diffBusy && diffBusy === diffSeq ? [fineLi('the diff was dropped: a document was opened while it ran — Diff again')] : [])); diffBusy = 0; } // (another document's diff: not shown over this one)
   // (an edit: the list is the text before it, said -- shown as current, a
   // match clicked selected what was gone)
   else if (!opts.sameText) {
@@ -1627,7 +1627,7 @@ function newDoc() {
   if (loadDone) loadDone();
   loadGen++; newGen++; transformSeq++; dropEdits(); if (jqStop) jqStop(); state.name = null; preRepair = null; ranOn = null; state.orig = null; state.jsonlAs = null; // (a 20 MB text was held past New)
   searchSeq++; dropQueued(); clearTimeout(searchTimer); $('searchresults').replaceChildren(); $('searchresults').dataset.q = ''; $('searchinput').value = ''; $('search').hidden = true; // (the last document's matches -- its values -- were shown over New's empty page)
-  $('schematext').value = ''; $('validateerrors').replaceChildren(); $('transformresults').replaceChildren(); $('diffresults').replaceChildren();
+  $('schematext').value = ''; $('validateerrors').replaceChildren(); $('transformresults').replaceChildren(); $('diffresults').replaceChildren(); diffBusy = 0; // (dropped with the panel: not said on a later load)
   setDiffOther(null); $('difftext').value = ''; // (the second document too: the next one was diffed against it, a pasted secret kept)
   if (state.editMode) { if (code.destroy) code.destroy(); $('code').replaceChildren(); code = makeReadOnly(); state.editMode = false; $('edit').setAttribute('aria-pressed', 'false'); setEditLabel(); }
   syncEditButtons();
@@ -1842,8 +1842,8 @@ function renderPreview(p, value) {
   else if (p.kind === 'url') {
     // (a password in it shown as …, as the note says it: the link text showed it whole)
     // (masked in the URL before cutLink: it decodes "%E5%AF%86" to 密 -- the password matched no more -- and cuts a long one through)
-    let shown = p.href; try { const m = new URL(p.href); if (m.password) { m.password = 'PW0MASK0PW'; shown = m.href; } } catch { /* (no URL) */ }
-    const a = document.createElement('a'); a.href = p.href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = cutLink(shown).replace(':PW0MASK0PW@', ':…@'); wrap.append(a); /* (the … after cutLink: put in before, it was %E2%80%A6) */
+    let shown = p.href; try { const m = new URL(p.href); if (m.password) { m.password = '*'; shown = m.href; } } catch { shown = p.href.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#@:]*):[^/?#@]*@/i, '$1:*@'); } // (a one-character stand-in: a long one cut showed through; one new URL refuses, by its form)
+    const a = document.createElement('a'); a.href = p.href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = shown !== p.href ? cutLink(shown).replace(':*@', ':…@') : cutLink(shown); wrap.append(a); /* (the … after cutLink: put in before, it was %E2%80%A6) */
     // (a name before an @ -- https://paypal.com@evil.example/ -- is a sign-in,
     // not the site: the site said, as the browser goes to it)
     // (a name that does not decode -- %E0%A4%A -- shown as written: the note was dropped)
@@ -1864,6 +1864,7 @@ function toggleInsight() { const p = $('insightpanel'); p.hidden = !p.hidden; if
 // is open -- an edit's after a pause -- else emptied, so Download schema asks
 // the worker for this document's)
 let schemaTimer = 0, schemaSeq = 0;
+const SCHEMA_PH = $('schematext').placeholder;
 function schemaFollows(fromEdit) {
   clearTimeout(schemaTimer); schemaSeq++;
   $('schematext').value = '';
@@ -1880,15 +1881,16 @@ async function inferSchema(asked) {
   const p = $('schemapanel');
   // (a recovered tree's schema is a guess -- a key "]" made up, members lost)
   if (!p.hidden && state.rootDesc && state.hasError && !yamlValuesOnly()) { $('schematext').value = ''; if (asked) tell('fix the syntax errors before inferring a schema'); }
-  else if (!p.hidden && state.rootDesc) { const gen = loadGen, seq = schemaSeq; try { const r = await work('inferring the schema…', 'schema', { parts: [] }, { quiet: !asked }); if (asked && state.hasError && gen === loadGen) tell(YAML_GUESS.slice(1, -1)); /* (a .inf: described as the null it is read as) */ /* (after a pause in typing: not said -- the bar is off while typing) */ if (gen === loadGen && seq === schemaSeq) $('schematext').value = r.text; } catch (err) { if (gen === loadGen && seq === schemaSeq) $('schematext').value = ''; tell(err.message); } } // (refused: the last document's schema stayed in the box; an edit since: its own is coming)
+  else if (!p.hidden && state.rootDesc) { const gen = loadGen, seq = schemaSeq; try { const r = await work('inferring the schema…', 'schema', { parts: [] }, { quiet: !asked }); if (asked && state.hasError && gen === loadGen) tell(YAML_GUESS.slice(1, -1)); /* (a .inf: described as the null it is read as) */ /* (after a pause in typing: not said -- the bar is off while typing) */ if (gen === loadGen && seq === schemaSeq) { $('schematext').value = r.text; $('schematext').placeholder = SCHEMA_PH; } } catch (err) { if (gen === loadGen && seq === schemaSeq) { $('schematext').value = ''; $('schematext').placeholder = err.message; } tell(err.message); } } // (said in the box too: the toast went) // (refused: the last document's schema stayed in the box; an edit since: its own is coming)
   else if (!p.hidden) $('schematext').value = '';
 }
 async function downloadSchema() {
+  await flushEdits(); // (an edit typed just before: its schema, not the one before it)
   // (the box empty -- the schema too large to show: the whole of it, from the
   // worker, not an empty file)
   let text = $('schematext').value;
   if (!text && state.rootDesc && !state.hasError) { const gen = loadGen; try { text = (await work('inferring the schema…', 'schema', { parts: [], whole: true })).text; } catch (err) { if (gen === loadGen) tell(err.message); return; } if (gen !== loadGen) return; } // (another document since: not its schema)
-  if (!text) { tell('no schema to download'); return; }
+  if (!text) { tell(state.rootDesc && state.hasError && !yamlValuesOnly() ? 'fix the syntax errors before downloading a schema' : 'no schema to download'); return; } // (an edit that broke it: why said)
   const blob = new Blob([text], { type: 'application/schema+json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = docBase() + '.schema.json'; a.click(); // (named for its document, as a CSV export is)
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -1946,8 +1948,9 @@ async function validateOnce() {
     if (r.proto) box.append(fineLi('a schema property named "__proto__" is not checked by this validator'));
     if (state.hasError) box.append(fineLi(YAML_GUESS)); // (a .inf validated as its null)
   };
-  if (r.valid) { box.append(fineLi('✓ valid against the schema')); notes(); announce('valid against the schema'); return; }
-  box.append(fineLi(`${r.total.toLocaleString()} error${r.total === 1 ? '' : 's'}${r.total > r.errors.length ? ` (the first ${r.errors.length} shown)` : ''}`)); announce(box.lastChild.textContent);
+  // (keyed: two runs close together said as one -- "1 error — valid"; the verdict scrolled into sight -- on a phone it was under the panel's edge)
+  if (r.valid) { box.append(fineLi('✓ valid against the schema')); notes(); announce('valid against the schema', { key: 'validate' }); box.firstElementChild.scrollIntoView({ block: 'nearest' }); return; }
+  box.append(fineLi(`${r.total.toLocaleString()} error${r.total === 1 ? '' : 's'}${r.total > r.errors.length ? ` (the first ${r.errors.length} shown)` : ''}`)); announce(box.lastChild.textContent, { key: 'validate' }); box.lastChild.scrollIntoView({ block: 'nearest' });
   for (const e of r.errors) {
     const li = document.createElement('li'); li.className = 'lint-error';
     li.textContent = `${jsonPath(e.parts)} ${shownText(e.message)}`;
@@ -1955,6 +1958,7 @@ async function validateOnce() {
     actionable(li, () => tree.select(e.parts)); // (by keyboard too)
     box.append(li);
   }
+  rovingRows([...box.querySelectorAll('li[role="button"]')]); // (one Tab stop, the arrows within: 200 errors were 200 Tabs)
   notes();
 }
 async function doCSV() {
@@ -2293,6 +2297,13 @@ function setDiffOther(o, label) {
   $('diffsource').textContent = o ? `Comparing against ${label} (not shown here). Type or paste in the box to compare against that instead.` : '';
   if (o) $('difftext').value = '';
 }
+// (a run another load overtook: said by that load as it empties the list -- or, the load failed (a bad share link), here once it is over)
+async function diffDropped(my) {
+  while (loading) await new Promise((r) => setTimeout(r, 100));
+  if (diffBusy !== my) return;
+  diffBusy = 0;
+  if (my === diffSeq && !$('diffpanel').hidden) $('diffresults').replaceChildren(fineLi('the diff was dropped: a document was opened while it ran — Diff again'));
+}
 let diffSeq = 0, diffBusy = 0; // (diffBusy: the run going, its list emptied by another document's load said so)
 async function runDiff() {
   const box = $('diffresults'); box.replaceChildren();
@@ -2306,8 +2317,9 @@ async function runDiff() {
   if (my !== diffSeq) return; // (a later run since: its list, not this one's too)
   if (state.hasError && !yamlValuesOnly()) { box.replaceChildren(errLi('fix the problems listed before diffing — the tree is a guess at what was meant')); announce(box.lastChild.textContent); return; } // (announced, as the second document's problem is) // (not "syntax": a YAML .inf, which JSON cannot hold, is one)
   const gen = loadGen;
-  let r; diffBusy = my; try { r = await work('comparing…', 'diff', req); } catch (err) { if (diffBusy === my && gen === loadGen) diffBusy = 0; /* (stopped by a load: said when it empties the list) */ if (gen === loadGen && my === diffSeq) { box.replaceChildren(errLi(err.message)); announce(err.message); } return; }
-  if (diffBusy === my && gen === loadGen) diffBusy = 0;
+  let r; diffBusy = my; try { r = await work('comparing…', 'diff', req); } catch (err) { if (diffBusy === my && gen !== loadGen) { await diffDropped(my); return; } if (diffBusy === my) diffBusy = 0; if (gen === loadGen && my === diffSeq) { box.replaceChildren(errLi(err.message)); announce(err.message); } return; }
+  if (diffBusy === my && gen !== loadGen) { await diffDropped(my); return; }
+  if (diffBusy === my) diffBusy = 0;
   if (gen !== loadGen || my !== diffSeq) return; // (another document, or another run, since: not its diff -- the first said where the list is emptied)
   box.replaceChildren();
   // (its tree a guess, as this document's is refused: "~ $.b: 2 → null" was in neither)
@@ -2337,7 +2349,9 @@ async function runDiff() {
     let o = c.old, n = c.new;
     const looks = (v) => String(v).normalize('NFC').replace(LOOK_SPACE, ' ');
     // (and alike as shown: a "<U+200B>" typed and a real U+200B both read <U+200B>)
-    if (c.kind === 'changed' && (looks(o) === looks(n) || shownText(String(o)) === shownText(String(n)))) { o = esc(o); n = esc(n); }
+    // (both cut: alike as far as the shorter goes -- an 8-character mark and the 1 character it marks are cut at different places)
+    const so = shownText(String(o)), sn = shownText(String(n)), m = Math.min(so.length, sn.length) - 1;
+    if (c.kind === 'changed' && (looks(o) === looks(n) || so === sn || (so.endsWith('…') && sn.endsWith('…') && so.slice(0, m) === sn.slice(0, m)))) { o = esc(o); n = esc(n); }
     const value = c.kind === 'changed' ? `${shownText(String(o))} → ${shownText(String(n))}` : shownText(String(c.kind === 'added' ? n : o));
     // (the path's hidden characters shown -- a zero-width key read as "" -- and cut, as its values are)
     // (escaped as the path's own JSON string escapes, \u200b, as the worker writes \u202e: as <U+200B> it read as a key of that text)
