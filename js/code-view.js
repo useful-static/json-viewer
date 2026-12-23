@@ -260,7 +260,7 @@ export function createCode(container, opts = {}) {
     if (text == null || !e.clipboardData) return;
     e.clipboardData.setData('text/plain', text); e.preventDefault();
   }, live);
-  container.addEventListener('pointerdown', () => { selectAll = false; }, live);
+  container.addEventListener('pointerdown', (e) => { if (e.target !== container) selectAll = false; }, live); // (on the scrollbar -- the container itself: the selection stays, so does "all"; Ctrl+C copied the rows on screen)
   container.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'a') {
       e.preventDefault(); selectAll = true;
@@ -384,7 +384,7 @@ export function createCode(container, opts = {}) {
       // (no name of its own: "line N" hid the line's text; its gutter says the number)
       el.setAttribute('aria-selected', String(i === cursorLine));
       el.setAttribute('aria-setsize', String(lineCount)); el.setAttribute('aria-posinset', String(i + 1)); // (41 rows in the page of 400,002: "of 41" without these)
-      const probs = errorLines.has(i) ? errorLines.get(i) : null, shown = probs && (probs.length > 20 ? [...probs.slice(0, 20), `and ${(probs.length - 20).toLocaleString()} more`] : probs); // (10,000 on one line: a 76,785-character description)
+      const probs0 = errorLines.has(i) ? errorLines.get(i) : null, probs = probs0 && (probs0.length > 20 ? [...probs0.filter((p) => /^error/.test(p)), ...probs0.filter((p) => !/^error/.test(p))] : probs0), shown = probs && (probs.length > 20 ? /* (errors first: 24 warnings named, the 2 errors in "and 6 more") */ [...probs.slice(0, 20), `and ${(probs.length - 20).toLocaleString()} more`] : probs); // (10,000 on one line: a 76,785-character description)
       if (probs) el.setAttribute('aria-description', 'problem: ' + shown.join('; ')); // (the gutter's title alone: no reader nor key reached it)
       if (i === cursorLine) { el.setAttribute('aria-current', 'true'); container.setAttribute('aria-activedescendant', el.id); }
       const gut = document.createElement('span');
@@ -405,7 +405,7 @@ export function createCode(container, opts = {}) {
       }
       el.addEventListener('click', (ev) => {
         // (on the "… more characters" tail: past the cap, said -- the offset held at the cap, a comma, selected $)
-        if (ev.target.closest && ev.target.closest('.code-more') && opts.onPastCap) { cursorLine = i; opts.onPastCap(lineStarts[i] + LINE_CAP + 1); return; }
+        if (ev.target.closest && ev.target.closest('.code-more') && opts.onPastCap) { cursorLine = i; render(); opts.onPastCap(lineStarts[i] + LINE_CAP); return; } // (the row marked as the keys' line; LINE_CAP: column 10,001, the first not shown)
         let idx = caretIndex(code, ev.clientX, ev.clientY);
         if (idx < 0) { const rect = code.getBoundingClientRect(); idx = Math.floor((ev.clientX - rect.left) / charWidth()); } // (no caret API: by one char's width)
         idx = Math.max(0, Math.min(line.length, LINE_CAP, idx));

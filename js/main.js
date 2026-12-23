@@ -286,7 +286,7 @@ async function toggleEdit(ev) {
   setPre(null); // (edits since: Ctrl+Z would drop them)
   if (!state.editMode) {
     if (entering) return;
-    const gen0 = loadGen;
+    const text0 = state.text; // (by the text: a load begun and failed meanwhile -- a damaged .gz -- is no other document)
     if (ev && state.kind === 'yaml' && docBytes() > YAML_EDIT_DEFAULT_MAX) tell('editing a large YAML document: an edit that makes a parse error converts all of it again — seconds per key', 8000);
     entering = true;
     if (code && code.destroy) code.destroy(); // (the read-only view: its listeners on #code)
@@ -298,7 +298,7 @@ async function toggleEdit(ev) {
     // (a YAML past the limit opened while the editor loaded -- not asked for
     // by Edit: it stays read-only, said; it opened in the editor unsaid)
     // (Edit pressed on another document, this one opened since: the same)
-    if ((!ev || gen0 !== loadGen) && state.kind === 'yaml' && docBytes() > YAML_EDIT_DEFAULT_MAX) {
+    if ((!ev || state.text !== text0) && state.kind === 'yaml' && docBytes() > YAML_EDIT_DEFAULT_MAX) {
       if (ed.destroy) ed.destroy();
       $('code').replaceChildren(); code = makeReadOnly(); code.setSource(state.text, state.errors);
       tell(yamlSlowText(), 8000);

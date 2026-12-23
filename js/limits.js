@@ -111,26 +111,29 @@ function scanRepair(t) {
 }
 export function repairNote(before, after) {
   const a = scanRepair(before), b = scanRepair(after), e = endScan(before);
-  return { nan: b.odd > a.odd, undef: a.undef && b.nulls > a.nulls, cut: e.open, comments: e.comments };
+  return { nan: b.odd > a.odd, undef: a.undef && b.nulls > a.nulls, cut: closedMore(before, after, e.comments), comments: e.comments };
 }
-// (the text cut off -- a string, an array or an object still open at its end:
-// Repair closed them, and said only "repaired"; and comments, which it drops)
+// (cut off: Repair's text ends in more closers -- ] } " -- than the text did.
+// From what it did, not a scan of what it read: a scan's rules for ' never
+// matched jsonrepair's -- [it's, 1,], [12'x]', 1], [café's] each said "ended early")
+function closedMore(before, after, comments) {
+  if (comments) before = before.replace(/(?:\s*(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/))+\s*$/, ''); // (a comment last: jsonrepair drops it)
+  const run = (s) => { const m = /[\]})"'`;\s]*$/.exec(s); return m ? m[0].replace(/[\s);]/g, '').length : 0; }; // (JSONP's ); left out)
+  return run(after) > run(before);
+}
+// (comments, which Repair drops: found outside strings -- "http://" in a '…' one is none)
 function endScan(t) {
   // (a '…' string too, as Repair reads it: "http://" or "{[" inside one read as a comment or as open)
-  let depth = 0, inStr = 0, comments = false;
+  let inStr = 0, comments = false;
   for (let i = 0; i < t.length; i++) {
     const c = t.charCodeAt(i);
     if (inStr) { if (c === 92) i++; else if (c === inStr) inStr = 0; continue; }
     if (c === 34) inStr = c;
-    // (a ' or ` starts a string unless it is inside a word -- [it's, 1,] and {a:`it's`} were
-    // "ended early"; after a space, a comment or a value it does, as jsonrepair reads it.
-    // # is no comment to jsonrepair: its text kept as data)
+    // (a ' or ` starts a string unless it is inside a word; # is no comment to jsonrepair: its text kept as data)
     else if (c === 39 || c === 96) { if (!/[\p{L}\p{M}\p{Extended_Pictographic}\u200D\uFE0F]$/u.test(t.slice(Math.max(0, i - 2), i))) inStr = c; } // (a letter, a mark, an emoji: in a word -- café's, 😀's; after a digit or _ jsonrepair starts a string)
-    else if (c === 123 || c === 91) depth++;
-    else if (c === 125 || c === 93) { if (depth) depth--; }
     else if (c === 47 && (t.charCodeAt(i + 1) === 47 || t.charCodeAt(i + 1) === 42)) { comments = true; const j = t.indexOf(t.charCodeAt(i + 1) === 47 ? '\n' : '*/', i + 2); if (j < 0) break; i = j; }
   }
-  return { open: !!inStr || depth > 0, comments };
+  return { comments };
 }
 export function matchOutsideStrings(t, re) {
   re.lastIndex = 0;

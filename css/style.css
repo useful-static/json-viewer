@@ -250,6 +250,7 @@ button.selpath:hover { text-decoration: underline; }
    search panel over the bar: under it, its results list was 12 px) */
 @media (max-height: 300px) {
   .search { top: 4px; max-height: calc(100vh - 8px); max-height: calc(100dvh - 8px); }
+  .panel:not(.dialog) { z-index: 21; } /* (placed over the toolbar here: under it, its head and × were covered) */
 }
 
 /* Touch: larger tap targets for the toolbar buttons. */
@@ -290,7 +291,8 @@ button.selpath:hover { text-decoration: underline; }
 .table { display: flex; flex-direction: column; overflow: hidden auto; } /* (a note taller than the pane at 400% zoom: scrolled to, not cut) */
 .table-head { display: grid; overflow: hidden; flex: none; border-bottom: 1px solid var(--line); background: var(--toolbar); font-weight: 600; font-size: 12px; }
 .table-th { padding: 4px 8px; border-right: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: pre; } /* (pre: "   x" and "x", "a  b" and "a b" kept apart) */
-.table-body { flex: 1; min-height: 66px; overflow: auto; position: relative; } /* (three rows at least: at 400% zoom the guess note and header left it 0 high -- the pane scrolls to it) */
+.table-body { flex: 1; min-height: 0; overflow: auto; position: relative; }
+.table-guess:not([hidden]) ~ .table-body { min-height: 66px; } /* (three rows at least under the guess note: at 400% zoom it and the header left it 0 high -- the pane scrolls to it; without the note a one-row table fits) */
 .table-note { margin: 0; padding: 24px 16px; color: var(--muted); font-size: 13px; text-align: center; }
 .code-more { color: var(--muted); font-style: italic; }
 .table-note[hidden], .table-guess[hidden] { display: none; }
