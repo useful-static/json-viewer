@@ -13,7 +13,7 @@ import { createGraph } from './graph-view.js';
 import { collectTexts, resultDocument } from './tree-query.js';
 import { createEditor } from './editor.js';
 import { previewLabel } from './preview.js';
-import { shelfSave, shelfList, shelfLoad, shelfDelete, onShelfChange, textBytes } from './shelf.js';
+import { shelfSave, shelfSaveReplacing, shelfList, shelfLoad, shelfDelete, onShelfChange, textBytes } from './shelf.js';
 import { createFold } from './fold.js';
 import { createMenus } from './menus.js';
 import { looksLikeYaml, isYamlName } from './yaml.js';
@@ -2525,7 +2525,7 @@ async function openShelfEntry(id, quiet = false, nav = false) {
   const gen = loadGen; // (New while it is read: not wanted)
   let rec; try { rec = await shelfLoad(id); } catch (err) { if (!quiet) tell('shelf: ' + err.message); return false; }
   if (gen !== loadGen) return false;
-  if (!rec) { if (!quiet) { tell('that document is no longer on the shelf'); refreshShelf(); } return false; }
+  if (!rec) { if (!quiet) { tell('that document is no longer on the shelf'); refreshShelf(); } return null; } // (null: gone -- a reload of it said "open it again", nowhere to)
   if (typeof rec.text !== 'string') { if (!quiet) tell('that shelf entry holds no document — it may be from an older version; delete it'); return false; }
   if (nav) navLoad = true; // (this entry's own: no new one)
   const ok = await loadText(rec.kind === 'jsonl' && rec.bom ? '\ufeff' + rec.text : rec.text, { name: rec.name ?? undefined, yaml: rec.kind === 'yaml', jsonl: rec.kind === 'jsonl', jsonlNamed: rec.kind === 'jsonl', bom: !!rec.bom });
@@ -2540,6 +2540,7 @@ function notKeptOrShelf(id, hs = history.state, then = null) {
   const s = hs && hs.shelf;
   if (!s) { notKept(id); return; }
   openShelfEntry(s, true, true).then((ok) => {
+    if (ok === null) { $('urlwarn').hidden = false; $('urlwarn').textContent = 'that document was opened from the shelf and is no longer there — deleted since'; return; }
     if (!ok) { notKept(id); return; }
     if (then) { then(true); return; }
     if (Array.isArray(hs.sel) && hs.sel.length) tree.select(hs.sel).catch(() => {});
@@ -2578,10 +2579,8 @@ async function doShelfSave() {
     const kept = currentText(), text = asJsonl ? jsonlBack(state.jsonlAs, state.jsonlFrom.endNl) : asLoaded(kept), kind = asJsonl ? 'jsonl' : state.kind, bom = asJsonl ? !!state.jsonlFrom.bom : !!state.bom;
     // (saved again unchanged, under its name: the row dated now, not a second
     // one -- two identical rows; another text under the name is another row)
-    const same = await shelfSame(name, text, kind, bom);
-    await shelfSave(name, text, kind, { bom });
-    for (const id of same) await shelfDelete(id);
-    keptText = kept; tell(same.length ? 'saved to shelf (in place of the same document)' : 'saved to shelf'); refreshShelf();
+    const { replaced } = await shelfSaveReplacing(name, text, kind, { bom, same: (a, b) => plainName(a) === plainName(b) });
+    keptText = kept; tell(replaced ? 'saved to shelf (in place of the same document)' : 'saved to shelf'); refreshShelf();
   } catch (err) { tell('shelf: ' + shelfError(err)); }
 }
 

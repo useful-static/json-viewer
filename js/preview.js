@@ -13,12 +13,15 @@ const B64URL = /^[A-Za-z0-9_-]+$/;
 export function detectKind(value) {
   if (typeof value !== 'string' || value.length === 0) return { kind: 'none' };
   const v = value.trim();
-  if (v.startsWith('data:image/')) return { kind: 'image', src: v };
+  // (a base64 image whose data is not base64: a broken-image icon, the value not shown)
+  if (v.startsWith('data:image/') && !/;base64,/i.test(v.slice(0, 200))) return { kind: 'image', src: v };
+  if (v.startsWith('data:image/')) { const b = v.slice(v.indexOf(',') + 1).replace(/\s+/g, ''); if (v.includes(',') && /^[A-Za-z0-9+/]*={0,2}$/.test(b) && b.length % 4 === 0 && b.length) return { kind: 'image', src: v }; }
   if (URL_RE.test(v)) {
     if (IMAGE_EXT.test(v)) return { kind: 'image', src: v };
     return { kind: 'url', href: v };
   }
-  if (HEX_RE.test(v) || FUNC_RE.test(v) || NAMED.has(v.toLowerCase())) return { kind: 'color', color: v };
+  // (#123, #1234 -- digits alone: an issue or an item number, not a colour; #000 and #0000 are)
+  if ((HEX_RE.test(v) && !/^#(?!0{3,4}$)\d{3,4}$/.test(v)) || FUNC_RE.test(v) || NAMED.has(v.toLowerCase())) return { kind: 'color', color: v };
   const date = isoDate(v);
   if (date) return { kind: 'date', iso: v, ...date };
   const jwt = tryJwt(v);

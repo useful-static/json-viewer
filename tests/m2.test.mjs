@@ -201,3 +201,14 @@ test('refFanOut: refs that multiply are told from a recursive one', () => {
   }
   assert.ok(refFanOut({ $id: 'https://x.example/root.json', $defs: Object.fromEntries([...Array.from({ length: 30 }, (_, i) => ['d' + i, { allOf: [{ $ref: 'root.json#/$defs/d' + (i + 1) }, { $ref: 'root.json#/$defs/d' + (i + 1) }] }]), ['d30', {}]]) }) > REF_FANOUT);
 });
+
+// (digits-only short hex: an issue number, not a colour; a data:image whose base64 is not base64: no image)
+test('detectKind: #123 is no colour, #000 and #fff are; a broken base64 image is no image', () => {
+  assert.notEqual(detectKind('#123').kind, 'color');
+  assert.notEqual(detectKind('#1234').kind, 'color');
+  assert.equal(detectKind('#000').kind, 'color');
+  assert.equal(detectKind('#fff').kind, 'color');
+  assert.equal(detectKind('#123456').kind, 'color');
+  assert.notEqual(detectKind('data:image/png;base64,!!!notbase64').kind, 'image');
+  assert.equal(detectKind('data:image/svg+xml,%3Csvg%3E%3C/svg%3E').kind, 'image');
+});

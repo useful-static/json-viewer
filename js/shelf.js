@@ -87,6 +87,28 @@ export async function shelfSave(name, text, kind = 'json', { bom = false, savedA
   changed();
   return id;
 }
+// Saved in place of the same document -- its name (by same()), kind, BOM and
+// text -- in one transaction: checked, written and the copies deleted apart,
+// two tabs saving it at once wrote two rows (7 of 8 times).
+export async function shelfSaveReplacing(name, text, kind = 'json', { bom = false, same = (a, b) => a === b } = {}) {
+  const id = (name || 'document') + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+  const doc = { id, name: name || 'document', text, kind, savedAt: Date.now(), ...(bom ? { bom: true } : {}) };
+  const size = textBytes(text);
+  let replaced = 0;
+  await tx('readwrite', ([d, m]) => {
+    const all = m.getAll();
+    all.onsuccess = () => {
+      for (const it of all.result || []) {
+        if (!same(it.name, doc.name) || (it.kind || 'json') !== kind || (it.size !== size && it.size !== text.length)) continue;
+        const g = d.get(it.id);
+        g.onsuccess = () => { const r = g.result; if (r && r.text === text && !!r.bom === !!bom) { d.delete(it.id); m.delete(it.id); replaced++; } };
+      }
+      m.put(metaOf(doc)); d.put(doc);
+    };
+  }, [STORE, META]);
+  changed();
+  return { id, replaced };
+}
 // (names, kinds, dates: no text read)
 export async function shelfList() {
   const all = await tx('readonly', (m) => m.getAll(), META);
