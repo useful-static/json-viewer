@@ -354,10 +354,6 @@ function flowWs(q) {
 // a flow scalar or collection at p (a plain or quoted scalar on one line),
 // written; its end
 function flowValue(p, padN, k) {
-  if (++DEPTH > YAML_NEST) bail();
-  try { return flowValue1(p, padN, k); } finally { DEPTH--; }
-}
-function flowValue1(p, padN, k) {
   const c = T[p];
   if (c === '&') {
     const name = anchorAt(p), idx0 = nv, i0 = out.length;
@@ -372,9 +368,9 @@ function flowValue1(p, padN, k) {
   if (c === '[' || c === '{') {
     const isMap = c === '{', close = isMap ? '}' : ']', idx = nv;
     at(p, 0, k);
-    FDEPTH++;
+    FDEPTH++; if (++DEPTH > YAML_NEST) bail();
     let q = flowWs(p + 1);
-    if (T[q] === close) { put(isMap ? '{}' : '[]'); E[idx] = q + 1; FDEPTH--; return q + 1; }
+    if (T[q] === close) { put(isMap ? '{}' : '[]'); E[idx] = q + 1; FDEPTH--; DEPTH--; return q + 1; }
     const inner = pad(padN + 2), dbase = dp;
     let many = null;
     put(isMap ? '{\n' : '[\n');
@@ -418,7 +414,7 @@ function flowValue1(p, padN, k) {
     dp = dbase;
     put('\n' + pad(padN) + close);
     E[idx] = q + 1;
-    FDEPTH--;
+    FDEPTH--; DEPTH--;
     return q + 1;
   }
   if (c === '"' || c === "'") { const e = quoted(p); at(p, e, k); put(JSON.stringify(QV)); return e; }
@@ -631,8 +627,11 @@ const isDash = (p) => T.charCodeAt(p) === 45 && sep(p + 1);
 // "nested too deeply", from one try to the next)
 let DEPTH = 0;
 function collection(x, ls, col, padN, k) {
+  // (no try/finally, no wrapper: each made the frames larger, and 690 deep ran out of stack; a bail ends the read, and DEPTH starts at 0 on the next)
   if (++DEPTH > YAML_NEST) bail();
-  try { return isDash(x) ? seq(x, ls, col, padN, k) : map(x, ls, col, padN, k); } finally { DEPTH--; }
+  const r = isDash(x) ? seq(x, ls, col, padN, k) : map(x, ls, col, padN, k);
+  DEPTH--;
+  return r;
 }
 // a node starting its own line at x, under a parent at parentCol: a block
 // collection there, or a scalar or flow collection

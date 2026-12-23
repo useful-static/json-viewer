@@ -888,7 +888,7 @@ export function parseLoose(text, range = null) {
   function number(s) {
     if (text.charCodeAt(pos) === 45) pos++;
     // (named, as json-parse.js has them: -Infinity, -NaN, 0x1F)
-    for (const w of ['Infinity', 'NaN']) if (text.startsWith(w, pos)) { error(`${w === 'NaN' ? 'NaN' : '-Infinity'} is not valid JSON`, s); pos += w.length; return errorNode(s); }
+    for (const w of ['Infinity', 'NaN']) if (text.startsWith(w, pos)) { error(`-${w} is not valid JSON`, s); pos += w.length; return errorNode(s); }
     if (pos >= n) { error('unterminated number', s); return errorNode(s); }
     if (text.charCodeAt(pos) === 48 && (text.charCodeAt(pos + 1) | 32) === 120 && /[0-9a-fA-F]/.test(text[pos + 2] || '')) {
       error('hexadecimal numbers are not valid JSON (write it in decimal)', s);

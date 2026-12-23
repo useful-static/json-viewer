@@ -334,12 +334,13 @@ class Parser {
     const begin = this.pos;
     if (this.peek() === '-') this.advance();
     // (named, as Infinity and NaN alone are: -Infinity was "a digit was expected" and a second error after it; 0x1F only the comma's)
-    for (const w of ['Infinity', 'NaN']) if (this.text.startsWith(w, this.pos)) { this.error(`${w === 'NaN' ? 'NaN' : '-Infinity'} is not valid JSON`, start); this.pos += w.length; this.col += w.length; return this.errorNode(start); }
+    for (const w of ['Infinity', 'NaN']) if (this.text.startsWith(w, this.pos)) { this.error(`-${w} is not valid JSON`, start); this.pos += w.length; this.col += w.length; return this.errorNode(start); }
     // integer part
     if (this.eof()) { this.error('unterminated number', start); return this.errorNode(start); }
     if (this.peek() === '0' && /^0[xX][0-9a-fA-F]/.test(this.text.slice(this.pos, this.pos + 3))) {
       this.error('hexadecimal numbers are not valid JSON (write it in decimal)', start);
-      const m = /^0[xX][0-9a-fA-F]+/.exec(this.text.slice(this.pos, this.pos + 64)); this.pos += m[0].length; this.col += m[0].length;
+      let e = this.pos + 2; while (e < this.text.length && /[0-9a-fA-F]/.test(this.text[e])) e++; // (all its digits: 80 read 64, and a second error after)
+      this.col += e - this.pos; this.pos = e;
       return this.errorNode(start);
     }
     if (this.peek() === '0') {

@@ -46,6 +46,14 @@ const rawOf = (c, id) => c.text.slice(startC(c, id), endC(c, id));
 // stop -- without building the object view. A key or value is decoded and
 // scored only when its source text holds the query's chars in order (case
 // folded): most do not, and that check allocates nothing.
+// (one character's fold, kept: fold's tests for each character of a 26 MB
+// accented text ran searchC at 740% of its time before)
+const folded = new Map();
+function foldChar(ch) {
+  let f = folded.get(ch);
+  if (f === undefined) { if (folded.size > 8192) folded.clear(); f = fold(ch); folded.set(ch, f); }
+  return f;
+}
 export function searchC(c, query, opts = {}) {
   settle(c);
   const cap = Math.max(1, opts.cap ?? 500);
@@ -63,12 +71,12 @@ export function searchC(c, query, opts = {}) {
       const code = text.charCodeAt(i);
       if (code === 92) return true;
       if (code === 0xdf || code === 0x1e9e || isMark(code)) return true; // (ß, an accent apart: folded with their neighbours -- the scorer says)
-      if (code < 128) { if ((code >= 65 && code <= 90 ? code + 32 : code) === q[qi]) qi++; continue; }
+      if (code < 128) { if ((code >= 65 && code <= 90 ? code + 32 : code >= 9 && code <= 13 ? 32 : code) === q[qi]) qi++; continue; } // (a tab, a line break: a space, as fold has them)
       if (code === 0x3a3 || code === 0x3c2) { if (q[qi] === 0x3c3) qi++; continue; }
       if (code === 0x131) { if (q[qi] === 105) qi++; continue; } // (dotless ı as i, as fold has it)
       if (code >= 0xff01 && code <= 0xff5e) { const a = code - 0xfee0; if ((a >= 65 && a <= 90 ? a + 32 : a) === q[qi]) qi++; continue; } // (full-width, folded as ASCII)
       const pair = code >= 0xd800 && code < 0xdc00 && i + 1 < to && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00;
-      const l = fold(text.slice(i, pair ? i + 2 : i + 1)); // (as the scorer folds it: é as e, a no-break space as a space)
+      const l = foldChar(text.slice(i, pair ? i + 2 : i + 1)); // (as the scorer folds it: é as e, a no-break space as a space)
       if (pair) i++;
       for (let j = 0; j < l.length && qi < q.length; j++) if (l.charCodeAt(j) === q[qi]) qi++;
     }

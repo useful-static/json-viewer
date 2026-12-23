@@ -910,8 +910,9 @@ function renderLint() {
         if (state.graphView) graph.select(np);
         if (state.tableView) table.refresh(nearestArray(np));
       }, () => {});
-      // (the editor focused, at the problem: Enter on the item left the focus in the list)
-      if (code.isEditor && code.focus) code.focus();
+      // (the editor focused, a caret at the problem: Enter on the item left the focus in the list; the
+      // problem's character left selected, the next key typed replaced it -- [1,] became [1a])
+      if (code.isEditor && code.focus) { code.selectRange(off, off); code.focus(); }
     });
     return li;
   }));
