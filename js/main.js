@@ -123,10 +123,12 @@ const table = createTable($('tablepane'), { query, onCopy: (cell) => {
   const itself = cell.rowsMode ? cell.index === 0 : cell.col === 'value';
   const json = (p) => ask('nodeJson', { parts: p }).then((r) => (r && r.text != null ? r.text : null));
   c.want.then(json).then((j) => (j == null && itself ? json(c.item) : j)).then((j) => {
-    if (gen !== loadGen || j == null) return;
+    if (gen !== loadGen) return;
+    if (j == null) { tell('copied cell'); return; }
     let v = j; if (j[0] === '"') { try { v = JSON.parse(j); } catch {} }
-    if (v === cell.text) return;
-    navigator.clipboard.writeText(v).catch(() => tell('copied the cell as shown — the clipboard did not take its whole value'));
+    // (said on success too, as before: a copy that worked was silent)
+    if (v === cell.text) { tell('copied cell'); return; }
+    navigator.clipboard.writeText(v).then(() => tell('copied cell'), () => tell('copied the cell as shown — the clipboard did not take its whole value'));
   }, () => {});
 }, onPick: (cell) => {
   const { item, at, want } = cellNode(cell);

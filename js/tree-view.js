@@ -10,7 +10,8 @@ import { hiddenRe } from './hidden.js';
 // (a character that draws nothing -- NUL, a zero-width space, a BOM, a bidi
 // control -- by its code point, <U+0000> (a \\u0000 was the same as the text \\u0000): keys "k", "k\u0000" and "k\u200b" were three rows
 // called k; the joiners an emoji is made of are left as they are)
-const LOOKS_TYPED = /^(?:|null|true|false|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?(?:NaN|Infinity))$/;
+// ("{3}" and "[2]" too, as the table and graph have it: unquoted they read as an object's and an array's sizes)
+const LOOKS_TYPED = /^(?:|null|true|false|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?(?:NaN|Infinity)|\{\d+\}|\[\d+\])$/;
 const HIDDEN = hiddenRe(); // (hidden.js: the one list)
 export const showHidden = (t) => (HIDDEN.test(t) ? (HIDDEN.lastIndex = 0, t.replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>')) : t);
 
