@@ -913,7 +913,7 @@ function renderLint() {
   $('linttoggle').setAttribute('aria-label', n ? `Problems (${n.toLocaleString()})` : 'Problems');
   $('lint').hidden = n === 0 && !state.editMode; // (kept while editing: each pause on a broken state opened it and the text moved down 37 px, and back)
   $('linttoggle').setAttribute('aria-expanded', String(!$('lint').hidden && !$('lintlist').hidden)); // (as shown: the editing bar's "no problems" list is shown too)
-  $('lint').classList.toggle('editing', !!state.editMode); // (one height while editing, whatever the count: each problem's row moved the text) // (as shown: "expanded" with the bar hidden and no problems)
+  $('lint').classList.toggle('editing', !!state.editMode && !$('lintlist').hidden); // (one height while editing, whatever the count: each problem's row moved the text; folded, none -- a blank 76 px band) // (as shown: "expanded" with the bar hidden and no problems)
   $('lintlist').replaceChildren(...firstProblems(errs, 200).map((e) => {
     const li = document.createElement('li');
     li.className = 'lint-' + e.severity;
@@ -1651,7 +1651,7 @@ async function doShare() {
   // (said, and the link focused and selected: a blocked clipboard was silent)
   // (a JSON Lines or CSV file goes as its JSON: said -- the one it reached was an array, unsaid; and the link's length)
   // (by what the load read -- a pasted CSV has no name -- and only as it came: edited into an object, it is no array of its lines)
-  const fk = state.jsonlFrom && state.kind !== 'yaml' && currentText().trimStart().startsWith('[') ? state.jsonlFrom.kind : null; // (still the array it was read as -- Formatted too; edited into an object, not)
+  const fk = state.jsonlFrom && state.kind !== 'yaml' && !state.hasError && currentText().trimStart().startsWith('[') ? state.jsonlFrom.kind : null; // (still the array it was read as -- Formatted too; edited into an object, not)
   const conv = !fk ? '' : /JSON Lines|sequence/i.test(fk) ? ' — as JSON: its lines as one array' : ' — as JSON: its rows as an array';
   tell(`${copied ? 'link copied' : 'the clipboard is blocked — the link is selected: copy it'} (${url.length.toLocaleString()} characters)${conv}`, conv ? 10000 : undefined);
   $('shareurl').focus(); $('shareurl').setSelectionRange(0, url.length, 'backward'); $('shareurl').scrollLeft = 0; // (selected, its start in sight: the host -- it opened at the payload's tail)
@@ -1721,7 +1721,7 @@ async function runSearch(q) {
     li.innerHTML = `<span class="sr-path"></span> <span class="sr-kind"></span> <span class="sr-prev"></span>`;
     // (which of a repeated key: {"a":1,"a":2} listed two rows "$.a", alike)
     const nth = m.parts.length && m.parts[m.parts.length - 1].nth;
-    li.querySelector('.sr-path').textContent = cutLabel(jsonPath(m.parts), 1000) + (nth ? ` (#${nth + 1} of this key)` : ''); // (1 MiB keys: 1.2 s laying the list out)
+    li.querySelector('.sr-path').textContent = cutLabel(jsonPath(m.parts), 200) + (nth ? /* (a 3000-character key: a 419 px row) */ ` (#${nth + 1} of this key)` : ''); // (1 MiB keys: 1.2 s laying the list out)
     li.querySelector('.sr-kind').textContent = m.kind;
     li.querySelector('.sr-prev').textContent = m.preview; // (shown as the tree shows it, by matchPreview: a U+202E turned it around)
     li.addEventListener('click', () => { if (box.dataset.stale) { tell('the document changed — searching again'); return; } tree.select(m.parts); }); // (a row of the text before an edit selected another node)
@@ -2704,7 +2704,7 @@ $('lintlist').addEventListener('keydown', (e) => {
   for (const li of l) li.tabIndex = li === l[n] ? 0 : -1;
   l[n].focus();
 });
-$('linttoggle').addEventListener('click', () => { if ($('lint').hidden) { tell('no problems in this document'); return; } /* (none: nothing to fold -- a press then hid the list the next problem made) */ $('lintlist').hidden = !$('lintlist').hidden; renderLint(); /* (its rows as they are now: opened after a fix, empty until the next edit) */ }); // (as shown: no problems, nothing expanded)
+$('linttoggle').addEventListener('click', () => { if ($('lint').hidden) { tell('no problems in this document'); return; } /* (none: nothing to fold -- a press then hid the list the next problem made) */ $('lintlist').hidden = !$('lintlist').hidden; $('linttoggle').setAttribute('aria-expanded', String(!$('lintlist').hidden)); $('lint').classList.toggle('editing', !!state.editMode && !$('lintlist').hidden); if (!$('lintlist').children.length) renderLint(); /* (opened after a fix: its "no problems" row, empty until the next edit; rows already there kept, and the one Tab stop with them) */ }); // (as shown: no problems, nothing expanded)
 $('emptyopen').addEventListener('click', () => $('file').click());
 $('emptyurl').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('emptyurlgo').click(); } }); // (Enter in the box: it did nothing)
 $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sample.json' }));

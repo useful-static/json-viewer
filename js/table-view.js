@@ -120,7 +120,7 @@ export function createTable(container, opts = {}) {
     e.preventDefault();
     cur = { r: Math.max(0, Math.min(total - 1, r)), c: Math.max(0, Math.min(shownCols - 1, c)) };
     showRow(cur.r);
-    if (e.key === 'End' && columns.length > shownCols) body.scrollLeft = body.scrollWidth; /* (the "+N more columns" header in view: End left it off the edge) */
+    if (e.key === 'End' && columns.length > shownCols && colX && colX.length > cur.c) body.scrollLeft = Math.min(body.scrollWidth - body.clientWidth, colX[cur.c]); /* (the "+N more columns" header in view as far as the last column's start allows: End left it off the edge; all the way, a phone's last cell went off the left) */
     else if (colX && colX.length > cur.c + 1) { const L = colX[cur.c], R = colX[cur.c + 1]; if (L < body.scrollLeft) body.scrollLeft = L; else if (R > body.scrollLeft + body.clientWidth) body.scrollLeft = R - body.clientWidth; }
     render();
   });

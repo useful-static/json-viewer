@@ -70,7 +70,7 @@ export function fuzzyScorer(query) {
     if (t.length === text.length) { atNow = at; pendT = null; } else { pendT = text; pendF = t; pendAt = at; }
     // (the exact key first: "foo" over "fooBar"; a long text charged at most 16 --
     // "timeout" whole in an 840-character text came after its letters scattered in keys)
-    return bs + (t === q ? 10 : 0) - Math.min(16, Math.floor(t.length / 8));
+    return bs + (t === q ? (text === query ? 11 : 10) : 0) - Math.min(16, Math.floor(t.length / 8)); // (as typed, first: timeout over TIMEOUT for "timeout")
   };
   let rFirst = -1, rLast = -1;
   let atNow = 0, pendT = null, pendF = '', pendAt = 0;
@@ -91,7 +91,7 @@ export function fuzzyScorer(query) {
       let bonus = 1;
       if (ti === prev + 1) { run++; bonus += 4 + run * 2; } else { run = 0; }
       if (ti === 0 || isSep(t.charCodeAt(ti - 1), t[ti - 1])) bonus += 6;
-      else if (text[ti] !== t[ti] && text[ti - 1] === t[ti - 1]) bonus += 3; // camelCase
+      else if (ti !== prev + 1 && text[ti] !== t[ti] && text[ti - 1] === t[ti - 1]) bonus += 3; // camelCase, where the letters jump to it (inside a run, a capital: tiMeOut over timeout for "timeout")
       score += bonus;
       prev = ti;
       if (++qi === m) break;
@@ -165,7 +165,10 @@ export const shownText = (s) => s.replace(/\r\n|[\n\r]/g, '⏎').replace(HIDDEN,
 // (shown first, then cut: 200 NULs made a 961-character preview)
 export function matchPreview(text, at) {
   if (text.length <= 120 && !PLAIN_NOT.test(text)) return text; // (most: short, nothing to show differently -- 77% of a search's time was this)
-  let from = at > 60 ? at - 20 : 0;
+  // (20 shown characters before the match, as they are shown: 200 NULs before
+  // "needle" were 20 characters, 160 shown, and the cut at 120 dropped it)
+  let from = 0;
+  if (at > 0 && shownText(text.slice(Math.max(0, at - 60), at)).length + (at > 60 ? 1 : 0) > 60) { from = at; for (let w = 0; from > 0 && w < 20;) w += shownText(text[--from]).length; }
   if (from && (text.charCodeAt(from) & 0xfc00) === 0xdc00) from--;
   const s = shownText((from ? text.slice(from, from + 240) : text.slice(0, 240)));
   const long = s.length > 120 || text.length - from > 240;
