@@ -31,7 +31,7 @@ export function tooLarge(bytes) {
   const mb = bytes / 1048576;
   // (rounded to the nearest: up, 250.0 MiB read 250.1 MB; just over the limit is said by its bytes below)
   let shown = (Math.round(mb * 10) / 10).toFixed(1);
-  if (Number(shown) <= MAX_TEXT / 1048576) shown = `${MAX_TEXT / 1048576} MB + ${(bytes - MAX_TEXT).toLocaleString('en-US')} bytes`;
+  if (Number(shown) <= MAX_TEXT / 1048576) shown = `${MAX_TEXT / 1048576} MB + ${(bytes - MAX_TEXT).toLocaleString('en-US')} byte${bytes - MAX_TEXT === 1 ? '' : 's'}`;
   else shown += ' MB';
   return `document is too large (${shown}); the limit is ${MAX_TEXT / 1048576} MB`;
 }

@@ -238,9 +238,9 @@ export function createCode(container, opts = {}) {
     // (in the text: to there; in the "… more characters" tail: the whole line;
     // on the row itself, before its text -- a drag ending in the gutter -- its
     // start: taken as its end, a line not shown selected was copied)
-    if (text && text.contains(node)) { const r = document.createRange(); r.setStart(text, 0); try { r.setEnd(node, off); col = r.toString().length; } catch { col = 0; } return lineStarts[i] + (col >= LINE_CAP ? len : Math.min(col, len)); }
+    if (text && text.contains(node)) { const r = document.createRange(); r.setStart(text, 0); try { r.setEnd(node, off); col = r.toString().length; } catch { col = 0; } return lineStarts[i] + (col >= LINE_CAP ? lineAt(i).length : Math.min(col, len)); /* (past the cap -- the tail is in the text: the line, not its break) */ }
     const more = row.querySelector('.code-more');
-    if (more && more.contains(node)) return lineStarts[i] + len;
+    if (more && more.contains(node)) return lineStarts[i] + lineAt(i).length; // (the line, not its break: a drag into the tail copied the \n too)
     if (node === row) { const kid = row.childNodes[off]; return lineStarts[i] + (kid && (kid === text || kid.classList && kid.classList.contains('code-gutter')) ? 0 : len); }
     if (row.querySelector('.code-gutter').contains(node)) return lineStarts[i];
     return lineStarts[i] + len;
@@ -267,7 +267,12 @@ export function createCode(container, opts = {}) {
       const r = document.createRange(); r.selectNodeContents(layer); const sel = document.getSelection(); sel.removeAllRanges(); sel.addRange(r);
       return;
     }
-    if (!(e.ctrlKey || e.metaKey) && !['Shift', 'Control', 'Meta', 'Alt', 'Tab'].includes(e.key)) selectAll = false; // (Tab away and back: still all)
+    if (!(e.ctrlKey || e.metaKey) && !['Shift', 'Control', 'Meta', 'Alt', 'Tab'].includes(e.key) && selectAll) {
+      selectAll = false; // (Tab away and back: still all)
+      // (its highlight with it: every row drawn stayed marked, Ctrl+C then copied the rows on screen)
+      const sel = document.getSelection(), r = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
+      if (r && r.startContainer === layer && r.endContainer === layer) sel.removeAllRanges();
+    }
   }, live);
   container.addEventListener('keydown', (e) => {
     // (Home, End and the page keys move the cursor line too, as in the tree:
@@ -379,12 +384,13 @@ export function createCode(container, opts = {}) {
       // (no name of its own: "line N" hid the line's text; its gutter says the number)
       el.setAttribute('aria-selected', String(i === cursorLine));
       el.setAttribute('aria-setsize', String(lineCount)); el.setAttribute('aria-posinset', String(i + 1)); // (41 rows in the page of 400,002: "of 41" without these)
-      if (errorLines.has(i)) el.setAttribute('aria-description', 'problem: ' + errorLines.get(i).join('; ')); // (the gutter's title alone: no reader nor key reached it)
+      const probs = errorLines.has(i) ? errorLines.get(i) : null, shown = probs && (probs.length > 20 ? [...probs.slice(0, 20), `and ${(probs.length - 20).toLocaleString()} more`] : probs); // (10,000 on one line: a 76,785-character description)
+      if (probs) el.setAttribute('aria-description', 'problem: ' + shown.join('; ')); // (the gutter's title alone: no reader nor key reached it)
       if (i === cursorLine) { el.setAttribute('aria-current', 'true'); container.setAttribute('aria-activedescendant', el.id); }
       const gut = document.createElement('span');
       gut.className = 'code-gutter';
       gut.textContent = i + 1;
-      if (errorLines.has(i)) { gut.title = errorLines.get(i).join('\n'); gut.classList.add('err'); }
+      if (probs) { gut.title = shown.join('\n'); gut.classList.add('err'); }
       const code = document.createElement('span');
       code.className = 'code-text';
       code.innerHTML = highlight(line.length > HL_CAP ? line.slice(0, HL_CAP) : line) || '&nbsp;';
@@ -398,6 +404,8 @@ export function createCode(container, opts = {}) {
         code.append(more);
       }
       el.addEventListener('click', (ev) => {
+        // (on the "… more characters" tail: past the cap, said -- the offset held at the cap, a comma, selected $)
+        if (ev.target.closest && ev.target.closest('.code-more') && opts.onPastCap) { cursorLine = i; opts.onPastCap(lineStarts[i] + LINE_CAP + 1); return; }
         let idx = caretIndex(code, ev.clientX, ev.clientY);
         if (idx < 0) { const rect = code.getBoundingClientRect(); idx = Math.floor((ev.clientX - rect.left) / charWidth()); } // (no caret API: by one char's width)
         idx = Math.max(0, Math.min(line.length, LINE_CAP, idx));

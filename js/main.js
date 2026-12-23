@@ -257,7 +257,7 @@ let origSeq = 0, shelfOrigSeq = -1; // (a load's text, numbered: the shelf entry
 let keptText = null, pasteTyped = false, typedDoc = false; // (unsaved(): what the page asks about before it goes)
 function currentText() { return code && code.isEditor && !code.isFilling() ? code.getText() : state.text; }
 function makeReadOnly() {
-  return createCode($('code'), { language: state.kind, splitAdvice: () => (state.kind === 'yaml' ? '' : state.hasError ? ' (Repair, then Format, splits it into lines)' : ' (Format splits it into lines)'), onOffset: async (off) => { const r = await ask('atOffset', { offset: off }); if (r.hit) tree.select(r.hit.parts); } });
+  return createCode($('code'), { language: state.kind, splitAdvice: () => (state.kind === 'yaml' ? '' : state.hasError ? ' (Repair, then Format, splits it into lines)' : ' (Format splits it into lines)'), onPastCap: (off) => { capTold = -1; tellPastCap(off); }, onOffset: async (off) => { const r = await ask('atOffset', { offset: off }); if (r.hit) tree.select(r.hit.parts); } });
 }
 async function initCode() {
   if (code && code.destroy) code.destroy();
@@ -275,15 +275,19 @@ function rememberMode(read) { try { localStorage.setItem(MODE_KEY, read ? 'read'
 function onEditClick() { rememberMode(state.editMode); toggleEdit(true); }
 let entering = false; // an editor is being created: a second enter must not make another
 let yamlNoted = -1; // (the loadGen the read-only notice was said for)
-const roNote = () => `a document past ${fmtBytes(EDIT_DEFAULT_MAX)} opens read-only — Edit to edit it anyway`;
-const yamlSlowText = () => `a YAML document past ${fmtBytes(YAML_EDIT_DEFAULT_MAX)} opens read-only: an edit that makes a parse error converts all of it again (seconds per key) — Edit to edit anyway`;
+// (its size in bytes, as the status bar says it: 4M CJK characters, 12 MB, opened in an editor said to hold 10 MB)
+const docBytes = () => (state.stats && state.stats.bytes != null ? state.stats.bytes : state.len);
+// (the limit in bytes too: "past 10.0 MB" over a status bar of 10.0 MB)
+const limitText = (n) => `${fmtBytes(n)} (${n.toLocaleString()} bytes)`;
+const roNote = () => `a document past ${limitText(EDIT_DEFAULT_MAX)} opens read-only — Edit to edit it anyway`;
+const yamlSlowText = () => `a YAML document past ${limitText(YAML_EDIT_DEFAULT_MAX)} opens read-only: an edit that makes a parse error converts all of it again (seconds per key) — Edit to edit anyway`;
 async function toggleEdit(ev) {
   if (!state.editMode) hideTell(roNote()); // (Edit pressed: "opens read-only" stood over the editor)
   setPre(null); // (edits since: Ctrl+Z would drop them)
   if (!state.editMode) {
     if (entering) return;
     const gen0 = loadGen;
-    if (ev && state.kind === 'yaml' && state.len > YAML_EDIT_DEFAULT_MAX) tell('editing a large YAML document: an edit that makes a parse error converts all of it again — seconds per key', 8000);
+    if (ev && state.kind === 'yaml' && docBytes() > YAML_EDIT_DEFAULT_MAX) tell('editing a large YAML document: an edit that makes a parse error converts all of it again — seconds per key', 8000);
     entering = true;
     if (code && code.destroy) code.destroy(); // (the read-only view: its listeners on #code)
     $('code').replaceChildren();
@@ -294,7 +298,7 @@ async function toggleEdit(ev) {
     // (a YAML past the limit opened while the editor loaded -- not asked for
     // by Edit: it stays read-only, said; it opened in the editor unsaid)
     // (Edit pressed on another document, this one opened since: the same)
-    if ((!ev || gen0 !== loadGen) && state.kind === 'yaml' && state.len > YAML_EDIT_DEFAULT_MAX) {
+    if ((!ev || gen0 !== loadGen) && state.kind === 'yaml' && docBytes() > YAML_EDIT_DEFAULT_MAX) {
       if (ed.destroy) ed.destroy();
       $('code').replaceChildren(); code = makeReadOnly(); code.setSource(state.text, state.errors);
       tell(yamlSlowText(), 8000);
@@ -658,15 +662,15 @@ function applyParsed(res, text, opts = {}) {
   // that makes a parse error converts the whole -- 28 s at 10 MiB, 8 s at 8
   // MiB of documents that converted fast as they opened)
   const editMax = state.kind === 'yaml' ? YAML_EDIT_DEFAULT_MAX : EDIT_DEFAULT_MAX;
-  if (!opts.fromEdit && !state.editMode && state.len <= editMax && editByDefault()) toggleEdit();
+  if (!opts.fromEdit && !state.editMode && docBytes() <= editMax && editByDefault()) toggleEdit();
   // (the editor on from an earlier document: a 10 MB YAML opened in it, 29 s a
   // key -- read-only, said; Edit then still opens it, warned)
-  else if (!opts.fromEdit && state.editMode && state.kind === 'yaml' && state.len > YAML_EDIT_DEFAULT_MAX) { toggleEdit().then(() => tell(yamlSlowText(), 8000)); }
+  else if (!opts.fromEdit && state.editMode && state.kind === 'yaml' && docBytes() > YAML_EDIT_DEFAULT_MAX) { toggleEdit().then(() => tell(yamlSlowText(), 8000)); }
   // (on a fresh page too: one that would have opened in the editor, read-only, nothing said)
   // (once a document: Format and Ctrl+Z said it again over their own words)
-  else if (!opts.fromEdit && !state.editMode && state.kind === 'yaml' && state.len > YAML_EDIT_DEFAULT_MAX && state.len <= EDIT_DEFAULT_MAX && editByDefault() && yamlNoted !== loadGen) { yamlNoted = loadGen; tell(yamlSlowText(), 8000); }
+  else if (!opts.fromEdit && !state.editMode && state.kind === 'yaml' && docBytes() > YAML_EDIT_DEFAULT_MAX && docBytes() <= EDIT_DEFAULT_MAX && editByDefault() && yamlNoted !== loadGen) { yamlNoted = loadGen; tell(yamlSlowText(), 8000); }
   // (JSON past the editor's size: read-only, said as YAML's is -- only the Edit button's tooltip said it; not over a load's own note)
-  else if (!opts.fromEdit && !state.editMode && state.kind !== 'yaml' && state.len > EDIT_DEFAULT_MAX && editByDefault() && yamlNoted !== loadGen && $('tell').hidden) { yamlNoted = loadGen; tell(roNote(), 6000); }
+  else if (!opts.fromEdit && !state.editMode && state.kind !== 'yaml' && docBytes() > EDIT_DEFAULT_MAX && editByDefault() && yamlNoted !== loadGen && $('tell').hidden) { yamlNoted = loadGen; tell(roNote(), 6000); }
 }
 
 // a load's busy line: the status bar's, and the empty card's while it shows --
