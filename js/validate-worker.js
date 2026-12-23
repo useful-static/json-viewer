@@ -155,7 +155,9 @@ export async function runValidate(schemaText, doc, ready) {
   // (ownProperties: a document member only -- not an object's inherited
   // "constructor"; multipleOfPrecision: 0.3 is a multiple of 0.1, which a
   // double's remainder said it was not)
-  const ajv = new Ajv({ allErrors: true, strict: false, ownProperties: true, multipleOfPrecision: 12 });
+  // ("format" is an annotation in 2020-12, not checked -- the panel says so: validateFormats off,
+  // as it was, without Ajv's "unknown format … ignored" in the console for each)
+  const ajv = new Ajv({ allErrors: true, strict: false, ownProperties: true, multipleOfPrecision: 12, validateFormats: false });
   let schema;
   // (comments, as a .jsonc or a schema.json headed "// see …" has them: read past -- dropped, it was refused as "not JSON")
   try { schema = JSON.parse(schemaText); } catch (err) { const s2 = noComments(schemaText); try { if (s2 === schemaText) throw err; schema = JSON.parse(s2); } catch { throw new Error('the schema is not JSON: ' + err.message); } } // (said as the schema's: it read as the document's)

@@ -1785,6 +1785,8 @@ async function updateInsight(parts) {
   body.replaceChildren();
   if (!state.rootDesc) { body.append(fineText('no document open')); return; }
   body.append(fineText('reading…')); body.setAttribute('aria-busy', 'true'); // (a blank panel while it worked)
+  // (a moment's pause: arrows held through a 1M-item array asked for each row passed -- 7 moves, 5.8 s before the last one's)
+  await new Promise((r) => setTimeout(r, 120)); if (my !== insightSeq) return;
   let ins, cen, sch;
   // (a recovered tree's schema is a guess, as the Schema panel says)
   const schemaAsk = state.hasError && !yamlValuesOnly() ? Promise.resolve({ text: '(fix the syntax errors first — the tree is a guess)' }) : ask('schema', { parts }).catch((err) => ({ text: `(${err.message})` }));
@@ -1908,7 +1910,8 @@ function renderPreview(p, value) {
       const b = document.createElement('button'); b.type = 'button'; b.className = 'preview-load';
       let host = ''; try { host = new URL(p.src).host; } catch { /* (shown as the link) */ }
       b.textContent = `load image from ${host || p.src}`;
-      b.addEventListener('click', () => { img.src = p.src; b.replaceWith(img); });
+      // (focus kept, on the image: it went to the page; and a failure said -- a broken icon alone)
+      b.addEventListener('click', () => { img.tabIndex = -1; img.addEventListener('error', () => { const n = document.createElement('span'); n.className = 'fine'; n.textContent = `the image did not load from ${host || 'its address'}`; img.after(n); }, { once: true }); img.src = p.src; b.replaceWith(img); img.focus(); });
       wrap.append(b);
     }
   }
