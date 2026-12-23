@@ -61,7 +61,8 @@ function shownValue(v) {
   let s; try { s = typeof v === 'string' ? shownName(v) : JSON.stringify(v); } catch { s = String(v); }
   if (s === undefined) s = String(v);
   if (s.length <= 80) return s;
-  const c = (s.charCodeAt(78) & 0xfc00) === 0xd800 ? 78 : 79; // (not between a pair's halves: a lone \ud83d)
+  let c = (s.charCodeAt(78) & 0xfc00) === 0xd800 ? 78 : 79; // (not between a pair's halves: a lone \ud83d)
+  const b = s.lastIndexOf('\\', c - 1); if (b >= 0 && c - b < 6) c = b; // (nor inside an escape: "…aaaa\u…")
   return s.slice(0, c) + '…';
 }
 // (the first SHOWN_ERRORS placed only: each error's value said cost every one of 500,000 its text)
@@ -73,8 +74,10 @@ function placed(e, doc) {
   if (underContains(e.schemaPath)) return null;
   // (the constant and the value found: "must be equal to constant" hid a
   // U+200B at the end of "admin" -- now: equal to "admin", is "admin\u200b")
-  if ((e.keyword === 'const' || e.keyword === 'enum') && e.propertyName == null) { // (a key failing propertyNames: said by the key, below -- "$ must be one of" four times, no key named)
+  if (e.keyword === 'const' || e.keyword === 'enum') {
     const want = e.keyword === 'const' ? 'equal to ' + shownValue(p.allowedValue) : 'one of ' + (Array.isArray(p.allowedValues) ? p.allowedValues.slice(0, 5).map(shownValue).join(', ') + (p.allowedValues.length > 5 ? ` (and ${p.allowedValues.length - 5} more)` : '') : 'the allowed values');
+    // (a key failing propertyNames: said by the key, and placed at it -- "$ must be one of" four times, no key named; then its values unsaid)
+    if (e.propertyName != null) return { message: `key ${shownName(e.propertyName)} must be ${want}`, path: e.instancePath + '/' + escPtr(e.propertyName) };
     return { message: `must be ${want}; it is ${shownValue(valueAt(doc, e.instancePath))}`, path: e.instancePath };
   }
   // (a key failing propertyNames: said and placed by its key -- "$ must match pattern" selected the root)

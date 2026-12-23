@@ -5,7 +5,7 @@
 import { parsePath, formatPath, jsonPath, partsKey } from './path.js';
 import { shownText, jsonShown } from './fuzzy.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP } from './share.js';
-import { MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_NEST, tooLarge, firstProblems, cutText, repairNote } from './limits.js';
+import { MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_NEST, YAML_VALUE_ERR, tooLarge, firstProblems, cutText, repairNote } from './limits.js';
 import { createTree, showHidden } from './tree-view.js';
 import { createCode, LINE_CAP as CODE_LINE_CAP } from './code-view.js';
 import { createTable } from './table-view.js';
@@ -1132,7 +1132,10 @@ async function boot() {
   // page's server on the next reload -- and one gone said "the link's path is
   // not one this document has"; selected after, silently, if it is still there)
   const kept = hs && Array.isArray(hs.sel) && hs.sel.length ? hs.sel : null, keptView = hs && hs.view;
+  const bootHref = location.href;
   const viewBack = (ok) => {
+    // (the address as the link wrote it: its own &path= went -- a bookmark of it then selected nothing)
+    if (ok && kept && location.href !== bootHref && new URL(bootHref).searchParams.get('path') != null) history.replaceState(history.state, '', bootHref);
     if (ok && kept) tree.select(kept).catch(() => {});
     if (ok && keptView === 'table' && !state.tableView) toggleTable(); else if (ok && keptView === 'graph' && !state.graphView) toggleGraph();
   };
@@ -2080,7 +2083,6 @@ let jqWorker = null, jqSeq = 0, jqStop = null, transformSeq = 0;
 // (a YAML document whose every error is of a value -- a repeated key, a .inf,
 // a map as a key, an alias JSON cannot hold -- read as the converter reads it;
 // a syntax error's guess ("c": null for "{c") refused, as JSON's is)
-const YAML_VALUE_ERR = /^(?:Map keys must be unique|\.(?:inf|nan)\b|.* has no JSON form|a merge source|merges too many|a node JSON cannot hold|an alias to no anchor|a recursive alias|a map or list as a key)/i;
 function yamlValuesOnly() {
   if (state.kind !== 'yaml' || (state.errorsTotal ?? 0) > state.errors.length) return false;
   return state.errors.every((e) => e.severity !== 'error' || YAML_VALUE_ERR.test(String(e.message)));
@@ -2156,6 +2158,7 @@ async function runJq(retried = null) {
     // (the outputs before a runtime error, as jq prints them -- no Replace:
     // the run did not finish)
     if (r.out) { const pre = jqPre(); pre.textContent = r.out.length > JQ_SHOWN ? cutText(r.out, JQ_SHOWN) + '\n…' : r.out; box.append(pre.parentNode); }
+    jqStderr(box, r); // (the run's debug output up to its error too)
     box.append(errLi('jq: ' + r.error));
     // (said: the last run's "jq result" stood for a screen reader)
     announce(''); // (the alert says it -- said twice, with this; the last result's words cleared)
@@ -2165,7 +2168,7 @@ async function runJq(retried = null) {
   const text = r.out ?? '';
   if (state.hasError) box.append(fineLi(YAML_GUESS)); // (jq read the YAML's JSON: a .inf as null)
   // (debug and stderr: in the console only, as a worker's warning)
-  if (r.stderr) { const pre = jqPre(); pre.setAttribute('aria-label', 'jq stderr (debug)'); pre.classList.add('jq-stderr'); pre.textContent = jsonShown(r.stderr.replace(/\n+$/, '')); box.append(fineLi('jq stderr (debug, stderr):'), pre.parentNode); }
+  jqStderr(box, r);
   if (!text.trim()) { box.append(fineLi('jq: no output')); announce('jq: no output'); return; } // (`empty`, `select(false)`)
   // (typed into while it ran: its result is of the text before -- said, as an
   // edit after it says)
@@ -2197,19 +2200,29 @@ async function runJq(retried = null) {
     const crlf = state.crlf && before.kind !== 'yaml', out = resultDocument(vals);
     // (named as a result: it kept "ryd.yaml" -- Download then saved ryd.json, a
     // re-save over the source's name; Undo gives the name back)
-    loadText(crlf ? out.replace(/\r?\n/g, '\r\n') : out, { name: before.name != null ? docBase() + '.jq.json' : 'jq result', nameUrl: null }).then((ok) => { if (ok) { typedDoc = true; preRepair = before; preRepair.after = currentText(); tell('replaced' + (before.kind === 'yaml' ? ' (as JSON: jq writes JSON)' : '') + (vals.length > 1 ? ` (its ${vals.length.toLocaleString()} outputs as one array)` : '') + ' — Ctrl+Z puts the document back', 8000); } }); // (numbers as jq wrote them)
+    loadText(crlf ? out.replace(/\r?\n/g, '\r\n') : out, { name: jqBase() + '.jq.json', nameUrl: null }).then((ok) => { if (ok) { typedDoc = true; preRepair = before; preRepair.after = currentText(); tell('replaced' + (before.kind === 'yaml' ? ' (as JSON: jq writes JSON)' : '') + (vals.length > 1 ? ` (its ${vals.length.toLocaleString()} outputs as one array)` : '') + ' — Ctrl+Z puts the document back', 8000); } }); // (numbers as jq wrote them)
     $('tree').focus(); // (the button goes with the results it replaced)
   });
   // (the result out without replacing the document: a 20 MB result showed its
   // first 38,883 characters, and Replace was the only way to all of it)
   const copy = document.createElement('button'); copy.textContent = 'Copy result';
-  copy.addEventListener('click', () => copyText(text, 'jq result'));
+  // (of the document as jq read it: edited since, refused, as Replace is)
+  const fresh = () => { if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { tell('the document changed since jq ran — run it again'); return false; } return true; };
+  copy.addEventListener('click', () => { if (fresh()) copyText(text, 'jq result'); });
   const dl = document.createElement('button'); dl.textContent = 'Download result';
-  dl.addEventListener('click', () => { const one = collectTexts(text).length === 1; saveAs(text, one ? 'application/json' : 'text/plain', docBase() + (one ? '.jq.json' : '.jq.txt')); }); // (several outputs: jq's stream, as text)
+  dl.addEventListener('click', () => { if (!fresh()) return; const one = collectTexts(text).length === 1; saveAs(text, one ? 'application/json' : 'text/plain', jqBase() + (one ? '.jq.json' : '.jq.txt')); }); // (several outputs: jq's stream, as text)
   box.append(apply, copy, dl);
 }
 // (a jq result's <pre>: in an <li>, as the list it is in wants; focusable -- a wide
 // one scrolls sideways, which the keyboard could not reach)
+// (debug and stderr: in the console only, as a worker's warning; a long one's cut said)
+function jqStderr(box, r) {
+  if (!r.stderr) return;
+  const pre = jqPre(); pre.setAttribute('aria-label', 'jq stderr (debug)'); pre.classList.add('jq-stderr'); pre.textContent = jsonShown(r.stderr.replace(/\n+$/, '')) + (r.stderrCut ? '\n…' : '');
+  box.append(fineLi(r.stderrCut ? `jq stderr (debug, stderr) — the first ${r.stderr.length.toLocaleString()} of ${r.stderrCut.toLocaleString()} characters:` : 'jq stderr (debug, stderr):'), pre.parentNode);
+}
+// (a jq result's name: the document's, its own .jq not doubled -- ry.jq.jq.json after a second Replace; a pasted one's "document", as Download names it)
+const jqBase = () => docBase().replace(/\.jq$/i, '');
 function jqPre() { const li = document.createElement('li'); li.className = 'jqout'; const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.tabIndex = 0; pre.setAttribute('aria-label', 'jq output'); li.append(pre); return pre; }
 const LOOK_SPACE = /[\u00a0\u1680\u2000-\u200b\u202f\u205f\u3000]/g;
 const looksPath = (p) => p.normalize('NFC').replace(LOOK_SPACE, ' ');
@@ -2246,7 +2259,7 @@ async function runDiff() {
   if (!r.otherOk) { box.append(errLi(`the second document has a problem${r.otherWhy ? ' — ' + cutText(r.otherWhy, 200) : ''}; fix it before diffing (its tree is a guess at what was meant)`)); announce(box.lastChild.textContent); return; }
   box.append(fineLi(r.more ? `more than ${r.changes.length.toLocaleString()} changes (the first ${r.changes.length.toLocaleString()} found)` : `${r.changes.length.toLocaleString()} change${r.changes.length === 1 ? '' : 's'}`));
   announce(box.lastChild.textContent);
-  if (state.hasError) box.append(fineLi(YAML_GUESS)); // (a YAML .inf compared as its null, as jq reads it)
+  if (state.hasError || r.otherGuess) box.append(fineLi(YAML_GUESS)); // (a YAML .inf compared as its null, as jq reads it -- either document's)
   // (a repeated key: its last value compared -- {"a":1,"a":2} against {"a":2} was "0 changes", unsaid)
   { const mine = (state.errors || []).find((e) => /^duplicate key "/.test(e.message)), dup = (w, k) => box.append(fineLi(`${w} repeats a key (${shownText(JSON.stringify(k))}): its last value is the one compared`));
     if (mine) dup('this document', mine.message.slice(15, -1)); if (r.otherDup != null) dup('the second document', r.otherDup); }
@@ -2537,7 +2550,8 @@ listKeys($('jpathinput'), $('transformresults'));
 $('jpathinput').addEventListener('input', () => { for (const r of $('transformresults').querySelectorAll('li.active')) { r.classList.remove('active'); r.setAttribute('aria-selected', 'false'); } $('jpathinput').removeAttribute('aria-activedescendant'); });
 // (Enter runs it, Shift+Enter a new line; the box grows with its lines)
 $('jqinput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); runJq(); } });
-{ const grow = () => { const b = $('jqinput'); b.style.height = 'auto'; b.style.height = b.scrollHeight + b.offsetHeight - b.clientHeight + 'px'; }; $('jqinput').addEventListener('input', grow); }
+// (one line, the button its own height, with it -- grown, the button stretched to 144 px; a value set from a script grows it too, on focus)
+{ const grow = () => { const b = $('jqinput'); b.style.height = 'auto'; const h = b.scrollHeight + b.offsetHeight - b.clientHeight, max = parseFloat(getComputedStyle(b).maxHeight) || Infinity; b.style.height = h + 'px'; b.style.overflowY = h > max ? 'auto' : 'hidden'; $('jqgo').style.alignSelf = b.value.includes('\n') ? 'flex-start' : ''; }; $('jqinput').addEventListener('input', grow); $('jqinput').addEventListener('focus', grow); }
 // (the problems list: Up/Down/Home/End move among its items, one Tab stop)
 $('linttoggle').setAttribute('aria-controls', 'lintlist');
 $('lintlist').addEventListener('keydown', (e) => {

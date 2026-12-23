@@ -355,7 +355,7 @@ button.selpath:hover { text-decoration: underline; }
    indent the input and stretch the button beside it to the taller row) */
 .transformrow input, .transformrow textarea { flex: 1; min-width: 0; margin: 0; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
 /* (jq's box: lines kept -- a one-line box made a pasted filter's newlines spaces, and a # comment then ate the rest) */
-.transformrow textarea { resize: none; box-sizing: border-box; max-height: 12em; overflow-y: auto; line-height: 1.4; }
+.transformrow textarea { resize: none; box-sizing: border-box; max-height: 12em; overflow-y: hidden; line-height: 1.4; white-space: pre; overflow-x: hidden; } /* (no bar: the placeholder, past its width, added one -- 46 px, emptied) */ /* (lines as typed, as code: its placeholder wrapped in one line's height, cut) */
 .transformrow button { min-width: 64px; }
 #transformresults { max-height: 40vh; overflow: auto; }
 #transformresults pre { margin: 6px 12px; }

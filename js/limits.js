@@ -18,6 +18,9 @@ export const EDIT_DEFAULT_MAX = 10 * 1048576; // a document up to this opens in 
 export const YAML_EDIT_DEFAULT_MAX = 1048576;
 // (the deepest YAML read: the library nests recursively, and past it V8 aborted)
 export const YAML_NEST = 800;
+// (a YAML problem of a value -- a repeated key, a .inf, a map as a key, an alias
+// JSON cannot hold -- not of its syntax: read as the converter reads it, said)
+export const YAML_VALUE_ERR = /^(?:Map keys must be unique|\.(?:inf|nan)\b|.* has no JSON form|a merge source|merges too many|a node JSON cannot hold|an alias to no anchor|a recursive alias|a map or list as a key)/i;
 
 export function tooLarge(bytes) {
   // (rounded up, and to more places near the limit: 1 byte over read "100.0 MB")

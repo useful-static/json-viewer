@@ -14,7 +14,7 @@ import { toCSV, defusedCount } from './csv.js';
 import { detectKind } from './preview.js';
 import { jsonPath, previewJSON } from './jsonpath.js';
 import { diff, diffPreview, diffPreviewPair } from './diff.js';
-import { MAX_TEXT, SHARE_HARD_CAP, SCHEMA_MAX, tooLarge, firstProblems, cutText, matchOutsideStrings } from './limits.js';
+import { MAX_TEXT, SHARE_HARD_CAP, SCHEMA_MAX, YAML_VALUE_ERR, tooLarge, firstProblems, cutText, matchOutsideStrings } from './limits.js';
 import { parseCompact, parseLoose, editCompact, lineCol, settle, BAIL, INVALID, startC, endC } from './json-compact.js';
 import { view, descC, resolveC, childrenWindowC, locateC, heroWalkC, atOffsetC, tableWindowC, searchC, csvC, jsonToYamlC, plainC, lastPartsC, graphModelC, dropCaches } from './compact-query.js';
 import { commonEnds } from './common-ends.js';
@@ -1052,7 +1052,7 @@ const handle = async (e) => {
       // the second document: YAML (a .yaml/.yml file, or a text that reads as
       // YAML) through its JSON; a valid JSON one through the fast parser and
       // straight to a plain value (plainC); one with errors through parse()'s recovery
-      let otherPlain, otherOk = true, otherWhy = '', otherDup = null; // (otherDup: a key it repeats -- its last value compared, said)
+      let otherPlain, otherOk = true, otherWhy = '', otherDup = null, otherGuess = false; // (otherDup: a key it repeats -- its last value compared, said)
       // (a picked file: read here, as a load reads one)
       // (a .gz unpacked, as opening it does: its bytes were compared, "1 change")
       let otherBytes = e.data.otherFile ? new Uint8Array(await e.data.otherFile.arrayBuffer()) : null;
@@ -1065,7 +1065,7 @@ const handle = async (e) => {
       // (a file by its name, and one whose name says nothing by its text, as opening it reads it: y.txt of YAML against itself was "a problem")
       if (e.data.otherFile ? isYamlName(otherName) || (!/\.(json|jsonc|json5|geojson|jsonl|ndjson|csv|tsv)$/i.test(otherName) && looksLikeYaml(otherText)) : looksLikeYaml(otherText)) {
         const y = yamlDocument(await loadYaml(), otherText, MAX_TEXT);
-        otherPlain = plainC(parseFast(y.text), 0, true); otherOk = !y.errors.some((x) => x.severity === 'error'); if (!otherOk) otherWhy = (y.errors.find((x) => x.severity === 'error') || {}).message || '';
+        otherPlain = plainC(parseFast(y.text), 0, true); const bad = y.errors.filter((x) => x.severity === 'error'); otherOk = bad.every((x) => YAML_VALUE_ERR.test(String(x.message))); if (!otherOk) otherWhy = (bad.find((x) => !YAML_VALUE_ERR.test(String(x.message))) || {}).message || ''; else if (bad.length) otherGuess = true; // (a .inf, a repeated key: compared as read, said -- the first document's are)
       } else {
         // (JSON Lines and CSV read as a load reads them: a file against
         // itself said "1 change ~ $: [2] → {1}")
@@ -1088,7 +1088,7 @@ const handle = async (e) => {
         kind: c.kind, path: c.path, parts: c.kind === 'added' ? [...lastOfDoc(c.parts.slice(0, -1)), ...c.parts.slice(-1)] : lastOfDoc(c.parts), // (this document's node, or an added one's parent: a repeated key's last)
         ...('old' in c && 'new' in c ? (([o, n]) => ({ old: o, new: n }))(diffPreviewPair(c.old, c.new)) : 'old' in c ? { old: diffPreview(c.old) } : 'new' in c ? { new: diffPreview(c.new) } : {}),
       }));
-      send({ id, changes, more: !!all.truncated, positional: !!all.positional, otherOk, otherWhy, otherDup });
+      send({ id, changes, more: !!all.truncated, positional: !!all.positional, otherOk, otherWhy, otherDup, otherGuess });
     } else if (cmd === 'graph') {
       send({ id, ...(compact ? graphModelC(compact, e.data.parts, e.data.maxNodes ?? 200, e.data.sel || null) : graphModel(R(), e.data.parts, e.data.maxNodes ?? 200, e.data.sel || null)) });
     } else {

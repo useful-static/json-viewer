@@ -26,12 +26,8 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { //
     // a filter: a space before it)
     // (jq's stderr on a run that succeeds -- debug, stderr -- the library
     // writes to the console only: kept, for the page to show)
-    let stderr = '';
-    const warn = console.warn;
-    console.warn = (...a) => { if (a[0] === '%cstderr%c: %c%s' && a.length > 4) stderr += String(a[4]) + '\n'; else warn.apply(console, a); };
-    let out;
-    try { out = await jq.raw(text, /^-/.test(filter) ? ' ' + filter : filter); } finally { console.warn = warn; }
-    self.postMessage({ id, out: out === undefined ? '' : typeof out === 'string' ? out : JSON.stringify(out, null, 2), ...(stderr && { stderr: stderr.length > 20000 ? stderr.slice(0, 20000) + '…' : stderr }) }); // (undefined: no output -- `empty` -- which threw on the page)
+    const out = await capture(() => jq.raw(text, /^-/.test(filter) ? ' ' + filter : filter));
+    self.postMessage({ id, out: out.v === undefined ? '' : typeof out.v === 'string' ? out.v : JSON.stringify(out.v, null, 2), ...stderrOf(out.err) }); // (undefined: no output -- `empty` -- which threw on the page)
   } catch (err) {
     const msg = String((err && err.message) || err);
     // (the engine itself failed -- a wasm trap: "null function", "memory
@@ -61,15 +57,32 @@ const newMark = () => '\u0000json.place: the error ' + Math.random().toString(36
 // out, not the last only. The filter on try's line: $__loc__ said line 2.
 // A document past PARTIAL_MAX not run again: twice the time -- 4.2 s on 50 MB)
 const PARTIAL_MAX = 8 << 20;
+// (jq's stderr on a run that succeeds -- debug, stderr -- the library writes
+// to the console only: kept, for the page to show; cut between whole
+// characters at STDERR_MAX, the cut said)
+const STDERR_MAX = 20000;
+async function capture(run) {
+  let err = '';
+  const warn = console.warn;
+  console.warn = (...a) => { if (a[0] === '%cstderr%c: %c%s' && a.length > 4) err += String(a[4]) + '\n'; else warn.apply(console, a); };
+  try { return { v: await run(), err }; } finally { console.warn = warn; }
+}
+function stderrOf(s) {
+  if (!s) return {};
+  if (s.length <= STDERR_MAX) return { stderr: s };
+  const c = (s.charCodeAt(STDERR_MAX - 1) & 0xfc00) === 0xd800 ? STDERR_MAX - 1 : STDERR_MAX;
+  return { stderr: s.slice(0, c), stderrCut: s.length };
+}
 async function partialOut(text, filter, msg) {
   if (!/^Non-zero exit code: 5\b/.test(msg)) return {};
   if (text.length > PARTIAL_MAX) return { partialSkipped: true };
   try {
     const MARK = newMark(), mark = JSON.stringify(MARK);
-    const out = await jq.raw(text, `try (${filter}\n) catch ${mark}`);
+    // (its debug output too: the run's own went into its error, the rest lost)
+    const got = await capture(() => jq.raw(text, `try (${filter}\n) catch ${mark}`)), out = got.v;
     const lines = (typeof out === 'string' ? out : '').split('\n').filter((l) => l !== mark);
     const s = lines.join('\n').replace(/\n+$/, '');
-    return s ? { out: s } : {};
+    return { ...(s && { out: s }), ...stderrOf(got.err) };
   } catch { return {}; }
 }
 
