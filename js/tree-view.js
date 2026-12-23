@@ -267,7 +267,7 @@ export function createTree(container, opts = {}) {
   // the ARIA tree keys: Up/Down a row, PageUp/PageDown a screen, Home/End the
   // ends; Right opens a closed node, else steps into its first child; Left
   // closes an open node, else steps out to its parent
-  let typed = '', typedAt = 0;
+  let typed = '', typedAt = 0, typedIn = null;
   function typeAhead(ch) {
     const now = Date.now();
     typed = now - typedAt > 700 ? ch : typed + ch; typedAt = now;
@@ -275,9 +275,15 @@ export function createTree(container, opts = {}) {
     // (an array's children are their indexes, fetched or not: digits go to that
     // one -- the rows not fetched were passed over, "123456" ended at $[56])
     if (/^\d+$/.test(typed)) {
-      const r0 = rowInfo(cursorRow);
-      const own = r0 && r0.parts && expanded.get(partsKey(r0.parts));
-      const holder = own && own.type === 'array' && !(r0.desc && r0.desc.type !== 'array') ? own : r0 && !r0.seg.root ? expanded.get(r0.seg.path) : null;
+      // (chosen at its first digit, kept for the rest: "15" from $.arr[0]
+      // went to $.arr[1] on the "1", then looked in $.arr[1], 15 items long)
+      let holder = typed.length > 1 && typedIn ? expanded.get(typedIn) : null;
+      if (!holder) {
+        const r0 = rowInfo(cursorRow);
+        const own = r0 && r0.parts && expanded.get(partsKey(r0.parts));
+        holder = own && own.type === 'array' ? own : r0 && !r0.seg.root ? expanded.get(r0.seg.path) : null;
+      }
+      typedIn = holder ? holder.path : null;
       if (holder && holder.type === 'array') {
         const k = Number(typed);
         if (k < holder.size) { const row = rowIndexForPath(model, holder.path, k); if (row != null) goTo(row); }

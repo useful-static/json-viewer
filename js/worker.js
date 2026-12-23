@@ -824,8 +824,8 @@ const handle = async (e) => {
       // a CSV file: its JSON text is the document (no bytes of it to hand the parser)
       // (and a table, by its text, as a paste's)
       // (only for a path that says nothing of its kind: a .json served as text/csv is JSON)
-      const asCsv = !e.data.csv && e.data.sniff && (/^text\/(csv|tab-separated-values)$/.test(fetchType) ? !(startsAsJson(t) && jsonish(t)) && (fetchType.endsWith('values') ? '\t' : true) : looksLikeCsv(t)); // (the delimiter last: '\t' && x was x, the tab lost)
-      const y = await convertIn(asCsv ? { ...e.data, csv: asCsv } : { ...e.data, ...(e.data.csv && startsAsJson(t) && jsonish(t) ? { csv: false } : null), jsonl: e.data.sniff || e.data.jsonlHint || (e.data.csv && startsAsJson(t)), csvPipe: true } /* (a .csv of JSON lines: lines, as a .txt) */, t); // (a .csv whose text is JSON: JSON, as a fetch's -- it became [] of no rows)
+      const asCsv = !e.data.csv && e.data.sniff && (/^text\/(csv|tab-separated-values)$/.test(fetchType) ? !(startsAsJson(t) && jsonish(t)) && (fetchType.endsWith('values') ? '\t' : true) : looksLikeCsv(t, true)); // (the delimiter last: '\t' && x was x, the tab lost)
+      const y = await convertIn(asCsv ? { ...e.data, csv: asCsv, csvPipe: true } : { ...e.data, ...(e.data.csv && startsAsJson(t) && jsonish(t) ? { csv: false } : null), jsonl: e.data.sniff || e.data.jsonlHint || (e.data.csv && startsAsJson(t)), csvPipe: true } /* (a .csv of JSON lines: lines, as a .txt) */, t); // (a .csv whose text is JSON: JSON, as a fetch's -- it became [] of no rows)
       if (y) { t = y.text; utf8 = null; }
       const runs = wasmParse.runs, t1 = performance.now();
       const res = parseResult(t, { utf8 });

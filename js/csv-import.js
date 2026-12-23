@@ -182,7 +182,7 @@ export function looksTabular(text) {
   try { rows = readRows(s, sniffDelimiter(s), 20); } catch { return false; }
   return rows.length >= 2 && rows[0].length >= 2 && rows.every((r) => r.length === rows[0].length);
 }
-export function looksLikeCsv(text) {
+export function looksLikeCsv(text, pipe = false) {
   // (an Excel sep= line: a table, read past it -- a 3-column one was not one)
   if (SEP_LINE.test(text)) return true;
   const s = text.replace(/^﻿/, '').trimStart();
@@ -190,7 +190,7 @@ export function looksLikeCsv(text) {
   // (comments, then JSON: "// config\n{...}" -- JSONC; "//host/share,1" is a table)
   // (a quoted cell then a delimiter -- pandas QUOTE_ALL, R's write.csv -- a table; a JSON string alone, not)
   if (!s || (s[0] === '"' && !/^"(?:[^"]|"")*"[,;\t](?:"|[^\s,;])/.test(s)) || startsAsJson(s)) return false;
-  const delim = sniffDelimiter(s);
+  const delim = sniffDelimiter(s, pipe); // (| in an opened file: a .txt, a .psv, a URL -- not a paste)
   let rows;
   try { rows = readRows(s, delim, 20); } catch { return false; }
   return rows.length >= 2 && rows[0].length >= 2 && rows.every((r) => r.length === rows[0].length);

@@ -233,7 +233,7 @@ async function asLoad(fn) {
 let keptText = null, pasteTyped = false, typedDoc = false; // (unsaved(): what the page asks about before it goes)
 function currentText() { return code && code.isEditor && !code.isFilling() ? code.getText() : state.text; }
 function makeReadOnly() {
-  return createCode($('code'), { language: state.kind, onOffset: async (off) => { const r = await ask('atOffset', { offset: off }); if (r.hit) tree.select(r.hit.parts); } });
+  return createCode($('code'), { language: state.kind, splitAdvice: () => (state.kind === 'yaml' ? '' : state.hasError ? ' (Repair, then Format, splits it into lines)' : ' (Format splits it into lines)'), onOffset: async (off) => { const r = await ask('atOffset', { offset: off }); if (r.hit) tree.select(r.hit.parts); } });
 }
 async function initCode() {
   if (code && code.destroy) code.destroy();
@@ -787,7 +787,7 @@ const loadPasted = (text) => {
   if (un) text = un.text;
   unwrapNote = un ? `${un.what} left out` : null;
   // (a table whose header has no ":" is a table, whatever its cells say: a cell "disk: low" made a log CSV YAML)
-  const yaml = !(looksLikeCsv(text) && !/:|^\s*(?:-\s|#|---|%|[?!&*|>@`])/.test(text.slice(0, text.indexOf('\n') >>> 0))) && looksLikeYaml(text); // (the box's own text: a document pasted on the page is the clipboard's)
+  const yaml = !(looksLikeCsv(text) && !/:|^\s*(?:-\s|#|---|%|[?!&*|>])/.test(text.slice(0, text.indexOf('\n') >>> 0))) && looksLikeYaml(text); // (the box's own text: a document pasted on the page is the clipboard's)
   // (by the load's own number: a CSV's original is the JSON it became, and
   // "the original is the typed text" missed it)
   const p = loadText(text, { yaml, csv: !yaml && looksLikeCsv(text), jsonl: !yaml }), g = loadGen;
@@ -1396,15 +1396,19 @@ function jsonlBack(t, endNl) {
   let last = -1, open = false;
   for (let i = 0; i < parts.length; i += 2) {
     if (!parts[i].trim()) continue;
+    // (the one separator between two lines: at the end of the one before, or
+    // -- after a line kept as its text, or that line fixed in the editor --
+    // at the start of this one; one taken off, so "a,\n,b" stays a problem)
     if (last < 0) parts[i] = parts[i].replace(/^(\s*)\[/, '$1');
-    else if (open) parts[i] = parts[i].replace(/^,/, ''); // (the comma put after a line kept as its text)
-    else parts[last] = parts[last].replace(/,(\s*)$/, '$1');
-    open = isOpenLine(parts[i]);
+    else if (!open && /,\s*$/.test(parts[last])) parts[last] = parts[last].replace(/,(\s*)$/, '$1');
+    else parts[i] = parts[i].replace(/^,/, '');
+    open = isOpenLine(parts[i]) && decodes(parts[i]);
     if (open) { parts[i] = JSON.parse(parts[i] + '"'); if (/\r$/.test(parts[i]) && /^\r/.test(parts[i + 1] || '')) parts[i] = parts[i].slice(0, -1); } // (a line kept as its text: written back as it came -- its CR in it, once: the editor's line ends made CRLF again)
     last = i;
   }
   return parts.join('');
 }
+const decodes = (l) => { try { JSON.parse(l + '"'); return true; } catch { return false; } };
 // a line jsonlToJson (worker) kept as its text: a string from its first
 // column never closed on it -- no line of JSON Lines is one
 function isOpenLine(l) {
@@ -1422,10 +1426,12 @@ function editedLines(t) {
   const ls = t.replace(/\s*$/, '').slice(0, -1).split(/\r?\n/).filter((l) => l.trim());
   let open = false;
   for (let i = 0; i < ls.length; i++) {
-    let l = i === 0 ? ls[i].replace(/^\s*\[/, '') : open ? ls[i].replace(/^,/, '') : ls[i];
+    let l = i === 0 ? ls[i].replace(/^\s*\[/, '') : ls[i];
+    // (the separator before it: on the line before, else at its start -- jsonlBack's rule)
+    if (i > 0 && (open || !/,\s*$/.test(ls[i - 1]))) l = l.replace(/^,/, '');
     open = isOpenLine(l);
-    if (open) continue;
-    if (i < ls.length - 1) l = l.replace(/,\s*$/, ''); // (the comma put on a line whole: every one but the last)
+    if (open) { if (!decodes(l)) return null; continue; } // (edited into what is no string: the document as JSON, as a broken edit is -- Download threw, nothing saved)
+    if (i < ls.length - 1) l = l.replace(/,\s*$/, '');
     try { JSON.parse(l); } catch { return null; }
   }
   return jsonlBack(state.crlf && !t.includes('\r') ? t.replace(/\n/g, '\r\n') : t, state.jsonlFrom.endNl);
@@ -1839,6 +1845,25 @@ function doRedo() { if (code && code.redo) code.redo(); }
 // (read-only, a repair's original is kept: Ctrl+Z puts it back -- a repair
 // can guess wrong, and the read-only view has no undo of its own)
 let preRepair = null;
+// (a JSON Lines document's lines kept as their text, given to Repair as they
+// came -- the comma after it at its end: as strings the repairer could not
+// see into them, and made a fifth element of 4)
+function linesForRepair(t) {
+  const ls = t.split('\n');
+  let prev = -1, prevOpen = false;
+  for (let i = 0; i < ls.length; i++) {
+    if (!ls[i].trim()) continue;
+    let line = ls[i];
+    // (the separator back at the end of the line before, before its CR)
+    if (prevOpen && line.startsWith(',')) { ls[prev] = ls[prev].replace(/(\r?)$/, ',$1'); line = line.slice(1); }
+    const head = prev < 0 ? (/^\s*\[/.exec(line) || [''])[0] : '';
+    const body = line.slice(head.length);
+    prevOpen = isOpenLine(body) && decodes(body);
+    ls[i] = prevOpen ? head + JSON.parse(body + '"') : line;
+    prev = i;
+  }
+  return ls.join('\n');
+}
 async function doRepair() {
   if (!haveDoc()) return;
   const gen = loadGen;
@@ -1852,7 +1877,7 @@ async function doRepair() {
   if (state.kind === 'yaml') { tell('Repair is for JSON; YAML problems are listed in Problems'); return; }
   let res, rep;
   if (repairStop) { tell('a repair is running — Esc stops it'); return; }
-  try { rep = await repairText(orig0, gen); } catch (err) {
+  try { rep = await repairText(state.jsonlAs != null ? linesForRepair(orig0) : orig0, gen); } catch (err) {
     // (the repairer slows with size squared: "worker timeout" said nothing of why)
     if (gen !== loadGen) return;
     tell(err.message === 'timeout' ? 'repair did not finish in 2 minutes — it slows sharply with size (about 10 s for 1 MB with many problems): repair a smaller part' : err.message === 'stopped' ? 'repair stopped — the document is as it was' : /^the repairer/.test(err.message) ? err.message : 'repair failed: ' + err.message);

@@ -36,6 +36,25 @@ function esc(s) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(HID, (c) => (--hidLeft < 0 ? '\u00b7' : `<span class="code-hid" data-u="${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}">${c === '\0' ? '\ufffd' : c}</span>`));
 }
 
+// (Format's advice only where it moves what is cut off to lines of its own:
+// not when the rest is one string -- 50 MB of one, or "x,y " over and over
+// in one -- ending the line, its closers and comma aside. Where the cut
+// falls: in a string or not, from the line's start to it; that string's end
+// found by its quote)
+function splitHelps(line) {
+  let s = false;
+  for (let i = 0; i < LINE_CAP; i++) { const c = line.charCodeAt(i); if (s) { if (c === 92) i++; else if (c === 34) s = false; } else if (c === 34) s = true; }
+  if (!s) return true;
+  let e = LINE_CAP;
+  for (;;) {
+    e = line.indexOf('"', e); if (e < 0) return false; // (never closed: one broken string)
+    let k = e - 1, bs = 0; while (k >= 0 && line.charCodeAt(k) === 92) { bs++; k--; }
+    if (bs % 2 === 0) break;
+    e++;
+  }
+  const rest = line.slice(e + 1);
+  return rest.length > 1000 || !/^[\s,\]}]*$/.test(rest);
+}
 let codeViews = 0; // (row ids unique across views)
 export function highlightLine(line, top = true) {
   if (top) hidLeft = HID_MAX;
@@ -328,7 +347,7 @@ export function createCode(container, opts = {}) {
         const more = document.createElement('span');
         more.className = 'code-more';
         // (Format's advice where the rest holds more than one value: one long string -- 50 MB of it -- Format does not split; a MB looked at)
-        more.textContent = ` … +${(line.length - LINE_CAP).toLocaleString()} more characters` + (/[,{}[\]]/.test(line.slice(LINE_CAP, LINE_CAP + 1e6)) ? ' (Format splits it into lines)' : '');
+        more.textContent = ` … +${(line.length - LINE_CAP).toLocaleString()} more characters` + (splitHelps(line) ? (opts.splitAdvice ? opts.splitAdvice() : ' (Format splits it into lines)') : '');
         code.append(more);
       }
       el.addEventListener('click', (ev) => {
