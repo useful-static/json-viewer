@@ -434,6 +434,7 @@ function tail(s, n) { let i = s.length - n; if (i > 0 && s.charCodeAt(i) >= 0xdc
 function selectNode(parts, desc) {
   state.selectedPath = formatPath(parts);
   state.selectedParts = parts; state.selectedDesc = desc;
+  saveView();
   // the root is the whole text: selected, it is a caret at its start, never
   // all of it (in the editor that was a whole-document selection after every
   // load, which the next keystroke replaced), and no highlight in the view
@@ -700,6 +701,7 @@ function pageUrl(src, path = null) {
   else history.replaceState(hstate(), '', want);
   pushFor = 0;
   titleNow();
+  saveView(); // (its node and view, in its own state now)
 }
 // (before a load replaces the document shown: it kept, the next address a new entry)
 function leaving() {
@@ -728,6 +730,18 @@ if (!history.state || history.state.pos == null) history.replaceState({ ...(hist
 let shownPos = history.state.pos;
 const posOf = new Map();
 const hstate = () => { posOf.set(shownEntry, shownPos); return { jp: shownEntry, pos: shownPos }; };
+// (the node selected and the view, kept in this entry's state -- a reload of a
+// share link or a ?src= address read them back; they were lost: the root, no
+// table. Not in the address: a share link is the document, megabytes of it)
+let viewT = 0;
+function saveView() {
+  clearTimeout(viewT);
+  viewT = setTimeout(() => {
+    // (not while a load is going: its selection is the next entry's -- pageUrl saves it once that is pushed)
+    const hs = history.state; if (!hs || hs.jp !== shownEntry || !state.rootDesc || loading || pushFor) return;
+    try { history.replaceState({ ...hs, sel: state.selectedParts || [], view: state.tableView ? 'table' : state.graphView ? 'graph' : null }, ''); } catch { /* a browser's limit on state changes: kept as it was */ }
+  }, 500);
+}
 function pushed() {
   for (const [id, e] of [...entryDocs]) if (e.pos > shownPos) { entryDocs.delete(id); posOf.delete(id); }
   shownPos++;
@@ -1100,10 +1114,14 @@ async function boot() {
   await initCode();
   const frag = readShareFragment(location.hash);
   const params = new URLSearchParams(location.search);
-  if (frag) { if (await openShare(frag, frag.path ?? params.get('path'))) { shownEntry = nextEntry(); history.replaceState(hstate(), '', fragOnly(frag, params)); } return; }
+  // (reloaded: the node and the view this entry had, over the address's path)
+  const hs = history.state && history.state.jp ? history.state : null;
+  const keptPath = hs && Array.isArray(hs.sel) && hs.sel.length ? formatPath(hs.sel) : null, keptView = hs && hs.view;
+  const viewBack = (ok) => { if (ok && keptView === 'table' && !state.tableView) toggleTable(); else if (ok && keptView === 'graph' && !state.graphView) toggleGraph(); };
+  if (frag) { const ok = await openShare(frag, keptPath ?? frag.path ?? params.get('path')); if (ok) { shownEntry = nextEntry(); history.replaceState(hstate(), '', fragOnly(frag, params)); } viewBack(ok); return; }
   // src is the name, as on cad.place. url still opens a link already shared.
   const url = params.get('src') || params.get('url');
-  if (url) { openSrc(url, params.get('path')); return; }
+  if (url) { Promise.resolve(openSrc(url, keptPath ?? params.get('path'))).then(viewBack, () => {}); return; }
   $('empty').hidden = false;
   if (history.state && history.state.jp) notKept(history.state.jp); // (reloaded on a document's entry: said, as Back to one says -- an empty page, no word)
 }
@@ -1613,7 +1631,7 @@ function toggleTable() {
   $('graphpane').hidden = true;
   $('tree').hidden = state.tableView || state.graphView;
   if (state.tableView) tableTo(state.selectedParts || []); // (its row marked again)
-  syncPressed();
+  syncPressed(); saveView();
 }
 let insightSeq = 0, insightTimer = 0;
 function insightFollows() {
@@ -2242,7 +2260,7 @@ function toggleGraph() {
   $('tree').hidden = state.graphView || state.tableView;
   if (state.graphView) { const p = refreshGraph(); if (fromTree) Promise.resolve(p).then(() => { if (state.graphView && !graph.focus()) $('graphpane').focus(); }); }
   else if (inGraph || fromTree) $('tree').focus();
-  syncPressed();
+  syncPressed(); saveView();
 }
 let graphSeq = 0;
 // (deep, the graph starts 40 levels above the selection: a 990-deep chain
