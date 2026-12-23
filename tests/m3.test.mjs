@@ -419,3 +419,9 @@ test('hostile input: a wide table is capped, empty regex steps are counted, path
   assert.equal(jsonPath([{ key: 'a\u202eb' }]), '$["a\\u202eb"]');
   assert.deepEqual(parsePath(jsonPath([{ key: 'a\u202eb' }])), [{ key: 'a\u202eb' }]);
 });
+
+// (one place said once, not after each of jq's two messages)
+test('jqMessage: "at line 1" once for two errors at one place', () => {
+  const s = jqMessage('Non-zero exit code: 3\njq: error: syntax error, unexpected INVALID_CHARACTER (Unix shell quoting issues?) at <top-level>, line 1:\n.k\njq: error: try .["field"] instead of .field for unusually named fields at <top-level>, line 1:\n.k\njq: 2 compile errors');
+  assert.equal((s.match(/at line 1/g) || []).length, 1, s);
+});

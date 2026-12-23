@@ -28,7 +28,8 @@
   // looked ready and its buttons did nothing, unsaid. Said after a moment, or
   // at once when one is pressed; gone when the app starts)
   function waiting() {
-    if (window.__jpStarted || document.getElementById('bootfail') || document.getElementById('bootwait') || !document.body) return;
+    // (loaded, not started: failed -- the failure note is coming; "starting" stood 13 ms before it)
+    if (window.__jpStarted || document.readyState === 'complete' || document.getElementById('bootfail') || document.getElementById('bootwait') || !document.body) return;
     var p = document.createElement('p');
     p.id = 'bootwait'; p.className = 'updatenote'; p.setAttribute('role', 'status');
     p.textContent = 'json.place is starting — its files are still loading';

@@ -39,9 +39,10 @@ export function parsePath(str) {
       } else {
         let num = '';
         while (i < s.length && s[i] !== ']') num += s[i++];
-        if (s[i] === ']') i++;
+        if (s[i] !== ']') throw new Error(`no ] after "[${num}"`); // (a.b[ read as a.b[0], unsaid)
+        i++;
         const n = Number(num);
-        if (!Number.isInteger(n) || n < 0) throw new Error(`bad array index "${num}"`);
+        if (!/^\s*\d+\s*$/.test(num) || !Number.isInteger(n) || n < 0) throw new Error(`bad array index "${num}"`); // ("[]": Number('') is 0)
         parts.push({ index: n });
       }
       continue;

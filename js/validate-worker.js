@@ -206,35 +206,42 @@ function refAt(schema, ref) {
   for (const p of ref.slice(2).split('/')) { const k = decodeURIComponent(p).replace(/~1/g, '/').replace(/~0/g, '~'); if (o === null || typeof o !== 'object' || !(k in o)) return undefined; o = o[k]; }
   return o;
 }
+// (only a loop the schema uses -- reached from its root, through its
+// subschemas and its $refs: one in $defs no one refers to, beside a document
+// nesting deep, was said as the cause -- and never through data: a const,
+// enum, default or examples holding "$ref" is a value)
 function refLoop(schema) {
-  const stack = [schema]; let n = 0;
-  while (stack.length && n++ < 100000) {
-    const o = stack.pop();
-    if (o === null || typeof o !== 'object') continue;
-    if (typeof o.$ref === 'string') {
-      const seen = [o.$ref]; let cur = refAt(schema, o.$ref);
-      while (cur && typeof cur === 'object' && typeof cur.$ref === 'string' && seen.length < 50) { if (seen.includes(cur.$ref)) return [...seen, cur.$ref].join(' → '); seen.push(cur.$ref); cur = refAt(schema, cur.$ref); }
-    }
-    for (const v of Object.values(o)) if (v && typeof v === 'object') stack.push(v);
+  for (const o of reachable(schema)) {
+    if (typeof o.$ref !== 'string') continue;
+    const seen = [o.$ref]; let cur = refAt(schema, o.$ref);
+    while (cur && typeof cur === 'object' && typeof cur.$ref === 'string' && seen.length < 50) { if (seen.includes(cur.$ref)) return [...seen, cur.$ref].join(' → '); seen.push(cur.$ref); cur = refAt(schema, cur.$ref); }
   }
   return null;
 }
 // (schema words, not data: a property named "$ref", a const or enum holding one, is no reference)
 const DATA_WORDS = new Set(['const', 'enum', 'default', 'examples']);
-function schemaHas(schema, test) {
-  const stack = [schema]; let n = 0;
+// (maps of names to subschemas: their keys are names -- "default", "items" -- not words)
+const NAME_MAPS = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas']);
+// (each subschema once, by its place in the schema: from the root, or -- refs
+// true -- only those the root reaches, $defs entered through a $ref)
+function subschemas(schema, refs, visit) {
+  const stack = [schema], seen = new Set(); let n = 0;
   while (stack.length && n++ < 200000) {
     const o = stack.pop();
-    if (o === null || typeof o !== 'object') continue;
-    if (!Array.isArray(o) && test(o)) return true;
+    if (o === null || typeof o !== 'object' || seen.has(o)) continue;
+    seen.add(o);
+    if (!Array.isArray(o) && visit(o)) return true;
+    if (refs && !Array.isArray(o) && typeof o.$ref === 'string') { const to = refAt(schema, o.$ref); if (to && typeof to === 'object') stack.push(to); }
     for (const [k, x] of Array.isArray(o) ? o.entries() : Object.entries(o)) {
-      if (DATA_WORDS.has(k)) continue;
-      if (k === 'properties' && x && typeof x === 'object' && !Array.isArray(x)) { for (const s of Object.values(x)) stack.push(s); continue; } // (its keys are names)
-      if (x && typeof x === 'object') stack.push(x);
+      if (!x || typeof x !== 'object' || DATA_WORDS.has(k)) continue;
+      if (NAME_MAPS.has(k) && !Array.isArray(x)) { if (refs && (k === '$defs' || k === 'definitions')) continue; for (const s of Object.values(x)) stack.push(s); continue; }
+      stack.push(x);
     }
   }
   return false;
 }
+function reachable(schema) { const out = []; subschemas(schema, true, (o) => { out.push(o); return false; }); return out; }
+function schemaHas(schema, test) { return subschemas(schema, false, test); }
 function hasRef(schema) { return schemaHas(schema, (o) => typeof o.$ref === 'string' || typeof o.$dynamicRef === 'string' || typeof o.$recursiveRef === 'string'); }
 function depthOf(v) { let max = 0; const st = [[v, 1]]; while (st.length) { const [o, d] = st.pop(); if (d > max) max = d; if (max >= 1000) return max; if (o && typeof o === 'object') for (const x of Object.values(o)) if (x && typeof x === 'object') st.push([x, d + 1]); } return max; }
 

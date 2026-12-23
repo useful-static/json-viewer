@@ -362,6 +362,8 @@ button.selpath:hover { text-decoration: underline; }
 
 /* M3: transform panel */
 .transformrow { display: flex; gap: 6px; margin: 8px 12px; }
+.jqraw { display: flex; align-items: center; gap: 3px; font-size: 12px; white-space: nowrap; } /* (jq -r) */
+.results li.jqactions, .results li.jqactions:hover { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0; cursor: auto; background: none; } /* (Replace, Copy, Download: one item) */
 .panelhead + .transformrow { margin-top: 12px; }
 /* (margin 0: the row has the panel's margin; .search input's own would
    indent the input and stretch the button beside it to the taller row) */

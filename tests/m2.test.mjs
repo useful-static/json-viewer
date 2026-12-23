@@ -216,3 +216,10 @@ test('detectKind: #123 is no colour, #000 and #fff are; a broken base64 image is
   assert.notEqual(detectKind('data:image/png;base64,!!!notbase64').kind, 'image');
   assert.equal(detectKind('data:image/svg+xml,%3Csvg%3E%3C/svg%3E').kind, 'image');
 });
+
+// (a path cut short -- "a.b[" from a link -- is no path: it read as a.b[0], unsaid)
+test('parsePath: an unclosed or empty index is refused', () => {
+  assert.throws(() => parsePath('a.b['));
+  assert.throws(() => parsePath('a.b[]'));
+  assert.deepEqual(parsePath('a[ 1 ]'), [{ key: 'a' }, { index: 1 }]);
+});

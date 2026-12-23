@@ -1829,6 +1829,8 @@ function showFrom(panel, parts) {
 }
 // (a listbox only while it holds options: "✓ valid" or a failure alone in one was a listbox of nothing)
 function listRole(box) { box.setAttribute('role', box.querySelector('li[role="option"]') ? 'listbox' : 'list'); }
+// (on every change of them: each exit setting it by hand missed some -- Diff against "{not json" left a listbox of one alert)
+for (const id of ['diffresults', 'validateerrors']) { const b = document.getElementById(id); if (b) new MutationObserver(() => listRole(b)).observe(b, { childList: true }); }
 function rovingRows(rows) {
   rows.forEach((li, i) => {
     li.tabIndex = i === 0 ? 0 : -1;
@@ -1849,7 +1851,7 @@ function listKeys(input, list, { stale = () => false, refresh = null } = {}) {
   list.setAttribute('role', 'listbox');
   input.setAttribute('aria-controls', list.id);
   input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list'); input.setAttribute('aria-expanded', 'false');
-  const rows = () => [...list.children].filter((li) => li.tagName === 'LI' && !li.classList.contains('sr-none') && !li.classList.contains('jqout')); // (a jq result's pre and button are no rows)
+  const rows = () => [...list.children].filter((li) => li.tagName === 'LI' && !li.classList.contains('sr-none') && !li.classList.contains('jqout') && !li.classList.contains('jqactions')); // (a jq result's pre and buttons are no rows)
   const mark = (li) => {
     for (const r of rows()) { r.classList.toggle('active', r === li); r.setAttribute('aria-selected', String(r === li)); }
     if (li) { if (!li.id) li.id = 'opt-' + (++listSeq); input.setAttribute('aria-activedescendant', li.id); li.scrollIntoView({ block: 'nearest' }); }
@@ -2220,7 +2222,7 @@ function yamlValuesOnly() {
   return state.errors.every((e) => e.severity !== 'error' || YAML_VALUE_ERR.test(String(e.message)));
 }
 const YAML_GUESS = '(the problems listed are read as the converter reads them: a value JSON cannot hold is null, a repeated key its last)';
-const QUERY_GUESS = 'fix the problems listed before querying — the tree is a guess at what was meant';
+const QUERY_GUESS = 'fix the problems listed before querying (Repair takes out comments and trailing commas) — the tree is a guess at what was meant';
 const JQ_MS = 120000; // (a run's longest)
 const JQ_SHOWN = 1 << 18; const JQ_LINES = 5000;
 let ranOn = null; // (the text jq ran on)
@@ -2233,7 +2235,8 @@ async function runJq(retried = null) {
   const box = $('transformresults'); box.replaceChildren();
   const filter = retried ?? $('jqinput').value.trim(); // (a retry: the filter that failed, not what the box holds since)
   if (!filter || !state.rootDesc) return;
-  if (loading) { box.append(fineLi('jq: a document is still opening — run it again once it is open')); return; } // (it read the document being replaced)
+  // (a document still opening: run once it is open, as JSONPath waits -- "run it again" was cleared by the load 250 ms later, unheard)
+  if (loading) { const g = loadGen; box.append(fineLi('jq: runs once the document is open…')); announce('jq: runs once the document is open'); while (loading && g === loadGen) await new Promise((r) => setTimeout(r, 100)); if (g !== loadGen || !$('transformpanel') || $('transformpanel').hidden) return; return runJq(retried); } // (it read the document being replaced)
   // (a YAML .inf or .nan went to jq as null, unsaid; a broken JSON one gave jq's parse error)
   if (state.hasError && !yamlValuesOnly()) { box.append(errLi(QUERY_GUESS)); announce(QUERY_GUESS); return; } // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
   if (!jqWorker) { checkVersion(true).catch(() => {}); } // (a first use: its files the live version's)
@@ -2264,7 +2267,8 @@ async function runJq(retried = null) {
   // (after the last keystrokes reach it)
   ranOn = currentText();
   const docText = state.kind === 'yaml' ? flushEdits().then(() => ask('json')).then((r) => r.text) : Promise.resolve(currentText());
-  docText.then((t) => { if (jqStop === stop) { w.runs = (w.runs || 0) + 1; w.postMessage({ id, text: t, filter }); } }, (err) => finish({ error: err.message }));
+  const raw = $('jqraw').checked; // (jq -r: a string out as its text -- @csv, @tsv, a name -- not JSON-quoted)
+  docText.then((t) => { if (jqStop === stop) { w.runs = (w.runs || 0) + 1; w.postMessage({ id, text: t, filter, raw }); } }, (err) => finish({ error: err.message }));
   const r = await result;
   // (jq's wasm memory only grows: after a 100 MB document it held 1.1 GB for
   // the session -- a large run's worker ended, the next starts afresh)
@@ -2315,10 +2319,11 @@ async function runJq(retried = null) {
   for (let i = 0, n = 0; (i = shown.indexOf('\n', i) + 1) > 0;) if (++n === JQ_LINES) { shown = shown.slice(0, i - 1); break; }
   pre.textContent = jsonShown(shown.length < text.length ? shown + '\n…' : text); box.append(pre.parentNode); // (its hidden characters as JSON escapes, as JSONPath's results: keys of U+202E drawn raw turned them around)
   // (said, as JSONPath's count is: a short result itself, a long one by its size)
-  { const one = text.trim(); announce(one.length <= 120 && !one.includes('\n') ? `jq result: ${one}` : (() => { const n = (text.replace(/\n+$/, '').match(/\n/g) || []).length + 1; return `jq result: ${n.toLocaleString()} line${n === 1 ? '' : 's'}`; })()); }
+  { const one = text.trim(); announce(one.length <= 120 && !one.includes('\n') ? `jq result: ${jsonShown(one)}` : (() => { const n = (text.replace(/\n+$/, '').match(/\n/g) || []).length + 1; return `jq result: ${n.toLocaleString()} line${n === 1 ? '' : 's'}`; })()); }
   if (shown.length < text.length) box.append(fineLi(`the first ${shown.length.toLocaleString()} of ${text.length.toLocaleString()} characters shown — Replace document opens all of it`));
   const apply = document.createElement('button'); apply.textContent = 'Replace document with result';
   apply.addEventListener('click', () => {
+    if (raw) { tell('Replace takes jq\'s JSON output — clear "raw" and run it again'); return; } // (a raw "1" read as the number 1)
     const vals = collectTexts(text);
     if (!vals.length) { tell('no JSON result to apply'); return; }
     // (undoable, as Repair: Ctrl+Z in the editor, or the document back when read-only)
@@ -2343,8 +2348,8 @@ async function runJq(retried = null) {
   const fresh = () => { if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { tell('the document changed since jq ran — run it again'); return false; } return true; };
   copy.addEventListener('click', () => { if (fresh()) copyText(text, 'jq result'); });
   const dl = document.createElement('button'); dl.textContent = 'Download result';
-  dl.addEventListener('click', () => { if (!fresh()) return; const one = collectTexts(text).length === 1; saveAs(text, one ? 'application/json' : 'text/plain', jqBase() + (one ? '.jq.json' : '.jq.txt')); }); // (several outputs: jq's stream, as text)
-  pre.parentNode.before(apply, copy, dl); // (above the output: under it, on a phone, they were past the list's 190 px, the output scrolled through to reach them)
+  dl.addEventListener('click', () => { if (!fresh()) return; const one = !raw && collectTexts(text).length === 1; saveAs(text, one ? 'application/json' : 'text/plain', jqBase() + (one ? '.jq.json' : '.jq.txt')); }); // (several outputs: jq's stream, as text)
+  { const li = document.createElement('li'); li.className = 'jqactions'; li.append(apply, copy, dl); pre.parentNode.before(li); } // (in an <li>: buttons straight in the <ul> were no list's items) // (above the output: under it, on a phone, they were past the list's 190 px, the output scrolled through to reach them)
 }
 // (a jq result's <pre>: in an <li>, as the list it is in wants; focusable -- a wide
 // one scrolls sideways, which the keyboard could not reach)

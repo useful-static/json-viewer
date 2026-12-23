@@ -14,7 +14,8 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onunhandledrejection = (e) =>
 // (said once it runs: the page knows its file came)
 if (typeof WorkerGlobalScope !== 'undefined') self.postMessage({ hello: true });
 if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { // (imported elsewhere, for the tests: jqMessage)
-  const { id, text, filter } = e.data;
+  const { id, text, filter, raw } = e.data;
+  const flags = raw ? ['-r'] : [];
   running = id;
   try {
     if (!jq) {
@@ -26,7 +27,7 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { //
     // a filter: a space before it)
     // (jq's stderr on a run that succeeds -- debug, stderr -- the library
     // writes to the console only: kept, for the page to show)
-    const out = await capture(() => jq.raw(text, /^-/.test(filter) ? ' ' + filter : filter));
+    const out = await capture(() => jq.raw(text, /^-/.test(filter) ? ' ' + filter : filter, flags));
     self.postMessage({ id, out: out.v === undefined ? '' : typeof out.v === 'string' ? out.v : JSON.stringify(out.v, null, 2), ...stderrOf(out.err) }); // (undefined: no output -- `empty` -- which threw on the page)
   } catch (err) {
     const msg = String((err && err.message) || err);
@@ -42,7 +43,7 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { //
     // (`input` with no input left: the library said "break")
     let said = jqMessage(msg);
     if (said === 'break' && /\binputs?\b/.test(filter)) said = 'no more inputs — this document is the only input';
-    self.postMessage({ id, error: said + why, ...(await partialOut(text, filter, msg)) });
+    self.postMessage({ id, error: said + why, ...(await partialOut(text, filter, msg, flags)) });
   } finally { if (running === id) running = null; } // (a rejection after the run is not its)
 };
 
@@ -73,14 +74,14 @@ function stderrOf(s) {
   const c = (s.charCodeAt(STDERR_MAX - 1) & 0xfc00) === 0xd800 ? STDERR_MAX - 1 : STDERR_MAX;
   return { stderr: s.slice(0, c), stderrCut: s.length };
 }
-async function partialOut(text, filter, msg) {
+async function partialOut(text, filter, msg, flags = []) {
   if (!/^Non-zero exit code: 5\b/.test(msg)) return {};
   if (text.length > PARTIAL_MAX) return { partialSkipped: true };
   try {
     const MARK = newMark(), mark = JSON.stringify(MARK);
     // (its debug output too: the run's own went into its error, the rest lost)
-    const got = await capture(() => jq.raw(text, `try (${filter}\n) catch ${mark}`)), out = got.v;
-    const lines = (typeof out === 'string' ? out : '').split('\n').filter((l) => l !== mark);
+    const got = await capture(() => jq.raw(text, `try (${filter}\n) catch ${mark}`, flags)), out = got.v;
+    const lines = (typeof out === 'string' ? out : '').split('\n').filter((l) => l !== mark && l.replace(/^\u0000/, '') !== MARK.slice(1)); // (-r: the marker out unquoted, its NUL dropped)
     const s = lines.join('\n').replace(/\n+$/, '');
     return { ...(s && { out: s }), ...stderrOf(got.err) };
   } catch { return {}; }
@@ -103,5 +104,7 @@ export function jqMessage(s) {
     else if (quoted === null) quoted = l; // (the filter's line, quoted under an error)
   }
   if (!said.length) return lines.join(' ') || s;
+  // (one place said once: "…INVALID_CHARACTER at line 1; try .[\"field\"] … at line 1")
+  for (let k = 0; k < said.length - 1; k++) { const at = / at line \d+$/.exec(said[k]); if (at && said[said.length - 1].endsWith(at[0])) said[k] = said[k].slice(0, -at[0].length); }
   return said.join('; ') + (quoted !== null ? ` (${quoted.length > 60 ? quoted.slice(0, 59) + '…' : quoted})` : '');
 }

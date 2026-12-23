@@ -207,6 +207,7 @@
   <div class="transformrow">
     <textarea id="jqinput" rows="1" placeholder="jq filter, e.g. .sample.tags | map(ascii_upcase)" spellcheck="false"></textarea>
     <button id="jqgo">jq</button>
+    <label class="jqraw" title="jq -r: a string result as its text, not JSON-quoted (@csv, @tsv)"><input type="checkbox" id="jqraw"> raw</label>
   </div>
   <ul id="transformresults" class="results"></ul>
 </div>
