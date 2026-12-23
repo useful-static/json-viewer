@@ -631,7 +631,7 @@ function applyParsed(res, text, opts = {}) {
           showPath(np);
           // (the tree too, quietly -- the caret stays: the bar said $.bb, the tree had none selected and its keyboard row elsewhere)
           tree.select(np, { quiet: true }).catch(() => {});
-          if (state.graphView) graph.select(np);
+          if (state.graphView && !graph.select(np)) refreshGraph(); // (not drawn: drawn again, with it -- as selectNode)
           if (state.tableView) table.refresh(nearestArray(np)); // (the renamed array's: the old path read "Not an array")
         }, () => {});
       }
@@ -907,7 +907,7 @@ function renderLint() {
         state.selectedParts = np; state.selectedPath = formatPath(np); state.selectedDesc = h.hit.desc || null;
         showPath(np); saveView();
         tree.select(np, { quiet: true }).catch(() => {});
-        if (state.graphView) graph.select(np);
+        if (state.graphView && !graph.select(np)) refreshGraph(); // (a problem far down the document: the graph stayed at the root, nothing marked)
         if (state.tableView) table.refresh(nearestArray(np));
       }, () => {});
       // (the editor focused, a caret at the problem: Enter on the item left the focus in the list; the
@@ -2359,8 +2359,8 @@ async function refreshGraph(sel0) {
   let r; try { r = await ask('graph', { parts: from, maxNodes: 200, sel }); } catch { if (seq === graphSeq) graph.clear(); return; }
   if (seq !== graphSeq) return; // (a later one's drawn)
   // (an edit took the selection's path away: from the top -- 0 nodes were drawn, "starts 21 levels down")
-  if (!r.nodes.length && sel.length) { try { r = await ask('graph', { parts: [], maxNodes: 200, sel: [] }); } catch { return; } if (seq !== graphSeq) return; graph.setModel({ ...r, sel: [], from: 0 }); return; }
-  graph.setModel({ ...r, sel, from: from.length });
+  if (!r.nodes.length && sel.length) { try { r = await ask('graph', { parts: [], maxNodes: 200, sel: [] }); } catch { return; } if (seq !== graphSeq) return; graph.setModel({ ...r, sel: [], from: 0, guess: state.hasError && !yamlValuesOnly() }); return; }
+  graph.setModel({ ...r, sel, from: from.length, guess: state.hasError && !yamlValuesOnly() });
 }
 onShelfChange(() => { if (!$('shelfpanel').hidden) refreshShelf(); }); // (a save or delete in another tab: this list shown again)
 function toggleShelf() { const p = $('shelfpanel'); p.hidden = !p.hidden; if (!p.hidden) { refreshShelf(); focusPanel('shelfpanel'); } syncPressed(); }

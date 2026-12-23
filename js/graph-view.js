@@ -32,6 +32,11 @@ function cutCells(s, max) {
 // folds spaces: "a  b" was "a b"); a key of spaces or none quoted
 const HIDDEN = hiddenRe(); // (hidden.js: the one list)
 const shown = (s) => String(s).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
+// (a string as the tree shows it: its text, quoted only when it reads as
+// another type -- "10", "null"; it was its JSON, "line1\nline2" and
+// "a\u0001b<U+007F>", two notations in one label)
+const LOOKS_TYPED = /^(?:|null|true|false|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?(?:NaN|Infinity)|\{\d+\}|\[\d+\])$/;
+const shownStr = (s) => { const x = String(s); return LOOKS_TYPED.test((x.endsWith('…') ? x.slice(0, -1) : x).trim()) ? JSON.stringify(x) : shown(x); };
 // (quoted, shown too: " \u202Eabc" was drawn reversed, "\t" as a tab; a no-break space as itself is " ")
 const shownKey = (k) => (/^\s*$/.test(k) || /^\s|\s$/.test(k) ? '"' + shown(k).replace(/\u00a0/g, '<U+00A0>') + '"' : shown(k));
 const TIP = 300; // (a tooltip and a node's name cut: a 1 MB key was both, whole, on each of 40 nodes)
@@ -105,11 +110,13 @@ export function createGraph(container, opts = {}) {
     const { nodes, links } = model;
     const focusedKey = svg.contains(document.activeElement) ? document.activeElement.dataset.parts : null; // (kept over a redraw: it went to the page)
     svg.replaceChildren(); byParts.clear();
-    note.hidden = !model.truncated && !model.from;
+    note.hidden = !model.truncated && !model.from && !model.guess;
     // (started above a deep selection: said -- its first node looked like the root)
     const up = model.from ? `starts ${model.from} level${model.from === 1 ? '' : 's'} down, above the selection; ` : '';
-    if (!note.hidden) note.title = note.textContent = up + (model.truncated ? `${nodes.length} nodes drawn, breadth first, with the selected node and its parents — the tree shows all; nodes marked +N have more not drawn` : 'the tree shows all');
-    svg.setAttribute('aria-label', model.truncated || model.from ? `Nodes of the document: ${note.textContent}` : 'Nodes of the document'); // (the note whole: on a phone it shows two lines)
+    // (a recovered tree: said, as Search and the table say it -- an "invalid" node stood unexplained)
+    const guess = model.guess ? 'the document has syntax errors — a guess at what was meant' + (model.truncated || model.from ? '; ' : '') : '';
+    if (!note.hidden) note.title = note.textContent = guess + up + (model.truncated ? `${nodes.length} nodes drawn, breadth first, with the selected node and its parents — the tree shows all; nodes marked +N have more not drawn` : model.from ? 'the tree shows all' : '');
+    svg.setAttribute('aria-label', !note.hidden ? `Nodes of the document: ${note.textContent}` : 'Nodes of the document'); // (the note whole: on a phone it shows two lines)
     if (!nodes.length) return;
     const children = new Map();
     for (const l of links) {
@@ -146,6 +153,7 @@ export function createGraph(container, opts = {}) {
       path.setAttribute('class', 'graph-link');
       svg.append(path);
     }
+    let order = null; // (the nodes in tree order: built on the first arrow key)
     for (const n of nodes) {
       const { x, y: yy } = pos(n);
       const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
@@ -165,17 +173,17 @@ export function createGraph(container, opts = {}) {
       if (n.preview !== undefined && cellsOf(head) < MAX_CHARS - 2) {
         const v = document.createElementNS('http://www.w3.org/2000/svg', 'tspan');
         v.setAttribute('class', 'graph-val');
-        v.textContent = ' ' + cutCells(n.type === 'string' ? shown(JSON.stringify(n.preview)) : String(n.preview), MAX_CHARS - cellsOf(head) - 1);
+        v.textContent = ' ' + cutCells(n.type === 'string' ? shownStr(n.preview) : String(n.preview), MAX_CHARS - cellsOf(head) - 1);
         text.append(v);
       }
       const tip = document.createElementNS('http://www.w3.org/2000/svg', 'title');
       // (its type said: "s: 1" and "n: 1" were one to a reader; children not drawn said)
       const drawn = (children.get(n.id) || []).length, hidden = (n.type === 'object' || n.type === 'array') ? n.size - drawn : 0;
-      tip.textContent = (n.preview !== undefined ? `${tipCut(label)}: ${tipCut(n.type === 'string' ? shown(JSON.stringify(n.preview)) : String(n.preview))} (${n.type})` : `${tipCut(label)}${size}`) + (hidden > 0 ? ` — ${hidden.toLocaleString()} not drawn` : '');
+      tip.textContent = (n.preview !== undefined ? `${tipCut(label)}: ${tipCut(n.type === 'string' ? shownStr(n.preview) : String(n.preview))} (${n.type})` : `${tipCut(label)}${size}`) + (hidden > 0 ? ` — ${hidden.toLocaleString()} not drawn` : '');
       g.append(rect, text, tip);
       if (hidden > 0) { const more = document.createElementNS('http://www.w3.org/2000/svg', 'text'); more.setAttribute('class', 'graph-more'); more.setAttribute('x', NODE_W + 4); more.setAttribute('y', 6); /* (above the links' line at mid-height: struck through at 17) */ more.textContent = `+${hidden.toLocaleString()}`; g.append(more); }
       g.dataset.parts = pk(n.parts); byParts.set(g.dataset.parts, g);
-      g.setAttribute('aria-level', String(n.depth + 1));
+      g.setAttribute('aria-level', String(n.parts.length + 1)); // (the document's level: deep, the graph starts at an ancestor, and its first node said 1)
       // (which have children, and where it stands among its siblings: a reader heard levels only)
       // (expanded only with its children drawn: "false" promised an expand no key does; set
       // size and place the document's own -- the drawn siblings said 198 of 198 for item 601 of 1000)
@@ -195,7 +203,10 @@ export function createGraph(container, opts = {}) {
         const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : e.key === 'Home' ? -Infinity : e.key === 'End' ? Infinity : 0;
         if (!step && rel === undefined) return;
         e.preventDefault();
-        const all = [...svg.querySelectorAll('g[role="treeitem"]')], i = all.indexOf(g);
+        // (Up/Down in tree order, parent before its children -- the drawn order is by
+        // level: Down from the last top-level node jumped back up to a first child)
+        if (!order) { order = []; const walk = (id) => { order.push(byParts.get(pk(byId.get(id).parts))); for (const c of children.get(id) || []) walk(c); }; for (const m of nodes) if (!links.some((l) => l.target === m.id)) walk(m.id); }
+        const all = order, i = all.indexOf(g);
         const to = rel !== undefined ? (rel === null ? null : byParts.get(pk(byId.get(rel).parts))) : all[step === -Infinity ? 0 : step === Infinity ? all.length - 1 : Math.max(0, Math.min(all.length - 1, i + step))];
         if (!to || to === g) return;
         g.setAttribute('tabindex', '-1'); to.setAttribute('tabindex', '0'); to.focus({ preventScroll: true }); reveal(to); // (not under the head)
