@@ -221,5 +221,7 @@ test('detectKind: #123 is no colour, #000 and #fff are; a broken base64 image is
 test('parsePath: an unclosed or empty index is refused', () => {
   assert.throws(() => parsePath('a.b['));
   assert.throws(() => parsePath('a.b[]'));
+  assert.throws(() => parsePath('["a[b')); assert.throws(() => parsePath("['a")); assert.throws(() => parsePath('["a"x]'));
+  assert.deepEqual(parsePath('["a[b"]'), [{ key: 'a[b' }]);
   assert.deepEqual(parsePath('a[ 1 ]'), [{ key: 'a' }, { index: 1 }]);
 });

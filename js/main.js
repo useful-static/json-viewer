@@ -2194,7 +2194,7 @@ async function runJsonPath() {
   await flushEdits(); // (the worker queries its copy)
   if (!state.rootDesc || my !== transformSeq) return;
   // (a broken document's tree is a guess: "$.b = null" was invented, a comment read as a key -- refused, as Diff does)
-  if (state.hasError && !yamlValuesOnly()) { box.append(errLi(QUERY_GUESS)); announce(QUERY_GUESS); return; } // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
+  if (state.hasError && !yamlValuesOnly()) { box.append(errLi(queryGuess())); announce(queryGuess()); return; } // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
   const gen = loadGen; // (another document since -- New, a paste -- its answer dropped)
   let r; try { r = await work('querying…', 'jsonpath', { expr }); } catch (err) { if (my === transformSeq && gen === loadGen) box.append(errLi(err.message)); return; }
   if (my !== transformSeq || gen !== loadGen) return;
@@ -2223,7 +2223,10 @@ function yamlValuesOnly() {
   return state.errors.every((e) => e.severity !== 'error' || YAML_VALUE_ERR.test(String(e.message)));
 }
 const YAML_GUESS = '(the problems listed are read as the converter reads them: a value JSON cannot hold is null, a repeated key its last)';
-const QUERY_GUESS = 'fix the problems listed before querying (Repair takes out comments and trailing commas) — the tree is a guess at what was meant';
+// (Repair named for JSON only: it is off for YAML)
+const QUERY_GUESS_JSON = 'fix the problems listed before querying (Repair takes out comments and trailing commas) — the tree is a guess at what was meant';
+const QUERY_GUESS_YAML = 'fix the problems listed before querying — the tree is a guess at what was meant';
+const queryGuess = () => (state.kind === 'yaml' ? QUERY_GUESS_YAML : QUERY_GUESS_JSON);
 const JQ_MS = 120000; // (a run's longest)
 const JQ_SHOWN = 1 << 18; const JQ_LINES = 5000;
 let ranOn = null; // (the text jq ran on)
@@ -2237,9 +2240,9 @@ async function runJq(retried = null) {
   const filter = retried ?? $('jqinput').value.trim(); // (a retry: the filter that failed, not what the box holds since)
   if (!filter || !state.rootDesc) return;
   // (a document still opening: run once it is open, as JSONPath waits -- "run it again" was cleared by the load 250 ms later, unheard)
-  if (loading) { const g = loadGen; box.append(fineLi('jq: runs once the document is open…')); announce('jq: runs once the document is open'); while (loading && g === loadGen) await new Promise((r) => setTimeout(r, 100)); if (g !== loadGen || !$('transformpanel') || $('transformpanel').hidden) return; return runJq(retried); } // (it read the document being replaced)
+  if (loading) { const g = loadGen; box.append(fineLi('jq: runs once the document is open…')); announce('jq: runs once the document is open'); while (loading && g === loadGen) await new Promise((r) => setTimeout(r, 100)); if (!$('transformpanel') || $('transformpanel').hidden) return; if (g !== loadGen) { const li = fineLi('jq: not run — the document changed while it waited (opened, failed or cleared); run it again'); $('transformresults').replaceChildren(li); announce(li.textContent); return; } return runJq(retried); } // (dropped unsaid: "runs once open" was the last word heard) // (it read the document being replaced)
   // (a YAML .inf or .nan went to jq as null, unsaid; a broken JSON one gave jq's parse error)
-  if (state.hasError && !yamlValuesOnly()) { box.append(errLi(QUERY_GUESS)); announce(QUERY_GUESS); return; } // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
+  if (state.hasError && !yamlValuesOnly()) { box.append(errLi(queryGuess())); announce(queryGuess()); return; } // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
   if (!jqWorker) { checkVersion(true).catch(() => {}); } // (a first use: its files the live version's)
   if (!jqWorker) jqWorker = new Worker(new URL('./jq-worker.js', import.meta.url), { type: 'module' });
   const w = jqWorker, id = ++jqSeq, btn = $('jqgo');

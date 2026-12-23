@@ -33,8 +33,10 @@ export function parsePath(str) {
         if (q === '"') { try { key = JSON.parse(s.slice(at, i + 1)); } catch { /* as read */ } }
         // (a '...' key's escapes too, as RFC 9535 reads them: $['a\nb'] is a line break, it read "anb")
         else { try { key = JSON.parse('"' + s.slice(at + 1, i).replace(/\\'/g, "'").replace(/(^|[^\\])((?:\\\\)*)"/g, '$1$2\\"') + '"'); } catch { /* as read */ } }
+        if (i >= s.length) throw new Error(`no closing ${q} in "[${s.slice(at)}"`); // (["a[b cut: read as the key, unsaid)
         i++; // closing quote
-        if (s[i] === ']') i++;
+        if (s[i] !== ']') throw new Error(`no ] after [${s.slice(at, i)}`); // (["a"x] read as a then x])
+        i++;
         parts.push({ key });
       } else {
         let num = '';
