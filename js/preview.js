@@ -14,14 +14,20 @@ export function detectKind(value) {
   if (typeof value !== 'string' || value.length === 0) return { kind: 'none' };
   const v = value.trim();
   // (a base64 image whose data is not base64: a broken-image icon, the value not shown)
-  if (v.startsWith('data:image/') && !/;base64,/i.test(v.slice(0, 200))) return { kind: 'image', src: v };
-  if (v.startsWith('data:image/')) { const b = v.slice(v.indexOf(',') + 1).replace(/\s+/g, ''); if (v.includes(',') && /^[A-Za-z0-9+/]*={0,2}$/.test(b) && b.length % 4 === 0 && b.length) return { kind: 'image', src: v }; }
+  // (its media type alone says base64: an SVG with a base64 image inside it is not; the padding may be left off,
+  // as the browser takes it; spaces the browser drops -- tab, line breaks, space -- and no others)
+  if (v.startsWith('data:image/')) {
+    const comma = v.indexOf(','), b64 = comma > 0 && /;base64$/i.test(v.slice(0, comma));
+    if (!b64 && comma > 0) return { kind: 'image', src: v };
+    const b = comma > 0 ? v.slice(comma + 1).replace(/[\t\n\f\r ]+/g, '') : '';
+    if (b && /^[A-Za-z0-9+/]*={0,2}$/.test(b) && b.length % 4 !== 1) return { kind: 'image', src: v };
+  }
   if (URL_RE.test(v)) {
     if (IMAGE_EXT.test(v)) return { kind: 'image', src: v };
     return { kind: 'url', href: v };
   }
-  // (#123, #1234 -- digits alone: an issue or an item number, not a colour; #000 and #0000 are)
-  if ((HEX_RE.test(v) && !/^#(?!0{3,4}$)\d{3,4}$/.test(v)) || FUNC_RE.test(v) || NAMED.has(v.toLowerCase())) return { kind: 'color', color: v };
+  // (#123, #1234 -- digits alone: an issue or an item number, not a colour; one digit repeated -- #000, #333, #999 -- a grey)
+  if ((HEX_RE.test(v) && !/^#(?!(\d)\1{2,3}$)\d{3,4}$/.test(v)) || FUNC_RE.test(v) || NAMED.has(v.toLowerCase())) return { kind: 'color', color: v };
   const date = isoDate(v);
   if (date) return { kind: 'date', iso: v, ...date };
   const jwt = tryJwt(v);

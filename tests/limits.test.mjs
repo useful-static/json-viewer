@@ -58,3 +58,10 @@ test('repairNote: words with marks and emoji; digits and _ before a quote', () =
   const pick = (t) => repairNote(t, jsonrepair(t)).cut;
   for (const t of ["[\u{1F600}'s, 1,]", "[cafe\u0301's, 1,]", "[a_']', 1]", "[12'x]', 1]"]) assert.equal(pick(t), false, t);
 });
+
+// (Repair's quotes round a bare last value, a trailing comma or ... dropped: no cut; a comment's // inside the last string: no cut)
+test('repairNote: ordinary fixes are no cut-off; true cut-offs are', () => {
+  const cut = (t) => repairNote(t, jsonrepair(t)).cut;
+  for (const t of ['["a","b",]', '{"a":"b",}', '[NaN, Infinity]', '[a, b, c]', "{a: 1, b: 'x',}", '["a","b",...]', '[\u201ca\u201d]', '// c\n{"a": "x // y"}', '[1] /* c */ // d', 'cb({"a":1});', '{"a":1}\n{"b":2}']) assert.equal(cut(t), false, t);
+  for (const t of ['{"a":"x', '[1,2,', '"abc', '[1, // c', '{"a":["x']) assert.equal(cut(t), true, t);
+});

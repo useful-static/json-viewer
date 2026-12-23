@@ -111,29 +111,35 @@ function scanRepair(t) {
 }
 export function repairNote(before, after) {
   const a = scanRepair(before), b = scanRepair(after), e = endScan(before);
-  return { nan: b.odd > a.odd, undef: a.undef && b.nulls > a.nulls, cut: closedMore(before, after, e.comments), comments: e.comments };
+  return { nan: b.odd > a.odd, undef: a.undef && b.nulls > a.nulls, cut: e.openDq || closedMore(before.slice(0, e.end), after), comments: e.comments }; // (a "…" string still open at the end: cut, whatever it ends in -- {"a":"x} read as closed)
 }
-// (cut off: Repair's text ends in more closers -- ] } " -- than the text did.
-// From what it did, not a scan of what it read: a scan's rules for ' never
-// matched jsonrepair's -- [it's, 1,], [12'x]', 1], [café's] each said "ended early")
-function closedMore(before, after, comments) {
-  if (comments) before = before.replace(/(?:\s*(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/))+\s*$/, ''); // (a comment last: jsonrepair drops it)
-  const run = (s) => { const m = /[\]})"'`;\s]*$/.exec(s); return m ? m[0].replace(/[\s);]/g, '').length : 0; }; // (JSONP's ); left out)
-  return run(after) > run(before);
+// (cut off: Repair's text ends in more ] and } than the text did (its
+// comments after the value left out) -- from what it did, not a scan of what
+// it read: a scan's rules for ' never matched jsonrepair's. Brackets only: a
+// " it adds quoting a last bare value -- [a, b], ["a",] -- is no cut; a lone
+// string cut short, its closing quote added, is)
+function closedMore(before, after) {
+  const run = (s) => { const m = /[\]})\s;]*$/.exec(s); return m ? m[0].replace(/[\s);]/g, '').length : 0; }; // (JSONP's ); left out)
+  const wrapped = /^\[\n/.test(after) && !/^\s*\[\s*\n/.test(before) ? 1 : 0; // (values one after another put in an array: its ] no closer of the text's)
+  if (run(after) - wrapped > run(before)) return true;
+  const b = before.trim();
+  return /^["'`]/.test(b) && /^"[\s\S]*"$/.test(after.trim()) && !/^(["'`])[\s\S]*[^\\]\1$/.test(b) && !/^(["'`])\1$/.test(b);
 }
-// (comments, which Repair drops: found outside strings -- "http://" in a '…' one is none)
+// (comments, which Repair drops: found outside strings -- "http://" in a '…' one is none;
+// end: after the last of the text that is not a comment or space)
 function endScan(t) {
   // (a '…' string too, as Repair reads it: "http://" or "{[" inside one read as a comment or as open)
-  let inStr = 0, comments = false;
+  let inStr = 0, comments = false, end = 0;
   for (let i = 0; i < t.length; i++) {
     const c = t.charCodeAt(i);
-    if (inStr) { if (c === 92) i++; else if (c === inStr) inStr = 0; continue; }
+    if (inStr) { if (c === 92) i++; else if (c === inStr) inStr = 0; end = i + 1; continue; }
+    if (!(c === 47 && (t.charCodeAt(i + 1) === 47 || t.charCodeAt(i + 1) === 42)) && !/\s/.test(t[i])) end = i + 1;
     if (c === 34) inStr = c;
     // (a ' or ` starts a string unless it is inside a word; # is no comment to jsonrepair: its text kept as data)
     else if (c === 39 || c === 96) { if (!/[\p{L}\p{M}\p{Extended_Pictographic}\u200D\uFE0F]$/u.test(t.slice(Math.max(0, i - 2), i))) inStr = c; } // (a letter, a mark, an emoji: in a word -- café's, 😀's; after a digit or _ jsonrepair starts a string)
-    else if (c === 47 && (t.charCodeAt(i + 1) === 47 || t.charCodeAt(i + 1) === 42)) { comments = true; const j = t.indexOf(t.charCodeAt(i + 1) === 47 ? '\n' : '*/', i + 2); if (j < 0) break; i = j; }
+    else if (c === 47 && (t.charCodeAt(i + 1) === 47 || t.charCodeAt(i + 1) === 42)) { comments = true; const block = t.charCodeAt(i + 1) === 42, j = t.indexOf(block ? '*/' : '\n', i + 2); if (j < 0) break; i = block ? j + 1 : j; } // (past the */: its / began another comment)
   }
-  return { comments };
+  return { comments, end, openDq: inStr === 34 };
 }
 export function matchOutsideStrings(t, re) {
   re.lastIndex = 0;

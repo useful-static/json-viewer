@@ -207,6 +207,10 @@ test('detectKind: #123 is no colour, #000 and #fff are; a broken base64 image is
   assert.notEqual(detectKind('#123').kind, 'color');
   assert.notEqual(detectKind('#1234').kind, 'color');
   assert.equal(detectKind('#000').kind, 'color');
+  assert.equal(detectKind('#333').kind, 'color');
+  assert.equal(detectKind('data:image/png;base64,iVBORw0KGgo').kind, 'image'); /* (no padding: the browser reads it) */
+  assert.equal(detectKind("data:image/svg+xml;utf8,<svg><image href='data:image/png;base64,AAAA'/></svg>").kind, 'image');
+  assert.notEqual(detectKind('data:image/png;base64,AA\u00a0AA').kind, 'image');
   assert.equal(detectKind('#fff').kind, 'color');
   assert.equal(detectKind('#123456').kind, 'color');
   assert.notEqual(detectKind('data:image/png;base64,!!!notbase64').kind, 'image');

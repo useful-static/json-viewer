@@ -249,8 +249,7 @@ button.selpath:hover { text-decoration: underline; }
 /* (a window this short -- a landscape phone, its keyboard up: 160 px -- the
    search panel over the bar: under it, its results list was 12 px) */
 @media (max-height: 300px) {
-  .search { top: 4px; max-height: calc(100vh - 8px); max-height: calc(100dvh - 8px); }
-  .panel:not(.dialog) { z-index: 21; } /* (placed over the toolbar here: under it, its head and × were covered) */
+  .search { max-height: calc(100vh - 60px); max-height: calc(100dvh - 60px); } /* (under the toolbar, as elsewhere: over it -- top 4px -- the toolbar covered its head and ×, or, above it, it covered the menus) */
 }
 
 /* Touch: larger tap targets for the toolbar buttons. */
