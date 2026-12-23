@@ -30,14 +30,18 @@ const shownName = (k) => JSON.stringify(String(k)).replace(/[\u200c\u200d]/g, (c
 // (the first key under a "properties" with half a surrogate pair)
 const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 // the first "pattern" or patternProperties key the engine refuses, and where
-function badPattern(s, at = '#', seen = new Set()) {
+// (the one the engine named, where its source is known; never in data --
+// default, enum, const, examples -- a "pattern" there is a value, as scan() skips them)
+function badPattern(s, want = null, at = '#', seen = new Set()) {
   if (!s || typeof s !== 'object' || seen.has(s)) return null; seen.add(s);
-  const bad = (src) => { try { new RegExp(src, 'u'); return false; } catch { return true; } };
+  const bad = (src) => { if (want != null && src !== want) return false; try { new RegExp(src, 'u'); return false; } catch { return true; } };
   if (typeof s.pattern === 'string' && bad(s.pattern)) return `${at}/pattern ${JSON.stringify(s.pattern)}`;
   if (s.patternProperties && typeof s.patternProperties === 'object') for (const k of Object.keys(s.patternProperties)) if (bad(k)) return `${at}/patternProperties ${JSON.stringify(k)}`;
-  for (const [k, v] of Object.entries(s)) { const r = badPattern(v, `${at}/${k.replace(/~/g, '~0').replace(/\//g, '~1')}`, seen); if (r) return r; }
+  for (const [k, v] of Object.entries(s)) { if (k === 'enum' || k === 'const' || k === 'examples' || k === 'default') continue; const r = badPattern(v, want, `${at}/${k.replace(/~/g, '~0').replace(/\//g, '~1')}`, seen); if (r) return r; }
   return null;
 }
+// (2019-09's recursion words anywhere in it: named with any error they bring -- a stack overflow from $recursiveRef too)
+const recNote = (schema) => { try { return /"\$recursive(Anchor|Ref)"\s*:/.test(JSON.stringify(schema)) ? ' — $recursiveAnchor and $recursiveRef are draft 2019-09\'s: 2020-12 has $dynamicAnchor and $dynamicRef' : ''; } catch { return ''; } };
 function loneKey(s, seen = new Set()) {
   if (!s || typeof s !== 'object' || seen.has(s)) return null; seen.add(s);
   if (s.properties && typeof s.properties === 'object' && !Array.isArray(s.properties)) for (const k of Object.keys(s.properties)) if (LONE.test(k)) return k;
@@ -160,7 +164,7 @@ export async function runValidate(schemaText, doc, ready) {
   let validateFn;
   try { validateFn = ajv.compile(schema); } catch (err) {
     // (100,000 properties: said as a loop or nesting, which it had not)
-    if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the schema is too large or nests too deeply for the validator here to compile (it ran out of stack)');
+    if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the schema is too large or nests too deeply for the validator here to compile (it ran out of stack)' + recNote(schema));
     // (a key under properties with half a surrogate pair: "URI malformed" was all it said)
     if (err instanceof URIError) { const k = loneKey(schema); throw new Error(`the validator here cannot compile a property name with half of a surrogate pair${k != null ? ` — ${shownName(k)}` : ''}: describe it under "patternProperties", or leave it out`); }
     // (a $ref elsewhere: not fetched, said so)
@@ -170,16 +174,15 @@ export async function runValidate(schemaText, doc, ready) {
     // (each failing place said once -- "data/items must be object,boolean" came
     // eight times -- and an items array named as the older drafts' form)
     // (a pattern this engine cannot read: named with its place, not "/[/u: Unterminated character class" alone)
-    if (err instanceof SyntaxError && /regular expression/i.test(err.message)) { const b = badPattern(schema); throw new Error(`a pattern in the schema is not a regular expression this validator reads${b ? ` — ${b}` : ''}: ${err.message}`); }
+    if (err instanceof SyntaxError && /regular expression/i.test(err.message)) { const src = /Invalid regular expression: \/(.*)\/[a-z]*: /s.exec(err.message); const b = badPattern(schema, src ? src[1] : null) || (src ? badPattern(schema) : null); throw new Error(`a pattern in the schema is not a regular expression this validator reads${b ? ` — ${b}` : ''}: ${err.message}`); }
     const m = /^schema is invalid: (.*)$/s.exec(String(err && err.message));
-    if (!m) throw err;
+    if (!m) { const n = recNote(schema); if (n && err && err.message) throw new Error(err.message + n); throw err; }
     const parts = [...new Set(m[1].split(/, (?=data)/))];
     const old = parts.some((p) => /items must be object,boolean/.test(p)) && /"items"\s*:\s*\[/.test(JSON.stringify(schema)); // (anywhere: under properties/a too)
-    const rec = parts.some((p) => /\$recursive(Anchor|Ref)/.test(p)); // (2019-09's: named, its 2020-12 form too)
-    throw new Error(`schema is invalid: ${parts.join('; ')}${old ? ' — "items" as an array is draft-07\'s form: 2020-12 calls it "prefixItems"' : ''}${rec ? ' — $recursiveAnchor and $recursiveRef are draft 2019-09\'s: 2020-12 has $dynamicAnchor and $dynamicRef' : ''}`);
+    throw new Error(`schema is invalid: ${parts.join('; ')}${old ? ' — "items" as an array is draft-07\'s form: 2020-12 calls it "prefixItems"' : ''}${recNote(schema)}`);
   }
   if (ready) ready();
-  const valid = validateFn(doc);
+  let valid; try { valid = validateFn(doc); } catch (err) { if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the schema recurses without end on this document (the validator ran out of stack)' + recNote(schema)); throw err; } // ("Maximum call stack size exceeded" alone)
   const all = validateFn.errors || [];
   const unknown = unknownKeywords(schema);
   return { valid, errors: shownErrors(all, doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };

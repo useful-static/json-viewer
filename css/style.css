@@ -362,6 +362,8 @@ button.selpath:hover { text-decoration: underline; }
 .transformrow textarea { resize: none; box-sizing: border-box; max-height: 12em; overflow-y: hidden; line-height: 1.4; white-space: pre; overflow-x: hidden; } /* (no bar: the placeholder, past its width, added one -- 46 px, emptied) */ /* (lines as typed, as code: its placeholder wrapped in one line's height, cut) */
 .transformrow button { min-width: 64px; }
 #transformresults { max-height: 40vh; overflow: auto; }
+/* (a phone: the panel scrolls, the list in it -- Replace, Copy and Download sat under a 190 px box, the screen below it empty) */
+@media (max-width: 700px) { #transformresults { max-height: none; } }
 #transformresults pre { margin: 6px 12px; }
 
 /* M3: diff */
@@ -370,7 +372,7 @@ button.selpath:hover { text-decoration: underline; }
 .diff-changed { color: var(--warn); }
 #diffresults { max-height: max(200px, 50vh); overflow: auto; } /* (200 px: one long row and a half on a big screen) */
 /* (a short screen: 200 px, the panel fitting -- half of it scrolled the panel too, its box out of sight) */
-@media (max-height: 700px) { #diffresults { max-height: 200px; } }
+@media (max-height: 700px), (max-width: 700px) { #diffresults { max-height: 200px; } } /* (a phone 701 high too) */
 
 /* M3: shelf */
 /* (no row padding: the buttons carry their own, so a name lines up with the input above) */

@@ -55,7 +55,10 @@ export function diffPreview(v) {
 // (both sides read the same, the change not seen)
 export function diffPreviewPair(a, b) {
   const pa = diffPreview(a), pb = diffPreview(b);
-  if (pa !== pb) return [pa, pb];
+  // (or both cut, one the other's start: cut at different places -- a mark
+  // kept whole on one side -- the difference past both cuts, not seen)
+  const cutAlike = pa.endsWith('…') && pb.endsWith('…') && (pa.slice(0, -1).startsWith(pb.slice(0, -1)) || pb.slice(0, -1).startsWith(pa.slice(0, -1)));
+  if (pa !== pb && !cutAlike) return [pa, pb];
   const full = (v) => { const k = kind(v); return k === 'bigint' ? String(v) : k === 'decimal' ? plainDecimal(v) : JSON.stringify(v); }; // (as diffPreview writes it: an exponent form not in the document)
   // (two strings: compared as written, not as their JSON -- a window opened
   // inside an escape, "00" shown that is not in the string)

@@ -379,6 +379,8 @@ function initA11y() {
   }
   $('searchinput').setAttribute('aria-label', 'Fuzzy search keys and values');
   $('searchresults').setAttribute('aria-label', 'Search results');
+  if (!$('transformresults').hasAttribute('aria-label')) $('transformresults').setAttribute('aria-label', 'JSONPath results'); // (named before a first run: it was a nameless listbox)
+  $('jqinput').addEventListener('blur', (e) => { e.target.scrollLeft = 0; }); // (its start shown when left, as the JSONPath box does)
   $('help').setAttribute('aria-label', 'Help');
   $('linttoggle').setAttribute('aria-expanded', 'false'); // (no problems shown yet: renderLint says when there are)
   // (named by their placeholder alone, which goes as one types)
@@ -1627,7 +1629,7 @@ function newDoc() {
   if (loadDone) loadDone();
   loadGen++; newGen++; transformSeq++; dropEdits(); if (jqStop) jqStop(); state.name = null; preRepair = null; ranOn = null; state.orig = null; state.jsonlAs = null; // (a 20 MB text was held past New)
   searchSeq++; dropQueued(); clearTimeout(searchTimer); $('searchresults').replaceChildren(); $('searchresults').dataset.q = ''; $('searchinput').value = ''; $('search').hidden = true; // (the last document's matches -- its values -- were shown over New's empty page)
-  $('schematext').value = ''; $('validateerrors').replaceChildren(); $('transformresults').replaceChildren(); $('diffresults').replaceChildren(); diffBusy = 0; // (dropped with the panel: not said on a later load)
+  $('schematext').value = ''; $('schematext').placeholder = SCHEMA_PH; $('validateerrors').replaceChildren(); $('transformresults').replaceChildren(); $('diffresults').replaceChildren(); diffBusy = 0; // (dropped with the panel: not said on a later load)
   setDiffOther(null); $('difftext').value = ''; // (the second document too: the next one was diffed against it, a pasted secret kept)
   if (state.editMode) { if (code.destroy) code.destroy(); $('code').replaceChildren(); code = makeReadOnly(); state.editMode = false; $('edit').setAttribute('aria-pressed', 'false'); setEditLabel(); }
   syncEditButtons();
@@ -1842,8 +1844,8 @@ function renderPreview(p, value) {
   else if (p.kind === 'url') {
     // (a password in it shown as …, as the note says it: the link text showed it whole)
     // (masked in the URL before cutLink: it decodes "%E5%AF%86" to 密 -- the password matched no more -- and cuts a long one through)
-    let shown = p.href; try { const m = new URL(p.href); if (m.password) { m.password = '*'; shown = m.href; } } catch { shown = p.href.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#@:]*):[^/?#@]*@/i, '$1:*@'); } // (a one-character stand-in: a long one cut showed through; one new URL refuses, by its form)
-    const a = document.createElement('a'); a.href = p.href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = shown !== p.href ? cutLink(shown).replace(':*@', ':…@') : cutLink(shown); wrap.append(a); /* (the … after cutLink: put in before, it was %E2%80%A6) */
+    let shown = p.href, masked = false; try { const m = new URL(p.href); if (m.password) { m.password = '*'; shown = m.href; masked = true; } } catch { const s = p.href.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#@:\\]*):[^/?#@\\]*@/i, '$1:*@'); masked = s !== p.href; shown = s; } // (the authority ends at \ too) // (a one-character stand-in: a long one cut showed through; one new URL refuses, by its form)
+    const a = document.createElement('a'); a.href = p.href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = masked ? cutLink(shown).replace(':*@', ':…@') : cutLink(shown); wrap.append(a); /* (masked by the flag: a password "*" is the stand-in itself) */ /* (the … after cutLink: put in before, it was %E2%80%A6) */
     // (a name before an @ -- https://paypal.com@evil.example/ -- is a sign-in,
     // not the site: the site said, as the browser goes to it)
     // (a name that does not decode -- %E0%A4%A -- shown as written: the note was dropped)
@@ -1867,7 +1869,7 @@ let schemaTimer = 0, schemaSeq = 0;
 const SCHEMA_PH = $('schematext').placeholder;
 function schemaFollows(fromEdit) {
   clearTimeout(schemaTimer); schemaSeq++;
-  $('schematext').value = '';
+  $('schematext').value = ''; $('schematext').placeholder = SCHEMA_PH; // (the last document's "too large" not said of this one)
   if ($('schemapanel').hidden || !state.rootDesc) return;
   schemaTimer = setTimeout(() => { if (!$('schemapanel').hidden) inferSchema(false); }, fromEdit ? 400 : 0);
 }
@@ -2106,7 +2108,7 @@ function undoRepair() {
   if (p) Promise.resolve(loadText(p.text, { name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml', bom: p.bom })).then((ok) => { if (ok) { if (p.unsaved) typedDoc = true; tell('undone — the document as it was before'); } }); // (a YAML document back as YAML)
   return !!p;
 }
-function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden; if (!p.hidden) focusPanel('transformpanel'); syncPressed(); } // (as every panel: on touch the keyboard raised as it opened)
+function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden; if (!p.hidden) focusPanel('transformpanel'); else if (jqStop) jqStop(); syncPressed(); } // (closed: its jq run stopped, as Escape stops it -- its Stop was in the closed panel) // (as every panel: on touch the keyboard raised as it opened)
 async function runJsonPath() {
   const box = $('transformresults'); box.replaceChildren();
   box.setAttribute('role', 'listbox'); box.setAttribute('aria-label', 'JSONPath results'); // (matches are options)
@@ -2153,6 +2155,7 @@ let ranOn = null; // (the text jq ran on)
 async function runJq(retried = null) {
   // (a jq result is text and a button, no options: no listbox, unnamed)
   { const b = $('transformresults'); b.setAttribute('role', 'group'); b.setAttribute('aria-label', 'jq result'); }
+  const lg0 = loadGen; // (stopped by New or a load: not "jq: stopped" over the next document)
   if (jqStop) jqStop(); // (a new run replaces one still going)
   ++transformSeq; // (a JSONPath query still answering: its list not put under this)
   const box = $('transformresults'); box.replaceChildren();
@@ -2208,7 +2211,7 @@ async function runJq(retried = null) {
   }
   else if (r.crashed) end();
   if (!r.stopped && (state.len > 8 << 20 || aborted || (r.out && r.out.length > 8 << 20))) end();
-  if (r.stopped) { if (!jqStop) { box.append(fineLi('jq: stopped')); announce('jq: stopped'); } return; }
+  if (r.stopped) { if (!jqStop && lg0 === loadGen) { box.append(fineLi('jq: stopped')); announce('jq: stopped'); } return; }
   // (a JSONPath run since took the list: the later ask's -- the jq result,
   // or its error, dropped, not put under it)
   if (box.getAttribute('role') !== 'group') return;
@@ -2281,7 +2284,7 @@ function jqStderr(box, r) {
 }
 // (a jq result's name: the document's, its own .jq not doubled -- ry.jq.jq.json after a second Replace; a pasted one's "document", as Download names it)
 const jqBase = () => docBase().replace(/\.jq$/i, '');
-function jqPre() { const li = document.createElement('li'); li.className = 'jqout'; const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.tabIndex = 0; pre.setAttribute('aria-label', 'jq output'); li.append(pre); return pre; }
+function jqPre() { const li = document.createElement('li'); li.className = 'jqout'; const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.tabIndex = 0; pre.setAttribute('aria-label', 'jq output'); pre.setAttribute('role', 'group'); li.append(pre); return pre; } // (named: a plain pre may carry none)
 const LOOK_SPACE = /[\u00a0\u1680\u2000-\u200b\u202f\u205f\u3000]/g;
 const looksPath = (p) => p.normalize('NFC').replace(LOOK_SPACE, ' ');
 function toggleDiff() { const p = $('diffpanel'); p.hidden = !p.hidden; if (!p.hidden) { focusPanel('diffpanel'); if (!matchMedia('(pointer: coarse)').matches) $('difftext').focus(); } syncPressed(); } // (in the box to paste into, not on ×)
@@ -2302,7 +2305,7 @@ async function diffDropped(my) {
   while (loading) await new Promise((r) => setTimeout(r, 100));
   if (diffBusy !== my) return;
   diffBusy = 0;
-  if (my === diffSeq && !$('diffpanel').hidden) $('diffresults').replaceChildren(fineLi('the diff was dropped: a document was opened while it ran — Diff again'));
+  if (my === diffSeq) $('diffresults').replaceChildren(fineLi('the diff was dropped: a document was opened while it ran — Diff again')); // (the panel closed too: seen when it opens)
 }
 let diffSeq = 0, diffBusy = 0; // (diffBusy: the run going, its list emptied by another document's load said so)
 async function runDiff() {
@@ -2351,7 +2354,7 @@ async function runDiff() {
     // (and alike as shown: a "<U+200B>" typed and a real U+200B both read <U+200B>)
     // (both cut: alike as far as the shorter goes -- an 8-character mark and the 1 character it marks are cut at different places)
     const so = shownText(String(o)), sn = shownText(String(n)), m = Math.min(so.length, sn.length) - 1;
-    if (c.kind === 'changed' && (looks(o) === looks(n) || so === sn || (so.endsWith('…') && sn.endsWith('…') && so.slice(0, m) === sn.slice(0, m)))) { o = esc(o); n = esc(n); }
+    if (c.kind === 'changed' && (looks(o) === looks(n) || so === sn || (so.endsWith('…') && sn.endsWith('…') && so.slice(0, m) === sn.slice(0, m) && (so.includes('<U+') || sn.includes('<U+'))))) { o = esc(o); n = esc(n); } // (a mark in it only: Arabic cut alike read as \u0645\u0631…)
     const value = c.kind === 'changed' ? `${shownText(String(o))} → ${shownText(String(n))}` : shownText(String(c.kind === 'added' ? n : o));
     // (the path's hidden characters shown -- a zero-width key read as "" -- and cut, as its values are)
     // (escaped as the path's own JSON string escapes, \u200b, as the worker writes \u202e: as <U+200B> it read as a key of that text)
@@ -2872,6 +2875,7 @@ window.addEventListener('keydown', (e) => {
 function closePanel(id) {
   const p = $(id), inside = p.contains(document.activeElement);
   p.hidden = true; syncPressed();
+  if (id === 'transformpanel' && jqStop) jqStop(); // (× too: as Escape)
   // (its combobox collapsed with it: Escape left aria-expanded true over a hidden list)
   if (id === 'search') { $('searchinput').setAttribute('aria-expanded', 'false'); $('searchinput').removeAttribute('aria-activedescendant'); }
   if (!inside) return;
