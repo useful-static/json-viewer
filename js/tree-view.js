@@ -181,7 +181,7 @@ export function createTree(container, opts = {}) {
       // (shown as keys and values are: a U+202E drew "gnp.exe" as "exe.png")
       if (desc && desc.hint && !isOpen) { const h = document.createElement('span'); h.className = 'tree-hint'; h.textContent = showHidden(String(desc.hint).replace(/\r\n|[\n\r\u2028\u2029]/g, '⏎')); el.append(h); }
       if (hasChildren) toggle.addEventListener('click', (ev) => { ev.stopPropagation(); toggleRow(parts, desc, childIndex, seg); });
-      el.addEventListener('click', () => { if (parts && desc) { pendingRow = null; cursorRow = row; selectedPath = partsKey(parts); const r = rowInfo(row); selAt = r ? placeOf(r) : null; onSelect(parts, desc); render(); } });
+      el.addEventListener('click', () => { if (parts && desc) { moves++; pendingRow = null; cursorRow = row; selectedPath = partsKey(parts); const r = rowInfo(row); selAt = r ? placeOf(r) : null; onSelect(parts, desc); render(); } });
       // (not on the toggle -- its two clicks toggled it already: two quick taps
       // of ▾ ended folded; the row itself is always re-rendered by then -- each
       // click renders -- so its target is checked, not whether it is in the page)
@@ -250,8 +250,12 @@ export function createTree(container, opts = {}) {
     if (r.desc && r.parts) { pendingRow = null; selectedPath = partsKey(r.parts); selAt = placeOf(r); onSelect(r.parts, r.desc); render(); }
     else if (!r.seg.root && !r.seg.single) { pendingRow = row; fetchWindow(r.seg.path, r.seg.parts, Math.floor(r.childIndex / WINDOW) * WINDOW, WINDOW); }
   }
+  // (moves by the user -- a key, a click: a selection asked for before one,
+  // and found after it, does not undo it -- select)
+  let moves = 0;
   function goTo(row) {
     if (!model.totalRows) return;
+    moves++;
     cursorRow = Math.min(model.totalRows - 1, Math.max(0, row));
     ensureVisible(cursorRow);
     selectRow(cursorRow);
@@ -267,6 +271,18 @@ export function createTree(container, opts = {}) {
     const now = Date.now();
     typed = now - typedAt > 700 ? ch : typed + ch; typedAt = now;
     const want = typed.toLocaleLowerCase(), n = model.totalRows;
+    // (an array's children are their indexes, fetched or not: digits go to that
+    // one -- the rows not fetched were passed over, "123456" ended at $[56])
+    if (/^\d+$/.test(typed)) {
+      const r0 = rowInfo(cursorRow);
+      const own = r0 && r0.parts && expanded.get(partsKey(r0.parts));
+      const holder = own && own.type === 'array' && !(r0.desc && r0.desc.type !== 'array') ? own : r0 && !r0.seg.root ? expanded.get(r0.seg.path) : null;
+      if (holder && holder.type === 'array') {
+        const k = Number(typed);
+        if (k < holder.size) { const row = rowIndexForPath(model, holder.path, k); if (row != null) goTo(row); }
+        return;
+      }
+    }
     // (from the next row for a first letter -- the same letter again goes on -- from this one as the word grows;
     // rows not fetched yet are passed over, at most 5,000 looked at)
     const from = typed.length === 1 ? cursorRow + 1 : cursorRow;
@@ -350,8 +366,13 @@ export function createTree(container, opts = {}) {
     },
     // (quiet: the tree marks it, no onSelect -- an edit renamed the selected key, the caret stays where it is typed)
     async select(parts, { quiet = false } = {}) {
+      const moves0 = moves;
       const loc = await query.locate(parts);
       if (!loc) return null;
+      // (the user moved while it was looked for -- End pressed as a 10M-item
+      // array showed, the load's selection of the top came after and undid it:
+      // theirs stands)
+      if (moves !== moves0) return loc.desc;
       if (!expanded.has('') && rootDesc) expanded.set('', entryFor([], rootDesc, 0, null));
       // (an ancestor's own place in its parent: the step before it -- a.index
       // is the next step's place inside it)

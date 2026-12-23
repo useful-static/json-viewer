@@ -280,7 +280,12 @@ async function toggleEdit(ev) {
       try { applyParsed(await reparse(lf), lf, { fromEdit: true, keepTree: true, sameText: true }); } // (its line ends only)
       catch (err) { tell(err.message); }
     }
+    // (a key or a click while it fills -- a large document's editor came 190 ms
+    // after it showed: Ctrl+F's "item" ended "m" typed into the document)
+    let acted = false; const act = () => { acted = true; };
+    document.addEventListener('keydown', act, true); document.addEventListener('pointerdown', act, true);
     const filled = code.setText(state.text);
+    filled.finally(() => { document.removeEventListener('keydown', act, true); document.removeEventListener('pointerdown', act, true); });
     if (code.setDiagnostics) code.setDiagnostics(state.errors); // (marked from the start: a document opened with errors had none in the editor until a key was pressed)
     $('edit').setAttribute('aria-pressed', 'true');
     setEditLabel();
@@ -292,7 +297,7 @@ async function toggleEdit(ev) {
       if (d && state.selectedParts.length && !hadCR) { code.selectRange(d.start, d.start); code.scrollToOffset(d.start); }
       // (not on a touch screen when a document opens: each raised its keyboard
       // over half of it; Edit pressed is asked for, and focused)
-      if (ev || !matchMedia('(pointer: coarse)').matches) code.focus();
+      if (!acted && (ev || !matchMedia('(pointer: coarse)').matches)) code.focus();
       mark('jp:edit-filled');
     }
   } else {
@@ -423,7 +428,7 @@ function selectNode(parts, desc) {
   else if (desc) { if (code.clearSelection) code.clearSelection(); else code.selectRange(desc.start, desc.start); }
   // (past the part of a long line shown: said where -- line 1 was marked, the node 19 MB along it, unsaid)
   // (once a line, not at each key: ten arrow moves were ten messages, each read out)
-  if (desc && parts.length && !code.isEditor && code.lineCol) { const lc = code.lineCol(desc.start); if (lc.col > CODE_LINE_CAP && capTold !== lc.line) { capTold = lc.line; tell(`it is at line ${lc.line.toLocaleString()}, column ${lc.col.toLocaleString()} — past the ${CODE_LINE_CAP.toLocaleString()} characters of the line shown` + (state.kind === 'yaml' ? '' : ': Format splits the line'), 8000); } else if (lc.col <= CODE_LINE_CAP) capTold = -1; }
+  if (desc && parts.length) tellPastCap(desc.start);
   showPath(parts);
   if (state.tableView) tableTo(parts);
   if (state.graphView && !graph.select(parts)) refreshGraph(); // (marked; drawn again, with it, when it is not drawn)
@@ -752,6 +757,16 @@ async function loadText1(text, opts) {
 // (JSON as it is often copied: in a Markdown code fence, behind an XSSI
 // guard ")]}'", or as a JSONP call -- read as CSV, as YAML, as broken; the
 // wrapping taken off and said, the JSON inside opened)
+// (past the part of a long line shown: said where -- line 1 was marked, the
+// node 19 MB along it, unsaid; a problem clicked there too. Once a line, not
+// at each key: ten arrow moves were ten messages, each read out. Format
+// splits a line of a valid document; a broken one's, Repair)
+function tellPastCap(offset) {
+  if (code.isEditor || !code.lineCol) return;
+  const lc = code.lineCol(offset);
+  if (lc.col > CODE_LINE_CAP && capTold !== lc.line) { capTold = lc.line; tell(`it is at line ${lc.line.toLocaleString()}, column ${lc.col.toLocaleString()} — past the ${CODE_LINE_CAP.toLocaleString()} characters of the line shown` + (state.kind === 'yaml' ? '' : state.hasError ? ': Repair, then Format, splits the line' : ': Format splits the line'), 8000); }
+  else if (lc.col <= CODE_LINE_CAP) capTold = -1;
+}
 let lintClick = 0;
 let unwrapNote = null; // (an unwrapped paste's note, said with a conversion's: the CSV one was overwritten)
 function unwrapPasted(text) {
@@ -772,7 +787,7 @@ const loadPasted = (text) => {
   if (un) text = un.text;
   unwrapNote = un ? `${un.what} left out` : null;
   // (a table whose header has no ":" is a table, whatever its cells say: a cell "disk: low" made a log CSV YAML)
-  const yaml = !(looksLikeCsv(text) && !/:|^\s*(?:-\s|#|---|%)/.test(text.slice(0, text.indexOf('\n') >>> 0))) && looksLikeYaml(text); // (the box's own text: a document pasted on the page is the clipboard's)
+  const yaml = !(looksLikeCsv(text) && !/:|^\s*(?:-\s|#|---|%|[?!&*|>@`])/.test(text.slice(0, text.indexOf('\n') >>> 0))) && looksLikeYaml(text); // (the box's own text: a document pasted on the page is the clipboard's)
   // (by the load's own number: a CSV's original is the JSON it became, and
   // "the original is the typed text" missed it)
   const p = loadText(text, { yaml, csv: !yaml && looksLikeCsv(text), jsonl: !yaml }), g = loadGen;
@@ -781,7 +796,7 @@ const loadPasted = (text) => {
 // (a table converted to JSON says so)
 function toldFrom(f) {
   const also = unwrapNote ? ` — ${unwrapNote}` : ''; unwrapNote = null;
-  if (f.kind === 'JSON Lines') { tell(`JSON Lines: ${f.rows.toLocaleString()} line${f.rows === 1 ? '' : 's'} read as an array${also}`); return; }
+  if (f.kind === 'JSON Lines') { tell(`JSON Lines: ${f.rows.toLocaleString()} line${f.rows === 1 ? '' : 's'} read as an array${f.broken ? ` — ${f.broken.toLocaleString()} not a whole JSON value, kept as ${f.broken === 1 ? 'its' : 'their'} text` : ''}${also}`); return; }
   if (f.kind === 'JSON text sequence') { tell(`JSON text sequence: ${f.rows.toLocaleString()} record${f.rows === 1 ? '' : 's'} read as an array${also}`); return; }
   tell(`converted from ${f.kind}: ${f.rows.toLocaleString()} row${f.rows === 1 ? '' : 's'}, ${f.columns} column${f.columns === 1 ? '' : 's'}${also}`);
 }
@@ -816,7 +831,7 @@ function renderLint() {
         if (!e2) { tell('the problems changed with the edit — the list is new'); return; }
         off = e2.offset;
       }
-      code.scrollToOffset(off); code.selectRange(off, off + 1);
+      code.scrollToOffset(off); code.selectRange(off, off + 1); capTold = -1; tellPastCap(off);
     });
     return li;
   }));
@@ -1373,30 +1388,48 @@ function asLoaded(t, { bom = false } = {}) {
 // (each line end as it was; the "]" alone off the end, with the line end
 // added before it when the file had no final one -- "[1,2]\n[3,4]\n" lost
 // its last "]")
-function jsonlBack(t, endNl, wrapped = null) {
+function jsonlBack(t, endNl) {
   t = t.replace(/\s*$/, '').slice(0, -1);
   if (!endNl) t = t.replace(/\r?\n$/, '');
   const parts = t.split(/(\r?\n)/); // (lines at even places, their ends between)
-  let last = -1;
-  for (let i = 0; i < parts.length; i += 2) if (parts[i].trim()) { if (last < 0) parts[i] = parts[i].replace(/^(\s*)\[/, '$1'); last = i; }
-  for (let i = 0; i < last; i += 2) if (parts[i].trim()) parts[i] = parts[i].replace(/,(\s*)$/, '$1');
-  // (a broken line, kept as its text: written back as it came)
-  if (wrapped) for (const k of wrapped) if (2 * k < parts.length) { try { const s = JSON.parse(parts[2 * k]); if (typeof s === 'string') parts[2 * k] = s; } catch { /* edited: left */ } }
+  let last = -1, open = false;
+  for (let i = 0; i < parts.length; i += 2) {
+    if (!parts[i].trim()) continue;
+    if (last < 0) parts[i] = parts[i].replace(/^(\s*)\[/, '$1');
+    else if (open) parts[i] = parts[i].replace(/^,/, ''); // (the comma put after a line kept as its text)
+    else parts[last] = parts[last].replace(/,(\s*)$/, '$1');
+    open = isOpenLine(parts[i]);
+    if (open) { parts[i] = JSON.parse(parts[i] + '"'); if (/\r$/.test(parts[i]) && /^\r/.test(parts[i + 1] || '')) parts[i] = parts[i].slice(0, -1); } // (a line kept as its text: written back as it came -- its CR in it, once: the editor's line ends made CRLF again)
+    last = i;
+  }
   return parts.join('');
+}
+// a line jsonlToJson (worker) kept as its text: a string from its first
+// column never closed on it -- no line of JSON Lines is one
+function isOpenLine(l) {
+  if (l[0] !== '"') return false;
+  for (let i = 1; i < l.length; i++) { const c = l[i]; if (c === '\\') i++; else if (c === '"') return false; }
+  return true;
 }
 // an edited JSON Lines document, as lines again when each value is still on
 // its own line (it was saved as the wrapper JSON, "[{…},\n{…}\n]", .json)
+// (a line kept as its text is one of them, as it came; laid out again --
+// "[" then a line end, Format's -- is not: its values one a line no more;
+// the file's line ends as it had them: the editor's are LF)
 function editedLines(t) {
-  if (!/^\s*\[/.test(t) || !/\]\s*$/.test(t)) return null;
-  const back = jsonlBack(t, state.jsonlFrom.endNl);
-  let n = 0;
-  try {
-    const all = JSON.parse(t); if (!Array.isArray(all)) return null;
-    for (const l of back.split('\n')) if (l.trim()) { JSON.parse(l); n++; }
-    return n === all.length ? back : null;
-  } catch { return null; }
+  if (!/^\s*\[[^\r\n]/.test(t) || !/\]\s*$/.test(t)) return null;
+  const ls = t.replace(/\s*$/, '').slice(0, -1).split(/\r?\n/).filter((l) => l.trim());
+  let open = false;
+  for (let i = 0; i < ls.length; i++) {
+    let l = i === 0 ? ls[i].replace(/^\s*\[/, '') : open ? ls[i].replace(/^,/, '') : ls[i];
+    open = isOpenLine(l);
+    if (open) continue;
+    if (i < ls.length - 1) l = l.replace(/,\s*$/, ''); // (the comma put on a line whole: every one but the last)
+    try { JSON.parse(l); } catch { return null; }
+  }
+  return jsonlBack(state.crlf && !t.includes('\r') ? t.replace(/\n/g, '\r\n') : t, state.jsonlFrom.endNl);
 }
-function doDownload() { if (!haveDoc()) return; keptText = currentText(); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs))) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + jsonlBack(state.jsonlAs, state.jsonlFrom.endNl, state.jsonlFrom.wrapped), 'application/x-ndjson', `${docBase()}.${ext}`); return; } { const l = state.jsonlAs != null && state.kind !== 'yaml' && !state.hasError ? editedLines(currentText()) : null; if (l != null) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + l, 'application/x-ndjson', `${docBase()}.${ext}`); return; } } if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + (/\.yml(?:\.gz)?$/i.test(docName() || '') ? '.yml' : '.yaml')); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else { const ext = (/\.(jsonc|json5)(\.gz)?$/i.exec(docName() || '') || [])[1]; saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.' + (ext && state.hasError ? ext.toLowerCase() : 'json')); } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
+function doDownload() { if (!haveDoc()) return; keptText = currentText(); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs))) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + jsonlBack(state.jsonlAs, state.jsonlFrom.endNl), 'application/x-ndjson', `${docBase()}.${ext}`); return; } { const l = state.jsonlAs != null && state.kind !== 'yaml' ? editedLines(currentText()) : null; if (l != null) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + l, 'application/x-ndjson', `${docBase()}.${ext}`); return; } } if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + (/\.yml(?:\.gz)?$/i.test(docName() || '') ? '.yml' : '.yaml')); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else { const ext = (/\.(jsonc|json5)(\.gz)?$/i.exec(docName() || '') || [])[1]; saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.' + (ext && state.hasError ? ext.toLowerCase() : 'json')); } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
 // the document in the other language: a JSON one as YAML (worker: yaml.js
 // jsonToYaml; numbers as written, an exponent as YAML 1.1 reads it too), a YAML one as the JSON it converts to
 async function doExportYaml() {
@@ -2206,7 +2239,7 @@ async function doShelfSave() {
   const name = $('shelfname').value.trim() || 'document';
   // (a JSON Lines file unedited: its lines, as Download writes them -- reopened it was a .json array)
   const asJsonl = state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs));
-  try { const kept = currentText(); await shelfSave(name, asJsonl ? jsonlBack(state.jsonlAs, state.jsonlFrom.endNl, state.jsonlFrom.wrapped) : asLoaded(kept), asJsonl ? 'jsonl' : state.kind, { bom: asJsonl ? !!state.jsonlFrom.bom : !!state.bom }); keptText = kept; tell('saved to shelf'); refreshShelf(); } catch (err) { tell('shelf: ' + shelfError(err)); }
+  try { const kept = currentText(); await shelfSave(name, asJsonl ? jsonlBack(state.jsonlAs, state.jsonlFrom.endNl) : asLoaded(kept), asJsonl ? 'jsonl' : state.kind, { bom: asJsonl ? !!state.jsonlFrom.bom : !!state.bom }); keptText = kept; tell('saved to shelf'); refreshShelf(); } catch (err) { tell('shelf: ' + shelfError(err)); }
 }
 
 // -- theme / help / tell ---------------------------------------------------

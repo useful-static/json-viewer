@@ -26,7 +26,7 @@ export const csvDelimiterOfName = (name) => {
 
 // the delimiter of a table: the one of , ; TAB seen most in its first row
 // (outside quotes), comma when none is
-export function sniffDelimiter(text) {
+export function sniffDelimiter(text, pipe = false) {
   const n = { ',': 0, ';': 0, '\t': 0, '|': 0 };
   let q = false;
   for (let i = 0; i < text.length; i++) {
@@ -36,7 +36,7 @@ export function sniffDelimiter(text) {
     else if (!q && ch in n) n[ch]++;
   }
   // (| only when none of the others is in it: "a|b|c" was one column)
-  if (n['|'] && !n[','] && !n[';'] && !n['\t']) return '|';
+  if (pipe && n['|'] && !n[','] && !n[';'] && !n['\t']) return '|';
   return n['\t'] > n[','] && n['\t'] >= n[';'] ? '\t' : n[';'] > n[','] ? ';' : ',';
 }
 
@@ -120,10 +120,10 @@ function cellJSON({ v, q }) {
 // (Excel's first line "sep=;": the delimiter, not the header -- it was read
 // as {"sep=": "a"}, the real header a row)
 const SEP_LINE = /^\uFEFF?sep=([^\p{L}\p{N}\p{Z}\s"\u{10000}-\u{10FFFF}]|\t)\r?\n/iu; // (one code unit: an emoji split a surrogate pair; ¦ § · kept) // (a delimiter: "sep=x" over "xylophone" is a one-column table's header)
-export function csvToJson(text, delim) {
+export function csvToJson(text, delim, pipe = false) {
   const sep = SEP_LINE.exec(text);
   if (sep) { text = text.slice(sep[0].length); if (delim === undefined) delim = sep[1]; }
-  if (delim === undefined) delim = sniffDelimiter(text);
+  if (delim === undefined) delim = sniffDelimiter(text, pipe);
   let keys = null, rows = 0;
   const out = [];
   const taken = new Set();
@@ -189,7 +189,7 @@ export function looksLikeCsv(text) {
   // (nor a comment: "// config\n{...}" -- JSONC -- read as a table of it)
   // (comments, then JSON: "// config\n{...}" -- JSONC; "//host/share,1" is a table)
   // (a quoted cell then a delimiter -- pandas QUOTE_ALL, R's write.csv -- a table; a JSON string alone, not)
-  if (!s || (s[0] === '"' && !/^"(?:[^"]|"")*"[ \t]*[,;\t|][ \t]*(?:"|[^\s,;|])/.test(s)) || startsAsJson(s)) return false;
+  if (!s || (s[0] === '"' && !/^"(?:[^"]|"")*"[,;\t](?:"|[^\s,;])/.test(s)) || startsAsJson(s)) return false;
   const delim = sniffDelimiter(s);
   let rows;
   try { rows = readRows(s, delim, 20); } catch { return false; }

@@ -541,27 +541,50 @@ function lineWhole(l) {
 function isJsonScalar(l) { try { const v = JSON.parse(l); return v === null || typeof v !== 'object'; } catch { return false; } }
 function jsonlToJson(t) {
   // (the comma at the end of the value before: a problem's column is the file's too)
-  const out = t.split('\n'); let n = 0, last = -1;
-  // (a line not whole -- brackets or a string left open -- kept as its text, a
-  // string, and said at its line: the parser read the lines after it into it,
-  // "4 lines read" over a tree of 2)
-  const wrapped = [], bad = []; let at = 0;
+  // (a line not whole -- brackets or a string left open -- kept as its text:
+  // an unterminated string from its first column, which the parser ends at
+  // the line's end, its problem said there. The lines after it were read
+  // into it -- "4 lines read" over a tree of 2. In the text, not beside it:
+  // every parse of it -- an edit, Back, a CR file's -- says it again; the
+  // comma after it on the next line, not in it)
+  const out = t.split('\n'); let n = 0, last = -1, lastOpen = false, broken = 0;
   for (let i = 0; i < out.length; i++) {
-    const cr = /\r$/.test(out[i]), body = cr ? out[i].slice(0, -1) : out[i];
-    if (body.trim() && !lineWhole(body)) {
-      out[i] = JSON.stringify(body) + (cr ? '\r' : '');
-      wrapped.push(i);
-      if (bad.length < 1000) bad.push({ message: `line ${i + 1} is not a whole JSON value — kept as its text (a string here)`, line: i + 1, col: 1, offset: at + 1, severity: 'error' });
-    }
-    at += out[i].length + 1 + (out[i].trim() ? 1 : 0); // (with the "[" or "," that goes on it)
     if (!out[i].trim()) continue;
-    if (last < 0) out[i] = '[' + out[i]; else out[last] = out[last].replace(/(\r?)$/, ',$1');
-    last = i; n++;
+    const cr = /\r$/.test(out[i]), body = cr ? out[i].slice(0, -1) : out[i];
+    const open = !lineWhole(body);
+    let pre = '';
+    if (last < 0) pre = '['; else if (lastOpen) pre = ','; else out[last] = out[last].replace(/(\r?)$/, ',$1');
+    if (open) { out[i] = JSON.stringify(out[i]).slice(0, -1); broken++; } // (its CR in it, escaped: a raw one is a problem of its own)
+    out[i] = pre + out[i];
+    last = i; lastOpen = open; n++;
   }
   // (its line ends kept; a file ending in one: "]" on the line after, not after a blank line)
   const joined = out.join('\n');
-  const text = /\n$/.test(joined) ? joined + ']' : joined + (t.includes('\r\n') ? '\r\n]' : '\n]');
-  return { text, values: n, wrapped, bad };
+  const text = /\n$/.test(joined) ? joined + ']' : joined + (t.includes('\r\n') && !lastOpen ? '\r\n]' : '\n]');
+  return { text, values: n, broken };
+}
+// a JSON text sequence (RFC 7464) as one array: each record from its mark
+// to the next -- pretty-printed, a scalar -- the marks outside strings put as
+// "[" and "," in their places (a problem's place is the file's), an empty
+// record's as a space. null for one record or none: the marks dropped
+function seqToJson(t) {
+  const marks = []; let s = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t.charCodeAt(i);
+    if (s) { if (c === 92) i++; else if (c === 34 || c === 10) s = false; continue; } // (a raw newline ends a broken string, as the parser does)
+    if (c === 34) s = true; else if (c === 0x1e) marks.push(i);
+  }
+  let out = '', prev = 0, rows = 0;
+  const parts = [];
+  for (let k = 0; k < marks.length; k++) {
+    const m = marks[k], to = k + 1 < marks.length ? marks[k + 1] : t.length;
+    const empty = !t.slice(m + 1, to).trim();
+    parts.push(t.slice(prev, m), empty ? ' ' : rows++ ? ',' : '[');
+    prev = m + 1;
+  }
+  if (rows < 2) return null;
+  parts.push(t.slice(prev)); out = parts.join('');
+  return { text: out + ']', rows };
 }
 // (whole signatures, with the bytes no text has: "RIFF,size" and "GIF8,x"
 // were CSV, "%PDF is…" text)
@@ -641,29 +664,21 @@ function binaryKind(b) {
   if (b.length > 2 && b[0] === 0x78 && [0x01, 0x5e, 0x9c, 0xda].includes(b[1]) && b.subarray(0, 64).some((x) => x < 9 || (x > 13 && x < 32 && x !== 27))) return 'zlib-compressed (only gzip is unpacked here)';
   return null;
 }
-// (a JSON Lines file's broken lines, said first: the parser saw strings there)
-function withLines(res, y) {
-  const bad = y && y.from && y.from.bad;
-  if (!bad || !bad.length) return res;
-  const errors = [...bad, ...(res.errors || [])];
-  return { ...res, ok: false, errors, errorsTotal: (res.errorsTotal ?? (res.errors || []).length) + bad.length, hasError: true };
-}
 async function convertIn(data, t) {
   // (JSON text sequences, application/json-seq: each record after a U+001E -- dropped, one unit a line)
   // (and one record alone, or pretty-printed ones: the marks dropped all the same)
   const seq = !data.csv && !data.yaml && t.charCodeAt(0) === 0x1e;
   // (each record from its mark to the next -- pretty-printed or a scalar:
   // the marks put as "[" and "," in their places, so a problem's place is the file's)
-  if (seq && t.indexOf('\u001e', 1) < 0) return { text: t.slice(1) }; // (one record alone: itself, as before)
-  if (seq) { const rows = t.split('\u001e').length - 1; return { text: '[' + t.slice(1).replace(/\u001e/g, ',') + ']', from: { kind: 'JSON text sequence', rows } }; }
+  if (seq) { const q = seqToJson(t); if (q) return { text: q.text, from: { kind: 'JSON text sequence', rows: q.rows } }; t = t.replace(/^\u001e/gm, ''); } // (one record, or marks only at the start: as before -- the marks dropped, JSON Lines if lines)
   if (data.jsonl && !data.csv && !data.yaml && looksLikeJsonl(t, !!data.jsonlHint)) {
     const bom = t.charCodeAt(0) === 0xfeff, c = jsonlToJson(bom ? t.slice(1) : t);
     if (c.text.length > MAX_TEXT) throw new Error(`JSON Lines: as JSON, ${tooLarge(c.text.length)}`);
-    return { text: c.text, from: { kind: 'JSON Lines', rows: c.values, bom, endNl: /\n$/.test(t), wrapped: c.wrapped, bad: c.bad } }; // (its BOM and final line end: Download writes it back as it was)
+    return { text: c.text, from: { kind: 'JSON Lines', rows: c.values, bom, endNl: /\n$/.test(t), broken: c.broken } }; // (its BOM and final line end: Download writes it back as it was)
   }
   if (seq) return { text: t };
   if (data.csv) {
-    const c = csvToJson(t, typeof data.csv === 'string' ? data.csv : undefined);
+    const c = csvToJson(t, typeof data.csv === 'string' ? data.csv : undefined, !!data.csvPipe); // (| sniffed in an opened file only: a pasted markdown table or shell line was one)
     if (c.text.length > MAX_TEXT) throw new Error(`CSV: as JSON, ${tooLarge(c.text.length)}`);
     return { text: c.text, from: { kind: c.delim === '\t' ? 'TSV' : 'CSV', rows: c.rows, columns: c.columns } };
   }
@@ -767,7 +782,7 @@ const handle = async (e) => {
       // text goes back with the tree)
       const y = await convertIn(e.data, e.data.text);
       const runs = wasmParse.runs, t0 = performance.now();
-      const res = withLines(parseResult(y ? y.text : e.data.text), y);
+      const res = parseResult(y ? y.text : e.data.text);
       const wasm = wasmParse.runs > runs;
       send({ id, ...(y ? { text: y.text, from: y.from } : null), ...res, parser: wasm ? 'wasm' : 'js', parseMs: Math.round(performance.now() - t0), parseSteps: wasm ? wasmParse.steps : null });
     } else if (cmd === 'load') {
@@ -810,10 +825,10 @@ const handle = async (e) => {
       // (and a table, by its text, as a paste's)
       // (only for a path that says nothing of its kind: a .json served as text/csv is JSON)
       const asCsv = !e.data.csv && e.data.sniff && (/^text\/(csv|tab-separated-values)$/.test(fetchType) ? !(startsAsJson(t) && jsonish(t)) && (fetchType.endsWith('values') ? '\t' : true) : looksLikeCsv(t)); // (the delimiter last: '\t' && x was x, the tab lost)
-      const y = await convertIn(asCsv ? { ...e.data, csv: asCsv } : { ...e.data, ...(e.data.csv && startsAsJson(t) && jsonish(t) ? { csv: false } : null), jsonl: e.data.sniff || e.data.jsonlHint || (e.data.csv && startsAsJson(t)) } /* (a .csv of JSON lines: lines, as a .txt) */, t); // (a .csv whose text is JSON: JSON, as a fetch's -- it became [] of no rows)
+      const y = await convertIn(asCsv ? { ...e.data, csv: asCsv } : { ...e.data, ...(e.data.csv && startsAsJson(t) && jsonish(t) ? { csv: false } : null), jsonl: e.data.sniff || e.data.jsonlHint || (e.data.csv && startsAsJson(t)), csvPipe: true } /* (a .csv of JSON lines: lines, as a .txt) */, t); // (a .csv whose text is JSON: JSON, as a fetch's -- it became [] of no rows)
       if (y) { t = y.text; utf8 = null; }
       const runs = wasmParse.runs, t1 = performance.now();
-      const res = withLines(parseResult(t, { utf8 }), y);
+      const res = parseResult(t, { utf8 });
       const wasm = wasmParse.runs > runs;
       send({ id, text: t, encoding, badBytes, bom, ...(y ? { from: y.from } : null), ...(fetchFinal ? { finalUrl: fetchFinal } : null), ...res, parser: wasm ? 'wasm' : 'js', readMs: Math.round(t1 - t0), parseMs: Math.round(performance.now() - t1), parseSteps: wasm ? wasmParse.steps : null });
     } else if (cmd === 'edit') {

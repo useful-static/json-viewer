@@ -326,7 +326,8 @@ export function createCode(container, opts = {}) {
       if (line.length > LINE_CAP) {
         const more = document.createElement('span');
         more.className = 'code-more';
-        more.textContent = ` … +${(line.length - LINE_CAP).toLocaleString()} more characters (Format splits it into lines)`;
+        // (Format's advice where the rest holds more than one value: one long string -- 50 MB of it -- Format does not split; a MB looked at)
+        more.textContent = ` … +${(line.length - LINE_CAP).toLocaleString()} more characters` + (/[,{}[\]]/.test(line.slice(LINE_CAP, LINE_CAP + 1e6)) ? ' (Format splits it into lines)' : '');
         code.append(more);
       }
       el.addEventListener('click', (ev) => {
