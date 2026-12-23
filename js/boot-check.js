@@ -9,6 +9,7 @@
 (function () {
   function show() {
     if (window.__jpStarted || document.getElementById('bootfail')) return;
+    var w = document.getElementById('bootwait'); if (w) w.remove();
     var p = document.createElement('p');
     p.id = 'bootfail'; p.className = 'updatenote'; p.setAttribute('role', 'alert');
     // (a browser without what the app needs -- Worker, WebAssembly: said as
@@ -23,6 +24,19 @@
     p.appendChild(b);
     (document.body || document.documentElement).appendChild(p);
   }
+  // (still loading -- a slow first visit, 20 s on a slow line: the page
+  // looked ready and its buttons did nothing, unsaid. Said after a moment, or
+  // at once when one is pressed; gone when the app starts)
+  function waiting() {
+    if (window.__jpStarted || document.getElementById('bootfail') || document.getElementById('bootwait') || !document.body) return;
+    var p = document.createElement('p');
+    p.id = 'bootwait'; p.className = 'updatenote'; p.setAttribute('role', 'status');
+    p.textContent = 'json.place is starting — its files are still loading';
+    document.body.appendChild(p);
+    var t = setInterval(function () { if (window.__jpStarted || document.getElementById('bootfail')) { clearInterval(t); p.remove(); } }, 250);
+  }
+  setTimeout(waiting, 1500);
+  document.addEventListener('click', function (e) { if (!window.__jpStarted && e.target && e.target.closest && e.target.closest('button, [role="button"], a[href], select')) waiting(); }, true);
   // (module scripts run before load; a moment more for a slow one)
   window.addEventListener('load', function () { setTimeout(show, 1500); });
 })();

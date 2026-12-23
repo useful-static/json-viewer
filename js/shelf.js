@@ -80,11 +80,19 @@ async function tx(mode, fn, stores = STORE) {
 // saves of one name in one millisecond are two documents, not one.)
 // (id: an Undo puts a document back under its own -- two tabs' Undo of one
 // delete wrote two copies; the same key twice is one)
+// (saved to the shelf: asked to be kept from the browser's eviction under
+// storage pressure -- not asked, the shelf and the offline copy could go
+// unsaid. Once a page; the browser may say no or ask)
+let persistAsked = false;
+function askPersist() {
+  if (persistAsked) return; persistAsked = true;
+  try { const s = globalThis.navigator && navigator.storage; if (s && s.persisted && s.persist) s.persisted().then((p) => p || s.persist()).catch(() => {}); } catch { /* (none here) */ }
+}
 export async function shelfSave(name, text, kind = 'json', { bom = false, savedAt = Date.now(), id: keep = null } = {}) { // (savedAt: an Undo of a delete puts back its own date)
   const id = keep || (name || 'document') + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
   const doc = { id, name: name || 'document', text, kind, savedAt, ...(bom ? { bom: true } : {}) }; // (a BOM file's mark kept: reopened, Download wrote it without)
   await tx('readwrite', ([d, m]) => { m.put(metaOf(doc)); return d.put(doc); }, [STORE, META]);
-  changed();
+  changed(); askPersist();
   return id;
 }
 // Saved in place of the same document -- its name (by same()), kind, BOM and
@@ -106,7 +114,7 @@ export async function shelfSaveReplacing(name, text, kind = 'json', { bom = fals
       m.put(metaOf(doc)); d.put(doc);
     };
   }, [STORE, META]);
-  changed();
+  changed(); askPersist();
   return { id, replaced };
 }
 // (names, kinds, dates: no text read)
