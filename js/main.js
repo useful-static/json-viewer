@@ -274,8 +274,10 @@ function rememberMode(read) { try { localStorage.setItem(MODE_KEY, read ? 'read'
 function onEditClick() { rememberMode(state.editMode); toggleEdit(true); }
 let entering = false; // an editor is being created: a second enter must not make another
 let yamlNoted = -1; // (the loadGen the read-only notice was said for)
+const roNote = () => `a document past ${fmtBytes(EDIT_DEFAULT_MAX)} opens read-only — Edit to edit it anyway`;
 const yamlSlowText = () => `a YAML document past ${fmtBytes(YAML_EDIT_DEFAULT_MAX)} opens read-only: an edit that makes a parse error converts all of it again (seconds per key) — Edit to edit anyway`;
 async function toggleEdit(ev) {
+  if (!state.editMode) hideTell(roNote()); // (Edit pressed: "opens read-only" stood over the editor)
   preRepair = null; // (edits since: Ctrl+Z would drop them)
   if (!state.editMode) {
     if (entering) return;
@@ -658,7 +660,7 @@ function applyParsed(res, text, opts = {}) {
   // (once a document: Format and Ctrl+Z said it again over their own words)
   else if (!opts.fromEdit && !state.editMode && state.kind === 'yaml' && state.len > YAML_EDIT_DEFAULT_MAX && state.len <= EDIT_DEFAULT_MAX && editByDefault() && yamlNoted !== loadGen) { yamlNoted = loadGen; tell(yamlSlowText(), 8000); }
   // (JSON past the editor's size: read-only, said as YAML's is -- only the Edit button's tooltip said it; not over a load's own note)
-  else if (!opts.fromEdit && !state.editMode && state.kind !== 'yaml' && state.len > EDIT_DEFAULT_MAX && editByDefault() && yamlNoted !== loadGen && $('tell').hidden) { yamlNoted = loadGen; tell(`a document past ${fmtBytes(EDIT_DEFAULT_MAX)} opens read-only — Edit to edit it anyway`, 6000); }
+  else if (!opts.fromEdit && !state.editMode && state.kind !== 'yaml' && state.len > EDIT_DEFAULT_MAX && editByDefault() && yamlNoted !== loadGen && $('tell').hidden) { yamlNoted = loadGen; tell(roNote(), 6000); }
 }
 
 // a load's busy line: the status bar's, and the empty card's while it shows --
@@ -888,6 +890,7 @@ function caretNode(h, renamed = false) {
   if (state.graphView && !graph.select(np)) refreshGraph(); // (not drawn: drawn again, with it -- as selectNode)
   if (state.tableView) table.refresh(nearestArray(np)); // (the renamed array's: the old path read "Not an array")
   if (!renamed && !$('insightpanel').hidden) updateInsight(np); // (a rename's: insightFollows reads it)
+  saveView(); // (in the entry, as a tree click's: a reload went back to $)
 }
 // (a click or an arrow in the editor: the node there, after a moment -- the
 // path bar and the tree stayed on the last one; while edits wait, the
@@ -896,9 +899,11 @@ let caretTimer = 0;
 function onCaret() {
   clearTimeout(caretTimer);
   caretTimer = setTimeout(() => {
-    if (!code || !code.isEditor || code.hasChanges() || code.isFilling() || !state.rootDesc) return;
+    if (!code || !code.isEditor || !state.rootDesc) return;
+    // (edits waiting: asked again once they are in -- a click then a key at once left the bar on the old node)
+    if (code.hasChanges() || code.isFilling() || flushing) { onCaret(); return; }
     const gen = loadGen, off = code.selectionFrom ? code.selectionFrom() : code.cursorOffset();
-    ask('atOffset', { offset: off }).then((h) => { if (gen === loadGen && !code.hasChanges()) caretNode(h); }, () => {});
+    ask('atOffset', { offset: off }).then((h) => { if (gen !== loadGen) return; if (code.hasChanges() || flushing) onCaret(); else caretNode(h); }, () => {});
   }, 150);
 }
 function renderLint() {
@@ -907,7 +912,8 @@ function renderLint() {
   // the icons-only bar hides the label, so the count is in the name too
   $('linttoggle').setAttribute('aria-label', n ? `Problems (${n.toLocaleString()})` : 'Problems');
   $('lint').hidden = n === 0 && !state.editMode; // (kept while editing: each pause on a broken state opened it and the text moved down 37 px, and back)
-  $('linttoggle').setAttribute('aria-expanded', String(n > 0 && !$('lintlist').hidden)); // (as shown: "expanded" with the bar hidden and no problems)
+  $('linttoggle').setAttribute('aria-expanded', String(!$('lint').hidden && !$('lintlist').hidden)); // (as shown: the editing bar's "no problems" list is shown too)
+  $('lint').classList.toggle('editing', !!state.editMode); // (one height while editing, whatever the count: each problem's row moved the text) // (as shown: "expanded" with the bar hidden and no problems)
   $('lintlist').replaceChildren(...firstProblems(errs, 200).map((e) => {
     const li = document.createElement('li');
     li.className = 'lint-' + e.severity;
@@ -1645,7 +1651,7 @@ async function doShare() {
   // (said, and the link focused and selected: a blocked clipboard was silent)
   // (a JSON Lines or CSV file goes as its JSON: said -- the one it reached was an array, unsaid; and the link's length)
   // (by what the load read -- a pasted CSV has no name -- and only as it came: edited into an object, it is no array of its lines)
-  const fk = state.jsonlFrom && state.kind !== 'yaml' && state.orig != null && (currentText() === state.orig || sameButCR(currentText(), state.orig)) ? state.jsonlFrom.kind : null;
+  const fk = state.jsonlFrom && state.kind !== 'yaml' && currentText().trimStart().startsWith('[') ? state.jsonlFrom.kind : null; // (still the array it was read as -- Formatted too; edited into an object, not)
   const conv = !fk ? '' : /JSON Lines|sequence/i.test(fk) ? ' — as JSON: its lines as one array' : ' — as JSON: its rows as an array';
   tell(`${copied ? 'link copied' : 'the clipboard is blocked — the link is selected: copy it'} (${url.length.toLocaleString()} characters)${conv}`, conv ? 10000 : undefined);
   $('shareurl').focus(); $('shareurl').setSelectionRange(0, url.length, 'backward'); $('shareurl').scrollLeft = 0; // (selected, its start in sight: the host -- it opened at the payload's tail)
@@ -2698,7 +2704,7 @@ $('lintlist').addEventListener('keydown', (e) => {
   for (const li of l) li.tabIndex = li === l[n] ? 0 : -1;
   l[n].focus();
 });
-$('linttoggle').addEventListener('click', () => { if ($('lint').hidden) { tell('no problems in this document'); return; } /* (none: nothing to fold -- a press then hid the list the next problem made) */ $('lintlist').hidden = !$('lintlist').hidden; $('linttoggle').setAttribute('aria-expanded', String(!$('lintlist').hidden && !$('lint').hidden)); }); // (as shown: no problems, nothing expanded)
+$('linttoggle').addEventListener('click', () => { if ($('lint').hidden) { tell('no problems in this document'); return; } /* (none: nothing to fold -- a press then hid the list the next problem made) */ $('lintlist').hidden = !$('lintlist').hidden; renderLint(); /* (its rows as they are now: opened after a fix, empty until the next edit) */ }); // (as shown: no problems, nothing expanded)
 $('emptyopen').addEventListener('click', () => $('file').click());
 $('emptyurl').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('emptyurlgo').click(); } }); // (Enter in the box: it did nothing)
 $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sample.json' }));

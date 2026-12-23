@@ -169,6 +169,7 @@ button.selpath:hover { text-decoration: underline; }
 @media (max-width: 600px) { .statusbar { flex-wrap: wrap; row-gap: 2px; } .selpath { flex: 1 1 100%; } .status { margin-left: 0; } }
 
 .lint { border-bottom: 1px solid var(--line); background: var(--pane); max-height: min(160px, 25vh); overflow: auto; } /* (at 400% zoom 160 px of 208 left the code 0 high) */
+.lint.editing { height: min(76px, 25vh); max-height: none; } /* (editing: one height, three rows -- each problem's row moved the text as it was typed) */
 .lint ul { margin: 0; padding: 6px 12px; list-style: none; }
 .lint li { cursor: pointer; padding: 2px 0; font-size: 13px; }
 .lint-error { color: var(--err); } .lint-warning { color: var(--warn); }
