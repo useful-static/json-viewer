@@ -130,7 +130,7 @@ export function csvC(c, id) {
   if (id < 0) return '';
   const items = c.type[id] === ARR ? childIds(c, id) : [id];
   // (csv.js: an array of arrays, no object among them -- rows of elements)
-  if (items.length && !items.some((x) => c.type[x] === OBJ) && items.some((x) => c.type[x] === ARR)) return arrayRowsC(c, items);
+  if (items.length && !items.some((x) => c.type[x] === OBJ) && items.some((x) => c.type[x] === ARR && c.count[x])) return arrayRowsC(c, items);
   const cols = [], col = new Map();
   let objectItems = 0, scalars = 0;
   for (let i = 0; i < items.length; i++) {

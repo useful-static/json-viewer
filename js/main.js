@@ -116,7 +116,7 @@ function cellNode({ parts, row, col, index, text, rowsMode }, copy = false) {
   // (a repeated key: its last member, the one the cell shows)
   return { item, at, want: at.length > item.length ? ask('lastParts', { parts: [...at.slice(0, -1).map((p) => (p.index !== undefined || p.nth !== undefined ? p : { key: p.key, nth: 0 })), at[at.length - 1]] }).then((r) => (r && r.parts) || at, () => at) : Promise.resolve(at) };
 }
-const table = createTable($('tablepane'), { query, onCopy: (cell) => {
+const table = createTable($('tablepane'), { query, onCopyEmpty: () => tell('the cell is empty (no such member) — nothing copied'), onCopy: (cell) => {
   // (a string as its text, any other value as its JSON -- as a spreadsheet takes a
   // cell. The text shown is already on the clipboard (table-view.js): written over
   // when the value is read, kept when it is not or the clipboard refuses)

@@ -56,7 +56,7 @@ export function createTable(container, opts = {}) {
   const cache = new Map();
   const inflight = new Set();
   let generation = 0;
-  let shownCols = 0, allCols = 0, rowsMode = false;
+  let shownCols = 0, rowsMode = false;
 
   const head = document.createElement('div');
   head.className = 'table-head';
@@ -82,6 +82,7 @@ export function createTable(container, opts = {}) {
   // (a table to a screen reader: its header a row of column headers, each row
   // and cell placed by its index -- only the rows and columns in view are drawn)
   container.setAttribute('role', 'grid');
+  container.setAttribute('aria-readonly', 'true'); // (a view: its cells are not edited here)
   // (reached by Tab, moved through by the arrows -- a cell the cursor, Enter
   // picks it, Ctrl+C copies it: nothing in the table took the focus)
   container.tabIndex = 0;
@@ -119,13 +120,17 @@ export function createTable(container, opts = {}) {
     e.preventDefault();
     cur = { r: Math.max(0, Math.min(total - 1, r)), c: Math.max(0, Math.min(shownCols - 1, c)) };
     showRow(cur.r);
-    if (colX && colX.length > cur.c + 1) { const L = colX[cur.c], R = colX[cur.c + 1]; if (L < body.scrollLeft) body.scrollLeft = L; else if (R > body.scrollLeft + body.clientWidth) body.scrollLeft = R - body.clientWidth; }
+    if (e.key === 'End' && columns.length > shownCols) body.scrollLeft = body.scrollWidth; /* (the "+N more columns" header in view: End left it off the edge) */
+    else if (colX && colX.length > cur.c + 1) { const L = colX[cur.c], R = colX[cur.c + 1]; if (L < body.scrollLeft) body.scrollLeft = L; else if (R > body.scrollLeft + body.clientWidth) body.scrollLeft = R - body.clientWidth; }
     render();
   });
   // (Copy with no text selected in it: the cursor's cell)
   container.addEventListener('copy', (e) => {
     const sel = getSelection(); if (sel && !sel.isCollapsed && container.contains(sel.anchorNode)) return;
-    const t = cur.r >= 0 ? cellText(cur.r, cur.c) : ''; if (!t || !e.clipboardData) return;
+    const t = cur.r >= 0 ? cellText(cur.r, cur.c) : '';
+    // (a missing member's cell: said -- nothing was, the clipboard keeping what it had)
+    if (!t && cur.r >= 0 && cache.has(cur.r) && opts.onCopyEmpty) { opts.onCopyEmpty(); return; }
+    if (!t || !e.clipboardData) return;
     // (the value itself, read for it -- what the cell shows is cut at 120, its
     // line breaks and tabs marks, a string "null" quoted: those were copied)
     // (the text shown first, now -- a clipboard that refuses a later write kept nothing)
@@ -217,7 +222,7 @@ export function createTable(container, opts = {}) {
       // (a short window is the array's end: a total past it would ask for it again, and again)
       // (past the first TABLE_MAX_COLS: said, in a last header cell)
       const more = (res.columnsTotal || 0) - res.columns.length;
-      shownCols = res.columns.length; rowsMode = !!res.rowsMode; allCols = Math.max(res.columnsTotal || 0, res.columns.length);
+      shownCols = res.columns.length; rowsMode = !!res.rowsMode;
       columns = more > 0 ? res.columns.concat(`+${more.toLocaleString()} more columns — Export CSV has all`) : res.columns; total = res.rows.length < WINDOW ? Math.min(res.total, from + res.rows.length) : res.total;
       // (an empty array: said -- an empty grid of one "value" column was all)
       const empty = from === 0 && res.total === 0 && columns.length > 0;
@@ -235,7 +240,7 @@ export function createTable(container, opts = {}) {
       tall.size(total * ROW_H); // (first: the header's padding reads the body's scrollbar)
       if (fresh) rebuildHead();
       if (pendingRow >= 0 && note.hidden) { const r = pendingRow; pendingRow = -1; showRow(r); }
-      if (note.hidden) { container.setAttribute('aria-rowcount', String(total + 1)); container.setAttribute('aria-colcount', String(allCols)); } else { container.removeAttribute('aria-rowcount'); container.removeAttribute('aria-colcount'); }
+      if (note.hidden) { container.setAttribute('aria-rowcount', String(total + 1)); container.setAttribute('aria-colcount', String(shownCols)); /* (the columns in it: 1500 said, 1000 reachable -- the rest are the grid's description) */ } else { container.removeAttribute('aria-rowcount'); container.removeAttribute('aria-colcount'); }
       render();
     }).catch(() => inflight.delete(key));
   }
@@ -286,7 +291,7 @@ export function createTable(container, opts = {}) {
           c.style.gridColumnStart = String(j + 1);
           c.style.gridRowStart = '1';
           c.textContent = cell;
-          c.title = cell;
+          c.title = cell; /* (cut as shown; Enter or Ctrl+C gives the whole value) */
           cells.push(c);
         }
         el.replaceChildren(...cells);

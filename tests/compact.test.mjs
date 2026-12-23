@@ -98,6 +98,12 @@ test('compact tree = parse() on repeated keys, small and large objects', () => {
 });
 
 test('compact tree = parse() on scalars and empties', () => { for (const s of scalars) check(s, JSON.stringify(s)); });
+// (rows of no elements: the table's "value" column, so the CSV's -- [[],[]] came out as null rows)
+test('CSV of arrays with no elements: a value column of [], as the table', () => {
+  for (const s of ['[[],[]]', '[[], 1]', '[[1,2],[],null,[3]]']) check(s, s);
+  assert.equal(toCSV(parse('[[],[]]').root), 'value\n[]\n[]\n');
+  assert.equal(toCSV(parse('[[1,2],[],null,[3]]').root).split('\n')[0], 'column 1,column 2');
+});
 
 // the four white-space chars, mixed, between every token (and line starts after \n and \r\n)
 test('compact tree = parse() with tabs, CR and LF between tokens', () => {

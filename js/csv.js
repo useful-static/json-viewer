@@ -16,7 +16,8 @@
 export function toCSV(node) {
   if (!node) return '';
   const items = node.type === 'array' ? node.children : [node];
-  const rowsMode = items.length > 0 && !items.some((el) => el.type === 'object') && items.some((el) => el.type === 'array');
+  // (rows of no elements -- [[],[]] -- not rows: the table's "value" column, [] each; the CSV said null)
+  const rowsMode = items.length > 0 && !items.some((el) => el.type === 'object') && items.some((el) => el.type === 'array' && el.children.length);
   const columns = rowsMode ? arrayColumns(items) : discoverColumns(items);
   const lines = [columns.map(csvHeader).join(',')];
   for (const el of items) {
