@@ -12,7 +12,7 @@
      both ways, short of 4.5 -- WCAG 1.4.3) */
   --accent-text: #f47e81; --accent-strong: #c42b30;
   /* (an input's edge: --line was 1.3:1 on the panel, not told apart; 3:1) */
-  --edge: color-mix(in srgb, var(--ink-dim) 70%, var(--panel));
+  --edge: color-mix(in srgb, var(--ink-dim) 80%, var(--panel)); /* (3:1 on the page's ground too: 70% was 2.93:1 there) */
   /* the editor's selection and its line's tint: 20% read 1.08:1 at 10% here */
   --cm-sel: color-mix(in srgb, var(--accent) 20%, transparent); --cm-active: var(--sel);
 }
@@ -77,7 +77,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 #morebtn[aria-expanded="true"] { border-color: var(--accent); background: var(--accent-soft); }
 /* a grid, so a phone's folded controls fit without scrolling */
 .morepanel { position: fixed; z-index: 30; display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 4px; padding: 6px;
-  width: max-content; max-width: min(440px, calc(100vw - 16px)); max-height: calc(100vh - 72px); overflow-y: auto;
+  width: max-content; max-width: min(440px, calc(100vw - 16px)); max-height: calc(100vh - 72px); overflow-y: auto; scroll-padding-block: 6px; /* (an item scrolled to: its focus ring whole) */
   background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
 .morepanel[hidden] { display: none; }
 .morepanel button { justify-content: flex-start; text-align: left; background: transparent; border-color: transparent; padding: 6px 10px; }
@@ -169,7 +169,7 @@ button.selpath:hover { text-decoration: underline; }
 @media (max-width: 600px) { .statusbar { flex-wrap: wrap; row-gap: 2px; } .selpath { flex: 1 1 100%; } .status { margin-left: 0; } }
 
 .lint { border-bottom: 1px solid var(--line); background: var(--pane); max-height: min(160px, 25vh); overflow: auto; } /* (at 400% zoom 160 px of 208 left the code 0 high) */
-.lint.editing { height: min(76px, 25vh); max-height: none; } /* (editing: one height, three rows -- each problem's row moved the text as it was typed) */
+.lint.editing { height: min(76px, 15vh); max-height: none; } /* (15vh: at 400% zoom 25vh left the code two lines) */ /* (editing: one height, three rows -- each problem's row moved the text as it was typed) */
 .lint ul { margin: 0; padding: 6px 12px; list-style: none; }
 .lint li { cursor: pointer; padding: 2px 0; font-size: 13px; }
 .lint-error { color: var(--err); } .lint-warning { color: var(--warn); }
@@ -271,7 +271,8 @@ button.selpath:hover { text-decoration: underline; }
   .cm-editor .cm-content ::selection { background: Highlight; color: HighlightText; }
   .code-row.selected, .tree-row.selected, .table-row.table-row.selected, .results li.active, .results li:hover { background: Highlight; color: HighlightText; forced-color-adjust: none; }
   .code-row.selected *, .tree-row.selected *, .table-row.selected *, .results li.active * { color: HighlightText; }
-  button[aria-pressed="true"], button[aria-expanded="true"] { outline: 2px solid Highlight; } /* (an open menu's button: only its background had changed) */
+  button[aria-pressed="true"], button[aria-expanded="true"] { outline: 2px dashed Highlight; outline-offset: -4px; } /* (an open menu's button: only its background had changed) (dashed, inside: the focus ring solid outside -- the two looked alike) */
+  button[aria-pressed="true"]:focus-visible, button[aria-expanded="true"]:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; box-shadow: none; border: 2px dashed Highlight; }
   /* (the editor's matches: tints the mode drops) */
   .cm-editor .cm-searchMatch { outline: 2px solid Highlight; }
   .cm-editor .cm-selectionMatch { outline: 1px dashed CanvasText; }
@@ -285,7 +286,7 @@ button.selpath:hover { text-decoration: underline; }
 }
 
 /* M2: table view */
-.table { display: flex; flex-direction: column; overflow: hidden; }
+.table { display: flex; flex-direction: column; overflow: hidden auto; } /* (a note taller than the pane at 400% zoom: scrolled to, not cut) */
 .table-head { display: grid; overflow: hidden; flex: none; border-bottom: 1px solid var(--line); background: var(--toolbar); font-weight: 600; font-size: 12px; }
 .table-th { padding: 4px 8px; border-right: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: pre; } /* (pre: "   x" and "x", "a  b" and "a b" kept apart) */
 .table-body { flex: 1; min-height: 0; overflow: auto; position: relative; }

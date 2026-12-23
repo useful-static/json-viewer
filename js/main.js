@@ -1751,13 +1751,17 @@ async function runSearch(q) {
 }
 
 // -- M2 insight / table / schema / export ----------------------------------
+// (chosen from a menu -- Tools, More -- by keyboard: the focus into the view, not back on the menu's button, 10 Tabs away)
+const fromMenu = () => { const a = document.activeElement; return !!(a && a.closest && a.closest('.menu-panel, #morepanel')); };
 function toggleTable() {
+  const menu = fromMenu();
   state.tableView = !state.tableView;
   if (state.tableView) state.graphView = false;
   $('tablepane').hidden = !state.tableView;
   $('graphpane').hidden = true;
   $('tree').hidden = state.tableView || state.graphView;
   if (state.tableView) tableTo(state.selectedParts || []); // (its row marked again)
+  if (menu) setTimeout(() => $(state.tableView ? 'tablepane' : 'tree').focus(), 0); // (after the menu closes, its button focused)
   syncPressed(); saveView();
 }
 let insightSeq = 0, insightTimer = 0;
@@ -2427,7 +2431,7 @@ async function runDiff() {
 }
 function toggleGraph() {
   // (the focus with it: from the tree into the graph, and back -- it fell to the page both ways)
-  const a = document.activeElement, fromTree = a && $('tree').contains(a), inGraph = a && $('graphpane').contains(a);
+  const a = document.activeElement, fromTree = a && ($('tree').contains(a) || fromMenu()), inGraph = a && $('graphpane').contains(a);
   state.graphView = !state.graphView;
   if (state.graphView) state.tableView = false;
   $('graphpane').hidden = !state.graphView;
@@ -2579,7 +2583,7 @@ async function doShelfSave() {
 let tellTimer = null;
 // (ms 0: it stays until hideTell(msg) or another message)
 // (a message stays 4 s, one that says what went wrong or what to do 10 s;
-// a pointer over it or the focus in it holds it -- WCAG 2.2.1)
+// a pointer over it holds it; it cannot take the focus, and each is announced -- WCAG 2.2.1)
 let tellMs = 0, tellHeld = false;
 let tellCount = 0;
 function tell(msg, ms0 = /^(could not|fix |bad |no |the |not |wait |repair failed|worker|paste |editing needs|that |too |clipboard)|^\w+: |\b(refused|failed|too large|could not)\b/i.test(msg) ? 10000 : 4000) {
