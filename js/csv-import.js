@@ -27,7 +27,7 @@ export const csvDelimiterOfName = (name) => {
 // the delimiter of a table: the one of , ; TAB seen most in its first row
 // (outside quotes), comma when none is
 export function sniffDelimiter(text) {
-  const n = { ',': 0, ';': 0, '\t': 0 };
+  const n = { ',': 0, ';': 0, '\t': 0, '|': 0 };
   let q = false;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
@@ -35,6 +35,8 @@ export function sniffDelimiter(text) {
     else if (!q && (ch === '\n' || ch === '\r')) break;
     else if (!q && ch in n) n[ch]++;
   }
+  // (| only when none of the others is in it: "a|b|c" was one column)
+  if (n['|'] && !n[','] && !n[';'] && !n['\t']) return '|';
   return n['\t'] > n[','] && n['\t'] >= n[';'] ? '\t' : n[';'] > n[','] ? ';' : ',';
 }
 
@@ -150,9 +152,9 @@ export function csvToJson(text, delim) {
     emit(row);
     return true;
   });
-  if (!rows) return { text: '[]\n', rows: 0, columns: keys ? keys.length : 0 };
+  if (!rows) return { text: '[]\n', rows: 0, columns: keys ? keys.length : 0, delim };
   out.push('}\n]\n');
-  return { text: out.join(''), rows, columns: keys.length };
+  return { text: out.join(''), rows, columns: keys.length, delim };
 }
 
 // Does a pasted text read as a table rather than JSON or YAML? Not when it
@@ -186,7 +188,8 @@ export function looksLikeCsv(text) {
   const s = text.replace(/^﻿/, '').trimStart();
   // (nor a comment: "// config\n{...}" -- JSONC -- read as a table of it)
   // (comments, then JSON: "// config\n{...}" -- JSONC; "//host/share,1" is a table)
-  if (!s || s[0] === '"' || startsAsJson(s)) return false;
+  // (a quoted cell then a delimiter -- pandas QUOTE_ALL, R's write.csv -- a table; a JSON string alone, not)
+  if (!s || (s[0] === '"' && !/^"(?:[^"]|"")*"[ \t]*[,;\t|][ \t]*(?:"|[^\s,;|])/.test(s)) || startsAsJson(s)) return false;
   const delim = sniffDelimiter(s);
   let rows;
   try { rows = readRows(s, delim, 20); } catch { return false; }
