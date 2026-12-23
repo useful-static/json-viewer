@@ -26,7 +26,8 @@ function cutCells(s, max) {
   let out = ''; w = 0;
   for (const g of gs) { const cw = cellW(g); if (w + cw > max - 1) break; w += cw; out += g; }
   // (not inside a hidden character's mark: "a<U+…" -- cut before it, as the table does)
-  out = out.replace(/<U\+[0-9A-F]{0,6}$/, ''); // (only a mark's own start: a "<U+ " typed in the value took all of it)
+  // (back over a mark cut through -- "<", "<U", "<U+00" -- only: a "<U+ " typed in the value took all of it)
+  const lt = out.lastIndexOf('<'); if (lt >= 0 && out.indexOf('>', lt) < 0 && /^<U\+[0-9A-F]{1,6}>/.test(s.slice(lt, lt + 10))) out = out.slice(0, lt);
   return out + '…';
 }
 // a label as the tree shows text: hidden characters by code point, line

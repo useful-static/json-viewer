@@ -643,7 +643,6 @@ function applyParsed(res, text, opts = {}) {
           // (the tree too, quietly -- the caret stays: the bar said $.bb, the tree had none selected and its keyboard row elsewhere)
           tree.select(np, { quiet: true }).catch(() => {});
           if (state.graphView && !graph.select(np)) refreshGraph(); // (not drawn: drawn again, with it -- as selectNode)
-          if (!$('insightpanel').hidden) updateInsight(np);
           if (state.tableView) table.refresh(nearestArray(np)); // (the renamed array's: the old path read "Not an array")
         }, () => {});
       }
@@ -780,10 +779,10 @@ function keepShown() {
   entryDocs.delete(shownEntry);
   // (its edits, if none is saved anywhere, kept as edits: Back brought the
   // text back as if loaded so, and a reload lost it unasked)
-  const dirty = docUnsaved(), orig = dirty ? (typedDoc ? '' : state.orig ?? '') : undefined;
+  const dirty = docUnsaved(), orig = dirty ? (typedDoc ? '' : state.orig ?? '') : undefined, asShelf = shelfOrigSeq === origSeq; // (asShelf: the text the shelf entry opened -- Back to it then read as another)
   // (an edited one kept whatever its size, and dropped last: a 9 MB edit, or
   // one under 8 pastes after it, went unasked)
-  if (text && (dirty || text.length <= ENTRY_MAX)) entryDocs.set(shownEntry, { text, bom: state.bom, kind: state.kind, name: state.name, nameUrl: state.nameUrl, parts: state.selectedParts ? [...state.selectedParts] : [], dirty, orig, pos: posOf.get(shownEntry) ?? shownPos, jsonlAs: state.jsonlAs, jsonlFrom: state.jsonlFrom }); // (and the node selected; a JSON Lines file's lines, for Download)
+  if (text && (dirty || text.length <= ENTRY_MAX)) entryDocs.set(shownEntry, { text, bom: state.bom, kind: state.kind, name: state.name, nameUrl: state.nameUrl, parts: state.selectedParts ? [...state.selectedParts] : [], dirty, orig, asShelf, pos: posOf.get(shownEntry) ?? shownPos, jsonlAs: state.jsonlAs, jsonlFrom: state.jsonlFrom }); // (and the node selected; a JSON Lines file's lines, for Download)
   while (entryDocs.size > ENTRY_KEEP) {
     let drop = null;
     for (const [id, e] of entryDocs) if (!e.dirty) { drop = id; break; }
@@ -1118,6 +1117,7 @@ async function onNav1() {
     if (await asLoad(() => loadText1(kept.text, { yaml: kept.kind === 'yaml', name: kept.name ?? undefined, nameUrl: kept.nameUrl, parts: kept.parts, bom: kept.bom }))) {
       shownEntry = id; posOf.set(id, kept.pos);
       if (kept.dirty) { state.orig = kept.orig; typedDoc = false; keptText = null; } // (still edited: leaving asks)
+      if (kept.asShelf) shelfOrigSeq = origSeq;
       if (kept.jsonlFrom) { state.jsonlAs = kept.jsonlAs; state.jsonlFrom = kept.jsonlFrom; } // (Back to a JSON Lines file: it downloaded as a .json array)
     }
   } else if (frag) {
@@ -1841,8 +1841,9 @@ function renderPreview(p, value) {
   // "@evil/x" read as good.example's while it went to evil)
   else if (p.kind === 'url') {
     // (a password in it shown as …, as the note says it: the link text showed it whole)
-    let pw = ''; try { pw = new URL(p.href).password; } catch { /* (no URL) */ }
-    const a = document.createElement('a'); a.href = p.href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = pw ? cutLink(p.href).replace(':' + pw + '@', ':…@') : cutLink(p.href); wrap.append(a); /* (the … after cutLink: it writes the link as the browser does, one put in before was %E2%80%A6) */
+    // (masked in the URL before cutLink: it decodes "%E5%AF%86" to 密 -- the password matched no more -- and cuts a long one through)
+    let shown = p.href; try { const m = new URL(p.href); if (m.password) { m.password = 'PW0MASK0PW'; shown = m.href; } } catch { /* (no URL) */ }
+    const a = document.createElement('a'); a.href = p.href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = cutLink(shown).replace(':PW0MASK0PW@', ':…@'); wrap.append(a); /* (the … after cutLink: put in before, it was %E2%80%A6) */
     // (a name before an @ -- https://paypal.com@evil.example/ -- is a sign-in,
     // not the site: the site said, as the browser goes to it)
     // (a name that does not decode -- %E0%A4%A -- shown as written: the note was dropped)
