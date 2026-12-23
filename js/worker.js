@@ -697,6 +697,7 @@ async function convertIn(data, t) {
 // items was stopped, blamed on a pattern it had not
 const UNIQUE_MS = 100000; // (uniqueItems: 100,000 distinct strings took 52 s, and finished; under the page's 120 s request limit -- at 120 s that came first, "worker timeout")
 const VALIDATE_MS = 30000, SMALL_DOC = 20 * 1048576; // (up to it apart, so a new load stops it -- in place, a 5.5 MB uniqueItems held a paste 4 minutes; the copy costs, the worker is kept)
+const FAN_MB_IN_PLACE = 500;
 let vWorker = null; // (kept between validations: a new one and its validator loaded each time cost 60 ms)
 let abortGen = 0; // (a validation asked before a new load: not run on the document gone)
 let validating = null; // (the running one's stop: a new load ends it)
@@ -708,8 +709,13 @@ function validateApart(schemaText, doc) {
   // (uniqueItems too: compares every pair -- on 1.7M items the worker never answered again, and every command waited behind it)
   // (true only: "uniqueItems": false, or a property named so, copied 99 MB for nothing; and given 2 minutes -- 100,000 strings take 52 s)
   // (a $ref too -- allOf of two refs to the next, 40 deep, is 2^40 checks: no limit, the page gave up at 2 minutes and the worker ran on)
-  let risky = true, uniq = false, refs = true, fans = true; try { const sj = JSON.parse(schemaText); fans = refFanOut(sj) > REF_FANOUT; const st = JSON.stringify(sj); uniq = /"uniqueItems"\s*:\s*true/.test(st); risky = /"(?:pattern|patternProperties)"\s*:/.test(st); refs = /"\$(?:ref|dynamicRef)"\s*:/.test(st); } catch { /* (the validator says what is wrong with it) */ }
+  let risky = true, uniq = false, refs = true, fans = true, fanOut = Infinity; try { const sj = JSON.parse(schemaText); fanOut = refFanOut(sj); fans = fanOut > REF_FANOUT; const st = JSON.stringify(sj); uniq = /"uniqueItems"\s*:\s*true/.test(st); risky = /"(?:pattern|patternProperties)"\s*:/.test(st); refs = /"\$(?:ref|dynamicRef)"\s*:/.test(st); } catch { /* (the validator says what is wrong with it) */ }
   const small = (compact ? compact.text.length : text.length) < SMALL_DOC;
+  // (each value checked fanOut times, over all of it: past some 2 s in place
+  // -- 4.3 ms a check an MB, 100 anyOf branches over 50 MB ran 57 s and on,
+  // no Stop, every command behind it -- apart, where Stop and the limit are;
+  // its copy, 1.8 s of 50 MB, is then the lesser cost)
+  if (fanOut * (compact ? compact.text.length : text.length) / 1048576 > FAN_MB_IN_PLACE) fans = true;
   // (a large document with only refs: in place, as before -- apart, its copy
   // doubled the time of a 54 MB one; a small one apart, its limit below)
   // (refs that multiply -- each $defs entry two $refs to the next, 30 deep --

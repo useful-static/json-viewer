@@ -165,7 +165,7 @@ test('dates in years 0-99 preview; census ties keep document order', () => {
   assert.deepEqual(c.values.map((v) => v.value), ['1', '"a"', 'true', '"1"', 'null']);
 });
 
-test('schema: every document validates against its own schema; linear in depth; past the budget a sample, said', async () => {
+test('schema: every document validates against its own schema; linear in depth; a million values and more all read', async () => {
   const Ajv = (await import('../vendor/ajv2020.mjs')).default;
   const { toPlain } = await import('../js/tree-query.js');
   const self = (t) => { const root = parse(t).root; const fn = new Ajv({ allErrors: true, strict: false, ownProperties: true }).compile(inferDocumentSchema(root)); return fn(toPlain(root)) || fn.errors.map((e) => e.instancePath + ' ' + e.message).join('; '); };
@@ -173,8 +173,8 @@ test('schema: every document validates against its own schema; linear in depth; 
     assert.equal(self(t), true, t);
   let s = '1'; for (let i = 0; i < 400; i++) s = `[${s},"x"]`;
   const t0 = performance.now(); inferSchema(parse(s).root); assert.ok(performance.now() - t0 < 1000);
-  const big = inferSchema(parse('[' + Array.from({ length: 200 }, (_, i) => i).join(',') + ']').root, { budget: 10, sample: 5 });
-  assert.match(big.$comment, /sample/);
+  // (a sample's schema -- past a million values, 50 items an array -- failed the string at the end)
+  assert.equal(self('[' + Array.from({ length: 1100000 }, (_, i) => i).join(',') + ',"late",{"k":1}]'), true);
 });
 
 test('detectKind: a JWT has an object header and claims -- "W10.W10.x" (two []) is not one', () => {

@@ -818,7 +818,12 @@ function unwrapPasted(text) {
 function openOwnShare(text) {
   let u; try { u = new URL(String(text).trim()); } catch { return false; }
   if (u.origin !== location.origin || u.pathname !== location.pathname || !readShareFragment(u.hash)) return false;
-  if (u.hash === location.hash) { location.hash = ''; }
+  // (the link open now: said -- its hash set to '' and back made two entries,
+  // the second's cancelled run left the address bare, and a reload lost it)
+  if (u.search === location.search && u.hash === location.hash) { tell('that share link is the one open'); return true; }
+  // (another query -- an old ?path=, or this page on a ?src= -- the link in
+  // full: its hash alone kept this page's query, two documents in one address)
+  if (u.search !== location.search) { location.assign(u.href); return true; }
   location.hash = u.hash; // (a navigation: its own entry, opened by hashchange as a link is)
   return true;
 }
@@ -1549,6 +1554,7 @@ async function doShare() {
 }
 function newDoc() {
   pasteTyped = false;
+  $('urlwarn').hidden = true; // (a bad link's card stayed on New's start page; a card wanted after -- not kept, ask first -- is set after this)
   // (a Format or Repair still running is of the document cleared: it must not
   // put that document back; nor may Share/Schema/Validate read it)
   const push = !navigating && !!state.rootDesc;
@@ -1646,7 +1652,7 @@ async function updateInsight(parts) {
   body.append(fineText('reading…')); // (a blank panel while it worked)
   let ins, cen, sch;
   // (a recovered tree's schema is a guess, as the Schema panel says)
-  const schemaAsk = state.hasError ? Promise.resolve({ text: '(fix the syntax errors first — the tree is a guess)' }) : ask('schema', { parts }).catch((err) => ({ text: `(${err.message})` }));
+  const schemaAsk = state.hasError && !yamlValuesOnly() ? Promise.resolve({ text: '(fix the syntax errors first — the tree is a guess)' }) : ask('schema', { parts }).catch((err) => ({ text: `(${err.message})` }));
   try { [ins, cen, sch] = await Promise.all([ask('inspect', { parts }), ask('census', { parts }), schemaAsk]); } // (a schema it cannot write: said in its place)
   catch (err) { if (my === insightSeq) body.textContent = err.message; return; }
   if (my !== insightSeq) return; // (a later selection's sections are the ones shown: two quick moves stacked both)
@@ -1673,7 +1679,7 @@ async function updateInsight(parts) {
   }
   const ss = document.createElement('div'); ss.className = 'insight-sec';
   const sh = document.createElement('h3'); sh.textContent = 'Schema (this node)'; ss.append(sh);
-  const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = sch.text; ss.append(pre);
+  const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.tabIndex = 0; pre.setAttribute('aria-label', 'Schema of this node'); pre.textContent = sch.text; ss.append(pre); // (focusable as it scrolls: it had no name)
   body.append(ss);
 }
 // a list item that acts on a click -- and on Enter or Space, focused by Tab
@@ -1773,7 +1779,7 @@ function renderPreview(p, value) {
     if (u && (u.username || u.password)) { let name = u.username; try { name = decodeURIComponent(name); } catch { /* (as written) */ } wrap.append(fineText(`goes to ${u.host} — the “${plainName(name)}${u.password ? ':…' : ''}@” before it is a sign-in name, not the site`)); }
   }
   else if (p.kind === 'jwt') {
-    const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.textContent = JSON.stringify({ header: p.header, payload: p.payload }, null, 2);
+    const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.tabIndex = 0; pre.setAttribute('aria-label', 'Decoded token'); pre.textContent = JSON.stringify({ header: p.header, payload: p.payload }, null, 2);
     // (decoded, not checked: said, and alg "none" -- a token anyone can make)
     const note = fineText(typeof p.header.alg === 'string' && p.header.alg.toLowerCase() === 'none' ? 'decoded only — alg "none": this token is unsigned, anyone can make one' : 'decoded only — the signature is not checked');
     wrap.append(pre, note);
@@ -1801,8 +1807,8 @@ async function toggleSchema() {
 async function inferSchema(asked) {
   const p = $('schemapanel');
   // (a recovered tree's schema is a guess -- a key "]" made up, members lost)
-  if (!p.hidden && state.rootDesc && state.hasError) { $('schematext').value = ''; if (asked) tell('fix the syntax errors before inferring a schema'); }
-  else if (!p.hidden && state.rootDesc) { const gen = loadGen, seq = schemaSeq; try { const r = await work('inferring the schema…', 'schema', { parts: [] }, { quiet: !asked }); /* (after a pause in typing: not said -- the bar is off while typing) */ if (gen === loadGen && seq === schemaSeq) $('schematext').value = r.text; } catch (err) { if (gen === loadGen && seq === schemaSeq) $('schematext').value = ''; tell(err.message); } } // (refused: the last document's schema stayed in the box; an edit since: its own is coming)
+  if (!p.hidden && state.rootDesc && state.hasError && !yamlValuesOnly()) { $('schematext').value = ''; if (asked) tell('fix the syntax errors before inferring a schema'); }
+  else if (!p.hidden && state.rootDesc) { const gen = loadGen, seq = schemaSeq; try { const r = await work('inferring the schema…', 'schema', { parts: [] }, { quiet: !asked }); if (asked && state.hasError && gen === loadGen) tell(YAML_GUESS.slice(1, -1)); /* (a .inf: described as the null it is read as) */ /* (after a pause in typing: not said -- the bar is off while typing) */ if (gen === loadGen && seq === schemaSeq) $('schematext').value = r.text; } catch (err) { if (gen === loadGen && seq === schemaSeq) $('schematext').value = ''; tell(err.message); } } // (refused: the last document's schema stayed in the box; an edit since: its own is coming)
   else if (!p.hidden) $('schematext').value = '';
 }
 async function downloadSchema() {
@@ -1845,7 +1851,7 @@ async function validateOnce() {
   await flushEdits(); // the worker validates its copy: give it the last keystrokes
   // (a verdict on a document with syntax errors is on the tree recovered from
   // it -- a guess: "{"a": , "b": 1}" said "$.a must be integer", as Schema says)
-  if (state.hasError) { const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = 'fix the syntax errors before validating — the tree is a guess at what was meant'; box.append(li); return; } // (in the list, where its verdict goes: a passing message went unseen)
+  if (state.hasError && !yamlValuesOnly()) { const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = 'fix the syntax errors before validating — the tree is a guess at what was meant'; box.append(li); return; } // (in the list, where its verdict goes: a passing message went unseen)
   let r;
   // (a Stop while it runs: a pattern that backtracks held it 30 s, nothing to end it but a new document)
   // (in an item of the list -- a button in a <ul> is no list's; offered only once
@@ -1866,6 +1872,7 @@ async function validateOnce() {
     if (r.formats) box.append(fineLi('"format" is not checked — draft 2020-12 makes it an annotation'));
     if (r.unknown && r.unknown.length) box.append(fineLi(`not keywords of draft 2020-12, so not checked: ${r.unknown.map((k) => JSON.stringify(k)).join(', ')}${r.unknownMore ? ` and ${r.unknownMore.toLocaleString()} more` : ''} — a misspelling?`));
     if (r.proto) box.append(fineLi('a schema property named "__proto__" is not checked by this validator'));
+    if (state.hasError) box.append(fineLi(YAML_GUESS)); // (a .inf validated as its null)
   };
   if (r.valid) { box.append(fineLi('✓ valid against the schema')); notes(); announce('valid against the schema'); return; }
   box.append(fineLi(`${r.total.toLocaleString()} error${r.total === 1 ? '' : 's'}${r.total > r.errors.length ? ` (the first ${r.errors.length} shown)` : ''}`)); announce(box.lastChild.textContent);
@@ -2775,8 +2782,8 @@ async function checkVersion(soon = false) {
   if (Date.now() - versionAsked < (soon === true ? 60 * 1000 : 10 * 60 * 1000)) return;
   versionAsked = Date.now();
   let live; try { const r = await fetch('./version.txt', { cache: 'no-store' }); if (!r.ok) return; live = (await r.text()).trim(); } catch { return; }
-  if (!/^[0-9a-f]{16}$/.test(live) || live === myVersion) return;
-  updateNote();
+  if (!/^[0-9a-f]{16}$/.test(live) || live === myVersion || live === versionDismissed) return;
+  updateNote(live);
   if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistration().then((reg) => reg && reg.update()).catch(() => {});
 }
 document.addEventListener('visibilitychange', checkVersion);
@@ -2801,7 +2808,9 @@ addEventListener('beforeprint', () => {
   document.documentElement.classList.add('printing-doc');
 });
 addEventListener('afterprint', () => { document.documentElement.classList.remove('printing-doc'); $('printdoc').textContent = ''; });
-function updateNote() {
+// (dismissed: not said again for that version -- the next command a minute on brought it back)
+let versionDismissed = null;
+function updateNote(live) {
   if ($('updatenote')) return;
   const p = document.createElement('p');
   p.id = 'updatenote'; p.className = 'updatenote'; p.setAttribute('role', 'status');
@@ -2809,7 +2818,7 @@ function updateNote() {
   const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Reload';
   b.addEventListener('click', () => location.reload());
   const x = document.createElement('button'); x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label', 'Dismiss');
-  x.addEventListener('click', () => p.remove());
+  x.addEventListener('click', () => { versionDismissed = live; p.remove(); });
   p.append(b, x);
   document.body.append(p);
 }

@@ -41,6 +41,20 @@ function esc(s) {
 // in one -- ending the line, its closers and comma aside. Where the cut
 // falls: in a string or not, from the line's start to it; that string's end
 // found by its quote)
+// (the length of the line Format gives the string at from..e: two spaces a
+// level open before it, its key's '"key": ' if it has one, and a comma)
+function formattedLen(line, from, e) {
+  let depth = 0, s = false;
+  for (let i = 0; i < from; i++) { const c = line.charCodeAt(i); if (s) { if (c === 92) i++; else if (c === 34) s = false; } else if (c === 34) s = true; else if (c === 91 || c === 123) depth++; else if (c === 93 || c === 125) depth--; }
+  let key = 0, k = from - 1;
+  while (k >= 0 && /\s/.test(line[k])) k--;
+  if (line[k] === ':') {
+    k--; while (k >= 0 && /\s/.test(line[k])) k--;
+    if (line.charCodeAt(k) === 34) { let j = k - 1; for (; j >= 0; j--) { if (line.charCodeAt(j) !== 34) continue; let b = 0, q = j - 1; while (q >= 0 && line.charCodeAt(q) === 92) { b++; q--; } if (b % 2 === 0) break; } if (j >= 0) key = k - j + 1 + 2; }
+  }
+  const lead = /^\s*/.exec(line)[0].length; // (the levels open on lines before: this line's indent)
+  return lead + 2 * Math.max(0, depth) + key + (e - from + 1) + 1;
+}
 function splitHelps(line) {
   let s = false, from = -1; // (from: where the string open at the cut began)
   for (let i = 0; i < LINE_CAP; i++) { const c = line.charCodeAt(i); if (s) { if (c === 92) i++; else if (c === 34) s = false; } else if (c === 34) { s = true; from = i; } }
@@ -61,7 +75,10 @@ function splitHelps(line) {
     if (line[a] === ':') { s = false; e = a; continue; } // (a key: its value next)
     const rest = line.slice(e + 1);
     // (a string short enough for a line of its own: Format moves it there, and the rest with it)
-    return e - from < LINE_CAP - 100 || rest.length > 1000 || !/^[\s,\]}]*$/.test(rest);
+    // (its line after Format: the indent of its depth, its key, the string and a
+    // comma -- 100 allowed for all but the string, a 200-character key or 60
+    // levels went past the cap and were still told so)
+    return formattedLen(line, from, e) < LINE_CAP || rest.length > 1000 || !/^[\s,\]}]*$/.test(rest);
   }
   return true;
 }

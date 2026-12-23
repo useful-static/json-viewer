@@ -181,7 +181,7 @@ export function createGraph(container, opts = {}) {
       // size and place the document's own -- the drawn siblings said 198 of 198 for item 601 of 1000)
       if ((n.type === 'object' || n.type === 'array') && drawn > 0) g.setAttribute('aria-expanded', 'true');
       { const pl = links.find((l) => l.target === n.id), par = pl && byId.get(pl.source), sib = pl ? children.get(pl.source) || [] : [n.id], last = n.parts.length ? n.parts[n.parts.length - 1] : null;
-        g.setAttribute('aria-setsize', String(par && typeof par.size === 'number' ? par.size : sib.length)); g.setAttribute('aria-posinset', String(last && last.index !== undefined ? last.index + 1 : sib.indexOf(n.id) + 1)); }
+        g.setAttribute('aria-setsize', String(par && typeof par.size === 'number' ? par.size : sib.length)); g.setAttribute('aria-posinset', String(typeof n.pos === 'number' ? n.pos + 1 : last && last.index !== undefined ? last.index + 1 : sib.indexOf(n.id) + 1)); }
       g.addEventListener('click', () => onSelect(n.parts));
       // (by keyboard too: one Tab stop for the graph -- every node was one,
       // 200 for a large graph -- and the arrows move between nodes; Enter

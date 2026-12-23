@@ -333,9 +333,10 @@ export function graphWalk(t, maxNodes) {
   const want = new Set(); { let p = t.parts.map(norm); for (const s of chain) { p = [...p, norm(s)]; want.add(JSON.stringify(p)); } }
   let owed = want.size;
   const seen = new Map(); // (a node's parts key -> its id: the chain's nodes already drawn)
-  const visit = (node, parts, depth, parentId, label) => {
+  const visit = (node, parts, depth, parentId, label, pos) => {
     const myId = nodes.length, f = t.info(node);
     const n = { id: myId, label, type: f.type, depth, path: formatPath(parts), parts, size: f.size }; // (parts: which of a repeated key, as path cannot say)
+    if (pos !== undefined) n.pos = pos; // (its place among all its siblings: a key's, as an item's index)
     if (f.preview !== undefined) n.preview = f.preview;
     const k = JSON.stringify(parts.map(norm));
     nodes.push(n); seen.set(k, myId); if (want.has(k)) owed--;
@@ -352,7 +353,7 @@ export function graphWalk(t, maxNodes) {
     while (fr.i < fr.kids.length) {
       if (nodes.length + owed >= maxNodes) { truncated = true; break; }
       const ch = t.child(fr.node, fr.kids, fr.i++);
-      const next = visit(ch.node, [...fr.parts, ch.part], fr.depth + 1, fr.id, ch.label);
+      const next = visit(ch.node, [...fr.parts, ch.part], fr.depth + 1, fr.id, ch.label, fr.i - 1);
       if (next) queue.push(next);
     }
     if (truncated) break;
@@ -361,12 +362,12 @@ export function graphWalk(t, maxNodes) {
   let node = t.root, parts = t.parts, id = 0;
   for (let d = 0; d < chain.length; d++) {
     const kids = t.kids(node); if (!kids) break;
-    let found = null;
-    for (let i = 0; i < kids.length; i++) { const ch = t.child(node, kids, i); if (samePart(ch.part, chain[d])) { found = ch; break; } }
+    let found = null, at = 0;
+    for (let i = 0; i < kids.length; i++) { const ch = t.child(node, kids, i); if (samePart(ch.part, chain[d])) { found = ch; at = i; break; } }
     if (!found) break;
     const p = [...parts, found.part], key = JSON.stringify(p.map(norm));
     let cid = seen.get(key);
-    if (cid === undefined) { visit(found.node, p, d + 1, id, found.label); cid = nodes.length - 1; truncated = true; }
+    if (cid === undefined) { visit(found.node, p, d + 1, id, found.label, at); cid = nodes.length - 1; truncated = true; }
     node = found.node; parts = p; id = cid;
   }
   return { nodes, links, truncated };

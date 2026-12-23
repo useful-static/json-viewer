@@ -27,8 +27,45 @@ function noComments(s) {
 // escaped elsewhere: "a\u200cb" read "ab")
 const JOINER_SHOWN = /(?<=(?!\p{Script=Latin})(?:\p{L}|\p{M}|\p{Extended_Pictographic}|\p{Emoji_Modifier}|\ufe0f))[\u200c\u200d](?=(?!\p{Script=Latin})(?:\p{L}|\p{M}|\p{Extended_Pictographic}))/u;
 const shownName = (k) => JSON.stringify(String(k)).replace(/[\u200c\u200d]/g, (c, at, s) => (JOINER_SHOWN.test(s.slice(Math.max(0, at - 2), at + 3)) ? c : '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))).replace(/[\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
-function placed(e) {
+// (the first key under a "properties" with half a surrogate pair)
+const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+function loneKey(s, seen = new Set()) {
+  if (!s || typeof s !== 'object' || seen.has(s)) return null; seen.add(s);
+  if (s.properties && typeof s.properties === 'object' && !Array.isArray(s.properties)) for (const k of Object.keys(s.properties)) if (LONE.test(k)) return k;
+  for (const v of Object.values(s)) { const k = loneKey(v, seen); if (k != null) return k; }
+  return null;
+}
+// (a keyword's place in the schema: "contains" a keyword, not a property
+// named so -- after properties, $defs and the like a segment is a name)
+const NAMED = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas', 'dependentRequired']);
+function underContains(schemaPath) {
+  const seg = String(schemaPath || '').split('/');
+  for (let i = 1; i < seg.length - 1; i++) if (seg[i] === 'contains' && !NAMED.has(seg[i - 1])) return true;
+  return false;
+}
+// (a value at an error's place, for its message: as the document has it)
+function valueAt(doc, ptr) {
+  let v = doc;
+  for (const s of String(ptr).split('/').slice(1)) { if (v == null || typeof v !== 'object') return undefined; const k = s.replace(/~1/g, '/').replace(/~0/g, '~'); if (!Object.prototype.hasOwnProperty.call(v, k)) return undefined; v = v[k]; }
+  return v;
+}
+// (a value said: a string's hidden characters escaped as a key's are; long ones cut)
+function shownValue(v) {
+  let s; try { s = typeof v === 'string' ? shownName(v) : JSON.stringify(v); } catch { s = String(v); }
+  if (s === undefined) s = String(v);
+  return s.length > 80 ? s.slice(0, 79) + '…' : s;
+}
+function placed(e, doc) {
   const p = e.params || {};
+  // (an item checked against "contains" and not matching is no error of its
+  // own: "$.tags[2] must be string" was listed beside "must contain at least 3")
+  if (underContains(e.schemaPath)) return null;
+  // (the constant and the value found: "must be equal to constant" hid a
+  // U+200B at the end of "admin" -- now: equal to "admin", is "admin\u200b")
+  if (e.keyword === 'const' || e.keyword === 'enum') {
+    const want = e.keyword === 'const' ? 'equal to ' + shownValue(p.allowedValue) : 'one of ' + (Array.isArray(p.allowedValues) ? p.allowedValues.slice(0, 5).map(shownValue).join(', ') + (p.allowedValues.length > 5 ? ` (and ${p.allowedValues.length - 5} more)` : '') : 'the allowed values');
+    return { message: `must be ${want}; it is ${shownValue(valueAt(doc, e.instancePath))}`, path: e.instancePath };
+  }
   // (a key failing propertyNames: said and placed by its key -- "$ must match pattern" selected the root)
   if (e.propertyName != null && e.keyword !== 'propertyNames') return { message: `key ${shownName(e.propertyName)} ${e.message}`, path: e.instancePath + '/' + escPtr(e.propertyName) };
   if (e.keyword === 'propertyNames') return null;
@@ -100,6 +137,8 @@ export async function runValidate(schemaText, doc, ready) {
   try { validateFn = ajv.compile(schema); } catch (err) {
     // (100,000 properties: said as a loop or nesting, which it had not)
     if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the schema is too large or nests too deeply for the validator here to compile (it ran out of stack)');
+    // (a key under properties with half a surrogate pair: "URI malformed" was all it said)
+    if (err instanceof URIError) { const k = loneKey(schema); throw new Error(`the validator here cannot compile a property name with half of a surrogate pair${k != null ? ` — ${shownName(k)}` : ''}: describe it under "patternProperties", or leave it out`); }
     // (a $ref elsewhere: not fetched, said so)
     // (a local one, "#/$defs/missing", is not there: no fetching to speak of)
     const ref = /can't resolve reference (\S+)/.exec(String(err && err.message));
@@ -116,7 +155,7 @@ export async function runValidate(schemaText, doc, ready) {
   const valid = validateFn(doc);
   const all = validateFn.errors || [];
   const unknown = unknownKeywords(schema);
-  return { valid, errors: all.map(placed).filter(Boolean).slice(0, SHOWN_ERRORS), total: all.filter((e) => e.keyword !== 'propertyNames').length, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
+  return { valid, errors: all.map((e) => placed(e, doc)).filter(Boolean).slice(0, SHOWN_ERRORS), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
 }
 
 if (typeof WorkerGlobalScope !== 'undefined' && typeof self !== 'undefined' && !self.__jpDocWorker) {

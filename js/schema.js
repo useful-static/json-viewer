@@ -4,19 +4,19 @@
 // types; an object's keys and in how many of its objects each is), and the
 // schema is written from the accumulators. Linear in the document (merging
 // per-item schemas over again was cubic in its depth: 2.4 KB of nested
-// arrays held the worker 15 s). Every member and item is read up to
-// NODE_BUDGET nodes; past it an array's first SAMPLE items, the schema then
-// saying so ($comment). Mixed types become anyOf (integer and number:
+// arrays held the worker 15 s). Every member and item is read: a schema from
+// a sample (the first 50 items of each array past a million values) rejected
+// its own document -- a string at item 1,100,000 of integers -- and reading
+// all of a 52 MB document is 1.6 s, less than parsing it. Mixed types become anyOf (integer and number:
 // number); required is the keys present in every object at that place; a
 // string format only if every string there has it. Pure; reads the tree.
 import { detectKind } from './preview.js';
 
-const SAMPLE = 50;
-const NODE_BUDGET = 1000000;
 // (past it an array's items, an object's members, not described: a schema
 // inferred from 250 nested arrays ran the validator out of stack on the
 // document it came from)
 const INFER_DEPTH = 128;
+const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 
 export function inferDocumentSchema(root, opts = {}) {
   return { $schema: 'https://json-schema.org/draft/2020-12/schema', ...inferSchema(root, opts) };
@@ -24,15 +24,11 @@ export function inferDocumentSchema(root, opts = {}) {
 
 export function inferSchema(node, opts = {}) {
   if (!node) return {};
-  const run = { left: opts.budget ?? NODE_BUDGET, sample: opts.sample ?? SAMPLE, sampled: false };
+  const run = {};
   const acc = newAcc();
   add(acc, node, run);
   const s = write(acc);
-  // (a sample: a member every item seen had may be missing from the rest --
-  // its "required" failed the document it was inferred from)
-  if (run.sampled) dropRequired(s);
   if (run.deep) s.$comment = `nested past ${INFER_DEPTH} levels: deeper values are not described`;
-  if (run.sampled) s.$comment = (s.$comment ? s.$comment + '; ' : '') + `inferred from a sample: past ${(opts.budget ?? NODE_BUDGET).toLocaleString('en')} values, the first ${run.sample} items of each array`;
   return s;
 }
 
@@ -44,7 +40,6 @@ function slot(acc, t, make) {
   return x;
 }
 function add(acc, node, run, depth = 0) {
-  run.left--;
   if (depth >= INFER_DEPTH && (node.type === 'array' || node.type === 'object')) { run.deep = true; slot(acc, 'other', () => ({})); return; }
   switch (node.type) {
     case 'null': slot(acc, 'null', () => ({})); return;
@@ -58,11 +53,7 @@ function add(acc, node, run, depth = 0) {
     }
     case 'array': {
       const x = slot(acc, 'array', () => ({ items: newAcc() }));
-      let k = 0;
-      for (const c of node.children) {
-        if (run.left <= 0 && k >= run.sample) { run.sampled = true; break; }
-        add(x.items, c, run, depth + 1); k++;
-      }
+      for (const c of node.children) add(x.items, c, run, depth + 1);
       return;
     }
     case 'object': {
@@ -83,16 +74,6 @@ function add(acc, node, run, depth = 0) {
     default: slot(acc, 'other', () => ({}));
   }
 }
-// (the schema's own "required" only, by its keywords: a member of the
-// document named "required" -- under properties -- went with it, and its
-// type was no longer checked)
-function dropRequired(s) {
-  if (!s || typeof s !== 'object') return;
-  if (Array.isArray(s.required)) delete s.required;
-  if (s.properties) for (const v of Object.values(s.properties)) dropRequired(v);
-  if (s.items) dropRequired(s.items);
-  if (s.anyOf) for (const v of s.anyOf) dropRequired(v);
-}
 function write(acc) {
   const out = [];
   const num = acc.types.has('number');
@@ -103,9 +84,14 @@ function write(acc) {
     else if (t === 'object') {
       const properties = Object.create(null);
       const required = [];
-      for (const [k, p] of x.props) { properties[k] = write(p.acc); if (p.count === x.n) required.push(k); }
+      // (a key with half a surrogate pair -- "\ud800" -- under properties is a
+      // schema the validator cannot compile, "URI malformed": required only,
+      // its value not described, said)
+      const lone = [];
+      for (const [k, p] of x.props) { if (LONE.test(k)) lone.push(k); else properties[k] = write(p.acc); if (p.count === x.n) required.push(k); }
       const s = { type: 'object', properties };
       if (required.length) s.required = required.sort();
+      if (lone.length) s.$comment = `not described (half of a surrogate pair, which the validator cannot compile under properties): ${lone.slice(0, 5).map((k) => JSON.stringify(k)).join(', ')}${lone.length > 5 ? ` and ${lone.length - 5} more` : ''}`;
       out.push(s);
     } else if (t === 'other') out.push({});
     else out.push({ type: t });
