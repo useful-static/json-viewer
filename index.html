@@ -195,7 +195,7 @@
   <p class="fine">Validate the document against a schema:</p>
   <textarea id="validatetext" class="schemata" placeholder="Paste a JSON Schema…" spellcheck="false"></textarea>
   <div class="emptyrow"><button id="validatebtn" class="primary">Validate</button></div>
-  <ul id="validateerrors" class="results"></ul>
+  <ul id="validateerrors" class="results" role="listbox" aria-label="Validation errors"></ul>
 </div>
 
 <div id="transformpanel" class="search panel" hidden>
@@ -218,7 +218,7 @@
   <p id="diffsource" class="fine" hidden></p>
   <div class="emptyrow"><button id="diffgo" class="primary">Diff</button><button id="difffile">Compare with a file…</button></div>
   <input id="difffilein" type="file" accept=".json,.geojson,.jsonl,.ndjson,.gz,.yaml,.yml,.csv,.tsv,application/json,application/geo+json,application/gzip,application/yaml,text/yaml,text/csv,text/tab-separated-values,text/plain" hidden>
-  <ul id="diffresults" class="results" aria-label="Differences"></ul>
+  <ul id="diffresults" class="results" role="listbox" aria-label="Differences"></ul>
 </div>
 
 <div id="shelfpanel" class="search panel" hidden>

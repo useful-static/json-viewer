@@ -92,9 +92,11 @@ test('diff: a key named like an Object.prototype member is no special case', () 
   assert.deepEqual(diff({ constructor: 1 }, {}).map((x) => x.kind), ['removed']);
 });
 
-test('diffPreview: containers by size, scalars as JSON, capped', () => {
-  assert.equal(diffPreview({ a: 1, b: 2 }), '{2}');
-  assert.equal(diffPreview([1, 2, 3]), '[3]');
+test('diffPreview: containers by size and first members, scalars as JSON, capped', () => {
+  assert.equal(diffPreview({ a: 1, b: 2 }), '{2} a: 1, b: 2');
+  assert.equal(diffPreview([1, 2, 3]), '[3] 1, 2, 3');
+  assert.equal(diffPreview({ id: 2, kids: [1] }), '{2} id: 2, kids: [1]');
+  assert.equal(diffPreview({}), '{0}');
   assert.equal(diffPreview('x'), '"x"');
   assert.equal(diffPreview(null), 'null');
   assert.equal(diffPreview('y'.repeat(100)), '"' + 'y'.repeat(58) + '…');

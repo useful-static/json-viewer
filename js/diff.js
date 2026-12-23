@@ -39,11 +39,22 @@ function plainNumber(n) {
   const digits = m[2] + (m[3] || ''), e = +m[4];
   return shortInt((m[1] ? '-' : '') + digits + '0'.repeat(e - digits.length + 1));
 }
-// a value as one short line: a container by its size, a scalar as JSON (capped)
-export function diffPreview(v) {
+// a value as one short line: a container by its size and its first members, a
+// scalar as JSON (capped) -- {id: 2} moved read "{1}" both sides, the move unseen
+export function diffPreview(v, inner = false) {
   const k = kind(v);
-  if (k === 'array') return `[${v.length}]`;
-  if (k === 'object') return `{${Object.keys(v).length}}`;
+  if (k === 'array' || k === 'object') {
+    const keys = k === 'array' ? null : Object.keys(v), n = k === 'array' ? v.length : keys.length;
+    const head = k === 'array' ? `[${n}]` : `{${n}}`;
+    if (inner || !n) return head;
+    let s = head;
+    for (let i = 0; i < Math.min(n, 8) && s.length < PREVIEW; i++) {
+      const key = k === 'array' ? null : keys[i];
+      s += (i ? ', ' : ' ') + (key == null ? '' : (/^[A-Za-z_$][\w$]*$/.test(key) ? key : JSON.stringify(key)) + ': ') + diffPreview(k === 'array' ? v[i] : v[key], true);
+    }
+    if (n > 8 && s.length < PREVIEW) s += ', …';
+    return s.length > PREVIEW ? cutText(s, PREVIEW - 1) + '…' : s;
+  }
   // (an integer of many trailing zeros -- 1e400 read exactly -- in its short
   // form, the same value: 401 digits filled the line)
   const s = k === 'bigint' ? shortInt(v) : k === 'decimal' ? plainDecimal(v) : Object.is(v, -0) ? '-0' : typeof v === 'number' ? plainNumber(v) : JSON.stringify(v); // (-0 as written: "0 → 1")

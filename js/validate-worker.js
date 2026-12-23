@@ -167,12 +167,13 @@ export async function runValidate(schemaText, doc, ready) {
   const draft = schema && typeof schema === 'object' && typeof schema.$schema === 'string' ? schema.$schema : null;
   if (draft && !/draft\/2020-12\/schema/.test(draft)) {
     const name = /draft-0?(\d+)/.exec(draft) ? `draft-${/draft-0?(\d+)/.exec(draft)[1].padStart(2, '0')}` : /2019-09/.test(draft) ? 'draft 2019-09' : draft;
-    throw new Error(`this schema is ${name}: the validator here reads JSON Schema draft 2020-12 only — change its "$schema", and what differs (items as an array is prefixItems now)`);
+    // (the items hint only where items is an array: said of every draft-07 schema)
+    throw new Error(`this schema is ${name}: the validator here reads JSON Schema draft 2020-12 only — change its "$schema", and what differs${/"items"\s*:\s*\[/.test(JSON.stringify(schema)) ? ' (items as an array is prefixItems now)' : ''}`);
   }
   let validateFn;
   try { validateFn = ajv.compile(schema); } catch (err) {
     // (100,000 properties: said as a loop or nesting, which it had not)
-    if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the schema is too large or nests too deeply for the validator here to compile (it ran out of stack)' + recNote(schema));
+    if (err instanceof RangeError && /call stack/i.test(err.message)) { const loop = refLoop(schema); throw new Error(loop ? `the schema's "$ref" leads back to itself with nothing between (${loop}): it cannot be compiled` : 'the schema is too large or nests too deeply for the validator here to compile (it ran out of stack)' + recNote(schema)); }
     // (a key under properties with half a surrogate pair: "URI malformed" was all it said)
     if (err instanceof URIError) { const k = loneKey(schema); throw new Error(`the validator here cannot compile a property name with half of a surrogate pair${k != null ? ` — ${shownName(k)}` : ''}: describe it under "patternProperties", or leave it out`); }
     // (a $ref elsewhere: not fetched, said so)
@@ -190,11 +191,36 @@ export async function runValidate(schemaText, doc, ready) {
     throw new Error(`schema is invalid: ${parts.join('; ')}${old ? ' — "items" as an array is draft-07\'s form: 2020-12 calls it "prefixItems"' : ''}${recNote(schema)}`);
   }
   if (ready) ready();
-  let valid; try { valid = validateFn(doc); } catch (err) { if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the validator ran out of stack on this document — the schema refers to itself without end (a $ref to itself, with nothing to stop it), or the document nests too deeply for it' + recNote(schema)); throw err; } // ("Maximum call stack size exceeded" alone)
+  // (no $ref in it: not a loop -- 50,000 properties on a flat document were said as one, or as the document's depth)
+  let valid; try { valid = validateFn(doc); } catch (err) { if (err instanceof RangeError && /call stack/i.test(err.message) && !hasRef(schema)) throw new Error(depthOf(doc) < 1000 ? 'the schema is too large for the validator here (it ran out of stack checking it)' : 'the document nests too deeply for the validator here (it ran out of stack)'); if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the validator ran out of stack on this document — the schema refers to itself without end (a $ref to itself, with nothing to stop it), or the document nests too deeply for it' + recNote(schema)); throw err; } // ("Maximum call stack size exceeded" alone)
   const all = validateFn.errors || [];
   const unknown = unknownKeywords(schema);
   return { valid, errors: shownErrors(all, doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
 }
+
+// (a local $ref chain that comes back to where it began, nothing between: "#/$defs/a → #/$defs/a")
+function refAt(schema, ref) {
+  if (ref === '#') return schema;
+  if (!ref.startsWith('#/')) return undefined;
+  let o = schema;
+  for (const p of ref.slice(2).split('/')) { const k = decodeURIComponent(p).replace(/~1/g, '/').replace(/~0/g, '~'); if (o === null || typeof o !== 'object' || !(k in o)) return undefined; o = o[k]; }
+  return o;
+}
+function refLoop(schema) {
+  const stack = [schema]; let n = 0;
+  while (stack.length && n++ < 100000) {
+    const o = stack.pop();
+    if (o === null || typeof o !== 'object') continue;
+    if (typeof o.$ref === 'string') {
+      const seen = [o.$ref]; let cur = refAt(schema, o.$ref);
+      while (cur && typeof cur === 'object' && typeof cur.$ref === 'string' && seen.length < 50) { if (seen.includes(cur.$ref)) return [...seen, cur.$ref].join(' → '); seen.push(cur.$ref); cur = refAt(schema, cur.$ref); }
+    }
+    for (const v of Object.values(o)) if (v && typeof v === 'object') stack.push(v);
+  }
+  return null;
+}
+function hasRef(schema) { return /"\$(?:ref|dynamicRef|recursiveRef)"\s*:/.test(JSON.stringify(schema)); }
+function depthOf(v) { let max = 0; const st = [[v, 1]]; while (st.length) { const [o, d] = st.pop(); if (d > max) max = d; if (max >= 1000) return max; if (o && typeof o === 'object') for (const x of Object.values(o)) if (x && typeof x === 'object') st.push([x, d + 1]); } return max; }
 
 if (typeof WorkerGlobalScope !== 'undefined' && typeof self !== 'undefined' && !self.__jpDocWorker) {
   self.onmessage = async (e) => {

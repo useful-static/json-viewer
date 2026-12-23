@@ -1815,10 +1815,16 @@ async function updateInsight(parts) {
   body.append(ss);
 }
 // a list item that acts on a click -- and on Enter or Space, focused by Tab
-function actionable(li, fn) {
-  li.tabIndex = 0; li.setAttribute('role', 'button');
+function actionable(li, fn, role = 'button') {
+  li.tabIndex = 0; li.setAttribute('role', role); // ('option' in a listbox: a list of buttons was no list to a reader)
   li.addEventListener('click', fn);
   li.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } });
+}
+// (a dialog's result shown: on a phone the dialog fills the screen -- the node
+// selected under it, unseen; closed then, the list kept for the next opening)
+function showFrom(panel, parts) {
+  tree.select(parts);
+  if (matchMedia('(max-width: 600px)').matches && !$(panel).hidden) { $(panel).hidden = true; syncPressed(); $(state.tableView ? 'tablepane' : state.graphView ? 'graphpane' : 'tree').focus(); tell('shown in the document — its list is kept: open it again for the next'); }
 }
 function rovingRows(rows) {
   rows.forEach((li, i) => {
@@ -2018,10 +2024,10 @@ async function validateOnce() {
     const li = document.createElement('li'); li.className = 'lint-error';
     li.textContent = `${jsonPath(e.parts)} ${shownText(e.message)}`;
     li.title = 'Show in the document';
-    actionable(li, () => tree.select(e.parts)); // (by keyboard too)
+    actionable(li, () => showFrom('schemapanel', e.parts), 'option'); // (by keyboard too)
     box.append(li);
   }
-  rovingRows([...box.querySelectorAll('li[role="button"]')]); // (one Tab stop, the arrows within: 200 errors were 200 Tabs)
+  rovingRows([...box.querySelectorAll('li[role="option"]')]); // (one Tab stop, the arrows within: 200 errors were 200 Tabs)
   notes();
 }
 async function doCSV() {
@@ -2429,11 +2435,11 @@ async function runDiff() {
     // to the node (an added one is not in this document: to its parent)
     const at = c.kind === 'added' ? c.parts.slice(0, -1) : c.parts;
     li.title = c.kind === 'added' ? 'Show where it would be added' : 'Show in the document';
-    actionable(li, () => tree.select(at));
+    actionable(li, () => showFrom('diffpanel', at), 'option');
     box.append(li);
   }
   // (one Tab stop for the list, the arrows within it: 300 rows were 300 Tabs to the next control)
-  rovingRows([...box.querySelectorAll('li[role="button"]')]);
+  rovingRows([...box.querySelectorAll('li[role="option"]')]);
   if (diffOther !== askedOther || $('difftext').value !== askedText) markDiffStale();
 }
 function toggleGraph() {
