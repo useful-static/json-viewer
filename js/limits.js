@@ -110,8 +110,22 @@ function scanRepair(t) {
   return { odd, nulls, undef };
 }
 export function repairNote(before, after) {
-  const a = scanRepair(before), b = scanRepair(after);
-  return { nan: b.odd > a.odd, undef: a.undef && b.nulls > a.nulls };
+  const a = scanRepair(before), b = scanRepair(after), e = endScan(before);
+  return { nan: b.odd > a.odd, undef: a.undef && b.nulls > a.nulls, cut: e.open, comments: e.comments };
+}
+// (the text cut off -- a string, an array or an object still open at its end:
+// Repair closed them, and said only "repaired"; and comments, which it drops)
+function endScan(t) {
+  let depth = 0, inStr = false, comments = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t.charCodeAt(i);
+    if (inStr) { if (c === 92) i++; else if (c === 34) inStr = false; continue; }
+    if (c === 34) inStr = true;
+    else if (c === 123 || c === 91) depth++;
+    else if (c === 125 || c === 93) { if (depth) depth--; }
+    else if (c === 47 && (t.charCodeAt(i + 1) === 47 || t.charCodeAt(i + 1) === 42)) { comments = true; const j = t.indexOf(t.charCodeAt(i + 1) === 47 ? '\n' : '*/', i + 2); if (j < 0) break; i = j; }
+  }
+  return { open: inStr || depth > 0, comments };
 }
 export function matchOutsideStrings(t, re) {
   re.lastIndex = 0;

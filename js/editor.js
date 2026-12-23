@@ -195,7 +195,7 @@ export async function createEditor(container, opts = {}) {
     // (Ctrl+Z past the editor's own history: the page's -- a document a jq
     // Replace put in place of another comes back; the editor's binding took
     // the key whether it undid anything or not)
-    ...(keymap ? [keymap.of([{ key: 'Mod-z', run: (v) => undo(v) || undoBig() || (opts.onUndoPast ? opts.onUndoPast() : false) }])] : []),
+    ...(keymap ? [keymap.of([{ key: 'Mod-z', run: (v) => undone(undo(v) || undoBig()) || (opts.onUndoPast ? opts.onUndoPast() : false) }])] : []),
     // (the page's keys, before basicSetup's: Ctrl+Shift+M opened its lint
     // panel, not Minify; Ctrl+Shift+Z redid on Linux and Mac only -- Windows
     // had Ctrl+Y alone, the help saying Ctrl+Shift+Z)
@@ -325,6 +325,8 @@ export async function createEditor(container, opts = {}) {
     if (opts.onChange) opts.onChange();
     return was;
   }
+  // (the page told of it: "formatted" stood after the Undo put the text back)
+  function undone(r) { if (r && opts.onUndone) opts.onUndone(); return r; }
   function undoBig() { if (!bigUndo) return false; const s0 = bigUndo; bigUndo = null; bigRedo = swapBig(s0); return true; }
   function redoBig() { if (!bigRedo) return false; const s0 = bigRedo; bigRedo = null; bigUndo = swapBig(s0); return true; }
   const clamp = (n) => Math.max(0, Math.min(n, view.state.doc.length));
@@ -433,7 +435,7 @@ export async function createEditor(container, opts = {}) {
     scrollToOffset(off) { if (!filling) view.dispatch({ effects: EditorView.scrollIntoView(clamp(off), { y: 'center' }) }); },
     cursorOffset() { return view.state.selection.main.head; },
     selectionFrom() { return view.state.selection.main.from; }, // (a node's selection starts at it; its end is past it)
-    undo() { return undo(view) || undoBig(); }, // (false: nothing to undo)
+    undo() { return undone(undo(view) || undoBig()); }, // (false: nothing to undo)
     redo() { return redo(view) || redoBig(); },
     focus() { view.focus(); },
     clear() { this.setText(''); },

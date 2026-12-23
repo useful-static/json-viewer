@@ -230,7 +230,7 @@ async function asLoad(fn) {
   // (a fetch still going for an earlier load is cancelled: the worker's queue
   // waits on it; and a jq run on the document being replaced is stopped)
   worker.postMessage({ cmd: 'abortFetch' }); worker.postMessage({ cmd: 'abortValidate' });
-  preRepair = null;
+  setPre(null);
   if (jqStop) jqStop();
   const nav = navLoad; navLoad = false;
   if (!nav) leaving();
@@ -278,7 +278,7 @@ const roNote = () => `a document past ${fmtBytes(EDIT_DEFAULT_MAX)} opens read-o
 const yamlSlowText = () => `a YAML document past ${fmtBytes(YAML_EDIT_DEFAULT_MAX)} opens read-only: an edit that makes a parse error converts all of it again (seconds per key) — Edit to edit anyway`;
 async function toggleEdit(ev) {
   if (!state.editMode) hideTell(roNote()); // (Edit pressed: "opens read-only" stood over the editor)
-  preRepair = null; // (edits since: Ctrl+Z would drop them)
+  setPre(null); // (edits since: Ctrl+Z would drop them)
   if (!state.editMode) {
     if (entering) return;
     const gen0 = loadGen;
@@ -287,7 +287,7 @@ async function toggleEdit(ev) {
     if (code && code.destroy) code.destroy(); // (the read-only view: its listeners on #code)
     $('code').replaceChildren();
     let ed;
-    try { ed = await createEditor($('code'), { language: state.kind, onChange: scheduleEdit, onCaret, onUndoPast: () => (preRepair ? (undoRepair(), true) : false), onMinify: () => doFormat(true) }); } finally { entering = false; }
+    try { ed = await createEditor($('code'), { language: state.kind, onChange: scheduleEdit, onCaret, onUndone: () => { const t = $('tell'); if (!t.hidden && /^(formatted|minified|repaired)\b/.test(t.textContent)) tell('undone'); }, onUndoPast: () => (preRepair ? (undoRepair(), true) : false), onMinify: () => doFormat(true) }); } finally { entering = false; }
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); tell(navigator.onLine === false ? 'the editor is not available offline — it was not kept from an online visit; read-only here' : 'the editor could not be loaded — try Edit again'); return; } // (fetch-deps.sh: the developer's words, not a visitor's)
     mark('jp:edit-created');
     // (a YAML past the limit opened while the editor loaded -- not asked for
@@ -418,6 +418,7 @@ function focusPanel(id) {
 // Undo/Redo only act in edit mode; they show (and work) only while editing.
 function syncEditButtons() {
   for (const id of ['undo', 'redo']) { $(id).disabled = !state.editMode; $(id).hidden = !state.editMode; }
+  if (!state.editMode && preRepair) { $('undo').disabled = false; $('undo').hidden = false; } // (read-only: a Format's or Repair's original to put back)
   if (state.rootDesc && code) renderLint(); // (the Problems bar steady while editing: shown from the start, a line high)
 }
 // the Edit toggle keeps its icon and its accessible name ("Edit"; aria-pressed
@@ -521,7 +522,7 @@ function applyParsed(res, text, opts = {}) {
   // Ctrl+Z -- comes as opts.bom)
   // (an undoable change in the editor -- Repair, Format -- keeps them: its own
   // Ctrl+Z gives back the original, which then went out as LF, no BOM)
-  if (!opts.fromEdit && !opts.lfCopy && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : text.includes('\r\n'); if (!opts.keepCrlf) state.crOnly = !state.crlf && text.includes('\r') && !text.includes('\n'); state.orig = opts.keepCrlf && state.crlf && !text.includes('\r') ? text.replace(/\n/g, '\r\n') : opts.keepCrlf && state.crOnly && !text.includes('\r') ? text.replace(/\n/g, '\r') : text; /* (CR alone too: read-only Format wrote LF) */ origSeq++; typedDoc = false; keptText = null; pasteTyped = false; /* (what the box held is not this document) */ state.bom = !!(res.bom || opts.bom || (opts.undoable && state.bom)) && !res.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
+  if (!opts.fromEdit && !opts.lfCopy && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : text.includes('\r\n'); if (!opts.keepCrlf) state.endNl = /[\r\n]$/.test(text); if (!opts.keepCrlf) state.crOnly = !state.crlf && text.includes('\r') && !text.includes('\n'); state.orig = opts.keepCrlf && state.crlf && !text.includes('\r') ? text.replace(/\n/g, '\r\n') : opts.keepCrlf && state.crOnly && !text.includes('\r') ? text.replace(/\n/g, '\r') : text; /* (CR alone too: read-only Format wrote LF) */ origSeq++; typedDoc = false; keptText = null; pasteTyped = false; /* (what the box held is not this document) */ state.bom = !!(res.bom || opts.bom || (opts.undoable && state.bom)) && !res.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
   if (!opts.fromEdit && code.isEditor && text.includes('\r')) {
     const lf = toLF(text);
     // (a load still, to its end: an edit to the old text meanwhile is dropped,
@@ -584,7 +585,7 @@ function applyParsed(res, text, opts = {}) {
     // read it: the first was selected, "$.a" one member here and the other there)
     const gen0 = loadGen;
     const want = !opts.parts && opts.path && sel.length ? heroParts(sel).then((s2) => ask('lastParts', { parts: s2 }).then((r) => (r && r.parts) || s2, () => s2)) : Promise.resolve(sel);
-    want.then((p) => { if (gen0 !== loadGen) return; tree.select(p).then((d) => { if (!d && p.length) { tree.select([]); tell(BAD_LINK_PATH); } }, () => {}); });
+    want.then((p) => { if (gen0 !== loadGen) return; tree.select(p).then((d) => { if (!d && p.length) { tree.select([]); if (!opts.parts) tell(BAD_LINK_PATH); } }, () => {}); /* (a kept selection a Repair took away: $, not a link's message) */ });
   }
   if (state.graphView) refreshGraph(opts.fromEdit ? null : []); else graph.clear(); // ([]: the last document's selection is not this one's; an edit's is) // (hidden: the last document's graph was shown on reopening, until this one's came)
   // (the search list is this document's: run again on a load or an edit --
@@ -1313,7 +1314,7 @@ async function formatOnce(minify) {
   // (a Repair's or a Format's before it kept: the oldest -- Repair then Format, Ctrl+Z gave the repaired text)
   // (a second change: Ctrl+Z gives the text before the first -- said so; "undoes it" promised one step)
   const second = before && preRepair;
-  if (before) { if (!preRepair) preRepair = before; preRepair.after = currentText(); }
+  if (before) { if (!preRepair) setPre(before); preRepair.after = currentText(); }
   tell((minify ? 'minified' : 'formatted') + (second ? ' — Ctrl+Z puts back the document as it was before the first change' : before ? ' — Ctrl+Z undoes it' : ''));
 }
 // the selected node: its path (the status bar's button), or its JSON exactly
@@ -1536,6 +1537,8 @@ function asLoaded(t, { bom = false } = {}) {
   let out;
   if (state.orig != null && (t === state.orig || sameButCR(t, state.orig))) out = state.orig; // (unedited: as it came)
   else out = state.crlf && !t.includes('\r') ? t.replace(/\n/g, '\r\n') : state.crOnly && !t.includes('\r') ? t.replace(/\n/g, '\r') : t; // (CR alone too: an old Mac file's edits came out LF)
+  // (its final line end, as its line ends: a Format writes none, and a file that had one lost it)
+  if (out !== state.orig && state.endNl && out && !/[\r\n]$/.test(out)) out += state.crlf ? '\r\n' : state.crOnly ? '\r' : '\n';
   return bom && state.bom ? '\uFEFF' + out : out;
 }
 // (a JSON Lines file unedited: its lines back, as opened -- it went out as a .json array; the brackets and commas jsonlToJson added taken off)
@@ -1670,7 +1673,7 @@ function newDoc() {
   worker.postMessage({ cmd: 'drop' });
   shownParts = null;
   if (loadDone) loadDone();
-  loadGen++; newGen++; transformSeq++; dropEdits(); if (jqStop) jqStop(); state.name = null; preRepair = null; ranOn = null; state.orig = null; state.jsonlAs = null; // (a 20 MB text was held past New)
+  loadGen++; newGen++; transformSeq++; dropEdits(); if (jqStop) jqStop(); state.name = null; setPre(null); ranOn = null; state.orig = null; state.jsonlAs = null; // (a 20 MB text was held past New)
   searchSeq++; dropQueued(); clearTimeout(searchTimer); $('searchresults').replaceChildren(); $('searchresults').dataset.q = ''; $('searchinput').value = ''; $('search').hidden = true; // (the last document's matches -- its values -- were shown over New's empty page)
   $('schematext').value = ''; $('schematext').placeholder = SCHEMA_PH; $('validateerrors').replaceChildren(); $('transformresults').replaceChildren(); $('diffresults').replaceChildren(); diffBusy = 0; // (dropped with the panel: not said on a later load)
   setDiffOther(null); $('difftext').value = ''; // (the second document too: the next one was diffed against it, a pasted secret kept)
@@ -2030,6 +2033,8 @@ function doRedo() { if (code && code.redo) code.redo(); }
 // (read-only, a repair's original is kept: Ctrl+Z puts it back -- a repair
 // can guess wrong, and the read-only view has no undo of its own)
 let preRepair = null;
+// (and the Undo button with it: read-only, a phone had "Ctrl+Z puts the original back" and no Undo to tap)
+function setPre(v) { preRepair = v; syncEditButtons(); }
 // (a JSON Lines document's lines kept as their text, given to Repair as they
 // came -- the comma after it at its end: as strings the repairer could not
 // see into them, and made a fifth element of 4)
@@ -2090,15 +2095,15 @@ async function doRepair() {
     tell('the text changed while repairing; repair again');
     return;
   }
-  applyParsed(res, rep.text, { keepTree: true, undoable: true }); // (the parse's reply has no text: the repairer's)
+  applyParsed(res, rep.text, { keepTree: true, undoable: true, parts: state.selectedPath !== null ? state.selectedParts : null }); // (the parse's reply has no text: the repairer's) (the selection kept, as Format keeps it: it went to $)
   if (!code.isEditor) typedDoc = true; // (read-only, the repaired text is nowhere else: leaving asks, as in the editor -- Ctrl+Z's reload clears it)
-  preRepair = before; if (before) before.after = currentText();
+  setPre(before); if (before) before.after = currentText();
   // (said by the text before and after: limits.js repairNote)
   const bare = repairNote(orig0, currentText()); // (walks, not replaces -- that overflowed on a 10 M string)
   // (an empty element: said where, after -- the repairer may have read it as a new array, [1,2,3,,4] as [[1,2,3],4])
   let emptyNote = '';
   if (rep.emptyAt != null) { const b0 = orig0.slice(0, rep.emptyAt); emptyNote = `; check the empty element (,,) that was at line ${b0.split('\n').length}, column ${rep.emptyAt - b0.lastIndexOf('\n')}: the repairer may read it as a new array`; }
-  const made = [bare.nan && 'NaN and Infinity became strings', bare.undef && 'undefined became null'].filter(Boolean).join(', ');
+  const made = [bare.cut && 'the text ended early: what was open is closed — check the end', bare.comments && 'comments taken out', bare.nan && 'NaN and Infinity became strings', bare.undef && 'undefined became null'].filter(Boolean).join(', ');
   tell((before ? 'repaired — Ctrl+Z puts the original back' : 'repaired') + (made ? ` (${made})` : '') + emptyNote, emptyNote ? 12000 : undefined);
 }
 // Repair runs in its own worker (js/repair-worker.js), ended on Esc, after
@@ -2143,12 +2148,12 @@ function repairText(text, gen) {
 }
 const isTextControl = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
 function undoRepair() {
-  const p = preRepair; preRepair = null;
+  const p = preRepair; setPre(null);
   // (the change undone is not kept for Back as unsaved -- it asked on leaving
   // after the Undo, and after New -- and the text back is as unsaved as it was)
   if (p) typedDoc = false;
   // (said: 30 MB put back in silence, the "formatted" message still up)
-  if (p) Promise.resolve(loadText(p.text, { name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml', bom: p.bom })).then((ok) => { if (ok) { if (p.unsaved) typedDoc = true; tell('undone — the document as it was before'); } }); // (a YAML document back as YAML)
+  if (p) Promise.resolve(loadText(p.text, { name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml', bom: p.bom, parts: state.selectedPath !== null ? state.selectedParts : undefined })).then((ok) => { if (ok) { if (p.unsaved) typedDoc = true; tell('undone — the document as it was before'); } }); // (a YAML document back as YAML)
   return !!p;
 }
 function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden; if (!p.hidden) focusPanel('transformpanel'); else if (jqStop) jqStop(); syncPressed(); } // (closed: its jq run stopped, as Escape stops it -- its Stop was in the closed panel) // (as every panel: on touch the keyboard raised as it opened)
@@ -2304,7 +2309,7 @@ async function runJq(retried = null) {
     const crlf = state.crlf && before.kind !== 'yaml', out = resultDocument(vals);
     // (named as a result: it kept "ryd.yaml" -- Download then saved ryd.json, a
     // re-save over the source's name; Undo gives the name back)
-    loadText(crlf ? out.replace(/\r?\n/g, '\r\n') : out, { name: jqBase() + '.jq.json', nameUrl: null }).then((ok) => { if (ok) { typedDoc = true; preRepair = before; preRepair.after = currentText(); tell('replaced' + (before.kind === 'yaml' ? ' (as JSON: jq writes JSON)' : '') + (vals.length > 1 ? ` (its ${vals.length.toLocaleString()} outputs as one array)` : '') + ' — Ctrl+Z puts the document back', 8000); } }); // (numbers as jq wrote them)
+    loadText(crlf ? out.replace(/\r?\n/g, '\r\n') : out, { name: jqBase() + '.jq.json', nameUrl: null }).then((ok) => { if (ok) { typedDoc = true; setPre(before); preRepair.after = currentText(); tell('replaced' + (before.kind === 'yaml' ? ' (as JSON: jq writes JSON)' : '') + (vals.length > 1 ? ` (its ${vals.length.toLocaleString()} outputs as one array)` : '') + ' — Ctrl+Z puts the document back', 8000); } }); // (numbers as jq wrote them)
     $('tree').focus(); // (the button goes with the results it replaced)
   });
   // (the result out without replacing the document: a 20 MB result showed its

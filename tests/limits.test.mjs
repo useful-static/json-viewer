@@ -19,5 +19,15 @@ test('Repair note: said by the text before and after the repair', () => {
     ['{"a": éNaN}', { nan: false, undef: false }],
     ['{"a": , "s": "undefined"}', { nan: false, undef: false }],
   ];
-  for (const [t, want] of cases) assert.deepEqual(repairNote(t, jsonrepair(t)), want, t);
+  for (const [t, want] of cases) { const { nan, undef } = repairNote(t, jsonrepair(t)); assert.deepEqual({ nan, undef }, want, t); }
+});
+
+// (a cut-off text closed, and comments taken out: said -- Repair said only "repaired")
+test('Repair note: a text that ended early, and comments', () => {
+  const pick = (t) => { const { cut, comments } = repairNote(t, jsonrepair(t)); return { cut, comments }; };
+  assert.deepEqual(pick('{"a":[1,2,{"b":"hel'), { cut: true, comments: false });
+  assert.deepEqual(pick('{"a":1,"b'), { cut: true, comments: false });
+  assert.deepEqual(pick('{"a": 1, // note\n "b": 2,}'), { cut: false, comments: true });
+  assert.deepEqual(pick('{"u": "http://x/*y", "b": 2,}'), { cut: false, comments: false });
+  assert.deepEqual(pick('[1, 2,]'), { cut: false, comments: false });
 });
