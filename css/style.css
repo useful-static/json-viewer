@@ -370,7 +370,7 @@ button.selpath:hover { text-decoration: underline; }
 .diff-changed { color: var(--warn); }
 #diffresults { max-height: max(200px, 50vh); overflow: auto; } /* (200 px: one long row and a half on a big screen) */
 /* (a short screen: 200 px, the panel fitting -- half of it scrolled the panel too, its box out of sight) */
-@media (max-height: 760px), (max-width: 600px) { #diffresults { max-height: 200px; } } /* (a phone 701 high too; a 700x900 window not: 190 px of it empty) */
+@media (max-height: 700px), (max-width: 600px) { #diffresults { max-height: 200px; } } /* (a phone 701 high too, by its width; a 700x900 or 1400x760 window not: space left empty) */
 
 /* M3: shelf */
 /* (no row padding: the buttons carry their own, so a name lines up with the input above) */

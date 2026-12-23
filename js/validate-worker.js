@@ -58,7 +58,7 @@ function loneKey(s, seen = new Set()) {
 }
 // (a keyword's place in the schema: "contains" a keyword, not a property
 // named so -- after properties, $defs and the like a segment is a name)
-const NAMED = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas', 'dependentRequired']);
+const NAMED = new Set(['dependencies', 'properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas', 'dependentRequired']);
 // (read keyword by keyword: after properties a name, after allOf an index --
 // a property named "properties" made the "contains" under it read as a name)
 const INDEXED = new Set(['allOf', 'anyOf', 'oneOf', 'prefixItems']);
@@ -190,7 +190,7 @@ export async function runValidate(schemaText, doc, ready) {
     throw new Error(`schema is invalid: ${parts.join('; ')}${old ? ' — "items" as an array is draft-07\'s form: 2020-12 calls it "prefixItems"' : ''}${recNote(schema)}`);
   }
   if (ready) ready();
-  let valid; try { valid = validateFn(doc); } catch (err) { if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the validator ran out of stack on this document — it nests too deeply for this schema here' + recNote(schema)); throw err; } // ("Maximum call stack size exceeded" alone)
+  let valid; try { valid = validateFn(doc); } catch (err) { if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the validator ran out of stack on this document — the schema refers to itself without end (a $ref to itself, with nothing to stop it), or the document nests too deeply for it' + recNote(schema)); throw err; } // ("Maximum call stack size exceeded" alone)
   const all = validateFn.errors || [];
   const unknown = unknownKeywords(schema);
   return { valid, errors: shownErrors(all, doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };

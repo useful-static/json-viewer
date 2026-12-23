@@ -993,7 +993,6 @@ function openFile(file) {
 function loadUrl(url, selectPath = null, fromLink = false) {
   const nav = navLoad; // (Back's: the address is this one's -- read before the load takes it)
   if (!url) { navLoad = false; return; }
-  if ($('empty').hidden) tell('fetching…'); // (the start page says it beside Stop)
   // (absolute: the worker resolves a relative URL against its own script)
   let abs;
   try { abs = new URL(url, location.href).href; } catch {
@@ -1007,7 +1006,8 @@ function loadUrl(url, selectPath = null, fromLink = false) {
     tell('that is not a web address — nothing was fetched'); return;
   }
   // (a data: link is the document itself, in the address: ?src=data:... sent it to the page's server on every open -- refused, as a share link keeps it in the fragment)
-  if (/^data:/i.test(abs)) { navLoad = false; hideTell('fetching…'); if (nav && state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); } shareFail('a data: link is not opened here — it puts the document in the address, which goes to the server; Share makes a link that keeps it in the #fragment'); return; }
+  if (/^data:/i.test(abs)) { navLoad = false; if (nav && state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); } shareFail('a data: link is not opened here — it puts the document in the address, which goes to the server; Share makes a link that keeps it in the #fragment'); return; }
+  if ($('empty').hidden) tell('fetching…'); // (the start page says it beside Stop) (after the data: refusal: said, then left in the status region)
   const path = new URL(abs).pathname.replace(/\.gz$/i, ''), yaml = isYamlName(path), csv = !yaml && csvDelimiterOfName(path);
   // (a path that says nothing of its kind: the server's type, else the text)
   return loadBytes({ url: abs, yaml, csv, sniff: !yaml && !csv && !/\.(json|jsonc|json5|geojson)$/i.test(path) }, { name: url, nameUrl: true, path: selectPath, fromLink }, async (err) => {
@@ -1178,15 +1178,17 @@ async function boot() {
   // not one this document has"; selected after, silently, if it is still there)
   const kept = hs && Array.isArray(hs.sel) && hs.sel.length ? hs.sel : null, keptView = hs && hs.view;
   const bootHref = location.href;
+  // (a share link over a ?src= page's address: its &path= is that page's, not the link's -- as onNav has it)
+  const own = new URLSearchParams(params); if (frag && (own.get('src') || own.get('url'))) own.delete('path');
   const viewBack = (ok) => {
     // (the address as the link wrote it: its own &path= went -- a bookmark of it then selected nothing)
     if (ok && kept && location.href !== bootHref && new URL(bootHref).searchParams.get('path') != null) history.replaceState(history.state, '', bootHref);
     // (the node kept gone -- the file changed: the link's own path, as a first open selects it; $ the first reload, the path the second)
-    const linkPath = frag ? frag.path ?? params.get('path') : params.get('path');
+    const linkPath = frag ? frag.path ?? own.get('path') : params.get('path');
     if (ok && kept) tree.select(kept).then((d) => { if (d == null && linkPath) { let p = []; try { p = parsePath(linkPath); } catch {} if (p.length) tree.select(p).catch(() => {}); } }, () => {});
     if (ok && keptView === 'table' && !state.tableView) toggleTable(); else if (ok && keptView === 'graph' && !state.graphView) toggleGraph();
   };
-  if (frag) { const ok = await openShare(frag, kept ? null : frag.path ?? params.get('path')); if (ok) { shownEntry = nextEntry(); history.replaceState(hstate(), '', fragOnly(frag, params)); } viewBack(ok); return; }
+  if (frag) { const ok = await openShare(frag, kept ? null : frag.path ?? own.get('path')); if (ok) { shownEntry = nextEntry(); history.replaceState(hstate(), '', fragOnly(frag, own)); } viewBack(ok); return; }
   // src is the name, as on cad.place. url still opens a link already shared.
   const url = params.get('src') || params.get('url');
   if (url) { Promise.resolve(openSrc(url, kept ? null : params.get('path'))).then(viewBack, () => {}); return; }
@@ -1618,7 +1620,9 @@ async function doShare() {
   $('sharewarn').hidden = payload.length <= SHARE_SOFT_CAP;
   // (said, and the link focused and selected: a blocked clipboard was silent)
   // (a JSON Lines or CSV file goes as its JSON: said -- the one it reached was an array, unsaid; and the link's length)
-  const conv = state.jsonlAs != null && state.kind !== 'yaml' ? ' — as JSON: its lines as one array' : /\.(csv|tsv|tab|psv)(\.gz)?$/i.test(docName() || '') ? ' — as JSON: its rows as an array' : '';
+  // (by what the load read -- a pasted CSV has no name -- and only as it came: edited into an object, it is no array of its lines)
+  const fk = state.jsonlFrom && state.kind !== 'yaml' && state.orig != null && (currentText() === state.orig || sameButCR(currentText(), state.orig)) ? state.jsonlFrom.kind : null;
+  const conv = !fk ? '' : /JSON Lines|sequence/i.test(fk) ? ' — as JSON: its lines as one array' : ' — as JSON: its rows as an array';
   tell(`${copied ? 'link copied' : 'the clipboard is blocked — the link is selected: copy it'} (${url.length.toLocaleString()} characters)${conv}`, conv ? 10000 : undefined);
   $('shareurl').focus(); $('shareurl').setSelectionRange(0, url.length, 'backward'); $('shareurl').scrollLeft = 0; // (selected, its start in sight: the host -- it opened at the payload's tail)
 }
