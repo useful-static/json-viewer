@@ -168,7 +168,8 @@ export function matchPreview(text, at) {
   // (20 shown characters before the match, as they are shown: 200 NULs before
   // "needle" were 20 characters, 160 shown, and the cut at 120 dropped it)
   let from = 0;
-  if (at > 0 && shownText(text.slice(Math.max(0, at - 60), at)).length + (at > 60 ? 1 : 0) > 60) { from = at; for (let w = 0; from > 0 && w < 20;) w += shownText(text[--from]).length; }
+  // (past 60 as written, or as shown -- a CRLF shows as one ⏎: "x"*1000 + CRLF + "needle" kept from 0, the match cut off)
+  if (at > 60 || shownText(text.slice(0, at)).length > 60) { from = at; for (let w = 0; from > 0 && w < 20;) w += shownText(text[--from]).length; }
   if (from && (text.charCodeAt(from) & 0xfc00) === 0xdc00) from--;
   const s = shownText((from ? text.slice(from, from + 240) : text.slice(0, 240)));
   const long = s.length > 120 || text.length - from > 240;

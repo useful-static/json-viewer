@@ -5,7 +5,7 @@
 import { resolvePath, formatPath, partsKey, keyPart, memberAt, lastMember } from './path.js';
 import { parse } from './json-parse.js';
 import { pickHint, HINT_SCAN } from './hint.js';
-import { cutText, TABLE_MAX_COLS } from './limits.js';
+import { cutText, TABLE_MAX_COLS, SEL_KIDS } from './limits.js';
 import { hiddenRe } from './hidden.js';
 
 const PREVIEW = 200;
@@ -323,7 +323,6 @@ export function graphModel(root, parts, maxNodes = 200, sel = null) {
 // of 300 was never drawn, the path bar naming it). The walk stops at
 // maxNodes less the chain still to come; the chain is added after.
 const samePart = (a, b) => (a.index !== undefined ? a.index === b.index : a.key === b.key && (a.nth ?? 0) === (b.nth ?? 0));
-const SEL_KIDS = 12;
 export function graphWalk(t, maxNodes) {
   const nodes = [], links = [];
   let truncated = false;

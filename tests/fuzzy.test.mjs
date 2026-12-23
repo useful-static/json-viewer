@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../js/json-parse.js';
-import { fuzzyScore, searchTree, fuzzyScorer, fold } from '../js/fuzzy.js';
+import { fuzzyScore, searchTree, fuzzyScorer, fold, matchPreview } from '../js/fuzzy.js';
 
 test('fuzzyScore matches subsequences and rejects non-matches', () => {
   assert.ok(fuzzyScore('abc', 'aXbXc') > 0);
@@ -48,4 +48,12 @@ test('a match place in a text whose fold has another length is the longest start
     if (at === null) continue;
     assert.equal(sc.at, brute(text, at), text);
   }
+});
+
+// (the 20 characters before a match as shown: NULs spelled out, CRLF as one ⏎ -- either way the match stayed out of the 120)
+test('matchPreview keeps the match: hidden characters and CRLF before it', () => {
+  for (const [s, at] of [['\u0000'.repeat(200) + 'needle', 200], ['x'.repeat(1000) + '\r\nneedle tail' + 'y'.repeat(300), 1002], ['line one\r\n'.repeat(20) + 'needle', 200]])
+    assert.match(matchPreview(s, at), /needle/, JSON.stringify(s.slice(0, 12)));
+  const ranked = ['tiMeOut', 'timeout', 'TIMEOUT'].map((k) => [k, fuzzyScorer('timeout')(k)]).sort((a, b) => b[1] - a[1]);
+  assert.equal(ranked[0][0], 'timeout');
 });

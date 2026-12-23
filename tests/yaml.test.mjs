@@ -496,3 +496,9 @@ test('yamlEdit: an edit in an entry\'s indent that joins its line to a keep-chom
   const full = yamlDocument(Y, next, Infinity, { minSpan: 0 });
   assert.equal((inc || full).text, full.text);
 });
+
+// (the hint to merge says what else "%YAML 1.1" changes: a key "y" became true, unsaid -- a 1.1 document's own booleans are not a problem, it asked for them)
+test('YAML: the merge hint says 1.1 reads y, n, yes, no, on, off as booleans', () => {
+  const m = yamlDocument(Y, 'base: &b {x: 1, y: 2}\nc:\n  <<: *b\n').errors.map((e) => e.message).join();
+  assert.match(m, /1\.1 also reads plain y, n, yes, no, on and off as true or false/);
+});

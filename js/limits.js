@@ -11,6 +11,8 @@ export const SHARE_SOFT_CAP = 32 * 1024;      // warn past this (chat apps trunc
 // the table's columns: the first this many (a row of a million columns
 // never drew -- one grid track and one header cell each; CSV export has all)
 export const TABLE_MAX_COLS = 1000;
+// the graph draws a selected node's first SEL_KIDS members too (graphWalk); one with fewer is drawn again (graph-view)
+export const SEL_KIDS = 12;
 export const EDIT_DEFAULT_MAX = 10 * 1048576; // a document up to this opens in the editor
 // a YAML one up to this, whatever it did on opening: an edit that makes a
 // parse error converts the whole YAML again (the yaml library: ~1 MB/s --

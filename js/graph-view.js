@@ -1,7 +1,7 @@
 // json.place graph view (M3): a horizontal node-link tree rendered as SVG from
 // the worker's bounded graph model. x is depth, y is a tidy leaf-order layout.
 // Clicking a node selects its path. The pane scrolls for a large graph.
-import { cutText } from './limits.js';
+import { cutText, SEL_KIDS } from './limits.js';
 import { hiddenRe } from './hidden.js';
 const X_GAP = 190, Y_GAP = 34, NODE_W = 150, NODE_H = 26, PAD = 24;
 // (in cells: a wide character -- CJK, Hangul, fullwidth, an emoji -- two;
@@ -107,7 +107,11 @@ export function createGraph(container, opts = {}) {
   container.append(head, svg);
   const byParts = new Map(); let selKey = null;
   // (the window resized: the selected node shown again -- it was left outside the pane)
-  if (typeof ResizeObserver === 'function') { let rt = 0, w0 = -1, h0 = -1; new ResizeObserver(() => { const w = container.clientWidth, h = container.clientHeight; if (w === w0 && h === h0) return; w0 = w; h0 = h; clearTimeout(rt); rt = setTimeout(() => { const g = selKey && byParts.get(selKey); if (g && g.isConnected && container.clientHeight) reveal(g); }, 150); }).observe(container); }
+  // (only when it was in view: a graph scrolled away from it by hand was taken back on every resize)
+  let selShown = false;
+  const seen = () => { const g = selKey && byParts.get(selKey); if (!g || !g.isConnected) return false; const r = g.getBoundingClientRect(), c = container.getBoundingClientRect(); return r.bottom > c.top && r.top < c.bottom && r.right > c.left && r.left < c.right; };
+  container.addEventListener('scroll', () => { selShown = seen(); }, { passive: true });
+  if (typeof ResizeObserver === 'function') { let rt = 0, w0 = -1, h0 = -1; new ResizeObserver(() => { const w = container.clientWidth, h = container.clientHeight; if (w === w0 && h === h0) return; w0 = w; h0 = h; const was = selShown; clearTimeout(rt); rt = setTimeout(() => { const g = selKey && byParts.get(selKey); if (was && g && g.isConnected && container.clientHeight) { reveal(g); selShown = seen(); } }, 150); }).observe(container); }
   // (a step as the worker writes it -- nth 0 left out: a table's pick, {key, nth: 0}, matched no node)
   const pk = (parts) => JSON.stringify((parts || []).map((p) => (p.index !== undefined ? { index: p.index } : p.nth ? { key: p.key, nth: p.nth } : { key: p.key })));
 
@@ -188,7 +192,7 @@ export function createGraph(container, opts = {}) {
       g.append(rect, text, tip);
       if (hidden > 0) { const more = document.createElementNS('http://www.w3.org/2000/svg', 'text'); more.setAttribute('class', 'graph-more'); more.setAttribute('x', NODE_W + 4); more.setAttribute('y', 6); /* (above the links' line at mid-height: struck through at 17) */ more.textContent = `+${hidden.toLocaleString()}`; g.append(more); }
       g.dataset.parts = pk(n.parts); byParts.set(g.dataset.parts, g);
-      if (hidden > 0 && drawn === 0) g.dataset.kids = '0';
+      if (hidden > 0 && drawn < Math.min(n.size, SEL_KIDS)) g.dataset.kids = '0'; // (fewer than a selection draws -- only the child it was reached from: "+2" stayed)
       g.setAttribute('aria-level', String(n.parts.length + 1)); // (the document's level: deep, the graph starts at an ancestor, and its first node said 1)
       // (which have children, and where it stands among its siblings: a reader heard levels only)
       // (expanded only with its children drawn: "false" promised an expand no key does; set
@@ -238,8 +242,8 @@ export function createGraph(container, opts = {}) {
     selKey = parts ? pk(parts) : null;
     const g = selKey && byParts.get(selKey);
     if (!g) return false;
-    g.classList.add('selected'); g.setAttribute('aria-selected', 'true'); reveal(g);
-    return g.dataset.kids !== '0'; // (drawn without any of its members: false, drawn again with them)
+    g.classList.add('selected'); g.setAttribute('aria-selected', 'true'); reveal(g); selShown = seen();
+    return g.dataset.kids !== '0'; // (drawn without its first members: false, drawn again with them)
   }
 
   return {

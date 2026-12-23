@@ -805,6 +805,7 @@ async function loadText1(text, opts) {
   applyParsed(res, res.from ? res.text : text, opts);
   focusLoaded(text); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ // (Download writes it back as lines while unedited)
   if (res.from) toldFrom(res.from);
+  else if (res.documents > 1) tell(`YAML: ${res.documents.toLocaleString()} documents read as an array`);
   mark('jp:load-applied');
   return true;
 }
@@ -1000,6 +1001,7 @@ async function loadBytes1(src, opts, failed) {
   applyParsed(res, res.text, opts);
   focusLoaded(); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ const encNote = res.encoding === 'utf-8' ? `not valid UTF-8: ${res.badBytes.toLocaleString()} bad byte${res.badBytes === 1 ? '' : 's'} shown as �` : res.encoding ? `not UTF-8: read as ${res.encoding} — Download saves it as UTF-8` : '';
   if (res.from) toldFrom(res.from, encNote);
+  else if (res.documents > 1) tell(`YAML: ${res.documents.toLocaleString()} documents read as an array${encNote ? ` — ${encNote}` : ''}`, encNote ? 8000 : undefined); // (as JSON Lines says it: three documents became an array, unsaid)
   else if (encNote) tell(encNote, 8000);
   mark('jp:load-applied');
   return true;
@@ -1448,7 +1450,7 @@ function docTitle() {
 function docBase() {
   let n = docName();
   // (a bare .gz too: "data.gz" downloaded as data.gz.json)
-  n = n.replace(/[.\s]+$/, '').replace(/\.gz$/i, '').replace(/\.txt$/i, '').replace(/\.(json|jsonc|json5|geojson|ndjson|jsonl|ya?ml|csv|tsv|txt)$/i, '') // (x.json.txt: x, not x.json.json)
+  n = n.replace(/[.\s]+$/, '').replace(/\.gz$/i, '').replace(/\.txt$/i, '').replace(/\.(json|jsonc|json5|geojson|ndjson|jsonl|ya?ml|csv|tsv|psv|tab|txt)$/i, '') /* (x.psv: x.psv.json) */ // (x.json.txt: x, not x.json.json)
 .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
     .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/[\u034f\u2060-\u2065\u200b\ufeff\u115f\u1160\u3164\uffa0]/g, '') // (invisible: the title drops them too; a ZWJ as there -- direction controls: "photo\u202Egpj.json" read as another extension)

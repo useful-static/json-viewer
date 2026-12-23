@@ -203,5 +203,7 @@ export function looksLikeCsv(text, pipe = false) {
   const delim = sniffDelimiter(s, pipe); // (| in an opened file: a .txt, a .psv, a URL -- not a paste)
   let rows;
   try { rows = readRows(s, delim, 20); } catch { return false; }
+  // (sentences, not rows: "Hello there, how are you?\nFine, thanks." was a table of one row)
+  if (rows.every((r) => { const c = r[r.length - 1]; return !c.q && /\s/.test(c.v) && /[.?!…]$/.test(c.v.trim()); })) return false;
   return rows.length >= 2 && rows[0].length >= 2 && rows.every((r) => r.length === rows[0].length);
 }

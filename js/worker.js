@@ -495,7 +495,8 @@ function looksLikeJsonl(t, named = false) {
     if (line && !/^\/[/*]/.test(line.replace(/^\uFEFF/, ''))) lines.push(line); // (comments passed over: two at the top read the file as one value)
   }
   // (named JSON Lines -- .jsonl, application/x-ndjson: a line a number or a string too)
-  if (lines.length < 2 || !(named || lines.every((l) => /^[[{]/.test(l)))) return false;
+  // (named so, one line is one too: {"a":1} in a .jsonl was an object, two lines an array)
+  if (!(lines.length >= 2 || (named && lines.length === 1)) || !(named || lines.every((l) => /^[[{]/.test(l)))) return false;
   // (one of the first two a whole value: a first line cut short was the whole file read as one value)
   if (!lines.slice(0, 2).some((l) => lineWhole(l.replace(/^\uFEFF/, '')) && /^[[{]/.test(l) ? isJsonValue(l.replace(/^\uFEFF/, '')) : isJsonScalar(l))) return false;
   // (its lines one value's shape each -- opened and closed on it, or a
