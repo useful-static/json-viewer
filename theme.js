@@ -26,7 +26,8 @@
   var EMBED = new URLSearchParams(location.search).get("embed") === "1";
 
   function stored() { try { return localStorage.getItem(KEY); } catch (e) { return null; } }
-  function mode() { var s = stored(); return MODES.indexOf(s) >= 0 ? s : "auto"; }
+  var held = null; /* the choice, for this page only, where the browser refuses to store it */
+  function mode() { var s = held || stored(); return MODES.indexOf(s) >= 0 ? s : "auto"; }
   function systemLight() { return !!(mq && mq.matches); }
   function resolve(m) { return m === "auto" ? (systemLight() ? "light" : "dark") : m; }
   function next(m) { return MODES[(MODES.indexOf(m) + 1) % MODES.length]; }
@@ -52,7 +53,7 @@
     document.dispatchEvent(new CustomEvent("themechange", { detail: { mode: m, resolved: resolve(m) } }));
   }
   function set(m) {
-    try { if (m === "auto") localStorage.removeItem(KEY); else localStorage.setItem(KEY, m); } catch (e) {}
+    try { if (m === "auto") localStorage.removeItem(KEY); else localStorage.setItem(KEY, m); held = null; } catch (e) { held = m; }
     apply();
   }
   function mount(btn) {
@@ -63,6 +64,8 @@
     render(btn);
   }
   if (!EMBED && mq && mq.addEventListener) mq.addEventListener("change", function () { if (mode() === "auto") apply(); });
+  /* chosen in another tab of this site (key null: its storage was cleared) */
+  if (!EMBED) window.addEventListener("storage", function (e) { if (e.key === KEY || e.key === null) { held = null; apply(); } });
 
   /* ---- The bar's right end: the family's global controls ----
    * Every page of every site ends its top bar with the same three controls, in

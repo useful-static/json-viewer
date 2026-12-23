@@ -22,8 +22,10 @@
  * to the listed domain only.
  *
  * Open: hover (mouse, short grace), tap/click (touch), focus + Enter/Space/Down.
- * Close: Esc, click/tap outside, choosing a row. The mark stays visible at every
- * width; the name carries the `title` class so a site may fold just the name.
+ * A press on a menu that hover opened keeps it open; the next press closes it.
+ * Close: Esc (wherever the focus is), click/tap outside, tabbing out, choosing a
+ * row. The mark stays visible at every width; the name carries the `title` class
+ * so a site may fold just the name.
  */
 (function () {
   "use strict";
@@ -63,6 +65,8 @@
   var PATHD = /^[MmLlHhVvCcSsQqTtAaZz0-9\s,.\-]{1,2000}$/;
   var VIEWBOX = { "0 0 24 24": 1, "0 0 64 64": 1 };
   var FILL = { "#e5484d": 1, "#fff": 1 };
+  /* a string the table lists itself: "constructor" is on every object */
+  function listed(table, k) { return typeof k === "string" && Object.prototype.hasOwnProperty.call(table, k); }
   function check(f) {
     if (!f || f.version !== 1 || !Array.isArray(f.sites) || f.sites.length < 1 || f.sites.length > 24) return null;
     var seen = {}, out = [];
@@ -70,12 +74,12 @@
       var s = f.sites[i], m = s && s.mark;
       if (!s || typeof s.domain !== "string" || !DOMAIN.test(s.domain) || seen[s.domain]) return null;
       if (typeof s.name !== "string" || !NAME.test(s.name)) return null;
-      if (!m || !VIEWBOX[m.viewBox] || !Array.isArray(m.paths) || m.paths.length < 1 || m.paths.length > 8) return null;
+      if (!m || !listed(VIEWBOX, m.viewBox) || !Array.isArray(m.paths) || m.paths.length < 1 || m.paths.length > 8) return null;
       var paths = [];
       for (var j = 0; j < m.paths.length; j++) {
         var p = m.paths[j];
         if (!p || typeof p.d !== "string" || !PATHD.test(p.d)) return null;
-        if (p.fill !== undefined && !FILL[p.fill]) return null;
+        if (p.fill !== undefined && !listed(FILL, p.fill)) return null;
         paths.push(p.fill ? { d: p.d, fill: p.fill } : { d: p.d });
       }
       seen[s.domain] = 1;
@@ -101,10 +105,12 @@
   var fetching = null;
   function bySite(d) { for (var i = 0; i < family.sites.length; i++) if (family.sites[i].domain === d) return family.sites[i]; return null; }
 
+  /* a copy stamped later than now (the clock was ahead once) is not fresh */
+  function fresh() { var age = cached ? Date.now() - cached.at : -1; return age >= 0 && age < MAX_AGE; }
   /* refresh from known.name when there is no fresh copy; every mounted switcher
      redraws its rows when the list changes */
   function refresh() {
-    if (fetching || (cached && Date.now() - cached.at < MAX_AGE) || typeof fetch !== "function") return fetching;
+    if (fetching || fresh() || typeof fetch !== "function") return fetching;
     fetching = fetch(FAMILY_URL, { mode: "cors", credentials: "omit", referrerPolicy: "no-referrer" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (j) {
@@ -202,6 +208,7 @@
     refresh();
 
     var graceTimer = null;
+    var pinned = false; /* opened by a press or a key, not by hover alone */
     /* the menu is position:fixed, placed under the trigger on each open: a bar
        whose row scrolls sideways (cad, pcb on a phone) clips an absolute menu
        to the bar's own 48 px, so the rows drew under the page and took no tap */
@@ -213,23 +220,35 @@
       menu.style.left = Math.round(Math.max(12, Math.min(r.left, vw - menu.offsetWidth - 12))) + "px";
     }
     function open() { clearTimeout(graceTimer); menu.hidden = false; place(); trigger.setAttribute("aria-expanded", "true"); container.classList.add("open"); }
-    function close() { clearTimeout(graceTimer); menu.hidden = true; trigger.setAttribute("aria-expanded", "false"); container.classList.remove("open"); }
+    function close() { clearTimeout(graceTimer); pinned = false; menu.hidden = true; trigger.setAttribute("aria-expanded", "false"); container.classList.remove("open"); }
     function isOpen() { return !menu.hidden; }
     function rows() { return [].slice.call(menu.querySelectorAll("a")); }
 
-    trigger.addEventListener("click", function (e) { e.preventDefault(); isOpen() ? close() : open(); });
+    /* a mouse is always over the trigger when it clicks, so hover has opened the
+       menu already: that press keeps it open instead of closing it */
+    function press() { if (isOpen() && pinned) close(); else { open(); pinned = true; } }
+    trigger.addEventListener("click", function (e) { e.preventDefault(); press(); });
     /* hover opens for a mouse only; a short grace before it closes on leave */
-    container.addEventListener("pointerenter", function (e) { if (e.pointerType === "mouse") open(); });
-    container.addEventListener("pointerleave", function (e) { if (e.pointerType === "mouse") graceTimer = setTimeout(close, 250); });
+    container.addEventListener("pointerenter", function (e) { if (e.pointerType === "mouse") { if (isOpen()) clearTimeout(graceTimer); else open(); } });
+    container.addEventListener("pointerleave", function (e) { if (e.pointerType === "mouse" && !pinned) { clearTimeout(graceTimer); graceTimer = setTimeout(close, 250); } });
     trigger.addEventListener("keydown", function (e) {
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); isOpen() ? close() : open(); }
-      else if (e.key === "ArrowDown") { e.preventDefault(); open(); var r = rows(); if (r.length) r[0].focus(); }
-      else if (e.key === "Escape") { close(); }
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (!e.repeat) press(); }
+      else if (e.key === "ArrowDown") { e.preventDefault(); open(); pinned = true; var r = rows(); if (r.length) r[0].focus(); }
     });
+    /* Esc closes the menu wherever the focus is (hover opens it without taking
+       the focus), and only the menu: the page does not see that key */
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" || !isOpen() || e.defaultPrevented) return;
+      e.preventDefault(); e.stopPropagation();
+      var inside = menu.contains(document.activeElement);
+      close();
+      if (inside) trigger.focus();
+    }, true);
+    /* the focus went on to something else on the page: the menu would cover it */
+    container.addEventListener("focusout", function (e) { if (e.relatedTarget && !container.contains(e.relatedTarget)) close(); });
     menu.addEventListener("keydown", function (e) {
       var r = rows(); var i = r.indexOf(document.activeElement);
-      if (e.key === "Escape") { e.preventDefault(); close(); trigger.focus(); }
-      else if (e.key === "ArrowDown") { e.preventDefault(); if (i < r.length - 1) r[i + 1].focus(); }
+      if (e.key === "ArrowDown") { e.preventDefault(); if (i < r.length - 1) r[i + 1].focus(); }
       else if (e.key === "ArrowUp") { e.preventDefault(); if (i > 0) r[i - 1].focus(); else trigger.focus(); }
       else if (e.key === "Home") { e.preventDefault(); if (r.length) r[0].focus(); }
       else if (e.key === "End") { e.preventDefault(); if (r.length) r[r.length - 1].focus(); }
