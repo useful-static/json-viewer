@@ -21,6 +21,8 @@ import { maybeStartYamlHelpers } from './yaml-helpers.js';
 import { looksLikeCsv, csvDelimiterOfName } from './csv-import.js';
 import { busyAfter } from './busy.js';
 import { urlFailText, localTarget } from './url-fail.js';
+import { hiddenRe } from './hidden.js';
+const NAME_HIDDEN = hiddenRe('g'); // (plainName: what hidden.js counts hidden, taken out of a name)
 
 // Framed by another site (a host that does not send frame-ancestors): the
 // page is hidden, a link to open it in its own tab shown, and the rest of
@@ -250,6 +252,7 @@ async function asLoad(fn) {
   return ok;
 }
 // The document as a string: the editor's when editing, else the loaded text.
+let origSeq = 0, shelfOrigSeq = -1; // (a load's text, numbered: the shelf entry shown is the one opened -- a Format since read as it)
 let keptText = null, pasteTyped = false, typedDoc = false; // (unsaved(): what the page asks about before it goes)
 function currentText() { return code && code.isEditor && !code.isFilling() ? code.getText() : state.text; }
 function makeReadOnly() {
@@ -513,7 +516,7 @@ function applyParsed(res, text, opts = {}) {
   // Ctrl+Z -- comes as opts.bom)
   // (an undoable change in the editor -- Repair, Format -- keeps them: its own
   // Ctrl+Z gives back the original, which then went out as LF, no BOM)
-  if (!opts.fromEdit && !opts.lfCopy && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : text.includes('\r\n'); if (!opts.keepCrlf) state.crOnly = !state.crlf && text.includes('\r') && !text.includes('\n'); state.orig = opts.keepCrlf && state.crlf && !text.includes('\r') ? text.replace(/\n/g, '\r\n') : opts.keepCrlf && state.crOnly && !text.includes('\r') ? text.replace(/\n/g, '\r') : text; /* (CR alone too: read-only Format wrote LF) */ typedDoc = false; keptText = null; pasteTyped = false; /* (what the box held is not this document) */ state.bom = !!(res.bom || opts.bom || (opts.undoable && state.bom)) && !res.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
+  if (!opts.fromEdit && !opts.lfCopy && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : text.includes('\r\n'); if (!opts.keepCrlf) state.crOnly = !state.crlf && text.includes('\r') && !text.includes('\n'); state.orig = opts.keepCrlf && state.crlf && !text.includes('\r') ? text.replace(/\n/g, '\r\n') : opts.keepCrlf && state.crOnly && !text.includes('\r') ? text.replace(/\n/g, '\r') : text; /* (CR alone too: read-only Format wrote LF) */ origSeq++; typedDoc = false; keptText = null; pasteTyped = false; /* (what the box held is not this document) */ state.bom = !!(res.bom || opts.bom || (opts.undoable && state.bom)) && !res.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
   if (!opts.fromEdit && code.isEditor && text.includes('\r')) {
     const lf = toLF(text);
     // (a load still, to its end: an edit to the old text meanwhile is dropped,
@@ -1105,6 +1108,7 @@ async function onNav1() {
     history.replaceState({ ...(history.state || {}), pos: shownPos }, '');
   }
   const id = history.state && history.state.jp;
+  const hs0 = history.state; // (read before newDoc: it wrote {pos} over the entry's shelf id, and a Back after a reload found none)
   const kept = id ? entryDocs.get(id) : null;
   const frag = readShareFragment(location.hash);
   const params = new URLSearchParams(location.search);
@@ -1128,9 +1132,9 @@ async function onNav1() {
     newDoc(); shownEntry = 0;
     // (an entry that had a document no longer kept -- past the last 8: said,
     // not an empty page unexplained)
-    if (id) notKeptOrShelf(id);
+    if (id) notKeptOrShelf(id, hs0);
   }
-  else if (id) notKeptOrShelf(id);
+  else if (id) notKeptOrShelf(id, hs0);
   else $('urlwarn').hidden = true; // (an entry's failure card: not this one's) // (a load still going is cancelled: it landed on this entry)
 }
 // (framed by another site: shown as a link only -- frame-ancestors is a
@@ -1181,7 +1185,7 @@ async function boot() {
   const url = params.get('src') || params.get('url');
   if (url) { Promise.resolve(openSrc(url, kept ? null : params.get('path'))).then(viewBack, () => {}); return; }
   $('empty').hidden = false;
-  if (history.state && history.state.jp) notKeptOrShelf(history.state.jp); // (reloaded on a document's entry: said, as Back to one says -- an empty page, no word)
+  if (history.state && history.state.jp) notKeptOrShelf(history.state.jp, history.state, viewBack); // (reloaded on a document's entry: said, as Back to one says -- an empty page, no word)
 }
 
 // -- actions ---------------------------------------------------------------
@@ -1346,7 +1350,7 @@ function docName() {
 const joinsHere = (base, marks) => !!base && ((/[\ufe0f\u20e3]/u.test(marks) && /[0-9#*]/.test(base)) || /[\p{Extended_Pictographic}\p{Emoji_Modifier}]/u.test(base) /* (FE0F after a Latin letter: not an emoji -- "a\uFE0F\u200Db" kept its ZWJ) */
   || !/[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Armenian}\p{Script=Common}\p{Script=Inherited}]/u.test(base));
 const stripJoiners = (n) => n.replace(/(^|[^\p{M}])(\p{M}*)([\u200c\u200d]+)/gsu, (m, base, marks) => (joinsHere(base, marks) ? m : base + marks));
-const plainName = (n) => String(n ?? "").replace(/[\t\n\r\u0085\u2028\u2029]+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u115f\u1160\u3164\uffa0\u034f]/g, '') // (Hangul fillers: unseen letters; CGJ, as the download name)
+const plainName = (n) => String(n ?? "").replace(/[\t\n\r\u0085\u2028\u2029]+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u115f\u1160\u3164\uffa0\u034f]/g, '').replace(NAME_HIDDEN, '') /* (and the rest hidden.js lists: a soft hyphen or U+180E kept made two names look one) */ // (Hangul fillers: unseen letters; CGJ, as the download name)
   .replace(/[^]*/su, stripJoiners).trim(); // (a line break a space: words ran together)
 // an Insight link's words: the address as the browser reads it -- the host
 // in punycode (a Cyrillic о in gооgle.com shown as xn--...), direction
@@ -2422,31 +2426,42 @@ async function refreshShelf() {
     load.append(nm, ' ', meta); load.title = plainName(it.name) || 'document';
     load.addEventListener('click', async () => {
       // (the one shown, unedited: no second entry -- Back showed it again)
-      if (history.state && history.state.shelf === it.id && state.rootDesc && !docUnsaved()) { tell('that document is open already'); $('shelfpanel').hidden = true; syncPressed(); $('tree').focus(); return; }
+      // (as it opened -- not "saved": after a Download, a Save as or a Format it said so over another text)
+      if (history.state && history.state.shelf === it.id && state.rootDesc && shelfOrigSeq === origSeq && state.orig != null && !(code && code.isEditor && code.hasChanges()) && (currentText() === state.orig || sameButCR(currentText(), state.orig))) { tell('that document is open already'); $('shelfpanel').hidden = true; syncPressed(); $('tree').focus(); return; }
       if (await openShelfEntry(it.id)) { $('shelfpanel').hidden = true; syncPressed(); $('tree').focus(); }
     });
     const del = document.createElement('button'); del.dataset.id = it.id; del.textContent = '×'; del.className = 'x'; del.setAttribute('aria-label', 'Delete ' + (plainName(it.name) || 'document'));
-    del.addEventListener('click', async () => { try { const rec = await shelfLoad(it.id).catch(() => null); await shelfDelete(it.id); const ok = rec && typeof rec.text === 'string'; if (ok) { shelfUndos.push(rec); let held = 0; for (const r of shelfUndos) held += r.text.length; while (shelfUndos.length > 1 && (shelfUndos.length > 20 || held > UNDO_CHARS)) held -= shelfUndos.shift().text.length; } tell(`deleted ${plainName(it.name) || 'document'} from the shelf${ok ? ' — Undo at the top of the list' : ''}`); } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); const box = $('shelflist'); if (box.querySelector('button')) { box.tabIndex = -1; box.focus(); } else $('shelfname').focus(); }); // (none left: the name field, not an empty list; the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
+    del.addEventListener('click', async () => { try { const rec = await shelfLoad(it.id).catch(() => null); await shelfDelete(it.id); const ok = rec && typeof rec.text === 'string'; let dropped = 0, big = false; if (ok) { shelfUndos.push(rec); let held = 0; for (const r of shelfUndos) held += r.text.length; while (shelfUndos.length > 1 && (shelfUndos.length > 20 || held > UNDO_CHARS)) { big = big || shelfUndos.length <= 20; held -= shelfUndos.shift().text.length; dropped++; } } tell(`deleted ${plainName(it.name) || 'document'} from the shelf${ok ? ' — Undo at the top of the list' : ''}${dropped ? ` (the oldest ${dropped === 1 ? 'delete' : dropped + ' deletes'} can no longer be undone: ${big ? 'too much to hold' : 'the last 20 are kept'})` : ''}`); /* (an Undo dropped was not said: a large document lost with no word) */ } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); const box = $('shelflist'); if (box.querySelector('button')) { box.tabIndex = -1; box.focus(); } else $('shelfname').focus(); }); // (none left: the name field, not an empty list; the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
     li.append(load, del); box.append(li);
   }
 }
 // a shelf entry opened; its id kept in this entry's state, so a reload or a
 // Back to it after one opens it again from the shelf -- an empty page said
 // "opened before the page was reloaded", the document a click away
-async function openShelfEntry(id, quiet = false) {
+async function openShelfEntry(id, quiet = false, nav = false) {
   const gen = loadGen; // (New while it is read: not wanted)
   let rec; try { rec = await shelfLoad(id); } catch (err) { if (!quiet) tell('shelf: ' + err.message); return false; }
   if (gen !== loadGen) return false;
   if (!rec) { if (!quiet) { tell('that document is no longer on the shelf'); refreshShelf(); } return false; }
   if (typeof rec.text !== 'string') { if (!quiet) tell('that shelf entry holds no document — it may be from an older version; delete it'); return false; }
+  if (nav) navLoad = true; // (this entry's own: no new one)
   const ok = await loadText(rec.kind === 'jsonl' && rec.bom ? '\ufeff' + rec.text : rec.text, { name: rec.name ?? undefined, yaml: rec.kind === 'yaml', jsonl: rec.kind === 'jsonl', jsonlNamed: rec.kind === 'jsonl', bom: !!rec.bom });
-  if (ok) history.replaceState({ ...history.state, shelf: id }, '');
+  if (ok) { history.replaceState({ ...history.state, shelf: id }, ''); shelfOrigSeq = origSeq; }
+  // (reopened by a reload or a Back: said -- its edits since it opened are not kept, and it was shown as if they were)
+  if (ok && quiet) tell(`reopened ${plainName(rec.name) || 'document'} from the shelf, as saved there`);
   return ok;
 }
 // (an entry not kept: from the shelf when it was opened from there, else said)
-function notKeptOrShelf(id) {
-  const s = history.state && history.state.shelf;
-  if (s) openShelfEntry(s, true).then((ok) => { if (!ok) notKept(id); }, () => notKept(id)); else notKept(id);
+// (its node and view back too, as a reload of a link has them: $ and the tree were shown)
+function notKeptOrShelf(id, hs = history.state, then = null) {
+  const s = hs && hs.shelf;
+  if (!s) { notKept(id); return; }
+  openShelfEntry(s, true, true).then((ok) => {
+    if (!ok) { notKept(id); return; }
+    if (then) { then(true); return; }
+    if (Array.isArray(hs.sel) && hs.sel.length) tree.select(hs.sel).catch(() => {});
+    if (hs.view === 'table' && !state.tableView) toggleTable(); else if (hs.view === 'graph' && !state.graphView) toggleGraph();
+  }, () => notKept(id));
 }
 function doSaveShelf() {
   if (!state.len) { tell('no document open — open one to save it to the shelf'); return; }
@@ -2467,7 +2482,7 @@ function shelfError(err) {
 // the shelf's documents with this name and these bytes
 async function shelfSame(name, text, kind, bom, but = null) {
   const out = [], size = textBytes(text);
-  for (const it of await shelfList()) if (it.id !== but && it.name === name && (it.size === size || it.size === text.length) && (it.kind || 'json') === kind) { const r = await shelfLoad(it.id).catch(() => null); if (r && r.text === text && !!r.bom === !!bom) out.push(it.id); }
+  for (const it of await shelfList()) if (it.id !== but && plainName(it.name) === plainName(name) && (it.size === size || it.size === text.length) && (it.kind || 'json') === kind) { const r = await shelfLoad(it.id).catch(() => null); if (r && r.text === text && !!r.bom === !!bom) out.push(it.id); }
   return out;
 }
 async function doShelfSave() {

@@ -4,7 +4,8 @@
 // descC): of the first HINT_SCAN members, the first whose key names it (in
 // HINT_KEYS' order), else the first scalar member; none, no hint.
 import { cutText } from './limits.js';
-const LOOKS_TYPED = /^(?:|null|true|false|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?(?:NaN|Infinity))$/;
+// ("{3}" and "[2]" too, as tree-view.js: unquoted they read as sizes)
+const LOOKS_TYPED = /^(?:|null|true|false|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?(?:NaN|Infinity)|\{\d+\}|\[\d+\])$/;
 export const HINT_SCAN = 16;
 const HINT_KEYS = ['name', 'title', 'label', 'id', 'key', 'type'];
 const HINT_LEN = 40;
