@@ -134,3 +134,12 @@ test('looksLikeCsv: a survey with a question header and sentence answers is a ta
   assert.equal(looksLikeCsv('name, What did you think?\nBob, Nice day.\nAnn, Too long.\n'), true);
   assert.equal(looksLikeCsv('1,The cat sat.\n2,The dog ran.\n'), true);
 });
+
+// (what the conversion guessed, said: a header of numbers, short rows)
+test('csvToJson: a numbers-only header and short rows are reported', () => {
+  const a = csvToJson('1,2,3\n4,5,6\n', ',');
+  assert.equal(a.numHeader, true);
+  const b = csvToJson('a,b,c\n1,2\n3,4,5\n', ',');
+  assert.equal(b.numHeader, false); assert.equal(b.shortRows, 1);
+  assert.equal(csvToJson('"1",2\n3,4\n', ',').numHeader, false); /* (quoted: a name) */
+});

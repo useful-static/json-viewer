@@ -846,7 +846,7 @@ if (adoc) {
   W.dispatchEvent(new W.DragEvent('drop', { dataTransfer: dt4, bubbles: true, cancelable: true }));
   const csvIn = await waitFor(() => /"name": "Ann; \\"A\\""/.test(codeText()));
   const csvTell = adoc.getElementById('tell').textContent;
-  ok(csvIn && /"big": 9001111111140993123/.test(codeText()) && /"big": "007"/.test(codeText()) && /converted from CSV: 2 rows, 3 columns/.test(csvTell),
+  ok(csvIn && /"big": 9001111111140993123/.test(codeText()) && /"big": "007"/.test(codeText()) && /converted from CSV \(separated by “;”\): 2 rows, 3 columns/.test(csvTell),
     `app a dropped .csv file opens as rows [${JSON.stringify(codeText().slice(0, 90))}, tell ${JSON.stringify(csvTell)}]`);
   adoc.activeElement && adoc.activeElement.blur();
   const cd2 = new W.DataTransfer();

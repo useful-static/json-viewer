@@ -887,8 +887,9 @@ function toldFrom(f, enc = '') {
   const also = (unwrapNote ? ` — ${unwrapNote}` : '') + (enc ? ` — ${enc}` : ''); unwrapNote = null; // (enc: its bytes' note -- not UTF-8, bad bytes -- said with it: the conversion's alone hid them)
   if (f.kind === 'JSON Lines') { tell(`JSON Lines: ${f.rows.toLocaleString()} line${f.rows === 1 ? '' : 's'} read as an array${f.broken ? ` — ${f.broken.toLocaleString()} not a whole JSON value, kept as ${f.broken === 1 ? 'its' : 'their'} text` : ''}${also}`, also ? 8000 : undefined); return; } // (longer with a note joined: the encoding's went at 4 s)
   if (f.kind === 'JSON text sequence') { tell(`JSON text sequence: ${f.rows.toLocaleString()} record${f.rows === 1 ? '' : 's'} read as an array${also}`, also ? 8000 : undefined); return; }
-  const made = [f.renamed ? `${f.renamed.toLocaleString()} header${f.renamed === 1 ? '' : 's'} renamed (empty or repeated)` : '', f.extraCols ? `${f.extraCols.toLocaleString()} column${f.extraCols === 1 ? '' : 's'} past the header named "column N"` : '', f.jsonCells ? `${f.jsonCells.toLocaleString()} cell${f.jsonCells === 1 ? '' : 's'} of JSON text read as ${f.jsonCells === 1 ? 'its value' : 'their values'}` : ''].filter(Boolean).join('; ');
-  tell(`converted from ${f.kind}: ${f.rows.toLocaleString()} row${f.rows === 1 ? '' : 's'}, ${f.columns.toLocaleString()} column${f.columns === 1 ? '' : 's'}${made ? ` (${made})` : ''}${also}`, made || enc ? 8000 : undefined);
+  const made = [f.numHeader ? 'its first row, all numbers, read as the header' : '', f.shortRows ? `${f.shortRows.toLocaleString()} row${f.shortRows === 1 ? '' : 's'} shorter than the header — ${f.shortRows === 1 ? 'its' : 'their'} last keys left out` : '', f.renamed ? `${f.renamed.toLocaleString()} header${f.renamed === 1 ? '' : 's'} renamed (empty or repeated)` : '', f.extraCols ? `${f.extraCols.toLocaleString()} column${f.extraCols === 1 ? '' : 's'} past the header named "column N"` : '', f.jsonCells ? `${f.jsonCells.toLocaleString()} cell${f.jsonCells === 1 ? '' : 's'} of JSON text read as ${f.jsonCells === 1 ? 'its value' : 'their values'}` : ''].filter(Boolean).join('; ');
+  const by = f.delim && f.delim !== ',' && f.delim !== '\t' ? ` (separated by ${f.delim === ' ' ? 'spaces' : `“${f.delim}”`})` : ''; // (the separator it took, when not the kind's own)
+  tell(`converted from ${f.kind}${by}: ${f.rows.toLocaleString()} row${f.rows === 1 ? '' : 's'}, ${f.columns.toLocaleString()} column${f.columns === 1 ? '' : 's'}${made ? ` (${made})` : ''}${also}`, made || enc ? 8000 : undefined);
 }
 
 // the node at the editor's caret, selected as a click in the read-only view
@@ -2561,11 +2562,13 @@ function notKeptOrShelf(id, hs = history.state, then = null) {
     if (hs.view === 'table' && !state.tableView) toggleTable(); else if (hs.view === 'graph' && !state.graphView) toggleGraph();
   }, () => notKept(id));
 }
+// (a converted table: named as its JSON, as Download names it -- "d.csv" held JSON)
+const shelfDefaultName = () => (state.kind !== 'yaml' ? plainName(docName()).replace(/\.(csv|tsv|tab|psv)(\.gz)?$/i, '.json') : plainName(docName())) || 'document';
 function doSaveShelf() {
   if (!state.len) { tell('no document open — open one to save it to the shelf'); return; }
   $('shelfpanel').hidden = false;
   // (a converted table: named as its JSON, as Download names it -- "d.csv" held JSON)
-  $('shelfname').value = (state.kind !== 'yaml' ? plainName(docName()).replace(/\.(csv|tsv|tab|psv)(\.gz)?$/i, '.json') : plainName(docName())) || 'document'; // (its own name: Download's file-safe one had "Report_ Q1")
+  $('shelfname').value = shelfDefaultName(); // (its own name: Download's file-safe one had "Report_ Q1")
   refreshShelf();
   syncPressed();
   $('shelfname').focus();
@@ -2586,7 +2589,7 @@ async function shelfSame(name, text, kind, bom, but = null) {
 async function doShelfSave() {
   if (!state.len) { tell('no document open — open, paste or drop one first'); return; }
   // (as it is shown, and at most 200 characters: hidden characters kept made two names look one; a 200,000-character name was its id and its row's title)
-  const name = cutText(plainName($('shelfname').value), 200).trim() || 'document';
+  const name = cutText(plainName($('shelfname').value), 200).trim() || shelfDefaultName(); // (the box left empty -- the Shelf button opened it, not Save to shelf: "document" for rt05.csv)
   // (a JSON Lines file unedited: its lines, as Download writes them -- reopened it was a .json array)
   const asJsonl = state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs));
   try {
@@ -2712,7 +2715,8 @@ $('tree').addEventListener('keydown', (e) => {
   // it -- copies as the node: under a YAML alias that is its value, not "*b")
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'c' && isNodeSelection(String(getSelection())) && copyNode()) e.preventDefault();
 });
-$('searchinput').addEventListener('input', (e) => { clearTimeout(searchTimer); searchTimer = setTimeout(() => runSearch(e.target.value.trim()), 120); });
+// ('search' too: Esc in a type=search box empties it with no input event -- its old rows stood under the empty box)
+for (const ev of ['input', 'search']) $('searchinput').addEventListener(ev, (e) => { clearTimeout(searchTimer); searchTimer = setTimeout(() => runSearch(e.target.value.trim()), 120); });
 listKeys($('searchinput'), $('searchresults'), {
   // Enter before the debounced search ran: search the box's text now, then pick
   stale: () => $('searchinput').value.trim() !== ($('searchresults').dataset.q ?? ''),
