@@ -2242,7 +2242,7 @@ async function runJq(retried = null) {
   const filter = retried ?? $('jqinput').value.trim(); // (a retry: the filter that failed, not what the box holds since)
   if (!filter || !state.rootDesc) return;
   // (a document still opening: run once it is open, as JSONPath waits -- "run it again" was cleared by the load 250 ms later, unheard)
-  if (loading) { const g = loadGen; box.append(fineLi('jq: runs once the document is open…')); announce('jq: runs once the document is open'); while (loading && g === loadGen) await new Promise((r) => setTimeout(r, 100)); if (!$('transformpanel') || $('transformpanel').hidden) return; if (g !== loadGen) { const li = fineLi('jq: not run — the document changed while it waited (opened, failed or cleared); run it again'); $('transformresults').replaceChildren(li); announce(li.textContent); return; } return runJq(retried); } // (dropped unsaid: "runs once open" was the last word heard) // (it read the document being replaced)
+  if (loading) { const g = loadGen; box.append(fineLi('jq: runs once the document is open…')); announce('jq: runs once the document is open'); while (loading && g === loadGen) await new Promise((r) => setTimeout(r, 100)); if (!$('transformpanel') || $('transformpanel').hidden) return; if (g !== loadGen) { tell('jq: not run — the document changed while it waited (opened, failed or cleared); run it again'); return; } /* (a toast: a line in the list was cleared by the next load 200 ms later) */ return runJq(retried); } // (dropped unsaid: "runs once open" was the last word heard) // (it read the document being replaced)
   // (a YAML .inf or .nan went to jq as null, unsaid; a broken JSON one gave jq's parse error)
   if (state.hasError && !yamlValuesOnly()) { box.append(errLi(queryGuess())); announce(queryGuess()); return; } // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
   if (!jqWorker) { checkVersion(true).catch(() => {}); } // (a first use: its files the live version's)
@@ -2568,7 +2568,7 @@ function notKeptOrShelf(id, hs = history.state, then = null) {
   }, () => notKept(id));
 }
 // (a converted table: named as its JSON, as Download names it -- "d.csv" held JSON)
-const shelfDefaultName = () => (state.kind !== 'yaml' ? plainName(docName()).replace(/\.(csv|tsv|tab|psv)(\.gz)?$/i, '.json') : plainName(docName())) || 'document';
+const shelfDefaultName = () => plainName(docName()).replace(/\.gz$/i, '').replace(state.kind !== 'yaml' ? /\.(csv|tsv|tab|psv)$/i : /$^/, '.json') || 'document'; // (the shelf holds it unzipped: d.json.gz was kept as "d.json.gz", as Download names it d.json)
 function doSaveShelf() {
   if (!state.len) { tell('no document open — open one to save it to the shelf'); return; }
   $('shelfpanel').hidden = false;

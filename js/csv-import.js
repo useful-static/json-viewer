@@ -129,7 +129,7 @@ export function csvToJson(text, delim, pipe = false) {
   const sep = SEP_LINE.exec(text);
   if (sep) { text = text.slice(sep[0].length); if (delim === undefined) delim = sep[1]; }
   if (delim === undefined) delim = sniffDelimiter(text, pipe);
-  let keys = null, rows = 0, renamed = 0, extraCols = 0, shortRows = 0, numHeader = false; // (short rows: keys left out, said; a header of numbers only: likely data, said)
+  let keys = null, rows = 0, renamed = 0, extraCols = 0, shortRows = 0, numHeader = false, named = 0; // (named: up to the header's last named column -- "a,b," a trailing comma: rows of 2 are not short) // (short rows: keys left out, said; a header of numbers only: likely data, said)
   jsonCells = 0;
   const out = [];
   const taken = new Set();
@@ -137,7 +137,7 @@ export function csvToJson(text, delim, pipe = false) {
   // free of the header's: "column 3,b" then 1,2,3 kept every value)
   const extra = (i) => { extraCols++; let k = `column ${i + 1}`; for (let n = 2; taken.has(k); n++) k = `column ${i + 1} (${n})`; taken.add(k); return (keys[i] = JSON.stringify(k)); };
   const emit = (row) => {
-    if (row.length < keys.length) shortRows++;
+    if (row.length < named) shortRows++;
     let line = rows++ ? '},\n  {' : '[\n  {';
     for (let i = 0; i < row.length; i++) {
       line += (i ? ', ' : '') + (keys[i] ?? extra(i)) + ': ' + cellJSON(row[i]);
@@ -156,6 +156,7 @@ export function csvToJson(text, delim, pipe = false) {
         taken.add(k); return JSON.stringify(k);
       });
       numHeader = row.every((f) => !f.q && NUMBER.test(f.v));
+      for (let i = row.length - 1; i >= 0; i--) if (row[i].v !== '' || row[i].q) { named = i + 1; break; }
       return true;
     }
     emit(row);

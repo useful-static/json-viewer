@@ -192,36 +192,51 @@ export async function runValidate(schemaText, doc, ready) {
   }
   if (ready) ready();
   // (no $ref in it: not a loop -- 50,000 properties on a flat document were said as one, or as the document's depth)
-  let valid; try { valid = validateFn(doc); } catch (err) { if (err instanceof RangeError && /call stack/i.test(err.message)) { const loop = refLoop(schema, true); if (loop) throw new Error(`the schema's "$ref" leads back to itself with nothing between (${loop}): it cannot be checked`); } if (err instanceof RangeError && /call stack/i.test(err.message) && !hasRef(schema)) throw new Error(depthOf(doc) < 1000 ? 'the schema is too large for the validator here (it ran out of stack checking it)' : 'the document nests too deeply for the validator here (it ran out of stack)'); if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the validator ran out of stack on this document — the schema refers to itself without end (a $ref to itself, with nothing to stop it), or the document nests too deeply for it' + recNote(schema)); throw err; } // ("Maximum call stack size exceeded" alone)
+  let valid; try { valid = validateFn(doc); } catch (err) { if (err instanceof RangeError && /call stack/i.test(err.message)) { const loop = refLoop(schema); if (loop) throw new Error(`the schema's "$ref" leads back to itself with nothing between (${loop}): it cannot be checked`); } if (err instanceof RangeError && /call stack/i.test(err.message) && !hasRef(schema)) throw new Error(depthOf(doc) < 1000 ? 'the schema is too large for the validator here (it ran out of stack checking it)' : 'the document nests too deeply for the validator here (it ran out of stack)'); if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the validator ran out of stack on this document — the schema refers to itself without end (a $ref to itself, with nothing to stop it), or the document nests too deeply for it' + recNote(schema)); throw err; } // ("Maximum call stack size exceeded" alone)
   const all = validateFn.errors || [];
   const unknown = unknownKeywords(schema);
   return { valid, errors: shownErrors(all, doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
 }
 
 // (a local $ref chain that comes back to where it began, nothing between: "#/$defs/a → #/$defs/a")
+// (an absolute ref to this schema's own $id -- with or without a fragment --
+// is local; "#name" is the $anchor of that name in the root's own resource:
+// not one inside a subschema with an $id of its own, as the validator reads
+// it -- the first of either, found walking across $ids, named a loop that
+// was none)
+const anchorMaps = new WeakMap();
+function anchorsOf(schema) {
+  let m = anchorMaps.get(schema);
+  if (m) return m;
+  m = new Map(); anchorMaps.set(schema, m); // (one walk a schema: a walk a ref, 12,000 of them, took 95 s)
+  const stack = [schema], seen = new Set(); let n = 0;
+  while (stack.length && n++ < 400000) {
+    const o = stack.pop();
+    if (o === null || typeof o !== 'object' || seen.has(o)) continue;
+    seen.add(o);
+    if (o !== schema && !Array.isArray(o) && typeof o.$id === 'string') continue; // (another resource)
+    if (!Array.isArray(o) && typeof o.$anchor === 'string' && !m.has(o.$anchor)) m.set(o.$anchor, o);
+    for (const [k, x] of Array.isArray(o) ? o.entries() : Object.entries(o)) if (x && typeof x === 'object' && !DATA_WORDS.has(k)) stack.push(x);
+  }
+  return m;
+}
 function refAt(schema, ref) {
-  // (an absolute ref to this schema's own $id: its fragment; "#name": the $anchor of that name -- a loop through either was missed)
-  const h = ref.indexOf('#');
-  if (h > 0 && typeof schema.$id === 'string' && ref.slice(0, h) === schema.$id.replace(/#.*$/, '')) ref = ref.slice(h);
+  const h = ref.indexOf('#'), base = typeof schema.$id === 'string' ? schema.$id.replace(/#.*$/, '') : null;
+  if (base && (h > 0 ? ref.slice(0, h) : ref) === base) ref = h > 0 ? ref.slice(h) : '#';
   if (ref === '#') return schema;
-  if (/^#[A-Za-z_][\w.-]*$/.test(ref)) { let found; subschemas(schema, false, (o) => (o.$anchor === ref.slice(1) ? ((found = o), true) : false)); return found; }
+  if (/^#[A-Za-z_][\w.-]*$/.test(ref)) return anchorsOf(schema).get(ref.slice(1));
   if (!ref.startsWith('#/')) return undefined;
   let o = schema;
-  for (const p of ref.slice(2).split('/')) { const k = decodeURIComponent(p).replace(/~1/g, '/').replace(/~0/g, '~'); if (o === null || typeof o !== 'object' || !(k in o)) return undefined; o = o[k]; }
+  for (const p of ref.slice(2).split('/')) { let k; try { k = decodeURIComponent(p); } catch { return undefined; } k = k.replace(/~1/g, '/').replace(/~0/g, '~'); if (o === null || typeof o !== 'object' || !(k in o)) return undefined; o = o[k]; }
   return o;
 }
 // (only a loop the schema uses -- reached from its root, through its
-// subschemas and its $refs: one in $defs no one refers to, beside a document
-// nesting deep, was said as the cause -- and never through data: a const,
-// enum, default or examples holding "$ref" is a value)
-// (compiling: every subschema -- the compiler went through it, a loop it
-// reached is in it -- $defs first, the usual home of one: a 260,000-property
-// schema's walk ended before it. Checking: only those the root reaches)
-function refLoop(schema, used = false) {
-  const defs = [schema.$defs, schema.definitions].filter((d) => d && typeof d === 'object').flatMap((d) => Object.values(d));
-  const all = used ? reachable(schema) : [...defs, ...(() => { const out = []; subschemas(schema, false, (o) => { out.push(o); return false; }); return out; })()];
-  for (const o of all) {
-    if (!o || typeof o !== 'object') continue;
+// subschemas and its $refs -- compiling or checking: a loop in $defs no one
+// refers to, beside a schema or a document nesting deep, was said as the
+// cause; the validator, compiling, goes only where the root leads. Never
+// through data: a const, enum, default or examples holding "$ref" is a value)
+function refLoop(schema) {
+  for (const o of reachable(schema)) {
     if (typeof o.$ref !== 'string') continue;
     const seen = [o.$ref]; let cur = refAt(schema, o.$ref);
     while (cur && typeof cur === 'object' && typeof cur.$ref === 'string' && seen.length < 50) { if (seen.includes(cur.$ref)) return [...seen, cur.$ref].join(' → '); seen.push(cur.$ref); cur = refAt(schema, cur.$ref); }
@@ -233,18 +248,20 @@ const DATA_WORDS = new Set(['const', 'enum', 'default', 'examples']);
 // (maps of names to subschemas: their keys are names -- "default", "items" -- not words)
 const NAME_MAPS = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas', 'dependencies']); // (dependencies: draft-07's, names to schemas or name lists)
 // (each subschema once, by its place in the schema: from the root, or -- refs
-// true -- only those the root reaches, $defs entered through a $ref)
+// true -- only those the root reaches, $defs entered through a $ref. A
+// $ref's target is gone into before what waits: under the cap's 200,000, a
+// 260,000-property schema's first property's $ref was never followed)
 function subschemas(schema, refs, visit) {
-  const stack = [schema], seen = new Set(); let n = 0;
-  while (stack.length && n++ < 200000) {
-    const o = stack.pop();
+  const stack = [schema], first = [], seen = new Set(); let n = 0;
+  while ((first.length || stack.length) && n++ < 200000) {
+    const o = first.length ? first.pop() : stack.pop();
     if (o === null || typeof o !== 'object' || seen.has(o)) continue;
     seen.add(o);
     if (!Array.isArray(o) && visit(o)) return true;
-    if (refs && !Array.isArray(o) && typeof o.$ref === 'string') { const to = refAt(schema, o.$ref); if (to && typeof to === 'object') stack.push(to); }
+    if (refs && !Array.isArray(o) && typeof o.$ref === 'string') { const to = refAt(schema, o.$ref); if (to && typeof to === 'object') first.push(to); }
     for (const [k, x] of Array.isArray(o) ? o.entries() : Object.entries(o)) {
       if (!x || typeof x !== 'object' || DATA_WORDS.has(k)) continue;
-      if (NAME_MAPS.has(k) && !Array.isArray(x)) { if (refs && (k === '$defs' || k === 'definitions')) continue; for (const s of Object.values(x)) stack.push(s); continue; }
+      if (NAME_MAPS.has(k) && !Array.isArray(x)) { if (refs && (k === '$defs' || k === 'definitions')) continue; const v = Object.values(x); for (let i = v.length - 1; i >= 0; i--) stack.push(v[i]); continue; } // (in reverse: the first property first)
       stack.push(x);
     }
   }
