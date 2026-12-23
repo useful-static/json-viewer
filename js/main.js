@@ -244,8 +244,10 @@ async function initCode() {
 // A document up to EDIT_DEFAULT_MAX opens in the editor, unless the user last
 // left it with Done: that choice is kept (localStorage) until they press Edit.
 const MODE_KEY = 'jp.mode';
-function editByDefault() { try { return localStorage.getItem(MODE_KEY) !== 'read'; } catch { return true; } }
-function rememberMode(read) { try { if (read) localStorage.setItem(MODE_KEY, 'read'); else localStorage.removeItem(MODE_KEY); } catch { /* private mode: not kept */ } }
+// (on touch read-only unless Edit was pressed: a tap to read a line raised the
+// keyboard over half the document)
+function editByDefault() { let v = null; try { v = localStorage.getItem(MODE_KEY); } catch { /* private mode */ } return v === 'read' ? false : v === 'edit' ? true : !matchMedia('(pointer: coarse)').matches; }
+function rememberMode(read) { try { localStorage.setItem(MODE_KEY, read ? 'read' : 'edit'); } catch { /* private mode: not kept */ } }
 function onEditClick() { rememberMode(state.editMode); toggleEdit(true); }
 let entering = false; // an editor is being created: a second enter must not make another
 let yamlNoted = -1; // (the loadGen the read-only notice was said for)
@@ -371,10 +373,16 @@ function openerOf(el) {
   const m = el.closest('.menu-panel');
   return m ? (m.parentElement.querySelector('.menu-btn') || el) : el;
 }
+// (on touch: nothing to drop, no Ctrl/Cmd+Enter to press)
+if (matchMedia('(pointer: coarse)').matches) {
+  const tl = document.querySelector('.tagline'); if (tl) tl.textContent = tl.textContent.replace('Paste, drop or open', 'Paste or open');
+  $('paste').placeholder = 'Paste JSON or YAML here, then press View…';
+}
 function focusPanel(id) {
   const p = $(id);
   if (document.activeElement && document.activeElement !== document.body && !p.contains(document.activeElement)) opener.set(id, openerOf(document.activeElement));
-  const f = p.querySelector('input:not([readonly]), textarea:not([readonly])') || p.querySelector('button'); // (the schema shown read-only is no field to type in) // (a field first: × came first in the document, and Enter there closed the shelf)
+  // (on touch its first button: a field focused raised the keyboard over the panel as it opened)
+  const f = (matchMedia('(pointer: coarse)').matches ? null : p.querySelector('input:not([readonly]), textarea:not([readonly])')) || p.querySelector('button'); // (the schema shown read-only is no field to type in) // (a field first: × came first in the document, and Enter there closed the shelf)
   if (f) f.focus();
 }
 // Undo/Redo only act in edit mode; they show (and work) only while editing.
@@ -927,6 +935,7 @@ function loadUrl(url, selectPath = null, fromLink = false) {
     $('empty').hidden = false;
     $('urlwarn').hidden = false;
     $('urlwarn').textContent = await urlFailText(abs, err);
+    $('urlwarn').scrollIntoView({ block: 'nearest' }); // (above the URL box: on a phone scrolled down to it, off the screen -- nothing seen to happen)
     hideTell('fetching…'); // (said on the card: the toast stayed past 60 s)
     return '';
   }).then((ok) => { if (ok) { pageUrl(url, selectPath); hideTell('fetching…'); } return ok; }); // (the toast hidden on success too: it stayed 4 s over the opened document)
@@ -2317,6 +2326,9 @@ $('schemaclose').addEventListener('click', () => closePanel('schemapanel'));
 $('schemadl').addEventListener('click', downloadSchema);
 $('validatebtn').addEventListener('click', doValidate);
 $('undo').addEventListener('click', doUndo);
+// (a press on Undo or Redo leaves the focus in the editor: taken by the button,
+// a phone's keyboard dropped at each undo; keys still reach them by Tab)
+for (const id of ['undo', 'redo']) $(id).addEventListener('mousedown', (e) => e.preventDefault());
 $('edit').addEventListener('click', onEditClick);
 $('redo').addEventListener('click', doRedo);
 $('repair').addEventListener('click', doRepair);

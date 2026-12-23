@@ -357,7 +357,7 @@ if (adoc) {
   let editOk = false;
   for (let i = 0; i < 40; i++) { await new Promise((res) => setTimeout(res, 100)); if (adoc.querySelector('#code .cm-content')) { editOk = true; break; } }
   ok(editOk, 'app edit mode activates CodeMirror');
-  ok(localStorage.getItem('jp.mode') === null, 'app pressing Edit forgets a remembered Done');
+  ok(localStorage.getItem('jp.mode') === 'edit', 'app pressing Edit forgets a remembered Done'); // (kept as edit: a touch screen opens read-only unless Edit was pressed)
   ok(!adoc.getElementById('undo').hidden && adoc.getElementById('edit').querySelector('.lbl').textContent === 'Done', 'app edit mode shows Undo and a Done label');
   // Undo right after Edit has nothing to undo: loading the document into the
   // editor is not an edit, so it must not empty the editor

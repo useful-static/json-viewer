@@ -211,7 +211,10 @@ button.selpath:hover { text-decoration: underline; }
 
 /* (stacked only when there is height for both: a 640x360 phone on its side had
    7 code lines over 3 tree rows -- side by side, each the full height) */
-@media (max-width: 700px) and (min-height: 521px) {
+/* (and under 500 px wide whatever the height: side by side at 320 px -- 400%
+   zoom -- each pane showed 6 characters; a phone's keyboard, taking the
+   height, turned stacked panes side by side) */
+@media (max-width: 700px) and (min-height: 521px), (max-width: 499px) {
   .split { flex-direction: column; }
   .code { border-right: none; border-bottom: 1px solid var(--line); }
 }

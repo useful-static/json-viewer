@@ -7,7 +7,8 @@
 // inline in the More panel (CSS).
 
 // first to fold → last to fold; an item not named folds after all of these
-const FOLD_ORDER = ['redo', 'undo', 'toolsmenu', 'formatmenu', 'edit', 'linttoggle', 'searchtoggle', 'filemenu'];
+// (Undo after Tools and Format: on a phone it was in More, two taps an undo and the keyboard dropped each time)
+const FOLD_ORDER = ['redo', 'toolsmenu', 'formatmenu', 'undo', 'edit', 'linttoggle', 'searchtoggle', 'filemenu'];
 
 export function createFold({ row, more, btn, panel }) {
   const items = [...row.children]; // buttons, menus and separators, in row order
@@ -73,12 +74,19 @@ export function createFold({ row, more, btn, panel }) {
     }
     // the folded items go into the panel in ROW order; a separator whose
     // neighbours on one side are all gone leaves the row with them
-    for (const el of items) if (out.has(el)) { el.classList.remove('folded-out'); panel.appendChild(el); }
+    // (Edit/Done, Undo and Redo first: in row order they came after Format and
+    // Tools, below a phone's fold -- scrolled to for each undo)
+    const first = ['edit', 'undo', 'redo'];
+    const order = [...items.filter((el) => first.includes(el.id)), ...items.filter((el) => !first.includes(el.id))];
+    for (const el of order) if (out.has(el)) { el.classList.remove('folded-out'); panel.appendChild(el); }
     separators();
     if (wasOpen) place();
   }
 
   btn.addEventListener('click', (e) => { e.stopPropagation(); setOpen(panel.hidden); });
+  // (pressed while typing in the editor, the focus stays there: taken by More, a
+  // phone's keyboard dropped for each Undo in it)
+  btn.addEventListener('mousedown', (e) => { const a = document.activeElement; if (a && a.isContentEditable) e.preventDefault(); });
   panel.addEventListener('click', (e) => {
     if (!e.target.closest('button')) return;
     const stranded = () => panel.contains(document.activeElement) || document.activeElement === document.body;

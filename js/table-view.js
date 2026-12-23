@@ -133,7 +133,14 @@ export function createTable(container, opts = {}) {
   let pressed = false;
   // (a press on a cell only -- the header's took the cursor away; a cancelled touch kept it set)
   container.addEventListener('pointerdown', (e) => { pressed = !!(e.target.closest && e.target.closest('.table-row')); }, true);
-  if (typeof addEventListener === 'function') for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => { pressed = false; }, true);
+  // (until its click, not the release: a touch focuses after the finger is up -- the
+  // first tap on a cell drew the rows again, its click lost; a press that ends
+  // in no click let go of soon after)
+  if (typeof addEventListener === 'function') {
+    addEventListener('click', () => { pressed = false; }, true);
+    addEventListener('pointercancel', () => { pressed = false; }, true);
+    addEventListener('pointerup', () => { setTimeout(() => { pressed = false; }, 400); }, true);
+  }
   container.addEventListener('focus', () => { if (!pressed && cur.r < 0 && total) { cur = { r: Math.max(0, selRow), c: 0 }; render(); } });
   body.addEventListener('scroll', () => { head.scrollLeft = body.scrollLeft; requestAnimationFrame(render); });
   // (the columns drawn are those in view: a wider pane shows more of them --
