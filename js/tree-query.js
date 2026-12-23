@@ -236,7 +236,7 @@ export function tableWindow(root, parts, from, count) {
     // (an array of arrays: a column per position, as CSV has it -- the table
     // showed "[3]" in one column, Export CSV the elements)
     let width = 0; if (!objCount) for (const el of node.children) if (el.type === 'array' && el.children.length > width) width = el.children.length;
-    tc = { cols, objCount, mixed: objCount > 0 && objCount < node.children.length, width };
+    tc = { cols, objCount, mixed: objCount > 0 && objCount < node.children.length, width, valueKey: seen.has('value') };
     tableCols.set(node, tc);
   }
   // (objects with no members: rows, in a "value" column -- "Not an array" was said of one)
@@ -251,7 +251,8 @@ export function tableWindow(root, parts, from, count) {
   for (let i = lo; i < hi; i++) {
     const el = node.children[i];
     if (rowsMode) { rows.push(columns.map((_, j) => (el.type === 'array' ? (el.children[j] ? cellText(el.children[j]) : '') : j === 0 ? cellText(el) : ''))); continue; }
-    if (el.type !== 'object') { rows.push(columns.map((col) => (col === 'value' ? cellText(el) : ''))); continue; }
+    // (an empty object, where "value" is no key: shown there, {0} -- [{},{},{}] was a column of blanks, as if data were missing)
+    if (el.type !== 'object' || (!el.children.length && !tc.valueKey)) { rows.push(columns.map((col) => (col === 'value' ? cellText(el) : ''))); continue; }
     const at = new Map(); for (const m of el.children) at.set(m.key ?? '', m); // (a repeated key: its last member)
     rows.push(columns.map((col) => { const m = at.get(col); return m ? cellText(m.node) : ''; }));
   }

@@ -105,17 +105,27 @@ const tree = createTree($('tree'), { query, onSelect: (parts, desc) => selectNod
 // (a cell picked: the member, or its row when it holds a container or is none
 // -- the table kept on this array while the tree selects it)
 let tablePick = null;
-const table = createTable($('tablepane'), { query, onPick: ({ parts, row, col, index, text, rowsMode }) => {
+// a cell's node: the member, or its row's item (a scalar item, a nested value, no such key)
+function cellNode({ parts, row, col, index, text, rowsMode }) {
   const item = [...parts, { index: row }];
   const nested = /^[[{]\d+[\]}]$/.test(text) || text === '';
-  // (a member that is not there -- a scalar item under an array's column 0, an item
-  // with no such key -- its row: $[1][0] for 5 in [[1,2],5] selected nothing; a key
-  // "value" is a key, not the scalars' column)
   const at = rowsMode ? (nested || index < 0 ? item : [...item, { index }]) : col === null || nested ? item : [...item, { key: col }];
-  tablePick = { arr: parts, row };
-  // (a repeated key: its last member, the one the cell shows -- the first was selected)
-  // (the table's own path as it is -- its first "rows" -- with nth 0 said: without, each step read as its key's last member, the other "rows")
-  const want = at.length > item.length ? ask('lastParts', { parts: [...at.slice(0, -1).map((p) => (p.index !== undefined || p.nth !== undefined ? p : { key: p.key, nth: 0 })), at[at.length - 1]] }).then((r) => (r && r.parts) || at, () => at) : Promise.resolve(at);
+  // (a repeated key: its last member, the one the cell shows)
+  return { item, at, want: at.length > item.length ? ask('lastParts', { parts: [...at.slice(0, -1).map((p) => (p.index !== undefined || p.nth !== undefined ? p : { key: p.key, nth: 0 })), at[at.length - 1]] }).then((r) => (r && r.parts) || at, () => at) : Promise.resolve(at) };
+}
+const table = createTable($('tablepane'), { query, onCopy: (cell) => {
+  // (a string as its text, any other value as its JSON -- as a spreadsheet takes a cell)
+  const gen = loadGen;
+  cellNode(cell).want.then((p) => ask('nodeJson', { parts: p })).then((r) => {
+    if (gen !== loadGen) return;
+    const j = r && r.text;
+    if (j == null) { copyText(cell.text, 'cell'); return; }
+    let v = j; if (j[0] === '"') { try { v = JSON.parse(j); } catch {} }
+    copyText(v, 'cell');
+  }, () => copyText(cell.text, 'cell'));
+}, onPick: (cell) => {
+  const { item, at, want } = cellNode(cell);
+  tablePick = { arr: cell.parts, row: cell.row };
   want.then((p) => tree.select(p)).then((d) => (d || at === item ? d : tree.select(item))).then((d) => { if (!d) tablePick = null; }, () => { tablePick = null; }); // (nothing selected: not left for the next selection to take)
 } });
 const graph = createGraph($('graphpane'), { onSelect: (parts) => tree.select(parts), onClose: () => { if (state.graphView) toggleGraph(); } });
@@ -520,7 +530,7 @@ function applyParsed(res, text, opts = {}) {
   state.len = text != null ? text.length : opts.len; state.rootDesc = res.root; state.errors = res.errors; state.stats = res.stats;
   // (the worker sends the first problems: how many, and whether any is an error)
   state.errorsTotal = res.errorsTotal ?? res.errors.length; state.hasError = res.hasError ?? res.errors.some((e) => e.severity === 'error');
-  table.setGuess(state.hasError);
+  table.setGuess(state.hasError ? (yamlValuesOnly() ? 'values' : true) : false); // (a YAML .inf, a repeated key: no syntax error -- the banner said one)
   if (!opts.fromEdit) state.selectedPath = null;
   $('empty').hidden = true; $('viewer').hidden = false;
   $('urlwarn').hidden = true;
@@ -1614,6 +1624,7 @@ function newDoc() {
   code.clear(); tree.clear(); table.clear(); graph.clear();
   $('tablepane').hidden = true; $('graphpane').hidden = true; $('tree').hidden = false;
   $('insightpanel').hidden = true; $('schemapanel').hidden = true; $('transformpanel').hidden = true; $('diffpanel').hidden = true; $('shelfpanel').hidden = true;
+  syncPressed(); // (the panes closed, their buttons up: Table stayed pressed over the tree after New)
   $('viewer').hidden = true; $('empty').hidden = false; $('lint').hidden = true;
   $('paste').value = ''; $('status').textContent = ''; $('selpath').textContent = '$'; $('selpath').dataset.path = '$'; $('selpath').title = 'Copy this path: $'; $('selpath').setAttribute('aria-label', 'Copy this path: $'); // (the last document's path stayed in its title)
   document.title = BASE_TITLE; // (as the page starts: "json.place" after New, the full title on load)

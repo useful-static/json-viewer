@@ -315,6 +315,16 @@ export function createCode(container, opts = {}) {
     render();
   }
 
+  // (sideways too, to the offset's column: on a minified line the line was
+  // marked, the value 20,000 px along it off-screen. By one char's width --
+  // near enough for JSON; past LINE_CAP not drawn, the line's start kept)
+  function scrollToCol(li, offset) {
+    const col = offset - lineStarts[li], row = rows.get(li);
+    if (!row || col < 0 || col >= LINE_CAP) return;
+    const gut = row.querySelector('.code-gutter'), gw = gut ? gut.offsetWidth : 0, cw = charWidth();
+    const x = gw + col * cw, left = container.scrollLeft, w = container.clientWidth;
+    if (x < left + gw || x + cw > left + w) container.scrollLeft = Math.max(0, x - gw - (w - gw) / 3);
+  }
   let _cw = 0;
   function charWidth() {
     if (_cw) return _cw;
@@ -433,7 +443,7 @@ export function createCode(container, opts = {}) {
     scrollToOffset(offset) {
       const li = lineOfOffset(offset);
       scrollToY(li * ROW_H - container.clientHeight / 3);
-      render();
+      render(); scrollToCol(li, offset);
     },
     selectRange(start, end) {
       selRange = { startLine: lineOfOffset(start), endLine: lineOfOffset(Math.max(start, end - 1)) };
@@ -446,7 +456,7 @@ export function createCode(container, opts = {}) {
       selRange = { startLine: lineOfOffset(start), endLine: lineOfOffset(Math.max(start, end - 1)) };
       cursorLine = selRange.startLine;
       scrollToY(selRange.startLine * ROW_H - container.clientHeight / 3);
-      render();
+      render(); scrollToCol(selRange.startLine, start);
     },
     clearSelection() { selRange = null; render(); },
     lineCol: (offset) => lineColAt(offset),

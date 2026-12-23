@@ -126,6 +126,9 @@ export function createTable(container, opts = {}) {
   container.addEventListener('copy', (e) => {
     const sel = getSelection(); if (sel && !sel.isCollapsed && container.contains(sel.anchorNode)) return;
     const t = cur.r >= 0 ? cellText(cur.r, cur.c) : ''; if (!t || !e.clipboardData) return;
+    // (the value itself, read for it -- what the cell shows is cut at 120, its
+    // line breaks and tabs marks, a string "null" quoted: those were copied)
+    if (opts.onCopy && parts) { e.preventDefault(); opts.onCopy({ parts, row: cur.r, col: cur.c < shownCols ? columns[cur.c] : null, index: cur.c, text: t, rowsMode }); return; }
     e.clipboardData.setData('text/plain', t); e.preventDefault();
   });
   // (focused by a press: the click that follows sets the cursor -- drawn again
@@ -301,7 +304,10 @@ export function createTable(container, opts = {}) {
     // (row: the item selected -- scrolled to and marked: a search result's
     // row 350 put the table back at row 0, no row marked)
     forget() { parts = null; },
-    setGuess(on) { guess.hidden = !on; },
+    setGuess(on) {
+      guess.hidden = !on;
+      guess.textContent = on === 'values' ? 'The YAML has values JSON cannot hold — this table shows them as converted (a value JSON has no form for is null, a repeated key its last).' : 'The document has syntax errors — this table shows a guess at what was meant.';
+    },
     setTarget(p, row = -1) {
       if (total > 0 && JSON.stringify(p) === JSON.stringify(parts)) { selRow = row; if (row >= 0) { showRow(row); if (cur.r !== row) cur = { r: row, c: Math.max(0, cur.c) }; } render(); return; }
       selRow = row; pendingRow = row; cur = { r: row, c: 0 };

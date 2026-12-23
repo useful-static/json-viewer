@@ -664,7 +664,7 @@ export function tableWindowC(c, parts, from, count) {
     }
     if (objCount && objCount < ids.length && !seen.has('value')) cols.push('value'); // (tree-query's)
     let width = 0; if (!objCount) for (let i = 0; i < ids.length; i++) if (c.type[ids[i]] === ARR && c.count[ids[i]] > width) width = c.count[ids[i]]; // (tree-query's: an array of arrays, a column per position)
-    tc = { cols, objCount, mixed: objCount > 0 && objCount < ids.length, width };
+    tc = { cols, objCount, mixed: objCount > 0 && objCount < ids.length, width, valueKey: seen.has('value') };
     per.set(id, tc);
   }
   const objCount = tc.objCount, rowsMode = !objCount && tc.width > 0, allColumns = rowsMode ? Array.from({ length: tc.width }, (_, i) => `column ${i + 1}`) : objCount && tc.cols.length ? tc.cols : ['value'];
@@ -680,7 +680,7 @@ export function tableWindowC(c, parts, from, count) {
   for (let i = lo; i < hi; i++) {
     const el = ids[i];
     if (rowsMode) { const kids = c.type[el] === ARR ? childIds(c, el) : null; rows.push(columns.map((_, j) => (kids ? (j < kids.length ? cellText(c, kids[j]) : '') : j === 0 ? cellText(c, el) : ''))); continue; }
-    if (c.type[el] !== OBJ) { rows.push(columns.map((col) => (col === 'value' ? cellText(c, el) : ''))); continue; }
+    if (c.type[el] !== OBJ || (c.first[el] < 0 && !tc.valueKey)) { rows.push(columns.map((col) => (col === 'value' ? cellText(c, el) : ''))); continue; } // (an empty object: {0} in "value", as tree-query's)
     const at = new Map(); // (a repeated key: its last member, as tree-query's tableCell)
     for (let k = c.first[el]; k >= 0; k = c.next[k]) at.set(keyOf(c, k) ?? '', k);
     rows.push(columns.map((col) => { const k = at.get(col); return k === undefined ? '' : cellText(c, k); }));
