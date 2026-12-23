@@ -1849,7 +1849,9 @@ function actionable(li, fn, role = 'button') {
 function showFrom(panel, parts) {
   tree.select(parts);
   // (700 px: the dialogs' narrow layout's own width -- at 601-700 it stayed over the node; said, not a toast over the status path)
-  if (matchMedia('(max-width: 700px)').matches && !$(panel).hidden) { $(panel).hidden = true; syncPressed(); $(state.tableView ? 'tablepane' : state.graphView ? 'graphpane' : 'tree').focus(); announce('shown in the document — its list is kept: open it again for the next'); }
+  // (wider: closed too when it covers the row -- Diff's centred dialog over the node it selected, a band's edge seen)
+  if (!matchMedia('(max-width: 700px)').matches) { requestAnimationFrame(() => { const row = $('tree').querySelector('[aria-selected="true"]'); if ($(panel).hidden || !row) return; const a = row.getBoundingClientRect(), b = $(panel).getBoundingClientRect(); if (a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right) { $(panel).hidden = true; syncPressed(); $('tree').focus(); announce('shown in the document — its list is kept: open it again for the next'); } }); return; }
+  if (!$(panel).hidden) { $(panel).hidden = true; syncPressed(); $(state.tableView ? 'tablepane' : state.graphView ? 'graphpane' : 'tree').focus(); announce('shown in the document — its list is kept: open it again for the next'); }
 }
 // (a listbox only while it holds options: "✓ valid" or a failure alone in one was a listbox of nothing)
 function listRole(box) { box.setAttribute('role', box.querySelector('li[role="option"]') ? 'listbox' : 'list'); }
@@ -2434,10 +2436,11 @@ async function runDiff() {
   if (!r.otherOk) { box.append(errLi(`the second document has a problem${r.otherWhy ? ' — ' + cutText(r.otherWhy, 200) : ''}; fix it before diffing (its tree is a guess at what was meant)`)); announce(box.lastChild.textContent); return; }
   box.append(fineLi(r.more ? `more than ${r.changes.length.toLocaleString()} changes (the first ${r.changes.length.toLocaleString()} found)` : `${r.changes.length.toLocaleString()} change${r.changes.length === 1 ? '' : 's'}`));
   announce(box.lastChild.textContent);
-  if (state.hasError || r.otherGuess) box.append(fineLi(YAML_GUESS)); // (a YAML .inf compared as its null, as jq reads it -- either document's)
+  if (state.hasError) box.append(fineLi(YAML_GUESS));
+  if (r.otherGuess) box.append(fineLi('the second document holds what JSON cannot (a .inf, a merge, a recursive alias): compared as the converter reads it — a .inf as null')); // ("the problems listed": the second document's are listed nowhere) // (a YAML .inf compared as its null, as jq reads it -- either document's)
   // (a repeated key: its last value compared -- {"a":1,"a":2} against {"a":2} was "0 changes", unsaid)
   { const mine = (state.errors || []).find((e) => /^duplicate key "/.test(e.message)), dup = (w, k) => box.append(fineLi(`${w} repeats a key (${shownText(JSON.stringify(k))}): its last value is the one compared`));
-    if (mine) dup('this document', mine.message.slice(15, -1)); if (r.otherDup != null) dup('the second document', r.otherDup); }
+    if (mine) dup('this document', mine.message.slice(15, -1)); if (r.otherDup != null) dup('the second document', r.otherDup); else if (r.otherDupUnnamed) box.append(fineLi('the second document repeats a key: its last value is the one compared')); }
   // (300 listed: say so -- 1,200 changes read as all of them listed)
   if (r.changes.length > 300) box.append(fineLi(`the first 300 listed`));
   // (arrays by position, as diff.js compares them: one item put in read as every one after it changed)
@@ -2716,7 +2719,7 @@ $('shelflist').addEventListener('keydown', (e) => {
   e.preventDefault(); opens[Math.max(0, Math.min(opens.length - 1, i < 0 ? 0 : to))].focus();
 });
 $('shelfname').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doShelfSave(); } });
-$('help').addEventListener('click', () => { $('helpbox').hidden = !$('helpbox').hidden; if (!$('helpbox').hidden) focusPanel('helpbox'); });
+$('help').addEventListener('click', () => { if ($('helpbox').hidden) { $('helpbox').hidden = false; focusPanel('helpbox'); } else closePanel('helpbox'); }); // (closed by ? from inside: focus back to its opener, as Esc -- it fell to <body>)
 $('helpclose').addEventListener('click', () => closePanel('helpbox'));
 // (open again over the list it had: expanded again -- closing said it collapsed, nothing said it was back)
 const searchShown = () => $('searchinput').setAttribute('aria-expanded', String($('searchresults').dataset.q === $('searchinput').value.trim() && [...$('searchresults').children].some((li) => li.tagName === 'LI' && !li.classList.contains('sr-none'))));
@@ -2943,10 +2946,12 @@ window.addEventListener('keydown', (e) => {
   // the page by now -- the target no longer inside #code)
   if (e.key === 'Escape' && e.target instanceof Element && (e.target.closest('.cm-panel') || ($('code').contains(e.target) && e.defaultPrevented))) return;
   const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.repeat && 'os'.includes(e.key.toLowerCase())) { e.preventDefault(); return; } // (held: one download, one picker -- 6 of each)
   if (mod && e.key.toLowerCase() === 'o') { e.preventDefault(); $('file').click(); }
   // (no document open: the browser's own find -- the page's words, the
   // questions; ours searched an empty document and said nothing)
-  else if (mod && e.key.toLowerCase() === 'f' && (state.rootDesc || state.len)) {
+  // (in a modal dialog -- Diff's -- the browser's own find: ours opened outside it, both open)
+  else if (mod && e.key.toLowerCase() === 'f' && (state.rootDesc || state.len) && !(document.activeElement && document.activeElement.closest('[aria-modal="true"]:not([hidden])'))) {
     e.preventDefault();
     if (document.activeElement && document.activeElement !== document.body && !$('search').contains(document.activeElement)) opener.set('search', document.activeElement);
     $('search').hidden = false; searchShown(); syncPressed(); $('searchinput').focus();
