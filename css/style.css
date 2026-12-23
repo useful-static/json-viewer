@@ -323,7 +323,7 @@ button.selpath:hover { text-decoration: underline; }
 
 /* M3: graph view */
 .graph { overflow: auto; }
-.graph-svg { display: block; }
+.graph-svg { display: block; transition-property: none !important; } /* (reduced motion's .01 ms on everything: the size zoomed to was measured mid-way, a node picked left under the pane) */
 #searchresults[data-stale] li { opacity: .55; } /* (the text before an edit: not clickable until searched again) */
 /* (--muted: the structure is read from these; --line was 1.26:1) */
 .graph-link { fill: none; stroke: var(--muted); stroke-width: 1.5; }
@@ -332,7 +332,6 @@ button.selpath:hover { text-decoration: underline; }
 .graph-node tspan { unicode-bidi: isolate; } /* (key, then value: an Arabic one was drawn value first) */
 .graph-node { cursor: pointer; }
 .graph-node text { white-space: pre; } /* (spaces kept: SVG folded "a  b" to "a b") */
-.graph-node.selected rect { stroke: var(--accent); stroke-width: 2.5; }
 .graph-more { font: 11px ui-monospace, Menlo, Consolas, monospace; fill: var(--muted); }
 .graph-note { margin: 6px 12px; font-size: 12px; color: var(--muted); flex: 1 1 auto; }
 /* (the note and the zoom buttons kept in view: the pane opened scrolled to the root, the note 3,195 px above) */
@@ -344,14 +343,17 @@ button.selpath:hover { text-decoration: underline; }
 .shelf-meta { color: var(--muted); font-size: 12px; white-space: nowrap; flex: none; }
 .graph-ctrls button { min-width: 32px; min-height: 28px; }
 /* (narrow: the note two lines -- five took 100 px of a phone's 266 px pane; whole in its title and the graph's name) */
-@media (max-width: 499px) { .graph-note { font-size: 11px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; } }
-.graph-node:hover rect { stroke: var(--accent); }
+@media (max-width: 499px) { .graph-note { font-size: 11px; } }
+@media (max-width: 899px) { .graph-note { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; } }
 .graph-node.t-string .graph-val { fill: var(--tk-str); }
 .graph-node.t-number .graph-val { fill: var(--tk-num); }
 .graph-node.t-boolean .graph-val, .graph-node.t-null .graph-val { fill: var(--tk-lit); }
 .graph-node.t-string rect { stroke: var(--tk-str); }
 .graph-node.t-number rect { stroke: var(--tk-num); }
 .graph-node.t-boolean rect, .graph-node.t-null rect { stroke: var(--tk-lit); }
+/* (after the type colours: a selected string kept its own, 2.5 px of green) */
+.graph-node:hover rect { stroke: var(--accent); }
+.graph-node.selected rect { stroke: var(--accent); stroke-width: 2.5; }
 
 /* M3: transform panel */
 .transformrow { display: flex; gap: 6px; margin: 8px 12px; }

@@ -106,6 +106,8 @@ export function createGraph(container, opts = {}) {
   head.append(note, ctrls);
   container.append(head, svg);
   const byParts = new Map(); let selKey = null;
+  // (the window resized: the selected node shown again -- it was left outside the pane)
+  if (typeof ResizeObserver === 'function') { let rt = 0, w0 = -1, h0 = -1; new ResizeObserver(() => { const w = container.clientWidth, h = container.clientHeight; if (w === w0 && h === h0) return; w0 = w; h0 = h; clearTimeout(rt); rt = setTimeout(() => { const g = selKey && byParts.get(selKey); if (g && g.isConnected && container.clientHeight) reveal(g); }, 150); }).observe(container); }
   // (a step as the worker writes it -- nth 0 left out: a table's pick, {key, nth: 0}, matched no node)
   const pk = (parts) => JSON.stringify((parts || []).map((p) => (p.index !== undefined ? { index: p.index } : p.nth ? { key: p.key, nth: p.nth } : { key: p.key })));
 
@@ -156,7 +158,7 @@ export function createGraph(container, opts = {}) {
       path.setAttribute('class', 'graph-link');
       svg.append(path);
     }
-    let order = null; // (the nodes in tree order: built on the first arrow key)
+    let order = []; // (the nodes in tree order)
     for (const n of nodes) {
       const { x, y: yy } = pos(n);
       const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
@@ -173,7 +175,7 @@ export function createGraph(container, opts = {}) {
       const label = n.depth === 0 && !n.parts.length ? n.label : shownKey(n.label); // (deep, the graph starts at an ancestor: its key)
       const head = cutCells(label, Math.max(4, MAX_CHARS - cellsOf(size))) + size;
       const k = document.createElementNS('http://www.w3.org/2000/svg', 'tspan'); k.setAttribute('class', 'graph-key'); k.textContent = head; text.append(k); // (a span of its own: isolated from the value)
-      if (n.preview !== undefined && cellsOf(head) < MAX_CHARS - 2) {
+      if (n.preview !== undefined && cellsOf(head) < MAX_CHARS - 4) { /* (room for some of it: a bare "…" was all of the value) */
         const v = document.createElementNS('http://www.w3.org/2000/svg', 'tspan');
         v.setAttribute('class', 'graph-val');
         v.textContent = ' ' + cutCells(n.type === 'string' ? shownStr(n.preview) : String(n.preview), MAX_CHARS - cellsOf(head) - 1);
@@ -186,6 +188,7 @@ export function createGraph(container, opts = {}) {
       g.append(rect, text, tip);
       if (hidden > 0) { const more = document.createElementNS('http://www.w3.org/2000/svg', 'text'); more.setAttribute('class', 'graph-more'); more.setAttribute('x', NODE_W + 4); more.setAttribute('y', 6); /* (above the links' line at mid-height: struck through at 17) */ more.textContent = `+${hidden.toLocaleString()}`; g.append(more); }
       g.dataset.parts = pk(n.parts); byParts.set(g.dataset.parts, g);
+      if (hidden > 0 && drawn === 0) g.dataset.kids = '0';
       g.setAttribute('aria-level', String(n.parts.length + 1)); // (the document's level: deep, the graph starts at an ancestor, and its first node said 1)
       // (which have children, and where it stands among its siblings: a reader heard levels only)
       // (expanded only with its children drawn: "false" promised an expand no key does; set
@@ -208,7 +211,6 @@ export function createGraph(container, opts = {}) {
         e.preventDefault();
         // (Up/Down in tree order, parent before its children -- the drawn order is by
         // level: Down from the last top-level node jumped back up to a first child)
-        if (!order) { order = []; const walk = (id) => { order.push(byParts.get(pk(byId.get(id).parts))); for (const c of children.get(id) || []) walk(c); }; for (const m of nodes) if (!links.some((l) => l.target === m.id)) walk(m.id); }
         const all = order, i = all.indexOf(g);
         const to = rel !== undefined ? (rel === null ? null : byParts.get(pk(byId.get(rel).parts))) : all[step === -Infinity ? 0 : step === Infinity ? all.length - 1 : Math.max(0, Math.min(all.length - 1, i + step))];
         if (!to || to === g) return;
@@ -216,8 +218,12 @@ export function createGraph(container, opts = {}) {
       });
       svg.append(g);
     }
+    // (in the document in tree order, a parent before its children -- drawn by
+    // level, a reader took b and c, under a, for children of the n before them)
+    order = []; { const walk = (id) => { order.push(byParts.get(pk(byId.get(id).parts))); for (const c of children.get(id) || []) walk(c); }; for (const m of nodes) if (!links.some((l) => l.target === m.id)) walk(m.id); }
+    for (const x of order) svg.append(x);
     if (focusedKey && byParts.has(focusedKey)) { for (const x of svg.querySelectorAll('[tabindex="0"]')) x.setAttribute('tabindex', '-1'); const f = byParts.get(focusedKey); f.setAttribute('tabindex', '0'); f.focus({ preventScroll: true }); }
-    if (!select(model.sel || null)) reveal(svg.querySelector('g.graph-node'));
+    select(model.sel || null); if (!selKey || !byParts.has(selKey)) reveal(svg.querySelector('g.graph-node'));
   }
   // (scrolled into view -- the root of 300 items was 1700 px below it)
   function reveal(g) {
@@ -233,7 +239,7 @@ export function createGraph(container, opts = {}) {
     const g = selKey && byParts.get(selKey);
     if (!g) return false;
     g.classList.add('selected'); g.setAttribute('aria-selected', 'true'); reveal(g);
-    return true;
+    return g.dataset.kids !== '0'; // (drawn without any of its members: false, drawn again with them)
   }
 
   return {

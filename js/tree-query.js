@@ -323,6 +323,7 @@ export function graphModel(root, parts, maxNodes = 200, sel = null) {
 // of 300 was never drawn, the path bar naming it). The walk stops at
 // maxNodes less the chain still to come; the chain is added after.
 const samePart = (a, b) => (a.index !== undefined ? a.index === b.index : a.key === b.key && (a.nth ?? 0) === (b.nth ?? 0));
+const SEL_KIDS = 12;
 export function graphWalk(t, maxNodes) {
   const nodes = [], links = [];
   let truncated = false;
@@ -360,16 +361,23 @@ export function graphWalk(t, maxNodes) {
     if (truncated) break;
   }
   // the chain: each step found among its parent's children (read afresh)
-  let node = t.root, parts = t.parts, id = 0;
+  let node = t.root, parts = t.parts, id = 0, reached = true;
   for (let d = 0; d < chain.length; d++) {
-    const kids = t.kids(node); if (!kids) break;
+    const kids = t.kids(node); if (!kids) { reached = false; break; }
     let found = null, at = 0;
     for (let i = 0; i < kids.length; i++) { const ch = t.child(node, kids, i); if (samePart(ch.part, chain[d])) { found = ch; at = i; break; } }
-    if (!found) break;
+    if (!found) { reached = false; break; }
     const p = [...parts, found.part], key = JSON.stringify(p.map(norm));
     let cid = seen.get(key);
     if (cid === undefined) { visit(found.node, p, d + 1, id, found.label, at); cid = nodes.length - 1; truncated = true; }
     node = found.node; parts = p; id = cid;
+  }
+  // (and the selected node's first children: selected past the cap, its
+  // "+3" stayed -- the graph has no expand, and its members were never drawn)
+  const kids = reached && chain.length ? t.kids(node) : null;
+  if (kids) for (let i = 0; i < kids.length && i < SEL_KIDS; i++) {
+    const ch = t.child(node, kids, i), p = [...parts, ch.part];
+    if (!seen.has(JSON.stringify(p.map(norm)))) { visit(ch.node, p, chain.length + 1, id, ch.label, i); truncated = true; }
   }
   return { nodes, links, truncated };
 }

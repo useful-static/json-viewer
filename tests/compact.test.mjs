@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../js/json-parse.js';
 import { parseCompact, parseLoose, lineCol, BAIL } from '../js/json-compact.js';
+import { graphModelC } from '../js/compact-query.js';
 import { view, plainOf, descC, childrenWindowC, locateC, atOffsetC, tableWindowC, formatC, formatCompact, searchC, csvC, resolveC, jsonToYamlC, plainC } from '../js/compact-query.js';
 import { toPlain, graphModel } from '../js/tree-query.js';
 import { resolvePath } from '../js/path.js';
@@ -184,4 +185,13 @@ test('searchC: a capital sigma at a word\'s end folds to ς, as searchTree has i
 test('the graph: each node carries its parts, which of a repeated key', () => {
   const t = '{"a": 111, "a": {"b": 1}}', g = graphModel(parse(t).root, [], 50);
   assert.deepEqual(g.nodes.map((n) => n.parts), [[], [{ key: 'a' }], [{ key: 'a', nth: 1 }], [{ key: 'a', nth: 1 }, { key: 'b' }]]);
+});
+
+// (selected past the cap: its first members drawn too -- the graph has no expand)
+test('the graph: the selected node past the cap has its first members drawn, on both trees', () => {
+  const src = JSON.stringify(Array.from({ length: 1000 }, (_, i) => ({ a: i, b: [i], c: 'x' })));
+  const sel = [{ index: 500 }], kids = (g) => g.nodes.filter((n) => n.parts.length === 2 && n.parts[0].index === 500).map((n) => n.label);
+  const g = graphModel(parse(src).root, [], 200, sel);
+  assert.deepEqual(kids(g), ['a', 'b', 'c']);
+  assert.deepEqual(graphModelC(parseCompact(src), [], 200, sel), g);
 });
