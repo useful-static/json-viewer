@@ -203,9 +203,5 @@ export function looksLikeCsv(text, pipe = false) {
   const delim = sniffDelimiter(s, pipe); // (| in an opened file: a .txt, a .psv, a URL -- not a paste)
   let rows;
   try { rows = readRows(s, delim, 20); } catch { return false; }
-  // (sentences, not rows: "Hello there, how are you?\nFine, thanks." was a table of one row -- a space after
-  // each comma and an ending stop on every line; a survey's "What did you think?" header and
-  // sentence answers, no space after the delimiter, are a table)
-  if (rows.every((r) => r.length >= 2 && r.slice(1).every((c) => !c.q && /^ \S/.test(c.v)) && /[.?!…]$/.test(r[r.length - 1].v.trim()))) return false;
   return rows.length >= 2 && rows[0].length >= 2 && rows.every((r) => r.length === rows[0].length);
 }
