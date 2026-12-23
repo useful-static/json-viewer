@@ -223,6 +223,8 @@ button.selpath:hover { text-decoration: underline; }
      covered the whole tree -- the lower pane -- no other node to pick; and
      a box up here stays clear of the keyboard) */
   .search { top: 56px; bottom: auto; right: 16px; left: 16px; width: auto; max-height: 58vh; max-height: 58dvh; }
+  /* (the shelf down to the status bar: no node under it is picked -- what it opens replaces the document; 3 of 220 rows showed, the rest of the screen empty) */
+  #shelfpanel { max-height: calc(100vh - 120px); max-height: calc(100dvh - 120px); }
 }
 
 /* Short viewports (landscape phones): compact the empty state so it fits. */
@@ -233,7 +235,7 @@ button.selpath:hover { text-decoration: underline; }
   #paste { height: 72px; }
   .emptyrow { margin: 8px 0; }
   /* (a panel all the height there is: 58% of 360 px left jq 31 px of results) */
-  .search { max-height: calc(100vh - 64px); max-height: calc(100dvh - 64px); }
+  .search, #shelfpanel { max-height: calc(100vh - 64px); max-height: calc(100dvh - 64px); } /* (the shelf's own rule above is an id's: it would win here) */
 }
 /* (Insight is read beside the tree: all the height covered its rows in a
    short, narrow window; a wide one has it beside the tree, the height kept) */

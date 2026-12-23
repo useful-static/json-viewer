@@ -1123,9 +1123,9 @@ async function onNav1() {
     newDoc(); shownEntry = 0;
     // (an entry that had a document no longer kept -- past the last 8: said,
     // not an empty page unexplained)
-    if (id) notKept(id);
+    if (id) notKeptOrShelf(id);
   }
-  else if (id) notKept(id);
+  else if (id) notKeptOrShelf(id);
   else $('urlwarn').hidden = true; // (an entry's failure card: not this one's) // (a load still going is cancelled: it landed on this entry)
 }
 // (framed by another site: shown as a link only -- frame-ancestors is a
@@ -1176,7 +1176,7 @@ async function boot() {
   const url = params.get('src') || params.get('url');
   if (url) { Promise.resolve(openSrc(url, kept ? null : params.get('path'))).then(viewBack, () => {}); return; }
   $('empty').hidden = false;
-  if (history.state && history.state.jp) notKept(history.state.jp); // (reloaded on a document's entry: said, as Back to one says -- an empty page, no word)
+  if (history.state && history.state.jp) notKeptOrShelf(history.state.jp); // (reloaded on a document's entry: said, as Back to one says -- an empty page, no word)
 }
 
 // -- actions ---------------------------------------------------------------
@@ -2374,6 +2374,7 @@ function toggleShelf() { const p = $('shelfpanel'); p.hidden = !p.hidden; if (!p
 let shelfGen = 0;
 // (the deleted, last first, each put back by Undo: one kept, a second delete lost the first)
 const shelfUndos = [];
+const UNDO_CHARS = 32 << 20; // (the deleted held for Undo, by size too: six 20 MB deletes held 115 MB; the latest always kept)
 let shelfFocusId = null; // (put back: its row focused, not the list)
 async function refreshShelf() {
   const box = $('shelflist'), g = ++shelfGen;
@@ -2413,17 +2414,32 @@ async function refreshShelf() {
     const meta = document.createElement('span'); meta.className = 'shelf-meta'; meta.textContent = `${typeof it.size === 'number' ? fmtBytes(it.size) + ' · ' : ''}${new Date(it.savedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`;
     load.append(nm, ' ', meta); load.title = plainName(it.name) || 'document';
     load.addEventListener('click', async () => {
-      const gen = loadGen; // (New while it is read: not wanted)
-      let rec; try { rec = await shelfLoad(it.id); } catch (err) { tell('shelf: ' + err.message); return; }
-      if (gen !== loadGen) return;
-      if (!rec) { tell('that document is no longer on the shelf'); refreshShelf(); return; }
-      if (typeof rec.text !== 'string') { tell('that shelf entry holds no document — it may be from an older version; delete it'); return; }
-      loadText(rec.kind === 'jsonl' && rec.bom ? '\ufeff' + rec.text : rec.text, { name: rec.name ?? undefined, yaml: rec.kind === 'yaml', jsonl: rec.kind === 'jsonl', jsonlNamed: rec.kind === 'jsonl', bom: !!rec.bom }); $('shelfpanel').hidden = true; syncPressed(); $('tree').focus();
+      // (the one shown, unedited: no second entry -- Back showed it again)
+      if (history.state && history.state.shelf === it.id && state.rootDesc && !docUnsaved()) { tell('that document is open already'); $('shelfpanel').hidden = true; syncPressed(); $('tree').focus(); return; }
+      if (await openShelfEntry(it.id)) { $('shelfpanel').hidden = true; syncPressed(); $('tree').focus(); }
     });
     const del = document.createElement('button'); del.dataset.id = it.id; del.textContent = '×'; del.className = 'x'; del.setAttribute('aria-label', 'Delete ' + (plainName(it.name) || 'document'));
-    del.addEventListener('click', async () => { try { const rec = await shelfLoad(it.id).catch(() => null); await shelfDelete(it.id); const ok = rec && typeof rec.text === 'string'; if (ok) { shelfUndos.push(rec); if (shelfUndos.length > 20) shelfUndos.shift(); } tell(`deleted ${plainName(it.name) || 'document'} from the shelf${ok ? ' — Undo at the top of the list' : ''}`); } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); const box = $('shelflist'); if (box.querySelector('button')) { box.tabIndex = -1; box.focus(); } else $('shelfname').focus(); }); // (none left: the name field, not an empty list; the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
+    del.addEventListener('click', async () => { try { const rec = await shelfLoad(it.id).catch(() => null); await shelfDelete(it.id); const ok = rec && typeof rec.text === 'string'; if (ok) { shelfUndos.push(rec); let held = 0; for (const r of shelfUndos) held += r.text.length; while (shelfUndos.length > 1 && (shelfUndos.length > 20 || held > UNDO_CHARS)) held -= shelfUndos.shift().text.length; } tell(`deleted ${plainName(it.name) || 'document'} from the shelf${ok ? ' — Undo at the top of the list' : ''}`); } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); const box = $('shelflist'); if (box.querySelector('button')) { box.tabIndex = -1; box.focus(); } else $('shelfname').focus(); }); // (none left: the name field, not an empty list; the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
     li.append(load, del); box.append(li);
   }
+}
+// a shelf entry opened; its id kept in this entry's state, so a reload or a
+// Back to it after one opens it again from the shelf -- an empty page said
+// "opened before the page was reloaded", the document a click away
+async function openShelfEntry(id, quiet = false) {
+  const gen = loadGen; // (New while it is read: not wanted)
+  let rec; try { rec = await shelfLoad(id); } catch (err) { if (!quiet) tell('shelf: ' + err.message); return false; }
+  if (gen !== loadGen) return false;
+  if (!rec) { if (!quiet) { tell('that document is no longer on the shelf'); refreshShelf(); } return false; }
+  if (typeof rec.text !== 'string') { if (!quiet) tell('that shelf entry holds no document — it may be from an older version; delete it'); return false; }
+  const ok = await loadText(rec.kind === 'jsonl' && rec.bom ? '\ufeff' + rec.text : rec.text, { name: rec.name ?? undefined, yaml: rec.kind === 'yaml', jsonl: rec.kind === 'jsonl', jsonlNamed: rec.kind === 'jsonl', bom: !!rec.bom });
+  if (ok) history.replaceState({ ...history.state, shelf: id }, '');
+  return ok;
+}
+// (an entry not kept: from the shelf when it was opened from there, else said)
+function notKeptOrShelf(id) {
+  const s = history.state && history.state.shelf;
+  if (s) openShelfEntry(s, true).then((ok) => { if (!ok) notKept(id); }, () => notKept(id)); else notKept(id);
 }
 function doSaveShelf() {
   if (!state.len) { tell('no document open — open one to save it to the shelf'); return; }
@@ -2449,7 +2465,8 @@ async function shelfSame(name, text, kind, bom, but = null) {
 }
 async function doShelfSave() {
   if (!state.len) { tell('no document open — open, paste or drop one first'); return; }
-  const name = $('shelfname').value.trim() || 'document';
+  // (as it is shown, and at most 200 characters: hidden characters kept made two names look one; a 200,000-character name was its id and its row's title)
+  const name = cutText(plainName($('shelfname').value), 200).trim() || 'document';
   // (a JSON Lines file unedited: its lines, as Download writes them -- reopened it was a .json array)
   const asJsonl = state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs));
   try {
