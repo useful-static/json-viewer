@@ -8,7 +8,8 @@ const short = (s, n = 200) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 // name with no dot), else null; null too when the page is itself served from
 // such an address. A link's ?src= there made the visitor's browser send a GET
 // into their own network on page open, unasked.
-const V4_PRIVATE = [[127, 0, 8], [10, 0, 8], [172, 16, 12], [192, 168, 16], [169, 254, 16], [100, 64, 10], [0, 0, 8]];
+// (and 198.18/15 benchmarking, 224/4 multicast, 240/4 reserved with the broadcast address)
+const V4_PRIVATE = [[127, 0, 8], [10, 0, 8], [172, 16, 12], [192, 168, 16], [169, 254, 16], [100, 64, 10], [0, 0, 8], [198, 18, 15], [224, 0, 4], [240, 0, 4]];
 function v4Private(a) {
   const n = ((a[0] << 24) >>> 0) + (a[1] << 16) + (a[2] << 8) + a[3];
   return V4_PRIVATE.some(([x, y, bits]) => (n >>> (32 - bits)) === ((((x << 24) >>> 0) + (y << 16)) >>> (32 - bits)));
@@ -20,7 +21,8 @@ function privateName(h) {
   if (h.startsWith('[')) {
     const a = h.slice(1, -1);
     // (an IPv4 address inside: mapped ::ffff:, the old compatible ::, NAT64 64:ff9b::)
-    const in4 = /^(?:::ffff:|::|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(a);
+    // (and SIIT ::ffff:0:, 6to4 2002:hhhh:hhhh::)
+    const in4 = /^(?:::ffff:|::ffff:0:|::|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(a) || /^2002:([0-9a-f]{1,4}):([0-9a-f]{1,4})(?::|$)/.exec(a);
     if (in4) { const hi = parseInt(in4[1], 16), lo = parseInt(in4[2], 16); return v4Private([hi >> 8, hi & 255, lo >> 8, lo & 255]); }
     // (by the first group's 4 digits: fc::1 is 00fc::, not fc00::/7; fe80::/10
     // link-local, fec0::/10 the old site-local)
@@ -39,7 +41,8 @@ export async function urlFailText(url, err, env = globalThis) {
   const msg = String(err && err.message || err);
   const net = msg === 'Failed to fetch' || /NetworkError|Load failed/i.test(msg);
   const full = url;
-  url = short(String(url));
+  // (a password in it not shown: the card read "could not fetch http://user:pw@…", as Insight masks it)
+  url = short(String(url).replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#@:]*):[^/?#@]*@/i, '$1:…@'));
   // (fetched, then not opened -- its gzip damaged, its size past the limit:
   // "could not fetch" said the server failed)
   if (/^(not a gzip|the gzip file|document is too large|not a text file)/.test(msg)) return `fetched ${url}, but could not open it: ${short(msg, 300)}`;

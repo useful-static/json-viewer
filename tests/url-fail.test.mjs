@@ -82,3 +82,12 @@ test('a link at this device or its network is named; a public one, or this page 
   assert.equal(localTarget('http://localhost:8080/a.json', 'http://localhost:8000/'), null);
   assert.equal(localTarget('http://192.168.1.5/a.json', 'http://192.168.1.4:8000/'), null);
 });
+
+// (benchmarking, multicast, reserved and broadcast, SIIT and 6to4 forms of a private address: local too; a password not shown)
+test('localTarget: more local forms; urlFailText masks a password', async () => {
+  const p = 'https://json.place/';
+  for (const u of ['http://198.18.0.1/x', 'http://224.0.0.1/x', 'http://255.255.255.255/x', 'http://[::ffff:0:7f00:1]/x', 'http://[2002:7f00:1::]/x']) assert.ok(localTarget(u, p), u);
+  for (const u of ['http://8.8.8.8/x', 'http://[2002:808:808::]/x', 'https://example.com/x']) assert.equal(localTarget(u, p), null, u);
+  const s = await urlFailText('http://user:pw@127.0.0.1:9/x.json', new Error('bad thing'), { location: { href: p } });
+  assert.ok(!s.includes('pw@') && s.includes('user:…@'), s);
+});
