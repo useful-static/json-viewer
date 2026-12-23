@@ -490,7 +490,7 @@ function selectNode(parts, desc) {
 // array (or the root). An index part means its container (the path BEFORE the
 // index) is the array.
 // (the table at the selected item's array, that item's row marked)
-function tableTo(parts) { if (tablePick) { const p = tablePick; tablePick = null; table.setTarget(p.arr, p.row); return; } const arr = nearestArray(parts), at = parts.length > arr.length ? parts[arr.length].index : undefined; table.setTarget(arr, at !== undefined ? at : -1); }
+function tableTo(parts) { if (tablePick) { const p = tablePick; tablePick = null; table.setTarget(p.arr, p.row); return; } const arr = nearestArray(parts), at = parts.length > arr.length ? parts[arr.length].index : undefined, m = parts[arr.length + 1]; table.setTarget(arr, at !== undefined ? at : -1, m ? (m.key ?? `column ${m.index + 1}`) : null); }
 function nearestArray(parts, desc = state.selectedDesc) {
   if (desc && desc.type === 'array') return parts;
   for (let i = parts.length; i >= 1; i--) {
@@ -1165,6 +1165,8 @@ async function onNav1() {
     navLoad = true;
     if (await asLoad(() => loadText1(kept.text, { yaml: kept.kind === 'yaml', name: kept.name ?? undefined, nameUrl: kept.nameUrl, parts: kept.parts, bom: kept.bom, noNote: true }))) {
       shownEntry = id; posOf.set(id, kept.pos);
+      // (the entry's view, as a reload restores it: Back kept the Graph a later document was shown in)
+      if (hs0 && 'view' in hs0) { const v = hs0.view; if (v === 'table' && !state.tableView) toggleTable(); else if (v === 'graph' && !state.graphView) toggleGraph(); else if (!v && state.tableView) toggleTable(); else if (!v && state.graphView) toggleGraph(); }
       if (kept.dirty) { state.orig = kept.orig; typedDoc = false; keptText = null; } // (still edited: leaving asks)
       if (kept.asShelf) shelfOrigSeq = origSeq;
       if (kept.jsonlFrom) { state.jsonlAs = kept.jsonlAs; state.jsonlFrom = kept.jsonlFrom; } // (Back to a JSON Lines file: it downloaded as a .json array)

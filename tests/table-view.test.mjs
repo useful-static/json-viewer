@@ -49,8 +49,8 @@ test('header quoting: joiners and selectors that join kept, look-alike spaces to
   for (const k of ['र‍्य', 'ل‍ا', '艹︀', '∩︀', 'Prix HT', 'می‌خواهم', '👨‍👩‍👧', '❤️']) assert.equal(quoted(k), k, k);
   assert.equal(quoted('a‍'), '"a\\u200d"');
   assert.equal(quoted('a︀'), '"a\\ufe00"');
-  assert.equal(quoted('a\n\u00a0b'), '"a\\n\\u00a0b"');
-  assert.equal(quoted('a\tb'), '"a\\tb"');
+  assert.equal(quoted('a\n\u00a0b'), '"a\n\\u00a0b"'); /* (the line break left for shownKey's ⏎, as cells show it) */
+  assert.equal(quoted('a\tb'), '"a\tb"'); /* (⇥ by shownKey) */
   { const c2 = ['ab', 'a\u200db', '東京', '東\ufe01京']; const k2 = clashes(c2); assert.deepEqual(c2.map((c) => quoted(c, k2.has(c))), ['"ab"', '"a\\u200db"', '"東京"', '"東\\ufe01京"']); }
   const cols = ['a b', 'a b', 'a b', 'Prix HT'];
   const cl = clashes(cols);

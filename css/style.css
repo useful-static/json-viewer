@@ -222,6 +222,12 @@ button.selpath:hover { text-decoration: underline; }
   .split { flex-direction: column; }
   .code { border-right: none; border-bottom: 1px solid var(--line); }
 }
+/* (stacked in a window this short -- 400% zoom: the table or graph, what was
+   asked for, gets most of it; half each left the table 34 px, one row under
+   its scrollbar, and the graph 28 px under its buttons) */
+@media (max-width: 499px) and (max-height: 300px) {
+  .split:has(> #tablepane:not([hidden])) > .code, .split:has(> #graphpane:not([hidden])) > .code { flex: 0 0 28%; }
+}
 @media (max-width: 700px) {
   /* (at the top, over the code, no taller than it: at the bottom Insight
      covered the whole tree -- the lower pane -- no other node to pick; and

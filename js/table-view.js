@@ -36,10 +36,10 @@ const quoted = (k, strict) => {
   const re = strict ? INVIS_STRICT : INVIS;
   re.lastIndex = 0;
   if (!(k === '' || /^\s|\s$/.test(k) || re.test(k) || strict)) return k;
-  let o = '"', last = 0;
-  re.lastIndex = 0; // (matchAll starts where test left off)
-  for (const m of k.matchAll(re)) { o += JSON.stringify(k.slice(last, m.index)).slice(1, -1) + m[0].split('').map((u) => SHORT[u] || '\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join(''); last = m.index + m[0].length; }
-  return o + JSON.stringify(k.slice(last)).slice(1, -1) + '"';
+  // (a character the cells show their way -- a line break as ⏎, a hidden one as <U+…> -- left for
+  // shownKey to show the same way: the header said "a\u202eb" over a cell's a<U+202E>b)
+  const one = new RegExp(re.source, re.flags.replace('g', '')), hid = new RegExp(HIDDEN.source, HIDDEN.flags.replace('g', ''));
+  return '"' + [...k].map((ch) => (/[\n\r\t]/.test(ch) || hid.test(ch) ? ch : ch === '"' || ch === '\\' ? '\\' + ch : one.test(ch) ? ch.split('').map((u) => SHORT[u] || '\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join('') : ch)).join('') + '"';
 };
 const shownKey = (k0, strict) => ((k) => (k.length > 200 ? cutText(String(k), 200) + '…' : String(k)).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>'))(quoted(String(k0), strict));
 const NOT_ARRAY = 'Not an array. Select an array (in the tree or the code) to see it as a table.';
@@ -239,6 +239,7 @@ export function createTable(container, opts = {}) {
       if (cache.size > 6 * WINDOW) for (const k of cache.keys()) if (k < from - 2 * WINDOW || k > from + 3 * WINDOW) cache.delete(k);
       tall.size(total * ROW_H); // (first: the header's padding reads the body's scrollbar)
       if (fresh) rebuildHead();
+      if (pendingCol != null) { const i = columns.indexOf(pendingCol); if (i >= 0 && cur.r >= 0) cur.c = i; pendingCol = null; }
       if (pendingRow >= 0 && note.hidden) { const r = pendingRow; pendingRow = -1; showRow(r); }
       if (note.hidden) { container.setAttribute('aria-rowcount', String(total + 1)); container.setAttribute('aria-colcount', String(shownCols)); /* (the columns in it: 1500 said, 1000 reachable -- the rest are the grid's description) */ } else { container.removeAttribute('aria-rowcount'); container.removeAttribute('aria-colcount'); }
       render();
@@ -256,7 +257,7 @@ export function createTable(container, opts = {}) {
     while (c1 < n && colX[c1] < R) c1++;
     return [Math.max(0, lo - COL_PAD), Math.min(n, c1 + COL_PAD)];
   }
-  let selRow = -1, pendingRow = -1;
+  let selRow = -1, pendingRow = -1, pendingCol = null; // (pendingCol: the member's column, once the columns are read)
   function showRow(r) {
     const y = r * ROW_H, t = tall.top(), h = body.clientHeight;
     if (y < t || y + ROW_H > t + h) tall.scrollTo(Math.max(0, y - Math.floor(h / 3)));
@@ -314,9 +315,10 @@ export function createTable(container, opts = {}) {
       guess.hidden = !on;
       guess.textContent = on === 'values' ? 'The YAML has values JSON cannot hold — this table shows them as converted (a value JSON has no form for is null, a repeated key its last).' : 'The document has syntax errors — this table shows a guess at what was meant.';
     },
-    setTarget(p, row = -1) {
-      if (total > 0 && JSON.stringify(p) === JSON.stringify(parts)) { selRow = row; if (row >= 0) { showRow(row); if (cur.r !== row) cur = { r: row, c: Math.max(0, cur.c) }; } render(); return; }
-      selRow = row; pendingRow = row; cur = { r: row, c: 0 };
+    // (col: the selected member's column -- a cell picked, Graph, then Table put the cursor on the first)
+    setTarget(p, row = -1, col = null) {
+      if (total > 0 && JSON.stringify(p) === JSON.stringify(parts)) { selRow = row; if (row >= 0) { showRow(row); const i = col != null ? columns.indexOf(col) : -1; if (cur.r !== row || i >= 0) cur = { r: row, c: i >= 0 ? i : Math.max(0, cur.c) }; } render(); return; }
+      selRow = row; pendingRow = row; pendingCol = col; cur = { r: row, c: 0 };
       generation++; parts = p; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; note.hidden = true; container.setAttribute('role', 'grid');
       head.replaceChildren(); layer.replaceChildren(); tall.size(0); spacer.style.width = '1px'; layer.style.minWidth = '';
       tall.reset(); body.scrollLeft = 0; head.scrollLeft = 0;
