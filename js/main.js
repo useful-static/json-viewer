@@ -153,7 +153,6 @@ const graph = createGraph($('graphpane'), { onSelect: (parts) => tree.select(par
 const reparse = (text, kind = state.kind) => ask('parse', { text, yaml: kind === 'yaml' });
 let editTimer = null, formatHold = 0;
 function scheduleEdit() {
-  state.fmtNl = false; // (edited: its line ends the user's)
   { const t = $('tell'); if (!t.hidden && /^(formatted|minified|repaired)\b/.test(t.textContent)) t.hidden = true; } // (the text changed since -- typed, undone, redone: "formatted" no longer says what it is)
   searchEdit++; { const box = $('searchresults'); if (box.children.length && box.dataset.q) box.dataset.stale = '1'; } // (stale from the key: a row clicked before the re-parse selected the text where its node was)
   clearTimeout(editTimer);
@@ -306,8 +305,10 @@ async function toggleEdit(ev) {
     if (hadCR) {
       // the editor holds \n line breaks only; the worker must hold the same text
       const lf = toLF(state.text);
-      try { applyParsed(await reparse(lf), lf, { fromEdit: true, keepTree: true, sameText: true }); } // (its line ends only)
-      catch (err) { tell(err.message); }
+      // (New or another document while it re-parsed: that one stays -- the old came back over an empty page)
+      const g = loadGen;
+      try { const r = await reparse(lf); if (code !== ed || g !== loadGen) return; applyParsed(r, lf, { fromEdit: true, keepTree: true, sameText: true }); } // (its line ends only)
+      catch (err) { if (code !== ed || g !== loadGen) return; tell(err.message); }
     }
     // (a key or a click while it fills -- a large document's editor came 190 ms
     // after it showed: Ctrl+F's "item" ended "m" typed into the document)
@@ -524,7 +525,7 @@ function applyParsed(res, text, opts = {}) {
   // Ctrl+Z -- comes as opts.bom)
   // (an undoable change in the editor -- Repair, Format -- keeps them: its own
   // Ctrl+Z gives back the original, which then went out as LF, no BOM)
-  if (!opts.fromEdit && !opts.lfCopy && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : text.includes('\r\n'); if (!opts.keepCrlf) { state.endNl = /[\r\n]$/.test(text); state.fmtNl = false; } if (!opts.keepCrlf) state.crOnly = !state.crlf && text.includes('\r') && !text.includes('\n'); state.orig = opts.keepCrlf && state.crlf && !text.includes('\r') ? text.replace(/\n/g, '\r\n') : opts.keepCrlf && state.crOnly && !text.includes('\r') ? text.replace(/\n/g, '\r') : text; /* (CR alone too: read-only Format wrote LF) */ origSeq++; typedDoc = false; keptText = null; pasteTyped = false; /* (what the box held is not this document) */ state.bom = !!(res.bom || opts.bom || (opts.undoable && state.bom)) && !res.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
+  if (!opts.fromEdit && !opts.lfCopy && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : text.includes('\r\n'); if (!opts.keepCrlf) state.crOnly = !state.crlf && text.includes('\r') && !text.includes('\n'); state.orig = opts.keepCrlf && state.crlf && !text.includes('\r') ? text.replace(/\n/g, '\r\n') : opts.keepCrlf && state.crOnly && !text.includes('\r') ? text.replace(/\n/g, '\r') : text; /* (CR alone too: read-only Format wrote LF) */ origSeq++; typedDoc = false; keptText = null; pasteTyped = false; /* (what the box held is not this document) */ state.bom = !!(res.bom || opts.bom || (opts.undoable && state.bom)) && !res.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
   if (!opts.fromEdit && code.isEditor && text.includes('\r')) {
     const lf = toLF(text);
     // (a load still, to its end: an edit to the old text meanwhile is dropped,
@@ -1308,13 +1309,12 @@ async function formatOnce(minify) {
   // (nothing changed -- a minified text minified: said, and no copy kept for an Undo of nothing)
   // (a CRLF one too: the worker's text has LF)
   // (all CRLF: a mixed one is made CRLF by a Format)
-  // (and the same but its final line end, which a Format writes back on saving: "formatted" said of a formatted file)
-  const curT = currentText(), curNoNl = curT.replace(/(?:\r\n|\n|\r)$/, '');
-  if (res.text === curT || res.text === curNoNl || (state.crlf && !/(?:^|[^\r])\n/.test(curT) && (res.text === toLF(curT) || res.text === toLF(curNoNl)))) { tell(minify ? 'already minified — nothing changed' : 'already formatted — nothing changed'); return; }
+  // (a CR-only one too)
+  const curT = currentText();
+  if (res.text === curT || (state.crlf && !/(?:^|[^\r])\n/.test(curT) && res.text === toLF(curT)) || (state.crOnly && !curT.includes('\n') && res.text === curT.replace(/\r/g, '\n'))) { tell(minify ? 'already minified — nothing changed' : 'already formatted — nothing changed'); return; }
   // (its line ends the file's: a CRLF file formatted read-only went out LF, the editor's CRLF)
   const wasTyped = typedDoc; // (a typed paste formatted read-only: still nowhere else -- leaving asked no more)
   applyParsed(res, res.text, { keepTree: true, parts: keepParts, undoable: true, keepCrlf: true });
-  state.fmtNl = true; // (its text has no final line end: the file's put back on saving, until an edit)
   if (wasTyped) typedDoc = true;
   // (a Repair's or a Format's before it kept: the oldest -- Repair then Format, Ctrl+Z gave the repaired text)
   // (a second change: Ctrl+Z gives the text before the first -- said so; "undoes it" promised one step)
@@ -1543,7 +1543,6 @@ function asLoaded(t, { bom = false } = {}) {
   if (state.orig != null && (t === state.orig || sameButCR(t, state.orig))) out = state.orig; // (unedited: as it came)
   else out = state.crlf && !t.includes('\r') ? t.replace(/\n/g, '\r\n') : state.crOnly && !t.includes('\r') ? t.replace(/\n/g, '\r') : t; // (CR alone too: an old Mac file's edits came out LF)
   // (its final line end, as its line ends: a Format writes none, and a file that had one lost it)
-  if (state.fmtNl && state.endNl && out && !/[\r\n]$/.test(out)) out += state.crlf ? '\r\n' : state.crOnly ? '\r' : '\n'; // (a Format's text only: a line end the user took off stays off)
   return bom && state.bom ? '\uFEFF' + out : out;
 }
 // (a JSON Lines file unedited: its lines back, as opened -- it went out as a .json array; the brackets and commas jsonlToJson added taken off)
@@ -1933,8 +1932,8 @@ async function toggleSchema() {
 async function inferSchema(asked) {
   const p = $('schemapanel');
   // (a recovered tree's schema is a guess -- a key "]" made up, members lost)
-  if (!p.hidden && state.rootDesc && state.hasError && !yamlValuesOnly()) { $('schematext').value = ''; if (asked) tell('fix the syntax errors before inferring a schema'); }
-  else if (!p.hidden && state.rootDesc) { const gen = loadGen, seq = schemaSeq; try { const r = await work('inferring the schema…', 'schema', { parts: [] }, { quiet: !asked }); if (asked && state.hasError && gen === loadGen) tell(YAML_GUESS.slice(1, -1)); /* (a .inf: described as the null it is read as) */ /* (after a pause in typing: not said -- the bar is off while typing) */ if (gen === loadGen && seq === schemaSeq) { $('schematext').value = r.text; $('schematext').placeholder = SCHEMA_PH; } } catch (err) { if (gen === loadGen && seq === schemaSeq) { $('schematext').value = ''; $('schematext').placeholder = err.message; } tell(err.message); } } // (said in the box too: the toast went) // (refused: the last document's schema stayed in the box; an edit since: its own is coming)
+  if (!p.hidden && state.rootDesc && state.hasError && !yamlValuesOnly()) { $('schematext').value = ''; $('schematext').placeholder = 'fix the syntax errors before inferring a schema'; if (asked) tell('fix the syntax errors before inferring a schema'); } /* (the box blank, nothing said, as the panel stood open) */
+  else if (!p.hidden && state.rootDesc) { $('schematext').placeholder = ''; const gen = loadGen, seq = schemaSeq; try { const r = await work('inferring the schema…', 'schema', { parts: [] }, { quiet: !asked }); if (asked && state.hasError && gen === loadGen) tell(YAML_GUESS.slice(1, -1)); /* (a .inf: described as the null it is read as) */ /* (after a pause in typing: not said -- the bar is off while typing) */ if (gen === loadGen && seq === schemaSeq) { $('schematext').value = r.text; $('schematext').placeholder = SCHEMA_PH; } } catch (err) { if (gen === loadGen && seq === schemaSeq) { $('schematext').value = ''; $('schematext').placeholder = err.message; } tell(err.message); } } // (said in the box too: the toast went) // (refused: the last document's schema stayed in the box; an edit since: its own is coming)
   else if (!p.hidden) $('schematext').value = '';
 }
 async function downloadSchema() {
@@ -2183,7 +2182,7 @@ async function runJsonPath() {
   for (const m of r.matches.slice(0, 200)) {
     const li = document.createElement('li');
     li.textContent = cutLabel(m.path, 1000) + ' = ' + jsonShown(m.preview); // (worker: jsonpath.js previewJSON, a big integer as its digits; a path of 1 MiB keys froze the list)
-    actionable(li, () => tree.select(m.parts || parsePath(m.path)));
+    actionable(li, () => { if (box.querySelector('.stale')) { tell('the document changed since — run it again'); return; } tree.select(m.parts || parsePath(m.path)); }); // (its path another value since: [{..},{..}] with one put in front)
     box.append(li);
   }
 }
@@ -2724,7 +2723,7 @@ $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sampl
 // ("example.com/data.json": https:// before it -- read as a path on this page's site, "HTTP 404")
 // (a local server -- localhost:8080/x.json, 127.0.0.1:5000 -- by http://: read
 // as a scheme "localhost:", it failed as no address)
-$('emptyurlgo').addEventListener('click', () => { const v0 = $('emptyurl').value.trim(); if (/\s/.test(v0) && !/[./:]/.test(v0)) { tell('not a web address — a document goes in the box above'); return; } /* ("hello world" was fetched as this site's /hello%20world: HTTP 404) */ const v = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(v0) ? 'http://' + v0 : /^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:[/?#]|$)/.test(v0) ? 'https://' + v0 : v0; /* (a bare IP address: a host, not a path on this site) */ loadUrl(/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) || /^[./]/.test(v) || !/^[^/\s:?#]+\.[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(v) || /^[^/\s:?#]+\.(?:json[c5l]?|geojson|ndjson|ya?ml|csv|tsv|txt|webmanifest|xml|html?|m?js|toml|png|gz)(?:[?#]|$)/i.test(v) ? v : 'https://' + v); }); // (a bare file name -- robots.txt, data.json -- stays this site's file; example.com is a site)
+$('emptyurlgo').addEventListener('click', () => { const v0 = $('emptyurl').value.trim(); if (/\s/.test(v0) && !/[./:]/.test(v0)) { tell('not a web address — a document goes in the box above'); return; } /* ("hello world" was fetched as this site's /hello%20world: HTTP 404) */ const v = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(v0) ? 'http://' + v0 : /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}(?::\d+)?(?:[/?#]|$)/.test(v0) ? 'https://' + v0 : v0; /* (a bare IP address: a host, not a path on this site) */ loadUrl(/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) || /^[./]/.test(v) || !/^[^/\s:?#]+\.[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(v) || /^[^/\s:?#]+\.(?:json[c5l]?|geojson|ndjson|ya?ml|csv|tsv|txt|webmanifest|xml|html?|m?js|toml|png|gz)(?:[?#]|$)/i.test(v) ? v : 'https://' + v); }); // (a bare file name -- robots.txt, data.json -- stays this site's file; example.com is a site)
 $('paste').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); loadPasted($('paste').value); } });
 $('pastego').addEventListener('click', () => loadPasted($('paste').value));
 $('paste').addEventListener('input', (e) => { if (!$('paste').value) pasteTyped = false; else if (e.inputType && !/^insertFrom(?:Paste|Drop)/.test(e.inputType)) pasteTyped = true; });

@@ -121,7 +121,11 @@ function endScan(t) {
   for (let i = 0; i < t.length; i++) {
     const c = t.charCodeAt(i);
     if (inStr) { if (c === 92) i++; else if (c === inStr) inStr = 0; continue; }
-    if (c === 34 || c === 39) inStr = c;
+    if (c === 34) inStr = c;
+    // (a ' or ` starts a string only where a value or key does -- after { [ , : or at the start:
+    // [it's, 1,] and {a:`it's`} were "ended early"; # starts a comment to the line's end)
+    else if (c === 39 || c === 96) { let k = i - 1; while (k >= 0 && /\s/.test(t[k])) k--; if (k < 0 || '{[,:'.includes(t[k])) inStr = c; }
+    else if (c === 35) { comments = true; const j = t.indexOf('\n', i + 1); if (j < 0) break; i = j; }
     else if (c === 123 || c === 91) depth++;
     else if (c === 125 || c === 93) { if (depth) depth--; }
     else if (c === 47 && (t.charCodeAt(i + 1) === 47 || t.charCodeAt(i + 1) === 42)) { comments = true; const j = t.indexOf(t.charCodeAt(i + 1) === 47 ? '\n' : '*/', i + 2); if (j < 0) break; i = j; }

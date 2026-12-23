@@ -944,6 +944,9 @@ const handle = async (e) => {
       // back -- [from, to) of the old text and its replacement -- when that is
       // under half the text (a formatted document with a few edits)
       const old = flat(); // (and compact.text: Format reads it all)
+      // (its final line end kept, as the text has it -- the file's, the editor's: a Format of
+      // a formatted file "changed" it, its newline gone from Download; one deleted stays off)
+      const nl = old != null && /[\r\n]$/.test(old) ? '\n' : '';
       const reply = (out, res) => {
         if (e.data.diff && old != null) {
           const [p, s] = commonEnds(old, out);
@@ -961,7 +964,7 @@ const handle = async (e) => {
       if (compact && compact.errors) {
         // a recovered tree of warnings only (its repeated keys): written
         // from its view, as format() writes parse()'s tree, and parsed back
-        const out = tried(() => format(R(), opts));
+        const f0 = tried(() => format(R(), opts)), out = f0 === null ? null : f0 + nl;
         if (out === null || out.length > MAX_TEXT) { big(out ? out.length : Infinity); return; }
         reply(out, parseResult(out));
         return;
@@ -973,7 +976,8 @@ const handle = async (e) => {
         if (fc === null || fc.text.length > MAX_TEXT) { big(fc ? fc.text.length : Infinity); return; }
         // which formatter ran and its ms (the perf probe prints them)
         const formatter = wasmFormat.runs > runs ? 'wasm' : 'js', formatMs = Math.round(performance.now() - t0);
-        reply(fc.text, { ...takeCompact(fc.compact), formatter, formatMs, formatSteps: formatter === 'wasm' ? wasmFormat.steps : null });
+        if (nl) fc.compact.text = fc.text + nl; // (whitespace after the value: no offset moves)
+        reply(fc.compact.text, { ...takeCompact(fc.compact), formatter, formatMs, formatSteps: formatter === 'wasm' ? wasmFormat.steps : null });
         return;
       }
       if (!root) { send({ id, error: 'no document' }); return; }
@@ -982,12 +986,12 @@ const handle = async (e) => {
       const fp = tried(() => formatParsed(root, opts) || false);
       if (fp === null || (fp && fp.text.length > MAX_TEXT)) { big(fp ? fp.text.length : Infinity); return; }
       if (!fp) {
-        const out = tried(() => format(root, opts));
+        const f0 = tried(() => format(root, opts)), out = f0 === null ? null : f0 + nl;
         if (out === null || out.length > MAX_TEXT) { big(out ? out.length : Infinity); return; }
         reply(out, parseResult(out)); return;
       }
-      root = fp.root; text = fp.text;
-      reply(fp.text, { ok: fp.ok, errors: fp.errors, stats: fp.stats, root: descOf(fp.root) });
+      root = fp.root; text = fp.text + nl;
+      reply(text, { ok: fp.ok, errors: fp.errors, stats: nl ? { ...fp.stats, bytes: fp.stats.bytes + 1 } : fp.stats, root: descOf(fp.root) });
     } else if (cmd === 'share') {
       // (the page's text when it is not the one held: the file's own line ends)
       send({ id, payload: await encodeShare(e.data.text ?? ysrc ?? flat(), SHARE_HARD_CAP), kind: ysrc !== null ? 'yaml' : 'json' });
