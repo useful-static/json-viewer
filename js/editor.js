@@ -216,6 +216,8 @@ export async function createEditor(container, opts = {}) {
       const recheck = () => { const t = view.state.doc.toString(); const p = isPlain(t); if (p !== plain) { plain = p; view.dispatch({ effects: lang.reconfigure(langExt()) }); } };
       if (u.docChanged && !plain && u.state.doc.length > HIGHLIGHT_MAX) { clearTimeout(plainTimer); plainTimer = setTimeout(recheck, 0); }
       else if (u.docChanged && (plain || u.state.doc.length > LONG_LINE)) { clearTimeout(plainTimer); plainTimer = setTimeout(recheck, 500); }
+      // (the caret moved by a click or a key: the page selects the node there)
+      if (!u.docChanged && u.selectionSet && !suppress && opts.onCaret && u.transactions.some((tr) => tr.isUserEvent('select'))) opts.onCaret();
       if (!u.docChanged || suppress) return;
       bigRedo = null; // (an edit after an Undo: no Redo, as the editor's own)
       pending = pending ? pending.compose(u.changes) : u.changes;

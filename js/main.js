@@ -285,7 +285,7 @@ async function toggleEdit(ev) {
     if (code && code.destroy) code.destroy(); // (the read-only view: its listeners on #code)
     $('code').replaceChildren();
     let ed;
-    try { ed = await createEditor($('code'), { language: state.kind, onChange: scheduleEdit, onUndoPast: () => (preRepair ? (undoRepair(), true) : false), onMinify: () => doFormat(true) }); } finally { entering = false; }
+    try { ed = await createEditor($('code'), { language: state.kind, onChange: scheduleEdit, onCaret, onUndoPast: () => (preRepair ? (undoRepair(), true) : false), onMinify: () => doFormat(true) }); } finally { entering = false; }
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); tell(navigator.onLine === false ? 'the editor is not available offline — it was not kept from an online visit; read-only here' : 'the editor could not be loaded — try Edit again'); return; } // (fetch-deps.sh: the developer's words, not a visitor's)
     mark('jp:edit-created');
     // (a YAML past the limit opened while the editor loaded -- not asked for
@@ -416,6 +416,7 @@ function focusPanel(id) {
 // Undo/Redo only act in edit mode; they show (and work) only while editing.
 function syncEditButtons() {
   for (const id of ['undo', 'redo']) { $(id).disabled = !state.editMode; $(id).hidden = !state.editMode; }
+  if (state.rootDesc && code) renderLint(); // (the Problems bar steady while editing: shown from the start, a line high)
 }
 // the Edit toggle keeps its icon and its accessible name ("Edit"; aria-pressed
 // carries the state); only the visible label reads Done while editing
@@ -639,13 +640,7 @@ function applyParsed(res, text, opts = {}) {
       if (!r.loc && parts.length && code && code.cursorOffset) {
         ask('atOffset', { offset: code.selectionFrom ? code.selectionFrom() : code.cursorOffset() }).then((h) => {
           if (state.selectedParts !== parts) return;
-          const np = h && h.hit ? h.hit.parts : [];
-          state.selectedParts = np; state.selectedPath = formatPath(np); state.selectedDesc = h && h.hit ? h.hit.desc || null : null;
-          showPath(np);
-          // (the tree too, quietly -- the caret stays: the bar said $.bb, the tree had none selected and its keyboard row elsewhere)
-          tree.select(np, { quiet: true }).catch(() => {});
-          if (state.graphView && !graph.select(np)) refreshGraph(); // (not drawn: drawn again, with it -- as selectNode)
-          if (state.tableView) table.refresh(nearestArray(np)); // (the renamed array's: the old path read "Not an array")
+          caretNode(h, true);
         }, () => {});
       }
       else if (state.tableView) table.refresh(nearestArray(parts));
@@ -662,6 +657,8 @@ function applyParsed(res, text, opts = {}) {
   // (on a fresh page too: one that would have opened in the editor, read-only, nothing said)
   // (once a document: Format and Ctrl+Z said it again over their own words)
   else if (!opts.fromEdit && !state.editMode && state.kind === 'yaml' && state.len > YAML_EDIT_DEFAULT_MAX && state.len <= EDIT_DEFAULT_MAX && editByDefault() && yamlNoted !== loadGen) { yamlNoted = loadGen; tell(yamlSlowText(), 8000); }
+  // (JSON past the editor's size: read-only, said as YAML's is -- only the Edit button's tooltip said it; not over a load's own note)
+  else if (!opts.fromEdit && !state.editMode && state.kind !== 'yaml' && state.len > EDIT_DEFAULT_MAX && editByDefault() && yamlNoted !== loadGen && $('tell').hidden) { yamlNoted = loadGen; tell(`a document past ${fmtBytes(EDIT_DEFAULT_MAX)} opens read-only — Edit to edit it anyway`, 6000); }
 }
 
 // a load's busy line: the status bar's, and the empty card's while it shows --
@@ -879,12 +876,37 @@ function toldFrom(f, enc = '') {
   tell(`converted from ${f.kind}: ${f.rows.toLocaleString()} row${f.rows === 1 ? '' : 's'}, ${f.columns.toLocaleString()} column${f.columns === 1 ? '' : 's'}${made ? ` (${made})` : ''}${also}`, made || enc ? 8000 : undefined);
 }
 
+// the node at the editor's caret, selected as a click in the read-only view
+// selects it -- quietly, the caret and the typing left where they are
+function caretNode(h, renamed = false) {
+  const np = h && h.hit ? h.hit.parts : [];
+  if (!renamed && partsKey(np) === partsKey(state.selectedParts || [])) return;
+  state.selectedParts = np; state.selectedPath = formatPath(np); state.selectedDesc = h && h.hit ? h.hit.desc || null : null;
+  showPath(np);
+  // (the tree too, quietly -- the caret stays: the bar said $.bb, the tree had none selected and its keyboard row elsewhere)
+  tree.select(np, { quiet: true }).catch(() => {});
+  if (state.graphView && !graph.select(np)) refreshGraph(); // (not drawn: drawn again, with it -- as selectNode)
+  if (state.tableView) table.refresh(nearestArray(np)); // (the renamed array's: the old path read "Not an array")
+  if (!renamed && !$('insightpanel').hidden) updateInsight(np); // (a rename's: insightFollows reads it)
+}
+// (a click or an arrow in the editor: the node there, after a moment -- the
+// path bar and the tree stayed on the last one; while edits wait, the
+// worker's text is not the editor's: left to the edit's own follow)
+let caretTimer = 0;
+function onCaret() {
+  clearTimeout(caretTimer);
+  caretTimer = setTimeout(() => {
+    if (!code || !code.isEditor || code.hasChanges() || code.isFilling() || !state.rootDesc) return;
+    const gen = loadGen, off = code.selectionFrom ? code.selectionFrom() : code.cursorOffset();
+    ask('atOffset', { offset: off }).then((h) => { if (gen === loadGen && !code.hasChanges()) caretNode(h); }, () => {});
+  }, 150);
+}
 function renderLint() {
   const errs = state.errors, n = state.errorsTotal ?? errs.length;
   $('lintcount').textContent = n ? n.toLocaleString() : ''; // (grouped, as the list's note: "120000" beside "120,000")
   // the icons-only bar hides the label, so the count is in the name too
   $('linttoggle').setAttribute('aria-label', n ? `Problems (${n.toLocaleString()})` : 'Problems');
-  $('lint').hidden = n === 0;
+  $('lint').hidden = n === 0 && !state.editMode; // (kept while editing: each pause on a broken state opened it and the text moved down 37 px, and back)
   $('linttoggle').setAttribute('aria-expanded', String(n > 0 && !$('lintlist').hidden)); // (as shown: "expanded" with the bar hidden and no problems)
   $('lintlist').replaceChildren(...firstProblems(errs, 200).map((e) => {
     const li = document.createElement('li');
@@ -933,6 +955,8 @@ function renderLint() {
   // (one Tab stop, arrows within: each of 200 problems was a stop between the
   // bar and the document)
   [...$('lintlist').children].forEach((li, i) => { li.tabIndex = i ? -1 : 0; });
+  // (editing, none: a row saying so, the list a line high -- the first problem's row moved the text down 24 px, and back)
+  if (!n && state.editMode && !$('lintlist').hidden) { const li = document.createElement('li'); li.className = 'lint-note'; li.textContent = 'no problems'; $('lintlist').append(li); }
   // (the count is every problem; the list, the first 200: said)
   if (n > Math.min(200, errs.length) && errs.length) { const li = document.createElement('li'); li.className = 'lint-note'; li.textContent = `the first ${Math.min(200, errs.length).toLocaleString()} of ${n.toLocaleString()} problems listed`; $('lintlist').append(li); }
 }
