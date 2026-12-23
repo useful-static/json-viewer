@@ -32,16 +32,24 @@ const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\ud
 // the first "pattern" or patternProperties key the engine refuses, and where
 // (the one the engine named, where its source is known; never in data --
 // default, enum, const, examples -- a "pattern" there is a value, as scan() skips them)
-function badPattern(s, want = null, at = '#', seen = new Set()) {
+function badPattern(s, want = null, at = '#', seen = new Set(), names = false) {
   if (!s || typeof s !== 'object' || seen.has(s)) return null; seen.add(s);
   const bad = (src) => { if (want != null && src !== want) return false; try { new RegExp(src, 'u'); return false; } catch { return true; } };
   if (typeof s.pattern === 'string' && bad(s.pattern)) return `${at}/pattern ${JSON.stringify(s.pattern)}`;
   if (s.patternProperties && typeof s.patternProperties === 'object') for (const k of Object.keys(s.patternProperties)) if (bad(k)) return `${at}/patternProperties ${JSON.stringify(k)}`;
-  for (const [k, v] of Object.entries(s)) { if (k === 'enum' || k === 'const' || k === 'examples' || k === 'default') continue; const r = badPattern(v, want, `${at}/${k.replace(/~/g, '~0').replace(/\//g, '~1')}`, seen); if (r) return r; }
+  // (names: under properties, $defs ... a key is a name -- a property called "enum" is a schema)
+  for (const [k, v] of Object.entries(s)) { if (!names && (k === 'enum' || k === 'const' || k === 'examples' || k === 'default')) continue; const r = badPattern(v, want, `${at}/${k.replace(/~/g, '~0').replace(/\//g, '~1')}`, seen, !names && NAMED.has(k)); if (r) return r; }
   return null;
 }
 // (2019-09's recursion words anywhere in it: named with any error they bring -- a stack overflow from $recursiveRef too)
-const recNote = (schema) => { try { return /"\$recursive(Anchor|Ref)"\s*:/.test(JSON.stringify(schema)) ? ' — $recursiveAnchor and $recursiveRef are draft 2019-09\'s: 2020-12 has $dynamicAnchor and $dynamicRef' : ''; } catch { return ''; } };
+// (as keywords, not in data -- const, enum, examples, default -- as badPattern walks)
+function usesRecursive(s, seen = new Set(), names = false) {
+  if (!s || typeof s !== 'object' || seen.has(s)) return false; seen.add(s);
+  if (!names && !Array.isArray(s) && (Object.hasOwn(s, '$recursiveAnchor') || Object.hasOwn(s, '$recursiveRef'))) return true;
+  for (const [k, v] of Object.entries(s)) { if (!names && (k === 'enum' || k === 'const' || k === 'examples' || k === 'default')) continue; if (usesRecursive(v, seen, !names && NAMED.has(k))) return true; }
+  return false;
+}
+const recNote = (schema) => (usesRecursive(schema) ? ' — $recursiveAnchor and $recursiveRef are draft 2019-09\'s: 2020-12 has $dynamicAnchor and $dynamicRef' : '');
 function loneKey(s, seen = new Set()) {
   if (!s || typeof s !== 'object' || seen.has(s)) return null; seen.add(s);
   if (s.properties && typeof s.properties === 'object' && !Array.isArray(s.properties)) for (const k of Object.keys(s.properties)) if (LONE.test(k)) return k;
@@ -182,7 +190,7 @@ export async function runValidate(schemaText, doc, ready) {
     throw new Error(`schema is invalid: ${parts.join('; ')}${old ? ' — "items" as an array is draft-07\'s form: 2020-12 calls it "prefixItems"' : ''}${recNote(schema)}`);
   }
   if (ready) ready();
-  let valid; try { valid = validateFn(doc); } catch (err) { if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the schema recurses without end on this document (the validator ran out of stack)' + recNote(schema)); throw err; } // ("Maximum call stack size exceeded" alone)
+  let valid; try { valid = validateFn(doc); } catch (err) { if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the validator ran out of stack on this document — it nests too deeply for this schema here' + recNote(schema)); throw err; } // ("Maximum call stack size exceeded" alone)
   const all = validateFn.errors || [];
   const unknown = unknownKeywords(schema);
   return { valid, errors: shownErrors(all, doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };

@@ -1006,6 +1006,8 @@ function loadUrl(url, selectPath = null, fromLink = false) {
     // closed ours)
     tell('that is not a web address — nothing was fetched'); return;
   }
+  // (a data: link is the document itself, in the address: ?src=data:... sent it to the page's server on every open -- refused, as a share link keeps it in the fragment)
+  if (/^data:/i.test(abs)) { navLoad = false; hideTell('fetching…'); if (nav && state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); } shareFail('a data: link is not opened here — it puts the document in the address, which goes to the server; Share makes a link that keeps it in the #fragment'); return; }
   const path = new URL(abs).pathname.replace(/\.gz$/i, ''), yaml = isYamlName(path), csv = !yaml && csvDelimiterOfName(path);
   // (a path that says nothing of its kind: the server's type, else the text)
   return loadBytes({ url: abs, yaml, csv, sniff: !yaml && !csv && !/\.(json|jsonc|json5|geojson)$/i.test(path) }, { name: url, nameUrl: true, path: selectPath, fromLink }, async (err) => {
@@ -1059,7 +1061,7 @@ function askLocal(host, url, selectPath, redirected) {
 // a shared document (#data=...): on opening the page, and when a share link
 // is pasted into this tab's address bar (only its fragment changes: no reload)
 // (on the start page too, as a failed URL's: the toast alone went, the plain page left)
-function shareFail(msg) { tell(msg); if (!state.rootDesc) { $('empty').hidden = false; $('urlwarn').textContent = msg; $('urlwarn').hidden = false; } }
+function shareFail(msg) { if (!state.rootDesc) { $('empty').hidden = false; $('urlwarn').textContent = msg; $('urlwarn').hidden = false; } else tell(msg); } // (the card or the toast: both, a screen reader heard it twice)
 function openShare(frag, path) {
   // (a document open: kept, the card not drawn over it, and the Back flag cleared -- the next load was taken as Back's)
   if (!frag.payload) { navLoad = false; shareFail('bad share link: it holds no document — the link was cut short'); return Promise.resolve(false); }
@@ -1124,7 +1126,9 @@ async function onNav1() {
     }
   } else if (frag) {
     navLoad = true;
-    if (await openShare(frag, frag.path ?? params.get('path'))) { shownEntry = nextEntry(); history.replaceState(hstate(), '', fragOnly(frag, params)); }
+    // (a ?src= page's own &path= is its document's: not the link's -- "not one this document has", and kept in the address)
+    const own = new URLSearchParams(params); if (own.get('src') || own.get('url')) own.delete('path');
+    if (await openShare(frag, frag.path ?? own.get('path'))) { shownEntry = nextEntry(); history.replaceState(hstate(), '', fragOnly(frag, own)); }
     // (a link that opened nothing, the document before still shown: the entry
     // made its -- left as "#data=", the Back from the next document landed on
     // it, that document still shown and the link refused again; A a Back later)
@@ -1613,8 +1617,10 @@ async function doShare() {
   $('shareurl').value = url; $('share').hidden = false;
   $('sharewarn').hidden = payload.length <= SHARE_SOFT_CAP;
   // (said, and the link focused and selected: a blocked clipboard was silent)
-  tell(copied ? 'link copied' : 'the clipboard is blocked — the link is selected: copy it');
-  $('shareurl').focus(); $('shareurl').select();
+  // (a JSON Lines or CSV file goes as its JSON: said -- the one it reached was an array, unsaid; and the link's length)
+  const conv = state.jsonlAs != null && state.kind !== 'yaml' ? ' — as JSON: its lines as one array' : /\.(csv|tsv|tab|psv)(\.gz)?$/i.test(docName() || '') ? ' — as JSON: its rows as an array' : '';
+  tell(`${copied ? 'link copied' : 'the clipboard is blocked — the link is selected: copy it'} (${url.length.toLocaleString()} characters)${conv}`, conv ? 10000 : undefined);
+  $('shareurl').focus(); $('shareurl').setSelectionRange(0, url.length, 'backward'); $('shareurl').scrollLeft = 0; // (selected, its start in sight: the host -- it opened at the payload's tail)
 }
 function newDoc() {
   pasteTyped = false;
@@ -1844,7 +1850,7 @@ function renderPreview(p, value) {
   else if (p.kind === 'url') {
     // (a password in it shown as …, as the note says it: the link text showed it whole)
     // (masked in the URL before cutLink: it decodes "%E5%AF%86" to 密 -- the password matched no more -- and cuts a long one through)
-    let shown = p.href, masked = false; try { const m = new URL(p.href); if (m.password) { m.password = '*'; shown = m.href; masked = true; } } catch { const s = p.href.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#@:\\]*):[^/?#@\\]*@/i, '$1:*@'); masked = s !== p.href; shown = s; } // (the authority ends at \ too) // (a one-character stand-in: a long one cut showed through; one new URL refuses, by its form)
+    let shown = p.href, masked = false; try { const m = new URL(p.href); if (m.password) { m.password = '*'; shown = m.href; masked = true; } } catch { shown = p.href.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#@:\\]*):[^/?#@\\]*@/i, (_, a) => { masked = true; return a + ':*@'; }); } // (the authority ends at \ too) // (a one-character stand-in: a long one cut showed through; one new URL refuses, by its form)
     const a = document.createElement('a'); a.href = p.href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = masked ? cutLink(shown).replace(':*@', ':…@') : cutLink(shown); wrap.append(a); /* (masked by the flag: a password "*" is the stand-in itself) */ /* (the … after cutLink: put in before, it was %E2%80%A6) */
     // (a name before an @ -- https://paypal.com@evil.example/ -- is a sign-in,
     // not the site: the site said, as the browser goes to it)
@@ -2272,7 +2278,7 @@ async function runJq(retried = null) {
   copy.addEventListener('click', () => { if (fresh()) copyText(text, 'jq result'); });
   const dl = document.createElement('button'); dl.textContent = 'Download result';
   dl.addEventListener('click', () => { if (!fresh()) return; const one = collectTexts(text).length === 1; saveAs(text, one ? 'application/json' : 'text/plain', jqBase() + (one ? '.jq.json' : '.jq.txt')); }); // (several outputs: jq's stream, as text)
-  box.append(apply, copy, dl);
+  pre.parentNode.before(apply, copy, dl); // (above the output: under it, on a phone, they were past the list's 190 px, the output scrolled through to reach them)
 }
 // (a jq result's <pre>: in an <li>, as the list it is in wants; focusable -- a wide
 // one scrolls sideways, which the keyboard could not reach)
