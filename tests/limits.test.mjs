@@ -52,3 +52,9 @@ test('repairNote: apostrophes in words, backticks, # comments', () => {
   assert.equal(pick("[1 'x[', 2]").cut, false);
   assert.equal(pick("{'a':'x', 'b':[1,").cut, true);
 });
+
+// (a letter, a combining mark or an emoji before ' : in a word; a digit or _ : a string starts, as jsonrepair reads it)
+test('repairNote: words with marks and emoji; digits and _ before a quote', () => {
+  const pick = (t) => repairNote(t, jsonrepair(t)).cut;
+  for (const t of ["[\u{1F600}'s, 1,]", "[cafe\u0301's, 1,]", "[a_']', 1]", "[12'x]', 1]"]) assert.equal(pick(t), false, t);
+});

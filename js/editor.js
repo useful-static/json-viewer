@@ -255,7 +255,8 @@ export async function createEditor(container, opts = {}) {
       '.cm-button': { backgroundImage: 'none', backgroundColor: 'var(--fill)', color: 'var(--fg)', border: '1px solid var(--edge)', borderRadius: '4px' },
       '.cm-panel.cm-search label, .cm-panel.cm-search [name=close]': { color: 'var(--fg)' },
       // (CodeMirror's 70% and 80% sizes: 9 px buttons, an 8x20 px close)
-      '.cm-panel.cm-search': { fontSize: '13px' }, '.cm-panel.cm-search .cm-button, .cm-panel.cm-search .cm-textfield, .cm-panel.cm-search label': { fontSize: '13px' },
+      // (12px on a phone: at 13 its fields wrapped to nine rows, 159 of 278 px)
+      '.cm-panel.cm-search': { fontSize: 'clamp(12px, 3.3vw, 13px)' }, '.cm-panel.cm-search .cm-button, .cm-panel.cm-search .cm-textfield, .cm-panel.cm-search label': { fontSize: 'clamp(12px, 3.3vw, 13px)', margin: '2px 3px' },
       '.cm-panel.cm-search [name=close]': { fontSize: '18px', minWidth: '28px', minHeight: '28px', lineHeight: '1' },
       // (matches by a light tint and an outline, the text its own colour on
       // it: orange on CodeMirror's green was 1.85:1, its other match 1.08:1

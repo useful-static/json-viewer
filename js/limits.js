@@ -125,7 +125,7 @@ function endScan(t) {
     // (a ' or ` starts a string unless it is inside a word -- [it's, 1,] and {a:`it's`} were
     // "ended early"; after a space, a comment or a value it does, as jsonrepair reads it.
     // # is no comment to jsonrepair: its text kept as data)
-    else if (c === 39 || c === 96) { if (!(i > 0 && /[\p{L}\p{N}_]/u.test(t[i - 1]))) inStr = c; }
+    else if (c === 39 || c === 96) { if (!/[\p{L}\p{M}\p{Extended_Pictographic}\u200D\uFE0F]$/u.test(t.slice(Math.max(0, i - 2), i))) inStr = c; } // (a letter, a mark, an emoji: in a word -- café's, 😀's; after a digit or _ jsonrepair starts a string)
     else if (c === 123 || c === 91) depth++;
     else if (c === 125 || c === 93) { if (depth) depth--; }
     else if (c === 47 && (t.charCodeAt(i + 1) === 47 || t.charCodeAt(i + 1) === 42)) { comments = true; const j = t.indexOf(t.charCodeAt(i + 1) === 47 ? '\n' : '*/', i + 2); if (j < 0) break; i = j; }

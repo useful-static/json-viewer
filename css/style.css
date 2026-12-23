@@ -169,13 +169,14 @@ button.selpath:hover { text-decoration: underline; }
 @media (max-width: 600px) { .statusbar { flex-wrap: wrap; row-gap: 2px; } .selpath { flex: 1 1 100%; } .status { margin-left: 0; } }
 
 .lint { border-bottom: 1px solid var(--line); background: var(--pane); max-height: min(160px, 25vh); overflow: auto; } /* (at 400% zoom 160 px of 208 left the code 0 high) */
-.lint.editing { height: min(76px, 15vh); max-height: none; } /* (15vh: at 400% zoom 25vh left the code two lines) */ /* (editing: one height, three rows -- each problem's row moved the text as it was typed) */
+.lint.editing { height: clamp(44px, 15vh, 76px); max-height: none; } /* (15vh: at 400% zoom 25vh left the code two lines; 44px: one problem's row whole) */ /* (editing: one height, three rows -- each problem's row moved the text as it was typed) */
 .lint ul { margin: 0; padding: 6px 12px; list-style: none; }
 .lint li { cursor: pointer; padding: 2px 0; font-size: 13px; }
 .lint-error { color: var(--err); } .lint-warning { color: var(--warn); }
 .lint-note { color: var(--muted, inherit); font-style: italic; }
 
 .panel { position: fixed; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); z-index: 20; }
+.panel:not(.dialog) { z-index: 19; } /* (under the toolbar, z 20: the Search panel, later in the page, covered More's items -- a click on Table hit a result) */
 .panelhead { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .x { border: none; background: none; font-size: 18px; line-height: 1; padding: 2px 6px; min-width: 24px; min-height: 24px; } /* (27x22: under the 24x24 of WCAG 2.5.8) */
 .search { top: 56px; right: 16px; width: 380px; max-width: calc(100vw - 32px); display: flex; flex-direction: column; max-height: 70vh;
@@ -272,7 +273,7 @@ button.selpath:hover { text-decoration: underline; }
   .code-row.selected, .tree-row.selected, .table-row.table-row.selected, .results li.active, .results li:hover { background: Highlight; color: HighlightText; forced-color-adjust: none; }
   .code-row.selected *, .tree-row.selected *, .table-row.selected *, .results li.active * { color: HighlightText; }
   button[aria-pressed="true"], button[aria-expanded="true"] { outline: 2px dashed Highlight; outline-offset: -4px; } /* (an open menu's button: only its background had changed) (dashed, inside: the focus ring solid outside -- the two looked alike) */
-  button[aria-pressed="true"]:focus-visible, button[aria-expanded="true"]:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; box-shadow: none; border: 2px dashed Highlight; }
+  button[aria-pressed="true"]:focus-visible, button[aria-expanded="true"]:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; box-shadow: none; border-style: dashed; border-color: Highlight; } /* (its width kept: 2px moved the buttons after it) */
   /* (the editor's matches: tints the mode drops) */
   .cm-editor .cm-searchMatch { outline: 2px solid Highlight; }
   .cm-editor .cm-selectionMatch { outline: 1px dashed CanvasText; }
@@ -289,7 +290,7 @@ button.selpath:hover { text-decoration: underline; }
 .table { display: flex; flex-direction: column; overflow: hidden auto; } /* (a note taller than the pane at 400% zoom: scrolled to, not cut) */
 .table-head { display: grid; overflow: hidden; flex: none; border-bottom: 1px solid var(--line); background: var(--toolbar); font-weight: 600; font-size: 12px; }
 .table-th { padding: 4px 8px; border-right: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: pre; } /* (pre: "   x" and "x", "a  b" and "a b" kept apart) */
-.table-body { flex: 1; min-height: 0; overflow: auto; position: relative; }
+.table-body { flex: 1; min-height: 66px; overflow: auto; position: relative; } /* (three rows at least: at 400% zoom the guess note and header left it 0 high -- the pane scrolls to it) */
 .table-note { margin: 0; padding: 24px 16px; color: var(--muted); font-size: 13px; text-align: center; }
 .code-more { color: var(--muted); font-style: italic; }
 .table-note[hidden], .table-guess[hidden] { display: none; }

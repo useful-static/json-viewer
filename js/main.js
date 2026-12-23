@@ -310,9 +310,10 @@ async function toggleEdit(ev) {
       // the editor holds \n line breaks only; the worker must hold the same text
       const lf = toLF(state.text);
       // (New while it re-parsed -- the read-only view back: that stays, the old came back over an empty page;
-      // another document -- Back -- loaded into this editor meanwhile: it is there, the button still said "Edit")
-      const g = loadGen;
-      const later = () => { if (code !== ed) return true; if (g === loadGen) return false; $('edit').setAttribute('aria-pressed', 'true'); setEditLabel(); syncEditButtons(); return true; };
+      // another document -- Back -- loaded into this editor meanwhile: it is there, the button still said "Edit".
+      // By the text, not loadGen: a load begun and failed -- a damaged .gz -- bumped it, the editor left empty, 0 B saved)
+      const t0 = state.text;
+      const later = () => { if (code !== ed) return true; if (state.text === t0) return false; $('edit').setAttribute('aria-pressed', 'true'); setEditLabel(); syncEditButtons(); return true; };
       try { const r = await reparse(lf); if (later()) return; applyParsed(r, lf, { fromEdit: true, keepTree: true, sameText: true }); } // (its line ends only)
       catch (err) { if (later()) return; tell(err.message); }
     }

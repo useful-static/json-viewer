@@ -113,7 +113,7 @@ export function createFold({ row, more, btn, panel }) {
   // (as the menus: Tabbed out of, it closes -- it stayed open over the editor)
   document.addEventListener('focusin', (e) => { if (!panel.hidden && !more.contains(e.target)) setOpen(false); });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !panel.hidden) { setOpen(false); btn.focus(); e.stopPropagation(); } // (as the menus: the page's Escape closed the Search panel under it too)
+    if (e.key === 'Escape' && !panel.hidden) { const inMore = more.contains(document.activeElement); setOpen(false); if (inMore) btn.focus(); e.stopPropagation(); } // (opened by the mouse, the focus in the editor: it stays there) // (as the menus: the page's Escape closed the Search panel under it too)
   });
   new ResizeObserver(() => refold()).observe(row.parentElement);
   // a direct button's label or visibility can change (Edit ↔ Done, the
