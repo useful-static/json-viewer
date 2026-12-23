@@ -870,8 +870,10 @@ function renderLint() {
     // a line break there; the editor makes every break a \n)
     const lc = !code.isEditor && code.lineCol && e.offset != null ? code.lineCol(e.offset) : e;
     // (shown, not as raised: a key's U+202E in "duplicate key …" turned the message around)
-    li.textContent = `${e.severity === 'warning' ? '⚠' : '✕'} line ${lc.line}, col ${lc.col}: ${shownText(e.message)}`;
-    li.setAttribute('aria-label', `${e.severity === 'warning' ? 'warning' : 'error'}, line ${lc.line}, column ${lc.col}: ${shownText(e.message)}`); // (the glyph and colour alone said which)
+    // (a long message -- a duplicate key of 200,000 characters -- cut, as the tree cuts the key: the bar scrolled 1.5 million pixels)
+    const msg = e.message.length > 300 ? cutText(e.message, 300) + '…' : e.message;
+    li.textContent = `${e.severity === 'warning' ? '⚠' : '✕'} line ${lc.line}, col ${lc.col}: ${shownText(msg)}`;
+    li.setAttribute('aria-label', `${e.severity === 'warning' ? 'warning' : 'error'}, line ${lc.line}, column ${lc.col}: ${shownText(msg)}`); // (the glyph and colour alone said which)
     // (typed since the list: its place there -- the edit sent and read first, the
     // same problem then; the old offset put the caret inside the new text)
     actionable(li, async () => {
@@ -888,6 +890,18 @@ function renderLint() {
         off = e2.offset;
       }
       code.scrollToOffset(off); code.selectRange(off, off + 1); capTold = -1; tellPastCap(off);
+      // (the tree, path bar and graph to the node there, quietly -- the caret stays on the problem: the tree stayed at $)
+      ask('atOffset', { offset: off }).then((h) => {
+        if (my !== lintClick || !h || !h.hit) return;
+        const np = h.hit.parts;
+        state.selectedParts = np; state.selectedPath = formatPath(np); state.selectedDesc = h.hit.desc || null;
+        showPath(np); saveView();
+        tree.select(np, { quiet: true }).catch(() => {});
+        if (state.graphView) graph.select(np);
+        if (state.tableView) table.refresh(nearestArray(np));
+      }, () => {});
+      // (the editor focused, at the problem: Enter on the item left the focus in the list)
+      if (code.isEditor && code.focus) code.focus();
     });
     return li;
   }));
@@ -1632,13 +1646,19 @@ async function runSearch(q) {
   box.replaceChildren(...res.matches.slice(0, 200).map((m) => {
     const li = document.createElement('li');
     li.innerHTML = `<span class="sr-path"></span> <span class="sr-kind"></span> <span class="sr-prev"></span>`;
-    li.querySelector('.sr-path').textContent = cutLabel(jsonPath(m.parts), 1000); // (1 MiB keys: 1.2 s laying the list out)
+    // (which of a repeated key: {"a":1,"a":2} listed two rows "$.a", alike)
+    const nth = m.parts.length && m.parts[m.parts.length - 1].nth;
+    li.querySelector('.sr-path').textContent = cutLabel(jsonPath(m.parts), 1000) + (nth ? ` (#${nth + 1} of this key)` : ''); // (1 MiB keys: 1.2 s laying the list out)
     li.querySelector('.sr-kind').textContent = m.kind;
     li.querySelector('.sr-prev').textContent = m.preview; // (shown as the tree shows it, by matchPreview: a U+202E turned it around)
     li.addEventListener('click', () => { if (box.dataset.stale) { tell('the document changed — searching again'); return; } tree.select(m.parts); }); // (a row of the text before an edit selected another node)
     return li;
   }));
-  if (!res.matches.length) { box.innerHTML = '<li class="sr-none" role="none">no match</li>'; } // (no option of the listbox)
+  if (!res.matches.length) {
+    box.innerHTML = '<li class="sr-none" role="none">no match</li>'; // (no option of the listbox)
+    // (a path pasted -- "server.port", "$.server" -- found nothing, unsaid: Search reads one key or value at a time)
+    if (/^\$|[^\s.]\.[^\s.]|\[\d+\]/.test(q)) box.append(fineLi('Search matches one key or value at a time — for a path, use Transform (JSONPath)'));
+  }
   // (a document with syntax errors: its results are of the tree recovered -- said, as Insight says it)
   // (cut, said -- as JSONPath's list says it)
   else if (res.matches.length > 200) box.append(fineLi(`the best 200 matches shown${res.matches.length >= 500 ? ' (of 500 or more)' : ` of ${res.matches.length}`} — a longer query narrows them`));
@@ -2563,7 +2583,7 @@ $('lintlist').addEventListener('keydown', (e) => {
   for (const li of l) li.tabIndex = li === l[n] ? 0 : -1;
   l[n].focus();
 });
-$('linttoggle').addEventListener('click', () => { $('lintlist').hidden = !$('lintlist').hidden; $('linttoggle').setAttribute('aria-expanded', String(!$('lintlist').hidden && !$('lint').hidden)); }); // (as shown: no problems, nothing expanded)
+$('linttoggle').addEventListener('click', () => { if ($('lint').hidden) { tell('no problems in this document'); return; } /* (none: nothing to fold -- a press then hid the list the next problem made) */ $('lintlist').hidden = !$('lintlist').hidden; $('linttoggle').setAttribute('aria-expanded', String(!$('lintlist').hidden && !$('lint').hidden)); }); // (as shown: no problems, nothing expanded)
 $('emptyopen').addEventListener('click', () => $('file').click());
 $('emptyurl').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('emptyurlgo').click(); } }); // (Enter in the box: it did nothing)
 $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sample.json' }));

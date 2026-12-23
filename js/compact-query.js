@@ -68,7 +68,7 @@ export function searchC(c, query, opts = {}) {
       if (code === 0x131) { if (q[qi] === 105) qi++; continue; } // (dotless ı as i, as fold has it)
       if (code >= 0xff01 && code <= 0xff5e) { const a = code - 0xfee0; if ((a >= 65 && a <= 90 ? a + 32 : a) === q[qi]) qi++; continue; } // (full-width, folded as ASCII)
       const pair = code >= 0xd800 && code < 0xdc00 && i + 1 < to && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00;
-      const l = text.slice(i, pair ? i + 2 : i + 1).toLowerCase();
+      const l = fold(text.slice(i, pair ? i + 2 : i + 1)); // (as the scorer folds it: é as e, a no-break space as a space)
       if (pair) i++;
       for (let j = 0; j < l.length && qi < q.length; j++) if (l.charCodeAt(j) === q[qi]) qi++;
     }

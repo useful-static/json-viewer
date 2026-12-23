@@ -26,7 +26,23 @@ export function fold(x) {
   if (x.indexOf('ς') >= 0) x = x.replace(/ς/g, 'σ');
   if (x.indexOf('ß') >= 0) x = x.replace(/ß/g, 'ss');
   if (x.indexOf('ı') >= 0) x = x.replace(/ı/g, 'i'); // (dotless ı as i: ILIK, lower case "ilik", did not find "ılık")
-  return MARK.test(x) ? x.normalize('NFC') : x;
+  if (MARK.test(x)) x = x.normalize('NFC');
+  // (a letter with an accent as the letter, one for one -- "cafe" did not find
+  // "café" -- and any space as a space: "new york" did not find a no-break
+  // space, a tab, a line break between them. Lengths kept: a match's place in
+  // the text is its place in the fold)
+  if (ACCENTED.test(x)) x = x.replace(ACCENTED_G, baseOf);
+  if (SPACE.test(x)) x = x.replace(SPACE_G, ' ');
+  return x;
+}
+const ACCENTED = /[\u00c0-\u024f\u0386-\u03ce\u1e00-\u1eff]/, ACCENTED_G = /[\u00c0-\u024f\u0386-\u03ce\u1e00-\u1eff]/g;
+const SPACE = /[\t\n\v\f\r\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/, SPACE_G = /[\t\n\v\f\r\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/g;
+const bases = new Map();
+// (é: e and its accent apart -- the e; ø, đ, ł, æ, which part into none: as they are)
+function baseOf(c) {
+  let b = bases.get(c);
+  if (b === undefined) { const d = c.normalize('NFD'); b = d.length > 1 && /^[\u0300-\u036f]+$/.test(d.slice(1)) ? d[0] : c; bases.set(c, b); }
+  return b;
 }
 export const isMark = (code) => (code >= 0x300 && code <= 0x36f) || (code >= 0x1ab0 && code <= 0x1aff) || (code >= 0x1dc0 && code <= 0x1dff) || (code >= 0x20d0 && code <= 0x20ff) || (code >= 0xfe20 && code <= 0xfe2f) || code === 0x3099 || code === 0x309a || (code >= 0x1100 && code <= 0x11ff); // (as MARK: the compact search's pre-filter skipped them)
 export function fuzzyScorer(query) {

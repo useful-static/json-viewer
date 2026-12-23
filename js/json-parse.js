@@ -11,6 +11,7 @@ const showUnseen = (s) => (UNSEEN.test(s) ? [...s].map((c) => { if (!UNSEEN.test
 export const MAX_DEPTH = 1000;
 
 const WS = new Set([' ', '\t', '\n', '\r']);
+const COMMENT_MSG = 'a comment: JSON has none (Repair takes them out)'; // (as json-parse.js / json-compact.js says it: the same words)
 const HEX = new Set('0123456789abcdefABCDEF');
 
 // (a text of nothing but errors makes ~1.5 per char: the first ERRORS_KEPT are
@@ -59,9 +60,19 @@ class Parser {
       const c = t.charCodeAt(p);
       if (c === 32 || c === 9 || c === 13) { p++; this.col++; }
       else if (c === 10) { p++; this.line++; this.col = 1; }
+      else if (c === 47 && (t.charCodeAt(p + 1) === 47 || t.charCodeAt(p + 1) === 42)) { this.pos = p; this.comment(); p = this.pos; } // (named, passed over as space -- as json-compact.js)
       else break;
     }
     this.pos = p;
+  }
+  comment() {
+    const t = this.text, at = this.here(), line = t.charCodeAt(this.pos + 1) === 47;
+    let e = line ? t.indexOf('\n', this.pos) : t.indexOf('*/', this.pos + 2);
+    const open = e < 0;
+    e = open ? t.length : line ? e : e + 2;
+    for (let p = this.pos; p < e; p++) { if (t.charCodeAt(p) === 10) { this.line++; this.col = 1; } else this.col++; }
+    this.pos = e;
+    this.error(open && !line ? 'unterminated comment: missing */ (and JSON has no comments)' : COMMENT_MSG, at);
   }
 
   // past a run of digits (none on a line break, so col moves by the run)
@@ -196,12 +207,14 @@ class Parser {
         const kn = this.parseString(keyStart);
         key = kn.type === 'string' ? kn.value : null;
       } else {
-        this.error('object key must be a double-quoted string');
+        const sq = this.peek() === "'"; // (named, as a single-quoted value is -- as json-compact.js)
+        this.error(sq ? 'single-quoted key: JSON requires double quotes' : 'object key must be a double-quoted string');
         // read a bare key up to ':' so recovery can continue
         let bare = '';
         while (!this.eof() && !':,{}'.includes(this.peek())) bare += this.advance();
         key = bare.trim() || null;
-        if (key !== null) this.warn(`unquoted key "${showUnseen(bare.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ''))}"`, keyStart);
+        if (sq && key !== null) key = key.replace(/^'|'$/g, '');
+        else if (key !== null) this.warn(`unquoted key "${showUnseen(bare.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ''))}"`, keyStart);
       }
       this.skipWs();
       // (no ":" and no value -- {a,b}: the colon's error says it; a second,
@@ -221,7 +234,7 @@ class Parser {
       }
       this.skipWs();
       const ch = this.peek();
-      if (ch === ',') { this.advance(); this.skipWs(); if (this.peek() === '}') { this.error('trailing comma in object'); this.advance(); break; } continue; }
+      if (ch === ',') { const comma = this.here(); this.advance(); this.skipWs(); if (this.peek() === '}') { this.error('trailing comma in object', comma); this.advance(); break; } continue; } // (said at the comma, not the bracket)
       if (ch === '}') { this.advance(); break; }
       if (this.eof()) { this.error('unterminated object: missing }', start); break; }
       this.error('expected "," or "}" after object value');
@@ -246,7 +259,7 @@ class Parser {
       children.push(this.parseValue(depth + 1, ']'));
       this.skipWs();
       const ch = this.peek();
-      if (ch === ',') { this.advance(); this.skipWs(); if (this.peek() === ']') { this.error('trailing comma in array'); this.advance(); break; } continue; }
+      if (ch === ',') { const comma = this.here(); this.advance(); this.skipWs(); if (this.peek() === ']') { this.error('trailing comma in array', comma); this.advance(); break; } continue; }
       if (ch === ']') { this.advance(); break; }
       if (this.eof()) { this.error('unterminated array: missing ]', start); break; }
       this.error('expected "," or "]" after array value');
@@ -320,8 +333,15 @@ class Parser {
   parseNumber(start) {
     const begin = this.pos;
     if (this.peek() === '-') this.advance();
+    // (named, as Infinity and NaN alone are: -Infinity was "a digit was expected" and a second error after it; 0x1F only the comma's)
+    for (const w of ['Infinity', 'NaN']) if (this.text.startsWith(w, this.pos)) { this.error(`${w === 'NaN' ? 'NaN' : '-Infinity'} is not valid JSON`, start); this.pos += w.length; this.col += w.length; return this.errorNode(start); }
     // integer part
     if (this.eof()) { this.error('unterminated number', start); return this.errorNode(start); }
+    if (this.peek() === '0' && /^0[xX][0-9a-fA-F]/.test(this.text.slice(this.pos, this.pos + 3))) {
+      this.error('hexadecimal numbers are not valid JSON (write it in decimal)', start);
+      const m = /^0[xX][0-9a-fA-F]+/.exec(this.text.slice(this.pos, this.pos + 64)); this.pos += m[0].length; this.col += m[0].length;
+      return this.errorNode(start);
+    }
     if (this.peek() === '0') {
       this.advance();
       if (!this.eof() && this.peek() >= '0' && this.peek() <= '9') {

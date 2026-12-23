@@ -17,6 +17,7 @@ const SPAN = Symbol('span');
 export const INVALID = Symbol('invalid');
 export const OBJ = 1, ARR = 2, STR = 3, NUM = 4, TRUE = 5, FALSE = 6, NUL = 7;
 const MAX_DEPTH = 1000;
+const COMMENT_MSG = 'a comment: JSON has none (Repair takes them out)'; // (as json-parse.js / json-compact.js says it: the same words)
 const SMALL = 16; // keys an object compares in place before it takes a Set
 
 // Returns { text, len, type, start, end, first, next, count, keyStart,
@@ -328,6 +329,8 @@ export const editStats = { runs: 0, cut: 0, again: 0, moved: 0, grew: 0 };
 export const editWindow = { pad: 1 << 16 };
 const WINDOW_LOOK = 8; // the most a parse reads ahead of where it stops ('Infinity')
 // a range parse's tree, read in a window starting at offset d: its offsets in the whole text
+// (the ',' after a value ending at a, past spaces)
+const commaAfter = (text, a) => { let i = a; for (let ch = text.charCodeAt(i); ch === 32 || ch === 9 || ch === 10 || ch === 13; ch = text.charCodeAt(++i)); return i; };
 function moveBy(s, d) {
   if (!d) return s;
   const { start, end, keyStart, lineStarts } = s;
@@ -370,7 +373,7 @@ export function editCompact(c, text, from, to) {
     const w0 = rng.from, w1 = Math.min(N, e + editWindow.pad);
     const w = text.slice(w0, w1);
     const r = { from: 0, to: rng.to - w0, depth: rng.depth };
-    if (rng.run) r.run = { ...rng.run, stop: rng.run.stop >= 0 ? rng.run.stop - w0 : -1 };
+    if (rng.run) r.run = { ...rng.run, stop: rng.run.stop >= 0 ? rng.run.stop - w0 : -1, comma: rng.run.comma - w0 }; // (comma: before the window -- a trailing comma's place)
     if (w1 < N) editStats.cut++;
     const again = () => w1 < N && reach + WINDOW_LOOK >= w.length;
     const onWhole = () => { editStats.again++; return P(whole ??= String(text), rng); };
@@ -447,7 +450,9 @@ export function editCompact(c, text, from, to) {
     // the recovery tells a ']' right after a plain ',' (a trailing comma)
     // from one right after '[' (an empty array)
     const afterComma = prev >= 0;
-    const rng = { from: r0, to: oldEnd + delta, depth: depthC + 1, run: { stop: j >= 0 ? start[j] + delta : -1, atOpen, afterComma } };
+    // (the ',' the run starts after: before the parse window, the place a trailing comma is said at)
+    const comma = afterComma ? commaAfter(c.text, end[prev]) : -1;
+    const rng = { from: r0, to: oldEnd + delta, depth: depthC + 1, run: { stop: j >= 0 ? start[j] + delta : -1, atOpen, afterComma, comma } };
     let s = null, sl = false;
     try { s = parseAt(parseCompact, rng); } catch (err) {
       if (err === BAIL) { s = parseAt(parseLoose, rng); sl = true; if (s && s.depth >= MAX_DEPTH) s = null; }
@@ -494,7 +499,7 @@ export function editCompact(c, text, from, to) {
     const oldKeys = [];
     if (ok) for (let x = atOpen ? first[C] : p; x >= 0 && x !== j; x = next[x]) { oldTop++; oldKeys.push(memberKey(c, x)); }
     const r0 = atOpen ? start[C] + 1 : keyStart[p], r1 = j >= 0 ? keyStart[j] : oldEnd;
-    const rng = { from: r0, to: oldEnd + delta, depth: depthC + 1, run: { obj: true, stop: j >= 0 ? keyStart[j] + delta : -1, atOpen, afterComma: prev >= 0 } };
+    const rng = { from: r0, to: oldEnd + delta, depth: depthC + 1, run: { obj: true, stop: j >= 0 ? keyStart[j] + delta : -1, atOpen, afterComma: prev >= 0, comma: prev >= 0 ? commaAfter(c.text, end[prev]) : -1 } };
     let s = null, sl = false;
     if (ok) try { s = parseAt(parseCompact, rng); } catch (err) {
       if (err === BAIL && loose) { s = parseAt(parseLoose, rng); sl = true; if (s && s.depth >= MAX_DEPTH) s = null; }
@@ -756,7 +761,15 @@ export function parseLoose(text, range = null) {
     errors.push({ message, offset: at, severity: 'warning' });
     errMeta.push(key === undefined ? { emit: pos, member } : { emit: pos, member, key });
   };
-  const ws = () => { for (;;) { const c = text.charCodeAt(pos); if (c === 32 || c === 9 || c === 10 || c === 13) pos++; else return; } };
+  // (a comment named and passed over, as space: "// note" before a key was
+  // "object key must be a double-quoted string", and its text a key)
+  const comment = () => {
+    const at = pos;
+    if (text.charCodeAt(pos + 1) === 47) { const e = text.indexOf('\n', pos); pos = e < 0 ? text.length : e; error(COMMENT_MSG, at); return; }
+    const e = text.indexOf('*/', pos + 2);
+    if (e < 0) { pos = text.length; error('unterminated comment: missing */ (and JSON has no comments)', at); } else { pos = e + 2; error(COMMENT_MSG, at); }
+  };
+  const ws = () => { for (;;) { const c = text.charCodeAt(pos); if (c === 32 || c === 9 || c === 10 || c === 13) pos++; else if (c === 47 && (text.charCodeAt(pos + 1) === 47 || text.charCodeAt(pos + 1) === 42)) comment(); else return; } };
   const isDigit = (c) => c >= 48 && c <= 57;
   const digits = () => { while (isDigit(text.charCodeAt(pos))) pos++; };
   const errorNode = (s = pos) => { const id = alloc(ERR, s); end[id] = pos; return id; };
@@ -874,7 +887,14 @@ export function parseLoose(text, range = null) {
   function word(w, t, s) { const id = alloc(t, s); pos += w; end[id] = pos; nodes++; return id; }
   function number(s) {
     if (text.charCodeAt(pos) === 45) pos++;
+    // (named, as json-parse.js has them: -Infinity, -NaN, 0x1F)
+    for (const w of ['Infinity', 'NaN']) if (text.startsWith(w, pos)) { error(`${w === 'NaN' ? 'NaN' : '-Infinity'} is not valid JSON`, s); pos += w.length; return errorNode(s); }
     if (pos >= n) { error('unterminated number', s); return errorNode(s); }
+    if (text.charCodeAt(pos) === 48 && (text.charCodeAt(pos + 1) | 32) === 120 && /[0-9a-fA-F]/.test(text[pos + 2] || '')) {
+      error('hexadecimal numbers are not valid JSON (write it in decimal)', s);
+      pos += 2; while (pos < n && /[0-9a-fA-F]/.test(text[pos])) pos++;
+      return errorNode(s);
+    }
     const c = text.charCodeAt(pos);
     if (c === 48) {
       pos++;
@@ -913,12 +933,14 @@ export function parseLoose(text, range = null) {
       if (text.charCodeAt(pos) === 34) {
         key = string(ks); keyClean = strClean; nodes++;
       } else {
-        error('object key must be a double-quoted string');
+        const sq = text.charCodeAt(pos) === 39; // (named, as a single-quoted value is: a key error and an "unquoted key" warning both)
+        error(sq ? 'single-quoted key: JSON requires double quotes' : 'object key must be a double-quoted string');
         let bare = '';
         for (;;) { const ch = text.charCodeAt(pos); if (pos >= n || ch === 58 || ch === 44 || ch === 123 || ch === 125) break; bare += text[pos++]; }
         key = bare.trim() || null;
         keyClean = false;
-        if (key !== null) warn(`unquoted key "${showUnseen(bare.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ''))}"`, ks);
+        if (sq && key !== null) key = key.replace(/^'|'$/g, '');
+        else if (key !== null) warn(`unquoted key "${showUnseen(bare.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ''))}"`, ks);
       }
       ws();
       // (no ":" and no value -- {a,b}: the colon's error says it, as json-parse.js)
@@ -937,7 +959,7 @@ export function parseLoose(text, range = null) {
       link(v);
       ws();
       const ch = text.charCodeAt(pos);
-      if (ch === 44) { pos++; ws(); if (text.charCodeAt(pos) === 125) { error('trailing comma in object'); pos++; break; } continue; }
+      if (ch === 44) { const cm = pos++; ws(); if (text.charCodeAt(pos) === 125) { error('trailing comma in object', cm); pos++; break; } continue; }
       if (ch === 125) { pos++; break; }
       if (pos >= n) { error('unterminated object: missing }', s); break; }
       error('expected "," or "}" after object value');
@@ -964,7 +986,7 @@ export function parseLoose(text, range = null) {
       last = v; cnt++;
       ws();
       const ch = text.charCodeAt(pos);
-      if (ch === 44) { pos++; ws(); if (text.charCodeAt(pos) === 93) { error('trailing comma in array'); pos++; break; } continue; }
+      if (ch === 44) { const cm = pos++; ws(); if (text.charCodeAt(pos) === 93) { error('trailing comma in array', cm); pos++; break; } continue; }
       if (ch === 93) { pos++; break; }
       if (pos >= n) { error('unterminated array: missing ]', s); break; }
       error('expected "," or "]" after array value');
@@ -986,11 +1008,11 @@ export function parseLoose(text, range = null) {
     // object's own '}' ending exactly at `to`; null too for a key twice in
     // the run (its warning: the edit takes the whole object then). top.keys:
     // the run's keys (null: no key)
-    const { stop, atOpen, afterComma } = range.run;
+    const { stop, atOpen, afterComma, comma } = range.run;
     let tf = -1, last = -1, cnt = 0, closed = false;
     const runKeys = [], inRun = new Set();
     if (atOpen) { ws(); if (text.charCodeAt(pos) === 125) { pos++; closed = true; } }
-    else if (afterComma) { ws(); if (text.charCodeAt(pos) === 125) { error('trailing comma in object'); pos++; closed = true; } }
+    else if (afterComma) { ws(); if (text.charCodeAt(pos) === 125) { error('trailing comma in object', comma); pos++; closed = true; } }
     while (!closed) {
       ws();
       if (stop >= 0) { if (pos === stop) break; if (pos > stop) return null; }
@@ -1001,12 +1023,14 @@ export function parseLoose(text, range = null) {
       if (text.charCodeAt(pos) === 34) {
         key = string(ks); keyClean = strClean; nodes++;
       } else {
-        error('object key must be a double-quoted string');
+        const sq = text.charCodeAt(pos) === 39; // (named, as a single-quoted value is: a key error and an "unquoted key" warning both)
+        error(sq ? 'single-quoted key: JSON requires double quotes' : 'object key must be a double-quoted string');
         let bare = '';
         for (;;) { const ch = text.charCodeAt(pos); if (pos >= n || ch === 58 || ch === 44 || ch === 123 || ch === 125) break; bare += text[pos++]; }
         key = bare.trim() || null;
         keyClean = false;
-        if (key !== null) warn(`unquoted key "${showUnseen(bare.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ''))}"`, ks);
+        if (sq && key !== null) key = key.replace(/^'|'$/g, '');
+        else if (key !== null) warn(`unquoted key "${showUnseen(bare.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ''))}"`, ks);
       }
       ws();
       // (no ":" and no value -- {a,b}: the colon's error says it, as json-parse.js)
@@ -1021,7 +1045,7 @@ export function parseLoose(text, range = null) {
       last = v; cnt++;
       ws();
       const ch = text.charCodeAt(pos);
-      if (ch === 44) { pos++; ws(); if (text.charCodeAt(pos) === 125) { error('trailing comma in object'); pos++; closed = true; break; } continue; }
+      if (ch === 44) { const cm = pos++; ws(); if (text.charCodeAt(pos) === 125) { error('trailing comma in object', cm); pos++; closed = true; break; } continue; }
       if (ch === 125) { pos++; closed = true; break; }
       if (pos >= n) return null;
       error('expected "," or "}" after object value');
@@ -1045,10 +1069,10 @@ export function parseLoose(text, range = null) {
     // parseCompact's run mode, with array()'s recovery: null unless the
     // elements end at `stop` at the loop's top, or (stop -1) at the array's
     // own ']' ending exactly at `to`
-    const { stop, atOpen, afterComma } = range.run;
+    const { stop, atOpen, afterComma, comma } = range.run;
     let tf = -1, last = -1, cnt = 0, closed = false;
     if (atOpen) { ws(); if (text.charCodeAt(pos) === 93) { pos++; closed = true; } }
-    else if (afterComma) { ws(); if (text.charCodeAt(pos) === 93) { error('trailing comma in array'); pos++; closed = true; } }
+    else if (afterComma) { ws(); if (text.charCodeAt(pos) === 93) { error('trailing comma in array', comma); pos++; closed = true; } }
     while (!closed) {
       ws();
       if (stop >= 0) { if (pos === stop) break; if (pos > stop) return null; }
@@ -1059,7 +1083,7 @@ export function parseLoose(text, range = null) {
       last = v; cnt++;
       ws();
       const ch = text.charCodeAt(pos);
-      if (ch === 44) { pos++; ws(); if (text.charCodeAt(pos) === 93) { error('trailing comma in array'); pos++; closed = true; break; } continue; }
+      if (ch === 44) { const cm = pos++; ws(); if (text.charCodeAt(pos) === 93) { error('trailing comma in array', cm); pos++; closed = true; break; } continue; }
       if (ch === 93) { pos++; closed = true; break; }
       if (pos >= n) return null;
       error('expected "," or "]" after array value');
