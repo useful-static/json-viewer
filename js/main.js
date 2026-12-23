@@ -13,7 +13,7 @@ import { createGraph } from './graph-view.js';
 import { collectTexts, resultDocument } from './tree-query.js';
 import { createEditor } from './editor.js';
 import { previewLabel } from './preview.js';
-import { shelfSave, shelfList, shelfLoad, shelfDelete, onShelfChange } from './shelf.js';
+import { shelfSave, shelfList, shelfLoad, shelfDelete, onShelfChange, textBytes } from './shelf.js';
 import { createFold } from './fold.js';
 import { createMenus } from './menus.js';
 import { looksLikeYaml, isYamlName } from './yaml.js';
@@ -220,6 +220,7 @@ async function asLoad(fn) {
   let ok = false;
   try { ok = await fn(); } finally {
     if (!ok && pushFor === myGen) pushFor = 0; // (nothing replaced: no new entry)
+    if (!ok) titleAfter = null; else setTimeout(titleNow, 0); // (a load no address follows: titled all the same)
     if (--loading === 0) {
       if (!ok) dropEdits();
       if (droppedEdits && !ok && code && code.isEditor && !code.isFilling()) {
@@ -541,7 +542,9 @@ function applyParsed(res, text, opts = {}) {
     state.nameUrl = !!opts.nameUrl && !isData; } else if (!opts.keepTree && !opts.fromEdit) state.name = null;
   // (a URL's file name only: the whole ?src= string, its query and fragment
   // included, put a link's own words in the title)
-  { const t = state.name ? docTitle() : ''; document.title = 'json.place' + (t ? ` — ${t}` : ''); } // (a name of controls alone: no dangling dash)
+  // (a load that pushes an entry: titled once it is pushed -- set before, the entry
+  // left took the new document's title, "json.place — hB.json" on A's)
+  { const t = state.name ? docTitle() : '', title = 'json.place' + (t ? ` — ${t}` : ''); if (pushFor && pushFor === loadGen) titleAfter = title; else { titleAfter = null; document.title = title; } } // (a name of controls alone: no dangling dash)
   if (!opts.fromEdit) {
     // (a ?path= that does not parse -- [-1] -- selects the root, said; it threw,
     // and the rest of the load was skipped)
@@ -660,6 +663,7 @@ function loadBusy(label, stoppable = false) {
 $('emptystop').addEventListener('click', () => { worker.postMessage({ cmd: 'abortFetch', why: 'stopped' }); $('emptystop').hidden = true; });
 // a worker request the user waits on: the loader (busy.js) if it runs long
 async function work(label, cmd, data, { quiet = false } = {}) {
+  checkVersion(true).catch(() => {});
   if (!quiet) $('status').setAttribute('aria-live', 'polite'); // (said again: typing left the bar silent, and "writing YAML…" after it unsaid)
   const done = busyAfter($('status'), label, 150, $('loadbar'));
   try { return await ask(cmd, data); } finally { done(); }
@@ -684,6 +688,8 @@ async function loadText(text, opts = {}) {
 // navLoad: the next load is Back's or Forward's, taken by it alone -- a paste
 // while Back's fetch ran was taken as Back's too)
 let navigating = 0, pushFor = 0, navLoad = false;
+let titleAfter = null; // (the title of a load whose entry is pushed next)
+const titleNow = () => { if (titleAfter !== null) { document.title = titleAfter; titleAfter = null; } };
 function pageUrl(src, path = null) {
   // (?path= kept with ?src=: the link still selects that node -- README)
   const want = location.pathname + (src ? '?src=' + encodeURIComponent(src) + (path ? '&path=' + encodeURIComponent(path) : '') : '');
@@ -693,6 +699,7 @@ function pageUrl(src, path = null) {
   if (pushFor && pushFor === loadGen && !(history.state && history.state.dup)) { pushed(); history.pushState(hstate(), '', want); }
   else history.replaceState(hstate(), '', want);
   pushFor = 0;
+  titleNow();
 }
 // (before a load replaces the document shown: it kept, the next address a new entry)
 function leaving() {
@@ -792,7 +799,17 @@ function unwrapPasted(text) {
   if (/^\s*[A-Za-z_$][\w$.]*\s*\(\s*[[{]/.test(head) && /[\]}]\s*\)\s*;?\s*$/.test(tail)) { const a = text.indexOf('('), b = text.lastIndexOf(')'); try { JSON.parse(text.slice(a + 1, b)); } catch { const inner = text.slice(a + 1, b).trim(); if (!/^\s*[A-Za-z_$][\w$.]*\(\s*\{/.test(head) || !inner.endsWith('}') || /\)\s*[-+*/%,;|&^<>!=?:]*\s*[A-Za-z_$][\w$.]*\s*\(/.test(inner.replace(/"(?:[^"\\\n]|\\.)*"/g, '""'))) return null; } /* (outside its strings: "y(t)=x(t)" in one is no second call) */ /* (an object's only: "f([1,2]) + g([3])" and a CSV "id([x],…)" were cut) */ /* (not JSON inside: still a callback's, written name( -- broken JSON or JSON Lines in it shown as such -- but no second call) */ return { text: text.slice(a + 1, b).trim(), what: `the ${text.slice(0, a).trim()}( … ) call around it` }; }
   return null;
 }
+// a share link of this page, pasted: opened as the link is, by its fragment
+// (fetched, it was "the server sent a web page"; in the paste box, a broken document)
+function openOwnShare(text) {
+  let u; try { u = new URL(String(text).trim()); } catch { return false; }
+  if (u.origin !== location.origin || u.pathname !== location.pathname || !readShareFragment(u.hash)) return false;
+  if (u.hash === location.hash) { location.hash = ''; }
+  location.hash = u.hash; // (a navigation: its own entry, opened by hashchange as a link is)
+  return true;
+}
 const loadPasted = (text) => {
+  if (/^\s*https?:\/\/\S+\s*$/i.test(text) && openOwnShare(text)) return;
   const typed = pasteTyped && text === $('paste').value; pasteTyped = false;
   if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1); // (a byte order mark, as an opened file's: pasted, it was "unexpected character")
   const un = unwrapPasted(text);
@@ -976,9 +993,11 @@ function askLocal(host, url, selectPath, redirected) {
 }
 // a shared document (#data=...): on opening the page, and when a share link
 // is pasted into this tab's address bar (only its fragment changes: no reload)
+// (on the start page too, as a failed URL's: the toast alone went, the plain page left)
+function shareFail(msg) { tell(msg); if (!state.rootDesc) { $('empty').hidden = false; $('urlwarn').textContent = msg; $('urlwarn').hidden = false; } }
 function openShare(frag, path) {
   // (a document open: kept, the card not drawn over it, and the Back flag cleared -- the next load was taken as Back's)
-  if (!frag.payload) { navLoad = false; tell('bad share link: it holds no document — the link was cut short'); if (!state.rootDesc) $('empty').hidden = false; return Promise.resolve(false); }
+  if (!frag.payload) { navLoad = false; shareFail('bad share link: it holds no document — the link was cut short'); return Promise.resolve(false); }
   return asLoad(async () => {
     try {
       const gen = loadGen;
@@ -986,7 +1005,7 @@ function openShare(frag, path) {
       if (gen !== loadGen) return false; // (New since)
       applyParsed(res, res.text, { path });
       return true;
-    } catch (err) { tell('bad share link: ' + err.message); return false; }
+    } catch (err) { shareFail('bad share link: ' + err.message); return false; }
   });
 }
 // (popstate: a load since may have replaced an entry's address with
@@ -1957,7 +1976,7 @@ function repairEsc(e) {
 addEventListener('keydown', repairEsc, true);
 function repairText(text, gen) {
   return new Promise((resolve, reject) => {
-    if (!repairW) { repairW = new Worker(new URL('./repair-worker.js', import.meta.url), { type: 'module' }); repairReady = false; }
+    if (!repairW) { checkVersion(true).catch(() => {}); repairW = new Worker(new URL('./repair-worker.js', import.meta.url), { type: 'module' }); repairReady = false; }
     const w = repairW, id = ++repairId;
     let done = false;
     const end = (err, v, keep) => {
@@ -1985,7 +2004,7 @@ function undoRepair() {
   if (p) Promise.resolve(loadText(p.text, { name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml', bom: p.bom })).then((ok) => { if (ok) { if (p.unsaved) typedDoc = true; tell('undone — the document as it was before'); } }); // (a YAML document back as YAML)
   return !!p;
 }
-function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden; if (!p.hidden) $('jpathinput').focus(); syncPressed(); }
+function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden; if (!p.hidden) focusPanel('transformpanel'); syncPressed(); } // (as every panel: on touch the keyboard raised as it opened)
 async function runJsonPath() {
   const box = $('transformresults'); box.replaceChildren();
   box.setAttribute('role', 'listbox'); box.setAttribute('aria-label', 'JSONPath results'); // (matches are options)
@@ -2041,6 +2060,7 @@ async function runJq(retried = null) {
   if (loading) { box.append(fineLi('jq: a document is still opening — run it again once it is open')); return; } // (it read the document being replaced)
   // (a YAML .inf or .nan went to jq as null, unsaid; a broken JSON one gave jq's parse error)
   if (state.hasError && !yamlValuesOnly()) { box.append(errLi(QUERY_GUESS)); announce(QUERY_GUESS); return; } // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
+  if (!jqWorker) { checkVersion(true).catch(() => {}); } // (a first use: its files the live version's)
   if (!jqWorker) jqWorker = new Worker(new URL('./jq-worker.js', import.meta.url), { type: 'module' });
   const w = jqWorker, id = ++jqSeq, btn = $('jqgo');
   const done = busyAfter($('status'), 'running jq…', 150, $('loadbar'));
@@ -2268,7 +2288,8 @@ async function refreshShelf() {
     u.addEventListener('click', async () => {
       if (shelfUndos[shelfUndos.length - 1] === rec) shelfUndos.pop();
       // (under its own id: another tab's Undo of the same delete writes the same record, not a second)
-      try { shelfFocusId = await shelfSave(rec.name, rec.text, rec.kind || 'json', { bom: !!rec.bom, savedAt: rec.savedAt, id: rec.id }); tell(`put back ${plainName(rec.name) || 'document'}`); } catch (err) { tell('shelf: ' + err.message); }
+      // (saved again since, the same bytes under its name: not a second row)
+      try { const dup = await shelfSame(rec.name, rec.text, rec.kind || 'json', rec.bom, rec.id); if (dup.length) { shelfFocusId = dup[0]; tell(`${plainName(rec.name) || 'document'} is on the shelf already`); } else { shelfFocusId = await shelfSave(rec.name, rec.text, rec.kind || 'json', { bom: !!rec.bom, savedAt: rec.savedAt, id: rec.id }); tell(`put back ${plainName(rec.name) || 'document'}`); } } catch (err) { tell('shelf: ' + err.message); }
       await refreshShelf();
     });
     li.append(u); box.append(li);
@@ -2298,7 +2319,7 @@ function doSaveShelf() {
   if (!state.len) { tell('no document open — open one to save it to the shelf'); return; }
   $('shelfpanel').hidden = false;
   // (a converted table: named as its JSON, as Download names it -- "d.csv" held JSON)
-  $('shelfname').value = (state.kind !== 'yaml' && /\.(csv|tsv|tab|psv)(\.gz)?$/i.test(docName() || '') ? docBase() + '.json' : plainName(docName())) || 'document';
+  $('shelfname').value = (state.kind !== 'yaml' ? plainName(docName()).replace(/\.(csv|tsv|tab|psv)(\.gz)?$/i, '.json') : plainName(docName())) || 'document'; // (its own name: Download's file-safe one had "Report_ Q1")
   refreshShelf();
   syncPressed();
   $('shelfname').focus();
@@ -2310,6 +2331,12 @@ function shelfError(err) {
   if (err && err.name === 'QuotaExceededError') return 'not saved: the browser’s storage for this site is full — Download saves it as a file instead (a deleted document may not free its room until the browser compacts its storage)';
   return (err && err.message) || 'the browser refused it';
 }
+// the shelf's documents with this name and these bytes
+async function shelfSame(name, text, kind, bom, but = null) {
+  const out = [], size = textBytes(text);
+  for (const it of await shelfList()) if (it.id !== but && it.name === name && (it.size === size || it.size === text.length) && (it.kind || 'json') === kind) { const r = await shelfLoad(it.id).catch(() => null); if (r && r.text === text && !!r.bom === !!bom) out.push(it.id); }
+  return out;
+}
 async function doShelfSave() {
   if (!state.len) { tell('no document open — open, paste or drop one first'); return; }
   const name = $('shelfname').value.trim() || 'document';
@@ -2319,8 +2346,7 @@ async function doShelfSave() {
     const kept = currentText(), text = asJsonl ? jsonlBack(state.jsonlAs, state.jsonlFrom.endNl) : asLoaded(kept), kind = asJsonl ? 'jsonl' : state.kind, bom = asJsonl ? !!state.jsonlFrom.bom : !!state.bom;
     // (saved again unchanged, under its name: the row dated now, not a second
     // one -- two identical rows; another text under the name is another row)
-    const same = [];
-    for (const it of await shelfList()) if (it.name === name && it.size === text.length && (it.kind || 'json') === kind) { const r = await shelfLoad(it.id).catch(() => null); if (r && r.text === text && !!r.bom === bom) same.push(it.id); }
+    const same = await shelfSame(name, text, kind, bom);
     await shelfSave(name, text, kind, { bom });
     for (const id of same) await shelfDelete(id);
     keptText = kept; tell(same.length ? 'saved to shelf (in place of the same document)' : 'saved to shelf'); refreshShelf();
@@ -2408,7 +2434,7 @@ $('saveshelf').addEventListener('click', doSaveShelf);
 $('shelfsave').addEventListener('click', doShelfSave);
 // (the list by keys: Up/Down, Home/End between its documents, Delete deletes one -- Tab through every × was the only way)
 $('shelflist').addEventListener('keydown', (e) => {
-  const opens = [...$('shelflist').querySelectorAll('button:not(.x)')], i = opens.indexOf(document.activeElement);
+  const opens = [...$('shelflist').querySelectorAll('button:not(.x)')], a = document.activeElement, row = a && a.closest && a.closest('li'), i = row ? opens.findIndex((b) => row.contains(b)) : -1; // (from a row's x: that row -- it went to the first)
   if (e.key === 'Delete' && i >= 0 && document.activeElement.dataset.id !== 'undo') { e.preventDefault(); const x = document.activeElement.parentElement.querySelector('button.x'); if (x) x.click(); return; }
   const to = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? opens.length - 1 : null;
   if (to === null || !opens.length) return;
@@ -2601,6 +2627,7 @@ window.addEventListener('paste', (e) => {
   if (text && /^https?:\/\/\S+$/i.test(text.trim())) {
     e.preventDefault();
     const link = text.trim(), local = localTarget(link, location.href);
+    if (openOwnShare(link)) return;
     if (local) tell(`the pasted link is an address on this device or its local network (${local}) — nothing was fetched; to open it, press New and use Load URL there`, 8000); else loadUrl(link);
     return;
   }
@@ -2724,9 +2751,10 @@ if ('serviceWorker' in navigator) {
 // sw.js was the same. The offline copy brought up to date with it)
 const myVersion = document.querySelector('meta[name="jp-version"]')?.content || 'dev';
 let versionAsked = 0;
-async function checkVersion() {
+// (soon: before a command whose worker or library may load a later file -- once a minute)
+async function checkVersion(soon = false) {
   if (myVersion === 'dev' || !navigator.onLine || document.visibilityState !== 'visible' || $('updatenote')) return;
-  if (Date.now() - versionAsked < 10 * 60 * 1000) return;
+  if (Date.now() - versionAsked < (soon === true ? 60 * 1000 : 10 * 60 * 1000)) return;
   versionAsked = Date.now();
   let live; try { const r = await fetch('./version.txt', { cache: 'no-store' }); if (!r.ok) return; live = (await r.text()).trim(); } catch { return; }
   if (!/^[0-9a-f]{16}$/.test(live) || live === myVersion) return;

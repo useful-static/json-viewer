@@ -55,7 +55,9 @@ function said(err) {
 const chan = typeof BroadcastChannel === 'function' ? new BroadcastChannel('jp-shelf') : null;
 export function onShelfChange(fn) { if (chan) chan.onmessage = () => fn(); }
 const changed = () => { try { if (chan) chan.postMessage('changed'); } catch { /* (closed) */ } };
-const metaOf = (d) => ({ id: d.id, name: d.name, kind: d.kind || 'json', savedAt: d.savedAt, size: (d.text || '').length });
+// (size in UTF-8 bytes, as a file's: its characters were said as bytes -- 14 B for 26)
+export const textBytes = (s) => { let n = 0; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); n += c < 0x80 ? 1 : c < 0x800 ? 2 : c >= 0xd800 && c < 0xdc00 && i + 1 < s.length ? (i++, 4) : 3; } return n; };
+const metaOf = (d) => ({ id: d.id, name: d.name, kind: d.kind || 'json', savedAt: d.savedAt, size: textBytes(d.text || '') });
 // one transaction: its request's result once it commits. A transaction that
 // aborts -- the disk full (QuotaExceededError aborts it, firing no error
 // event on it) -- rejects with its error too; the database closes either way.

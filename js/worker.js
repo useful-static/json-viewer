@@ -492,7 +492,7 @@ function looksLikeJsonl(t, named = false) {
   for (let i = 0, n = 0; i < t.length && lines.length < 2 && n < 1e6; n++) {
     let j = t.indexOf('\n', i); if (j < 0) j = t.length;
     const line = t.slice(i, j).trim(); i = j + 1;
-    if (line) lines.push(line);
+    if (line && !/^\/[/*]/.test(line.replace(/^\uFEFF/, ''))) lines.push(line); // (comments passed over: two at the top read the file as one value)
   }
   // (named JSON Lines -- .jsonl, application/x-ndjson: a line a number or a string too)
   if (lines.length < 2 || !(named || lines.every((l) => /^[[{]/.test(l)))) return false;
@@ -507,7 +507,7 @@ function looksLikeJsonl(t, named = false) {
   for (let i = 0; i < t.length;) {
     let j = t.indexOf('\n', i); if (j < 0) j = t.length;
     const l = t.slice(i, j).trim().replace(/^\uFEFF/, ''); i = j + 1;
-    if (!l) continue;
+    if (!l || /^\/[/*]/.test(l)) continue; // (a comment: neither)
     n++;
     if (/^[[{]/.test(l) ? !/[\]}]$/.test(l) : l.length > 1000 || !isJsonScalar(l)) bad++;
   }

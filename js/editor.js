@@ -267,7 +267,7 @@ export async function createEditor(container, opts = {}) {
   // the caret kept in view: typing went on below the pane, unseen)
   // (only a caret that was in view: scrolled away from it, the pane shrinking took
   // the reader back to it -- 4,000 px up)
-  if (typeof ResizeObserver === 'function') { let lastH = 0; new ResizeObserver(() => { const h = container.clientHeight; if (h < lastH && view.hasFocus) { const c = view.coordsAtPos(view.state.selection.main.head), top = view.scrollDOM.getBoundingClientRect().top; if (c && c.top >= top && c.bottom <= top + lastH) view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: 'nearest' }) }); } lastH = h; }).observe(container); }
+  if (typeof ResizeObserver === 'function') { let lastH = 0; new ResizeObserver(() => { const h = container.clientHeight; if (h < lastH && view.hasFocus) { const c = view.coordsAtPos(view.state.selection.main.head), top = view.scrollDOM.getBoundingClientRect().top; if (c && c.bottom > top && c.top < top + lastH) view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: 'nearest' }) }); } lastH = h; }).observe(container); }
   view.contentDOM.addEventListener('compositionend', () => { if (composeWaiting) { composeWaiting = false; setTimeout(() => { if (opts.onChange) opts.onChange(); }, 0); } });
   // a whole-text step kept out of the history (BIG_STEP): a fresh state, the
   // text before it in the one slot (and Undo's in a redo slot), with what a

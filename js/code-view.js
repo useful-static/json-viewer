@@ -42,15 +42,15 @@ function esc(s) {
 // falls: in a string or not, from the line's start to it; that string's end
 // found by its quote)
 function splitHelps(line) {
-  let s = false;
-  for (let i = 0; i < LINE_CAP; i++) { const c = line.charCodeAt(i); if (s) { if (c === 92) i++; else if (c === 34) s = false; } else if (c === 34) s = true; }
+  let s = false, from = -1; // (from: where the string open at the cut began)
+  for (let i = 0; i < LINE_CAP; i++) { const c = line.charCodeAt(i); if (s) { if (c === 92) i++; else if (c === 34) s = false; } else if (c === 34) { s = true; from = i; } }
   let e = LINE_CAP;
   // (out of a string at the cut: the same if one only starts there -- after
   // spaces, a ":" or a ",", or a key and its ":" ({"k": and 9,996 spaces, then
   // 300,000 x's; "key":"x..." at the cut) were told Format splits it)
   for (let hop = 0; hop < 3; hop++) {
     // (and a few short values before it: "1," then the key -- after Format still one long line)
-    if (!s) { const e0 = e; while (e < line.length && e - e0 < 1000 && /[\s,:\w.+-]/.test(line[e])) e++; if (line.charCodeAt(e) !== 34) return true; e++; }
+    if (!s) { const e0 = e; while (e < line.length && e - e0 < 1000 && /[\s,:\w.+-]/.test(line[e])) e++; if (line.charCodeAt(e) !== 34) return true; from = e; e++; }
     for (;;) {
       e = line.indexOf('"', e); if (e < 0) return false; // (never closed: one broken string)
       let k = e - 1, bs = 0; while (k >= 0 && line.charCodeAt(k) === 92) { bs++; k--; }
@@ -60,7 +60,8 @@ function splitHelps(line) {
     let a = e + 1; while (a < line.length && /\s/.test(line[a])) a++;
     if (line[a] === ':') { s = false; e = a; continue; } // (a key: its value next)
     const rest = line.slice(e + 1);
-    return rest.length > 1000 || !/^[\s,\]}]*$/.test(rest);
+    // (a string short enough for a line of its own: Format moves it there, and the rest with it)
+    return e - from < LINE_CAP - 100 || rest.length > 1000 || !/^[\s,\]}]*$/.test(rest);
   }
   return true;
 }

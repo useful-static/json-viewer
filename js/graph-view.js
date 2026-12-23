@@ -65,7 +65,7 @@ export function createGraph(container, opts = {}) {
   const fit = () => { if (!gw) return; const h = container.clientHeight - head.offsetHeight - 8; zoomTo(Math.min(1, (container.clientWidth - 8) / gw, h / gh)); container.scrollTop = 0; container.scrollLeft = 0; };
   container.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || !gw) return;
-    if (e.key === 'Escape' && opts.onClose) { opts.onClose(); }
+    if (e.key === 'Escape' && opts.onClose) { e.stopPropagation(); opts.onClose(); } // (the graph alone: on to the page, every open panel closed with it)
     else if (e.target.closest && e.target.closest('.graph-head')) return; // (its buttons' own keys)
     else if (e.key === '+' || e.key === '=') zoomTo(zoom * 1.25);
     else if (e.key === '-') zoomTo(zoom / 1.25);
@@ -79,6 +79,7 @@ export function createGraph(container, opts = {}) {
   container.addEventListener('touchstart', (e) => { if (e.touches.length === 2 && gw) pinch = { d: span(e.touches), z: zoom }; }, { passive: true });
   container.addEventListener('touchmove', (e) => {
     if (!pinch || e.touches.length !== 2) return;
+    if (!e.cancelable) { pinch = null; return; } // (a one-finger scroll already under way: the browser's -- zoomed too, it ran 7,000 px)
     e.preventDefault();
     zoomTo(pinch.z * span(e.touches) / pinch.d, (e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2);
   }, { passive: false });
@@ -108,7 +109,7 @@ export function createGraph(container, opts = {}) {
     // (started above a deep selection: said -- its first node looked like the root)
     const up = model.from ? `starts ${model.from} level${model.from === 1 ? '' : 's'} down, above the selection; ` : '';
     if (!note.hidden) note.title = note.textContent = up + (model.truncated ? `${nodes.length} nodes drawn, breadth first, with the selected node and its parents — the tree shows all; nodes marked +N have more not drawn` : 'the tree shows all');
-    svg.setAttribute('aria-label', model.truncated || model.from ? `Nodes of the document: ${nodes.length} drawn${model.from ? `, from ${model.from} levels down` : ''}` : 'Nodes of the document');
+    svg.setAttribute('aria-label', model.truncated || model.from ? `Nodes of the document: ${note.textContent}` : 'Nodes of the document'); // (the note whole: on a phone it shows two lines)
     if (!nodes.length) return;
     const children = new Map();
     for (const l of links) {
@@ -133,7 +134,7 @@ export function createGraph(container, opts = {}) {
     const height = PAD * 2 + Math.max(1, leaf) * Y_GAP;
     gw = width; gh = height; applyZoom();
     svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-    svg.setAttribute('aria-description', 'Ctrl+wheel or + and − zoom; 0 fits the width');
+    svg.setAttribute('aria-description', 'Ctrl+wheel, + and −, or two fingers zoom; 0 or Fit shows all of it');
     const pos = (n) => ({ x: PAD + n.depth * X_GAP, y: PAD + (y.get(n.id) ?? 0) * Y_GAP });
     // links first (under nodes)
     for (const l of links) {
@@ -176,8 +177,11 @@ export function createGraph(container, opts = {}) {
       g.dataset.parts = pk(n.parts); byParts.set(g.dataset.parts, g);
       g.setAttribute('aria-level', String(n.depth + 1));
       // (which have children, and where it stands among its siblings: a reader heard levels only)
-      if (n.type === 'object' || n.type === 'array') { if (n.size > 0) g.setAttribute('aria-expanded', drawn > 0 ? 'true' : 'false'); }
-      { const pl = links.find((l) => l.target === n.id), sib = pl ? children.get(pl.source) || [] : [n.id]; g.setAttribute('aria-setsize', String(sib.length)); g.setAttribute('aria-posinset', String(sib.indexOf(n.id) + 1)); }
+      // (expanded only with its children drawn: "false" promised an expand no key does; set
+      // size and place the document's own -- the drawn siblings said 198 of 198 for item 601 of 1000)
+      if ((n.type === 'object' || n.type === 'array') && drawn > 0) g.setAttribute('aria-expanded', 'true');
+      { const pl = links.find((l) => l.target === n.id), par = pl && byId.get(pl.source), sib = pl ? children.get(pl.source) || [] : [n.id], last = n.parts.length ? n.parts[n.parts.length - 1] : null;
+        g.setAttribute('aria-setsize', String(par && typeof par.size === 'number' ? par.size : sib.length)); g.setAttribute('aria-posinset', String(last && last.index !== undefined ? last.index + 1 : sib.indexOf(n.id) + 1)); }
       g.addEventListener('click', () => onSelect(n.parts));
       // (by keyboard too: one Tab stop for the graph -- every node was one,
       // 200 for a large graph -- and the arrows move between nodes; Enter
@@ -194,7 +198,7 @@ export function createGraph(container, opts = {}) {
         const all = [...svg.querySelectorAll('g[role="treeitem"]')], i = all.indexOf(g);
         const to = rel !== undefined ? (rel === null ? null : byParts.get(pk(byId.get(rel).parts))) : all[step === -Infinity ? 0 : step === Infinity ? all.length - 1 : Math.max(0, Math.min(all.length - 1, i + step))];
         if (!to || to === g) return;
-        g.setAttribute('tabindex', '-1'); to.setAttribute('tabindex', '0'); to.focus();
+        g.setAttribute('tabindex', '-1'); to.setAttribute('tabindex', '0'); to.focus({ preventScroll: true }); reveal(to); // (not under the head)
       });
       svg.append(g);
     }
@@ -204,8 +208,8 @@ export function createGraph(container, opts = {}) {
   // (scrolled into view -- the root of 300 items was 1700 px below it)
   function reveal(g) {
     if (!g) return;
-    const r = g.getBoundingClientRect(), c = container.getBoundingClientRect();
-    if (r.top < c.top || r.bottom > c.bottom) container.scrollTop += r.top - c.top - container.clientHeight / 3;
+    const r = g.getBoundingClientRect(), c = container.getBoundingClientRect(), top = c.top + head.offsetHeight; // (under the head kept in view: a node there was hidden)
+    if (r.top < top || r.bottom > c.bottom) container.scrollTop += r.top - top - (container.clientHeight - head.offsetHeight) / 3;
     if (r.left < c.left || r.right > c.right) container.scrollLeft += r.left - c.left - 24;
   }
   // the selected node marked and shown; false when it is not drawn
@@ -220,7 +224,8 @@ export function createGraph(container, opts = {}) {
 
   return {
     setModel, select,
-    focus() { const f = svg.querySelector('g[tabindex="0"]'); if (f) f.focus({ preventScroll: true }); return !!f; },
+    // (the selected node, as shown: the root was focused 1,464 px above the view)
+    focus() { const sel = selKey && byParts.get(selKey), f = sel || svg.querySelector('g[tabindex="0"]'); if (!f) return false; for (const x of svg.querySelectorAll('[tabindex="0"]')) x.setAttribute('tabindex', '-1'); f.setAttribute('tabindex', '0'); f.focus({ preventScroll: true }); reveal(f); return true; },
     clear() { svg.replaceChildren(); byParts.clear(); note.hidden = true; gw = 0; zoom = 1; },
     resetZoom() { zoom = 1; applyZoom(); }, // (another document: at its own size)
   };
