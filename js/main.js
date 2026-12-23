@@ -591,7 +591,7 @@ function applyParsed(res, text, opts = {}) {
     else if (box.children.length) { searchSeq++; box.replaceChildren(); box.dataset.q = ''; } }
   // (the Transform list is the last document's: a load drops it -- its
   // matches selected nodes of this one; a jq result replaced this one)
-  if (!opts.fromEdit) { $('transformresults').replaceChildren(); $('diffresults').replaceChildren(); } // (another document's diff: not shown over this one)
+  if (!opts.fromEdit) { $('transformresults').replaceChildren(); $('diffresults').replaceChildren(...(diffBusy && diffBusy === diffSeq ? [fineLi('another document was opened while comparing — Diff again')] : [])); diffBusy = 0; } // (another document's diff: not shown over this one)
   // (an edit: the list is the text before it, said -- shown as current, a
   // match clicked selected what was gone)
   else if (!opts.sameText) {
@@ -2292,7 +2292,7 @@ function setDiffOther(o, label) {
   $('diffsource').textContent = o ? `Comparing against ${label} (not shown here). Type or paste in the box to compare against that instead.` : '';
   if (o) $('difftext').value = '';
 }
-let diffSeq = 0;
+let diffSeq = 0, diffBusy = 0; // (diffBusy: the run going, its list emptied by another document's load said so)
 async function runDiff() {
   const box = $('diffresults'); box.replaceChildren();
   const my = ++diffSeq; // (the last run's list only: two clicks appended both)
@@ -2303,10 +2303,11 @@ async function runDiff() {
   await flushEdits(); // (the worker compares its copy)
   // (this document with syntax errors: its tree is a guess -- "~ $.b[2]: null → 3" was of it, unsaid)
   if (my !== diffSeq) return; // (a later run since: its list, not this one's too)
-  if (state.hasError && !yamlValuesOnly()) { box.replaceChildren(errLi('fix the problems listed before diffing — the tree is a guess at what was meant')); return; } // (not "syntax": a YAML .inf, which JSON cannot hold, is one)
+  if (state.hasError && !yamlValuesOnly()) { box.replaceChildren(errLi('fix the problems listed before diffing — the tree is a guess at what was meant')); announce(box.lastChild.textContent); return; } // (announced, as the second document's problem is) // (not "syntax": a YAML .inf, which JSON cannot hold, is one)
   const gen = loadGen;
-  let r; try { r = await work('comparing…', 'diff', req); } catch (err) { if (gen === loadGen && my === diffSeq) { box.replaceChildren(errLi(err.message)); announce(err.message); } return; }
-  if (gen !== loadGen || my !== diffSeq) return; // (another document, or another run, since: not its diff)
+  let r; diffBusy = my; try { r = await work('comparing…', 'diff', req); } catch (err) { if (diffBusy === my && gen === loadGen) diffBusy = 0; /* (stopped by a load: said when it empties the list) */ if (gen === loadGen && my === diffSeq) { box.replaceChildren(errLi(err.message)); announce(err.message); } return; }
+  if (diffBusy === my && gen === loadGen) diffBusy = 0;
+  if (gen !== loadGen || my !== diffSeq) return; // (another document, or another run, since: not its diff -- the first said where the list is emptied)
   box.replaceChildren();
   // (its tree a guess, as this document's is refused: "~ $.b: 2 → null" was in neither)
   if (!r.otherOk) { box.append(errLi(`the second document has a problem${r.otherWhy ? ' — ' + cutText(r.otherWhy, 200) : ''}; fix it before diffing (its tree is a guess at what was meant)`)); announce(box.lastChild.textContent); return; }
@@ -2334,14 +2335,15 @@ async function runDiff() {
     li.className = 'diff-' + c.kind;
     let o = c.old, n = c.new;
     const looks = (v) => String(v).normalize('NFC').replace(LOOK_SPACE, ' ');
-    if (c.kind === 'changed' && looks(o) === looks(n)) { o = esc(o); n = esc(n); }
+    // (and alike as shown: a "<U+200B>" typed and a real U+200B both read <U+200B>)
+    if (c.kind === 'changed' && (looks(o) === looks(n) || shownText(String(o)) === shownText(String(n)))) { o = esc(o); n = esc(n); }
     const value = c.kind === 'changed' ? `${shownText(String(o))} → ${shownText(String(n))}` : shownText(String(c.kind === 'added' ? n : o));
     // (the path's hidden characters shown -- a zero-width key read as "" -- and cut, as its values are)
     // (escaped as the path's own JSON string escapes, \u200b, as the worker writes \u202e: as <U+200B> it read as a key of that text)
     const alike = shownPaths.get(looksPath(c.path)).size > 1;
     // (a space not U+0020 alone escaped where none look alike: one no-break space escaped every letter of "日本 語")
     const path = cutLabel((alike ? c.path.replace(/[^\x20-\x7e]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')) : c.path.replace(LOOK_SPACE, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'))).replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')), alike ? 4000 : 300); // (escaped: cut far later -- at 300 the difference, at the end, was cut off)
-    li.textContent = `${c.kind === 'added' ? '+' : c.kind === 'removed' ? '−' : '~'} ${path}: ${value}`;
+    li.textContent = `${c.kind === 'added' ? '+' : c.kind === 'removed' ? '−' : '~'}\u00a0${path}: ${value}`; // (no break after the glyph: a long path wrapped, leaving it alone)
     li.setAttribute('aria-label', `${c.kind} ${path}: ${value}`); // (the kind in words, not a glyph)
     // to the node (an added one is not in this document: to its parent)
     const at = c.kind === 'added' ? c.parts.slice(0, -1) : c.parts;
@@ -2574,7 +2576,7 @@ $('difftext').addEventListener('input', () => {
 });
 function markDiffStale() {
   const box = $('diffresults');
-  if (box.firstChild && !box.querySelector('.diff-stale')) { const li = fineLi('the second document changed since — Diff again'); li.classList.add('diff-stale'); box.prepend(li); }
+  if (box.firstChild && !box.querySelector('.diff-stale')) { const li = fineLi('the second document changed since — Diff again'); li.classList.add('diff-stale'); box.prepend(li); announce(li.textContent); } // (announced, as the document's own edit is)
 }
 $('graph').addEventListener('click', toggleGraph);
 $('shelf').addEventListener('click', toggleShelf);

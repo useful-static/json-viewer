@@ -56,7 +56,7 @@ export function diffPreview(v) {
 export function diffPreviewPair(a, b) {
   const pa = diffPreview(a), pb = diffPreview(b);
   if (pa !== pb) return [pa, pb];
-  const full = (v) => { const k = kind(v); return k === 'bigint' || k === 'decimal' ? String(v) : JSON.stringify(v); };
+  const full = (v) => { const k = kind(v); return k === 'bigint' ? String(v) : k === 'decimal' ? plainDecimal(v) : JSON.stringify(v); }; // (as diffPreview writes it: an exponent form not in the document)
   // (two strings: compared as written, not as their JSON -- a window opened
   // inside an escape, "00" shown that is not in the string)
   if (typeof a === 'string' && typeof b === 'string') {
