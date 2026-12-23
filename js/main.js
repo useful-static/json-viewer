@@ -5,7 +5,7 @@
 import { parsePath, formatPath, jsonPath, partsKey } from './path.js';
 import { shownText, jsonShown } from './fuzzy.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP } from './share.js';
-import { MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, tooLarge, firstProblems, cutText, repairNote } from './limits.js';
+import { MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_NEST, tooLarge, firstProblems, cutText, repairNote } from './limits.js';
 import { createTree, showHidden } from './tree-view.js';
 import { createCode, LINE_CAP as CODE_LINE_CAP } from './code-view.js';
 import { createTable } from './table-view.js';
@@ -531,6 +531,7 @@ function applyParsed(res, text, opts = {}) {
   renderLint();
   // (written only when it changes: a live region says each write -- ten edits
   // said the same line ten times)
+  state.depth = res.stats.depth;
   const st = (state.kind === 'yaml' ? 'YAML · ' : '') + `${fmtBytes(res.stats.bytes)} · ${res.stats.nodes.toLocaleString()} node${res.stats.nodes === 1 ? '' : 's'} · depth ${res.stats.depth}` +
     (state.errorsTotal ? ` · ${state.errorsTotal.toLocaleString()} problem${state.errorsTotal > 1 ? 's' : ''}` : ' · valid');
   // (typing: the bar written, not said -- a reader heard the size after every key; a load, a Format, said)
@@ -847,11 +848,12 @@ const loadPasted = (text) => {
   return Promise.resolve(p).then((r) => { if (typed && r && loadGen === g) typedDoc = true; if (un && r && loadGen === g && unwrapNote) tell(`opened what was inside — ${unwrapNote}`, 8000); unwrapNote = null; return r; });
 };
 // (a table converted to JSON says so)
-function toldFrom(f) {
-  const also = unwrapNote ? ` — ${unwrapNote}` : ''; unwrapNote = null;
+function toldFrom(f, enc = '') {
+  const also = (unwrapNote ? ` — ${unwrapNote}` : '') + (enc ? ` — ${enc}` : ''); unwrapNote = null; // (enc: its bytes' note -- not UTF-8, bad bytes -- said with it: the conversion's alone hid them)
   if (f.kind === 'JSON Lines') { tell(`JSON Lines: ${f.rows.toLocaleString()} line${f.rows === 1 ? '' : 's'} read as an array${f.broken ? ` — ${f.broken.toLocaleString()} not a whole JSON value, kept as ${f.broken === 1 ? 'its' : 'their'} text` : ''}${also}`); return; }
   if (f.kind === 'JSON text sequence') { tell(`JSON text sequence: ${f.rows.toLocaleString()} record${f.rows === 1 ? '' : 's'} read as an array${also}`); return; }
-  tell(`converted from ${f.kind}: ${f.rows.toLocaleString()} row${f.rows === 1 ? '' : 's'}, ${f.columns} column${f.columns === 1 ? '' : 's'}${also}`);
+  const made = [f.renamed ? `${f.renamed.toLocaleString()} header${f.renamed === 1 ? '' : 's'} renamed (empty or repeated)` : '', f.extraCols ? `${f.extraCols.toLocaleString()} column${f.extraCols === 1 ? '' : 's'} past the header named "column N"` : '', f.jsonCells ? `${f.jsonCells.toLocaleString()} cell${f.jsonCells === 1 ? '' : 's'} of JSON text read as ${f.jsonCells === 1 ? 'its value' : 'their values'}` : ''].filter(Boolean).join('; ');
+  tell(`converted from ${f.kind}: ${f.rows.toLocaleString()} row${f.rows === 1 ? '' : 's'}, ${f.columns.toLocaleString()} column${f.columns === 1 ? '' : 's'}${made ? ` (${made})` : ''}${also}`, made || enc ? 8000 : undefined);
 }
 
 function renderLint() {
@@ -927,9 +929,9 @@ async function loadBytes1(src, opts, failed) {
     if (host) { hideTell('fetching…'); askLocal(host, res.finalUrl, opts.path, true); return false; }
   }
   applyParsed(res, res.text, opts);
-  focusLoaded(); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ if (res.from) toldFrom(res.from);
-  else if (res.encoding === 'utf-8') tell(`not valid UTF-8: ${res.badBytes.toLocaleString()} bad byte${res.badBytes === 1 ? '' : 's'} shown as �`, 8000);
-  else if (res.encoding) tell(`not UTF-8: read as ${res.encoding} — Download saves it as UTF-8`, 8000);
+  focusLoaded(); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ const encNote = res.encoding === 'utf-8' ? `not valid UTF-8: ${res.badBytes.toLocaleString()} bad byte${res.badBytes === 1 ? '' : 's'} shown as �` : res.encoding ? `not UTF-8: read as ${res.encoding} — Download saves it as UTF-8` : '';
+  if (res.from) toldFrom(res.from, encNote);
+  else if (encNote) tell(encNote, 8000);
   mark('jp:load-applied');
   return true;
 }
@@ -1519,6 +1521,8 @@ async function doExportYaml() {
   }
   try { res = await work('writing YAML…', 'yaml'); } catch (err) { tell(err.message); return; }
   saveAs(res.text, 'application/yaml', docBase() + '.yaml');
+  // (written, but deeper than YAML is read here: its own file would not open again, unsaid)
+  if (state.depth > YAML_NEST) tell(`saved as ${docBase()}.yaml — nested ${state.depth.toLocaleString()} levels deep: json.place reads YAML only to ${YAML_NEST} levels, so it will not open here again (other YAML readers may)`, 8000);
   // (written as they are: YAML readers refuse a repeated key)
   if ((state.errors || []).some((e) => /^duplicate key/.test(e.message))) tell('the document repeats keys — the YAML keeps each key’s last member, as JSON reads it; the earlier ones are left out', 8000);
   document.documentElement.dataset.yamlOut = res.text.length <= 1 << 16 ? res.text : ''; // for the tests (a 100 MB one stayed held on <html>)
@@ -1909,6 +1913,7 @@ async function doCSV() {
   // (a BOM: Excel reads UTF-8 without one as its own code page -- Ünïcödé as
   // mojibake; and "ID" first read as SYLK. json.place drops it on import)
   saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', docBase() + '.csv');
+  if (r.defused) tell(`saved as ${docBase()}.csv — ${r.defused.toLocaleString()} cell${r.defused === 1 ? '' : 's'} starting with = + - or @ ${r.defused === 1 ? 'has' : 'have'} a ' put first, so a spreadsheet does not run ${r.defused === 1 ? 'it' : 'them'} as a formula`, 8000);
 }
 
 // -- M3 workbench: edit / repair / transform / diff / graph / shelf ---------

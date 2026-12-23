@@ -16,6 +16,8 @@ export const EDIT_DEFAULT_MAX = 10 * 1048576; // a document up to this opens in 
 // parse error converts the whole YAML again (the yaml library: ~1 MB/s --
 // 28 s a key at 10 MiB); a larger one opens read-only, and Edit warns
 export const YAML_EDIT_DEFAULT_MAX = 1048576;
+// (the deepest YAML read: the library nests recursively, and past it V8 aborted)
+export const YAML_NEST = 800;
 
 export function tooLarge(bytes) {
   // (rounded up, and to more places near the limit: 1 byte over read "100.0 MB")

@@ -10,7 +10,7 @@ import { descOf, childrenWindow, locate, heroWalk, atOffset, toPlain, tableWindo
 import { resolvePath, pointerParts, parsePath } from './path.js';
 import { inferSchema, inferDocumentSchema, refFanOut, REF_FANOUT } from './schema.js';
 import { relatedValues } from './census.js';
-import { toCSV } from './csv.js';
+import { toCSV, defusedCount } from './csv.js';
 import { detectKind } from './preview.js';
 import { jsonPath, previewJSON } from './jsonpath.js';
 import { diff, diffPreview, diffPreviewPair } from './diff.js';
@@ -684,7 +684,7 @@ async function convertIn(data, t) {
   if (data.csv) {
     const c = csvToJson(t, typeof data.csv === 'string' ? data.csv : undefined, !!data.csvPipe); // (| sniffed in an opened file only: a pasted markdown table or shell line was one)
     if (c.text.length > MAX_TEXT) throw new Error(`CSV: as JSON, ${tooLarge(c.text.length)}`);
-    return { text: c.text, from: { kind: c.delim === '\t' ? 'TSV' : 'CSV', rows: c.rows, columns: c.columns } };
+    return { text: c.text, from: { kind: c.delim === '\t' ? 'TSV' : 'CSV', rows: c.rows, columns: c.columns, renamed: c.renamed, extraCols: c.extraCols, jsonCells: c.jsonCells } };
   }
   return null;
 }
@@ -1026,7 +1026,9 @@ const handle = async (e) => {
     } else if (cmd === 'yaml') {
       send({ id, text: compact ? (flat(), jsonToYamlC(compact)) : jsonToYaml(R()) });
     } else if (cmd === 'csv') {
-      send({ id, text: compact ? (flat(), csvC(compact, resolveC(compact, e.data.parts))) : toCSV(resolve(e.data.parts, { all: true })) });
+      defusedCount.n = 0;
+      const text = compact ? (flat(), csvC(compact, resolveC(compact, e.data.parts))) : toCSV(resolve(e.data.parts, { all: true }));
+      send({ id, text, defused: defusedCount.n });
     } else if (cmd === 'table') {
       const { parts, from, count } = e.data;
       send({ id, ...(compact ? tableWindowC(compact, parts, from, count) : tableWindow(root, parts, from, count)) });

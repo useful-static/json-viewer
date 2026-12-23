@@ -13,6 +13,7 @@
 const JSON_NUM = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/;
 
 import { loadLib } from './lib-load.js';
+import { YAML_NEST } from './limits.js';
 import { fastYaml, decimalJson, numberKey } from './yaml-fast.js';
 
 let lib = null;
@@ -87,7 +88,6 @@ const EXACT_DUPS_MAX = 65536;
 // the open flow brackets. The library composes recursively and, deep enough,
 // V8 aborts the whole process inside it (a RegExp compile out of stack at
 // 999 "- " levels): past YAML_NEST it is refused before.
-const YAML_NEST = 800;
 function nestBound(text) {
   // (a bracket counted unless it surely opens nothing: inside a quoted
   // string, a comment, a block-context plain scalar, a block scalar's body --

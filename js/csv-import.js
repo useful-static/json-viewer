@@ -28,12 +28,16 @@ export const csvDelimiterOfName = (name) => {
 // (outside quotes), comma when none is
 export function sniffDelimiter(text, pipe = false) {
   const n = { ',': 0, ';': 0, '\t': 0, '|': 0 };
-  let q = false;
+  // (a quote opens one at a field's start only, as readRows reads it: na"me;b;c
+  // was a quote never closed -- nothing counted, one column; "" in one is a quote)
+  let q = false, start = true;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
-    if (ch === '"') q = !q;
-    else if (!q && (ch === '\n' || ch === '\r')) break;
-    else if (!q && ch in n) n[ch]++;
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') i++; else q = false; } continue; }
+    if (ch === '"' && start) { q = true; start = false; }
+    else if (ch === '\n' || ch === '\r') break;
+    else if (ch in n) { n[ch]++; start = true; }
+    else start = false;
   }
   // (| only when none of the others is in it: "a|b|c" was one column)
   if (pipe && n['|'] && !n[','] && !n[';'] && !n['\t']) return '|';
@@ -103,6 +107,7 @@ function lineOf(text, at) {
 }
 
 // one cell as JSON text
+let jsonCells = 0; // (cells read as JSON: said)
 function cellJSON({ v, q }) {
   if (!q) {
     if (v === '') return 'null';
@@ -111,7 +116,7 @@ function cellJSON({ v, q }) {
   }
   const c = v.charCodeAt(0);
   if (c === 123 || c === 91) { // { or [
-    try { JSON.parse(v); return v.trim(); } catch { /* text */ }
+    try { JSON.parse(v); jsonCells++; return v.trim(); } catch { /* text */ }
   }
   return JSON.stringify(v);
 }
@@ -124,12 +129,13 @@ export function csvToJson(text, delim, pipe = false) {
   const sep = SEP_LINE.exec(text);
   if (sep) { text = text.slice(sep[0].length); if (delim === undefined) delim = sep[1]; }
   if (delim === undefined) delim = sniffDelimiter(text, pipe);
-  let keys = null, rows = 0;
+  let keys = null, rows = 0, renamed = 0, extraCols = 0;
+  jsonCells = 0;
   const out = [];
   const taken = new Set();
   // (a row longer than the header: its extra column's name, made once --
   // free of the header's: "column 3,b" then 1,2,3 kept every value)
-  const extra = (i) => { let k = `column ${i + 1}`; for (let n = 2; taken.has(k); n++) k = `column ${i + 1} (${n})`; taken.add(k); return (keys[i] = JSON.stringify(k)); };
+  const extra = (i) => { extraCols++; let k = `column ${i + 1}`; for (let n = 2; taken.has(k); n++) k = `column ${i + 1} (${n})`; taken.add(k); return (keys[i] = JSON.stringify(k)); };
   const emit = (row) => {
     let line = rows++ ? '},\n  {' : '[\n  {';
     for (let i = 0; i < row.length; i++) {
@@ -145,6 +151,7 @@ export function csvToJson(text, delim, pipe = false) {
       keys = row.map((f, i) => {
         let k = f.v === '' && !f.q ? `column ${i + 1}` : f.v;
         if (taken.has(k)) { const base = k === '' ? 'column' : k; k = k === '' ? `column ${i + 1}` : `${k} (${i + 1})`; for (let n = 2; taken.has(k); n++) k = `${base} (${i + 1}.${n})`; }
+        if (k !== f.v) renamed++;
         taken.add(k); return JSON.stringify(k);
       });
       return true;
@@ -152,9 +159,12 @@ export function csvToJson(text, delim, pipe = false) {
     emit(row);
     return true;
   });
-  if (!rows) return { text: '[]\n', rows: 0, columns: keys ? keys.length : 0, delim };
+  // (what was made of it, said: a header renamed, a column the header has
+  // not, a cell of JSON text read as its value -- "2 rows, 4 columns" said none)
+  const notes = { renamed, extraCols, jsonCells };
+  if (!rows) return { text: '[]\n', rows: 0, columns: keys ? keys.length : 0, delim, ...notes };
   out.push('}\n]\n');
-  return { text: out.join(''), rows, columns: keys.length, delim };
+  return { text: out.join(''), rows, columns: keys.length, delim, ...notes };
 }
 
 // Does a pasted text read as a table rather than JSON or YAML? Not when it

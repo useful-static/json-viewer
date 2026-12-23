@@ -99,7 +99,9 @@ export function csvString(s) {
 // values that came back with it, and our import cannot tell it from one
 // written)
 const FORMULA = /^[=+\-@\t\r]/;
-const defused = (s) => (FORMULA.test(s) ? "'" + s : s);
+// (counted: the export says how many -- they came back with the ', unsaid)
+export const defusedCount = { n: 0 };
+const defused = (s) => (FORMULA.test(s) ? (defusedCount.n++, "'" + s) : s);
 
 function nestedJSON(n) {
   switch (n.type) {
