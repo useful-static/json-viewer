@@ -129,7 +129,7 @@ function charClass(p) {
     } else items.push([lo, lo]);
   }
   const has = (x) => items.some((it) => (typeof it === 'function' ? it(x) : x >= it[0] && x <= it[1]));
-  return { t: 'set', test: neg ? (x) => !has(x) : has, cost: items.length };
+  return { t: 'set', test: neg ? (x) => !has(x) : has, cost: items.filter((it) => typeof it === 'function').length }; /* (a \p{..} item a RegExp test each; a range a comparison -- [a-zA-Z0-9_-] on 100k words was stopped) */
 }
 // a character in a class: any but - [ \ ] (CCchar), or an escape
 function classChar(p) {
@@ -194,9 +194,8 @@ function run(start, s, whole, tick) {
     if (!whole && cur.some((x) => x.accept)) return true;
     gen = Symbol();
     const next = [];
-    // (a class's items each a test: 1000 of them, one state, 1000 tests a character)
     let tests = 0;
-    for (const x of cur) if (x.test) { if (x.cost > 1) tests += x.cost - 1; if (x.test(c.codePointAt(0))) add(next, x.next); }
+    for (const x of cur) if (x.test) { tests += x.cost >> 2; if (x.test(c.codePointAt(0))) add(next, x.next); } /* (a \p{..} test about a quarter of a step's time: 1000 of them 250 steps; [\p{L}\p{N}]+ on 100k words, a 2 s query, not stopped) */
     if (!whole) add(next, start);
     // (the states this step reached, live ones included; and the edges
     // followed, at a sixteenth -- reaching a state again is cheap, not free)

@@ -1604,7 +1604,7 @@ function docBase() {
   return n || 'document';
 }
 // a converted copy's name: conv.json.yaml as JSON is conv.json, not conv.json.json
-function asExt(ext) { const b = docBase(); return (b.toLowerCase().endsWith('.' + ext) ? b.slice(0, -ext.length - 1) || 'document' : b) + '.' + ext; }
+function asExt(ext) { const b = docBase(), m = (ext === 'yaml' ? /\.ya?ml$/i : /\.json$/i).exec(b); return m && m.index ? b.slice(0, m.index) + (ext === 'yaml' ? m[0].toLowerCase() : '.json') : (m ? 'document' : b) + '.' + ext; } /* (x.yml.json: x.yml) */
 // the JSON Lines file's own lines, as Download writes them (no BOM), or null
 // when the document is not lines read as an array, or was edited out of them
 function jsonlText() {
@@ -1623,11 +1623,13 @@ async function doCopy() {
 // UTF-8: a Blob wrote U+FFFD for it, silently. In JSON, where one can only
 // be in a string, it is written as its escape; elsewhere it is said)
 const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
-function wellFormed(text, type) {
+// (json: the JSON rule -- a lone surrogate in a string escaped; a JSON Lines
+// file's, a .jsonc kept as text/plain: their strings are JSON's)
+function wellFormed(text, type, json = /^application\/(json|x-ndjson|geo\+json)$/.test(type)) {
   LONE.lastIndex = 0; // (a /g regex's test() goes on from its last match)
   if (typeof text.isWellFormed === 'function' ? text.isWellFormed() : !LONE.test(text)) return text;
   let n = 0;
-  if (type === 'application/json') {
+  if (json) {
     // (one after a backslash -- "\" then U+D800, a broken escape -- is not
     // escaped: "\\ud800" read back is six other chars, a valid string)
     const out = text.replace(LONE, (c, at) => {
@@ -1638,7 +1640,7 @@ function wellFormed(text, type) {
     if (!n) return out;
     text = out;
   } else n = (text.match(LONE) || []).length;
-  tell(`${n.toLocaleString()} unpaired surrogate${n === 1 ? '' : 's'} written as U+FFFD — ${type === 'application/json' ? 'each follows a backslash, a broken escape' : 'this format has no escape for them'}`, 10000);
+  tell(`${n.toLocaleString()} unpaired surrogate${n === 1 ? '' : 's'} written as U+FFFD — ${json ? 'each follows a backslash, a broken escape' : 'this format has no escape for them'}`, 10000);
   return text;
 }
 // Edits not downloaded nor on the shelf: the browser asks before the page
@@ -1658,8 +1660,8 @@ function docUnsaved() {
   return !(t === base || sameButCR(t, base));
 }
 addEventListener('beforeunload', (e) => { if (unsaved()) { e.preventDefault(); e.returnValue = ''; } });
-function saveAs(text, type, name, note, ms) {
-  const t0 = tellCount, blob = new Blob([wellFormed(text, type)], { type }), told = tellCount !== t0;
+function saveAs(text, type, name, note, ms, json) {
+  const t0 = tellCount, blob = new Blob([wellFormed(text, type, json)], { type }), told = tellCount !== t0;
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name; a.click();
   if (note) tell(note, ms); else if (!told) tell('saved as ' + name); // (said, as Copy and Share are: a download, YAML or CSV said nothing; a note of the text's -- unpaired surrogates -- not replaced)
@@ -1739,7 +1741,7 @@ function editedLines(t) {
   }
   return jsonlBack(state.crlf && !t.includes('\r') ? t.replace(/\n/g, '\r\n') : t, state.jsonlFrom.endNl);
 }
-function doDownload() { if (!haveDoc()) return; keptText = currentText(); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs))) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + jsonlBack(state.jsonlAs, state.jsonlFrom.endNl), 'application/x-ndjson', `${docBase()}.${ext}`); return; } { const l = state.jsonlAs != null && state.kind !== 'yaml' ? editedLines(currentText()) : null; if (l != null) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + l, 'application/x-ndjson', `${docBase()}.${ext}`); return; } } if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + (/\.yml(?:\.gz)?$/i.test(docName() || '') ? '.yml' : '.yaml')); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else { const ext = (/\.(jsonc|json5|jsonl|ndjson)(\.gz)?$/i.exec(docName() || '') || [])[1]; /* (a .jsonl not read as lines -- too many broken -- its own text: as .json it was misnamed; one read as lines is an array here, .json) */ if (ext && /^(jsonl|ndjson)$/i.test(ext) && state.jsonlAs != null) { saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.json'); return; } saveAs(wellFormed(asLoaded(currentText(), { bom: true }), 'application/json'), ext && state.hasError ? 'text/plain' : 'application/json', docBase() + '.' + (ext && state.hasError ? ext.toLowerCase() : 'json')); /* (a .jsonc kept with its comments is no JSON: not typed as it) */ } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
+function doDownload() { if (!haveDoc()) return; keptText = currentText(); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs))) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + jsonlBack(state.jsonlAs, state.jsonlFrom.endNl), 'application/x-ndjson', `${docBase()}.${ext}`); return; } { const l = state.jsonlAs != null && state.kind !== 'yaml' ? editedLines(currentText()) : null; if (l != null) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + l, 'application/x-ndjson', `${docBase()}.${ext}`); return; } } if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + (/\.yml(?:\.gz)?$/i.test(docName() || '') ? '.yml' : '.yaml')); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else { const ext = (/\.(jsonc|json5|jsonl|ndjson)(\.gz)?$/i.exec(docName() || '') || [])[1]; /* (a .jsonl not read as lines -- too many broken -- its own text: as .json it was misnamed; one read as lines is an array here, .json) */ if (ext && /^(jsonl|ndjson)$/i.test(ext) && state.jsonlAs != null) { saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.json'); return; } { const keep = ext && state.hasError; saveAs(asLoaded(currentText(), { bom: true }), keep && /^json[c5]$/i.test(ext) ? 'text/plain' : 'application/json', docBase() + '.' + (keep ? ext.toLowerCase() : 'json'), undefined, undefined, true); } /* (a .jsonc kept with its comments is no JSON: not typed as it) */ } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
 // the document in the other language: a JSON one as YAML (worker: yaml.js
 // jsonToYaml; numbers as written, an exponent as YAML 1.1 reads it too), a YAML one as the JSON it converts to
 async function doExportYaml() {

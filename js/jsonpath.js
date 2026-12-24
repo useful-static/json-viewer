@@ -29,19 +29,22 @@ const LIMIT = 20e6;
 // and TIME at most, looked at each CHUNK steps: a class of 9 \p{..} searched
 // on each of 52M items took 99 s at 8 a node, past the page's 2 minutes)
 const TIME = 30000, CHUNK = 1e6;
+// (the time looked at from the first CHUNK: two 10M-digit numbers compared on
+// each of 100k items ran 70 s under 20M steps, the clock never read)
 function over(ctx) {
-  if (!ctx.cap) {
+  if (Date.now() - ctx.t0 > TIME) { ctx.timedOut = true; return true; }
+  if (!ctx.cap && ctx.steps > LIMIT) {
     let n = 0; const st = [ctx.root];
     while (st.length) { const v = st.pop(); n++; if (v && typeof v === 'object' && !(v instanceof Decimal)) { if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) st.push(v[i]); } else for (const k in v) if (Object.hasOwn(v, k)) st.push(v[k]); } }
     ctx.cap = Math.max(LIMIT, n * 8);
   }
-  if (ctx.steps > ctx.cap) return true;
-  if (Date.now() - ctx.t0 > TIME) { ctx.timedOut = true; return true; }
-  ctx.limit = Math.min(ctx.cap, ctx.steps + CHUNK);
+  const cap = ctx.cap || LIMIT;
+  if (ctx.steps > cap) return true;
+  ctx.limit = Math.min(cap, ctx.steps + CHUNK);
   return false;
 }
 function stopped(ctx) {
-  return new Error(`JSONPath: stopped after ${ctx.timedOut ? `${TIME / 1000} s` : `${ctx.cap.toLocaleString('en')} steps`} -- the query does too much work on this document`);
+  return new Error(`JSONPath: stopped after ${ctx.timedOut ? `${TIME / 1000} s` : `${(ctx.cap || LIMIT).toLocaleString('en')} steps`} -- the query does too much work on this document`);
 }
 const NOTHING = Symbol('nothing');
 const STOP = Symbol('stop');
@@ -50,13 +53,15 @@ export function jsonPath(value, expr, opts = {}) {
   const cap = opts.cap ?? Infinity;
   const q = parse(expr);
   const out = [];
-  const ctx = { root: value, steps: 0, limit: LIMIT, cap: 0, t0: Date.now(), timedOut: false };
+  const ctx = { root: value, steps: 0, limit: CHUNK, cap: 0, t0: Date.now(), timedOut: false };
   const parts = [];
   try {
     run(q.segs, 0, value, parts, ctx, (v) => {
       if (out.length >= cap) throw STOP;
       const p = parts.slice();
-      out.push({ path: showPath(p), parts: p, value: v });
+      const path = showPath(p);
+      tick(ctx, path.length >> 4); // (a 1M-character key written for each of 1000 matches: 15 s, uncounted)
+      out.push({ path, parts: p, value: v });
     });
   } catch (err) {
     if (err !== STOP) throw err;
@@ -361,23 +366,26 @@ const isNum = (v) => typeof v === 'number' || typeof v === 'bigint' || v instanc
 function tick(ctx, n) {
   if ((ctx.steps += n) > ctx.limit && over(ctx)) throw stopped(ctx);
 }
+// a Decimal's digits: compared one by one (a Number, a BigInt: a step)
+const digitsOf = (v) => (v instanceof Decimal ? v.digits.length : 0);
 function equal(a, b, ctx) {
   tick(ctx, 1);
   if (a === NOTHING || b === NOTHING) return a === b;
-  if (isNum(a) && isNum(b)) return numCompare(a, b) === 0; // (Number, BigInt, Decimal: by value)
+  if (isNum(a) && isNum(b)) { tick(ctx, (digitsOf(a) + digitsOf(b)) >> 4); return numCompare(a, b) === 0; } // (Number, BigInt, Decimal: by value)
   if (isNum(a) || isNum(b)) return false;
   if (typeof a === 'string') { if (typeof b === 'string') tick(ctx, Math.min(a.length, b.length) >> 4); return a === b; }
   if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => equal(x, b[i], ctx));
   if (isObj(a)) {
     if (!isObj(b)) return false;
-    const ka = Object.keys(a);
-    return ka.length === Object.keys(b).length && ka.every((k) => own(b, k) && equal(a[k], b[k], ctx));
+    const ka = Object.keys(a), kb = Object.keys(b);
+    tick(ctx, (ka.length + kb.length) >> 4); // (two objects of 1M keys on each of 100 items: 75 s, uncounted)
+    return ka.length === kb.length && ka.every((k) => own(b, k) && equal(a[k], b[k], ctx));
   }
   return a === b;
 }
 function less(a, b, ctx) {
   tick(ctx, 1);
-  if (isNum(a) && isNum(b)) return numCompare(a, b) < 0;
+  if (isNum(a) && isNum(b)) { tick(ctx, (digitsOf(a) + digitsOf(b)) >> 4); return numCompare(a, b) < 0; }
   if (typeof a === 'string' && typeof b === 'string') return codePointLess(a, b, ctx);
   return false;
 }
