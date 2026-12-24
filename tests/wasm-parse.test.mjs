@@ -204,3 +204,15 @@ test('utf8Text: a UTF-8 BOM or charset=utf-8 keeps a damaged file UTF-8', () => 
   assert.equal(utf8Text(plain).encoding, 'windows-1252');
   assert.equal(utf8Text(plain, 'utf-8').encoding, 'utf-8');
 });
+
+test('utf8Text: UTF-32 with no BOM by its ASCII first character; East Asian bytes read as Windows-1252 name what else they read as', () => {
+  const units = (s, le) => { const b = []; for (const c of s) { const cp = c.codePointAt(0); const q = [(cp >>> 24) & 255, (cp >> 16) & 255, (cp >> 8) & 255, cp & 255]; b.push(...(le ? q.reverse() : q)); } return new Uint8Array(b); };
+  const s = '{"a":[1,"é"]}';
+  assert.deepEqual([utf8Text(units(s, true)).text, utf8Text(units(s, true)).encoding], [s, 'UTF-32LE']);
+  assert.deepEqual([utf8Text(units(s, false)).text, utf8Text(units(s, false)).encoding], [s, 'UTF-32BE']);
+  const sjis = new Uint8Array([0x7b, 0x22, 0x61, 0x22, 0x3a, 0x22, 0x93, 0xfa, 0x96, 0x7b, 0x8c, 0xea, 0x22, 0x2c, 0x22, 0x62, 0x22, 0x3a, 0x22, 0x83, 0x5c, 0x22, 0x7d]);
+  assert.ok(utf8Text(sjis).maybe.includes('Shift_JIS'));
+  const latin = new Uint8Array([...Buffer.from('{"n":"Ren'), 0xe9, ...Buffer.from('e"}')]);
+  assert.equal(utf8Text(latin).encoding, 'windows-1252'); assert.equal(utf8Text(latin).maybe, undefined);
+});
+

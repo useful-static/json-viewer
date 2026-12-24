@@ -315,7 +315,7 @@ class Parser {
         continue;
       }
       const code = ch.charCodeAt(0);
-      if (code < 0x20) { this.error(`raw control character (0x${code.toString(16)}) in string: it must be escaped`); this.advance(); out += '\ufffd'; continue; }
+      if (code < 0x20) { this.error(`raw control character (0x${code.toString(16)}) in string: it must be escaped`); out += this.advance(); continue; } // (kept, said as an escaped one is -- <U+0000> -- not as a bad byte's \ufffd)
       out += this.advance();
     }
     return this.node('string', start, { value: out });

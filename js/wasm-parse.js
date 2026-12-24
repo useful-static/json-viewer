@@ -67,11 +67,16 @@ export function utf8Text(bytes, charset = null) {
   const enc = (label) => ({ text: new TextDecoder(label).decode(bytes), utf8: null, encoding: label === 'utf-16le' ? 'UTF-16LE' : label === 'utf-16be' ? 'UTF-16BE' : label });
   // (UTF-32 by its BOM -- FF FE 00 00 read as UTF-16LE, NULs throughout; the
   // browser has no UTF-32 decoder: decoded here, a bad unit as U+FFFD)
-  const be32 = n >= 4 && bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 0xfe && bytes[3] === 0xff;
-  if (be32 || (n >= 4 && bytes[0] === 0xff && bytes[1] === 0xfe && bytes[2] === 0 && bytes[3] === 0)) {
+  // (or with none, by its first character -- an ASCII one, as JSON's and
+  // YAML's are -- spelled 00 00 00 xx or xx 00 00 00: read as Windows-1252,
+  // NULs throughout, "17 problems")
+  const nb32be = n >= 8 && n % 4 === 0 && bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 0 && bytes[3] !== 0 && bytes[3] < 0x80;
+  const nb32le = n >= 8 && n % 4 === 0 && bytes[0] !== 0 && bytes[0] < 0x80 && bytes[1] === 0 && bytes[2] === 0 && bytes[3] === 0;
+  const be32 = nb32be || (n >= 4 && bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 0xfe && bytes[3] === 0xff);
+  if (be32 || nb32le || (n >= 4 && bytes[0] === 0xff && bytes[1] === 0xfe && bytes[2] === 0 && bytes[3] === 0)) {
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), parts = [];
     let cps = [];
-    for (let i = 4; i + 3 < n; i += 4) {
+    for (let i = nb32be || nb32le ? 0 : 4; i + 3 < n; i += 4) {
       const c = dv.getUint32(i, !be32);
       cps.push(c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff) ? 0xfffd : c);
       if (cps.length === 8192) { parts.push(String.fromCodePoint(...cps)); cps = []; }
@@ -109,7 +114,7 @@ export function utf8Text(bytes, charset = null) {
     // continuations as it says -- C0 80 and a CESU-8 half included, which
     // are no valid UTF-8 but are its damage; each counts for UTF-8; a lone
     // byte, or a run with a byte of no such shape, once for Windows-1252)
-    let u8 = 0, w1252 = 0;
+    let u8 = 0, w1252 = 0, lone = 0;
     // (the whole file, to its first 100,000 runs: a byte bound -- 16 MB --
     // read a file whose accents came after it by no evidence, and a tie is
     // Windows-1252. A run is weighed by its first 64 bytes: a 100 MB run of
@@ -123,7 +128,7 @@ export function utf8Text(bytes, charset = null) {
         continue;
       }
       let j = i + 1; while (j < n && bytes[j] >= 0x80) j++;
-      if (j - i === 1) { if (j < n) w1252++; i = j; continue; } // (a lone letter, "Ren\xe9e"; the file's last byte alone says nothing)
+      if (j - i === 1) { if (j < n) { w1252++; if (!(bytes[i] <= 0x9f && bytes[j] >= 0x40 && bytes[j] <= 0x7e)) lone++; } i = j; continue; } // (81-9F before 40-7E: a Shift_JIS lead and its ASCII trail -- "ソ" is 83 5C -- no lone letter) // (a lone letter, "Ren\xe9e"; the file's last byte alone says nothing)
       const end = Math.min(j, i + 64);
       let k = i, odd = false;
       while (k < end) {
@@ -147,7 +152,15 @@ export function utf8Text(bytes, charset = null) {
       for (let i = 0; i < lossy.length; i++) if (lossy.charCodeAt(i) === 0xfffd) bad++;
       return { text: lossy, utf8: null, encoding: 'utf-8', badBytes: bad, bom }; // (its BOM said, as the valid one's: dropped, a Latin-1 TSV behind one was refused as random, and Download left it off)
     }
-    return enc(named || 'windows-1252');
+    const r = enc(named || 'windows-1252');
+    // (no lone high byte -- every one in a run, as double-byte East Asian
+    // text's are -- and the bytes read whole as one of those: said beside
+    // Windows-1252, which garbled "日本語" in Shift_JIS to "“ú–{Œê", unsaid)
+    if (!named && !lone && w1252 && n <= 16 * 1048576) {
+      const maybe = ['shift_jis', 'gbk', 'big5', 'euc-kr'].filter((l) => { try { new TextDecoder(l, { fatal: true }).decode(bytes); return true; } catch { return false; } });
+      if (maybe.length) r.maybe = maybe.map((l) => (l === 'gbk' ? 'GBK' : l === 'big5' ? 'Big5' : l === 'euc-kr' ? 'EUC-KR' : 'Shift_JIS'));
+    }
+    return r;
   }
 }
 

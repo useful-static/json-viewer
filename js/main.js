@@ -1081,7 +1081,7 @@ async function loadBytes1(src, opts, failed) {
     if (host) { hideTell(FETCHING); askLocal(host, res.finalUrl, opts.path, true); return false; }
   }
   applyParsed(res, res.text, opts);
-  focusLoaded(); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ const encNote = res.encoding === 'utf-8' ? `not valid UTF-8: ${res.badBytes.toLocaleString()} bad byte${res.badBytes === 1 ? '' : 's'} shown as �` : res.encoding ? `not UTF-8: read as ${res.encoding} — Download saves it as UTF-8` : '';
+  focusLoaded(); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ const encNote = res.encoding === 'utf-8' ? `not valid UTF-8: ${res.badBytes.toLocaleString()} bad byte${res.badBytes === 1 ? '' : 's'} shown as � (Download writes � in their place)` : res.encoding ? `not UTF-8: read as ${res.encoding}${res.maybe ? ` (if its letters look wrong: it reads as ${res.maybe.join(' or ')} too — open it from an address whose server names that charset)` : ''} — Download saves it as UTF-8` : '';
   if (res.from) toldFrom(res.from, encNote);
   else if (res.documents > 1) tell(`YAML: ${res.documents.toLocaleString()} documents read as an array${encNote ? ` — ${encNote}` : ''}`, encNote ? 8000 : undefined); // (as JSON Lines says it: three documents became an array, unsaid)
   else if (encNote) tell(encNote, 8000);

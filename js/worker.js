@@ -210,6 +210,8 @@ async function fetchBytes(url) {
         // (another site's that does not show its Content-Encoding to the page: what failed is unknown -- the likeliest said as such)
         if (!enc && !total && !ac.signal.aborted && err && err.name === 'TypeError' && new URL(res.url || url).origin !== self.location.origin) throw refuse('what the server sent could not be read as it began — the connection dropped, or its gzip or br compression is broken (the server does not let the page see which it used)');
         if (enc && enc !== 'identity' && !total && !ac.signal.aborted && err && err.name === 'TypeError') throw refuse(`the server's ${enc} compression is broken — the browser could not unpack what it sent`); // (at the start only: a connection dropped midway is that, not the compression)
+        // (cut off partway: "network error" said nothing of the part that came)
+        if (total && !ac.signal.aborted && err && err.name === 'TypeError') { const len = +res.headers.get('Content-Length'); throw refuse(`the connection dropped partway — ${total.toLocaleString()} byte${total === 1 ? '' : 's'}${len > total && !(res.headers.get('Content-Encoding') || '').trim() ? ` of ${len.toLocaleString()}` : ''} came, then it closed: try again`); }
         throw err;
       }
       const { done, value } = got;
@@ -828,10 +830,10 @@ const handle = async (e) => {
         if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) { send({ id, error: 'not a text file — it is a gzip file inside a gzip file; unpack it once first' }); return; }
         const kind = binaryKind(bytes); if (kind) { send({ id, error: `not a text file — unpacked, it looks like ${kind}, not JSON` }); return; }
       }
-      let { text: t, utf8, encoding, badBytes, bom } = utf8Text(bytes, fetchCharset);
+      let { text: t, utf8, encoding, badBytes, bom, maybe } = utf8Text(bytes, fetchCharset);
       if (t.length > MAX_TEXT) { send({ id, error: tooLarge(t.length) }); return; }
       // (a web page -- a login, an error page served 200 -- said as one: it opened as "0 nodes · 2 problems")
-      if (!e.data.file && /^(text\/html|application\/xhtml\+xml)$/.test(fetchType) && /^\s*</.test(t.slice(0, 1024))) { send({ id, error: `the server sent a web page (${fetchType}), not JSON — the address may need a sign-in, or lead to a page about the file rather than the file` }); return; }
+      if (!e.data.file && (/^(text\/html|application\/xhtml\+xml)$/.test(fetchType) ? /^\s*</.test(t.slice(0, 1024)) : /^\s*<(!doctype html|html[\s>])/i.test(t.slice(0, 1024)))) /* (an error page served as application/json too: by its own first tag) */ { send({ id, error: `the server sent a web page (${fetchType}), not JSON — the address may need a sign-in, or lead to a page about the file rather than the file` }); return; }
       // (bytes no encoding reads as text -- random, or a format with no known
       // signature: control characters throughout. Read as windows-1252 they
       // were "0 nodes", and Download offered to save them as UTF-8)
@@ -843,7 +845,7 @@ const handle = async (e) => {
       // a name that says nothing, by its text, as a paste is)
       // (+yaml: application/vnd.foo+yaml, RFC 9512's suffix)
       const yaml = e.data.yaml || (!e.data.csv && (/^(application|text)\/((x-)?yaml|[\w.-]+\+yaml)$/.test(fetchType) || (e.data.sniff && looksLikeYaml(t))));
-      if (yaml) { send({ id, text: t, encoding, badBytes, bom, ...(await yamlResult(t)), readMs: Math.round(performance.now() - t0) }); return; }
+      if (yaml) { send({ id, text: t, encoding, badBytes, bom, ...(maybe ? { maybe } : null), ...(await yamlResult(t)), readMs: Math.round(performance.now() - t0) }); return; }
       // a CSV file: its JSON text is the document (no bytes of it to hand the parser)
       // (and a table, by its text, as a paste's)
       // (only for a path that says nothing of its kind: a .json served as text/csv is JSON)
@@ -853,7 +855,7 @@ const handle = async (e) => {
       const runs = wasmParse.runs, t1 = performance.now();
       const res = parseResult(t, { utf8 });
       const wasm = wasmParse.runs > runs;
-      send({ id, text: t, encoding, badBytes, bom, ...(y ? { from: y.from } : null), ...(fetchFinal ? { finalUrl: fetchFinal } : null), ...res, parser: wasm ? 'wasm' : 'js', readMs: Math.round(t1 - t0), parseMs: Math.round(performance.now() - t1), parseSteps: wasm ? wasmParse.steps : null });
+      send({ id, text: t, encoding, badBytes, bom, ...(maybe ? { maybe } : null), ...(y ? { from: y.from } : null), ...(fetchFinal ? { finalUrl: fetchFinal } : null), ...res, parser: wasm ? 'wasm' : 'js', readMs: Math.round(t1 - t0), parseMs: Math.round(performance.now() - t1), parseSteps: wasm ? wasmParse.steps : null });
     } else if (cmd === 'edit') {
       // the editor's changes against the text held here: applied back to front
       // (positions are in the base text), then parsed. A base or result length

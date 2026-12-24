@@ -833,7 +833,7 @@ export function parseLoose(text, range = null) {
         }
         continue;
       }
-      if (ch < 0x20) { error(`raw control character (0x${ch.toString(16)}) in string: it must be escaped`); pos++; out += '�'; clean = false; continue; }
+      if (ch < 0x20) { error(`raw control character (0x${ch.toString(16)}) in string: it must be escaped`); out += text[pos++]; clean = false; continue; } // (kept, as parse() keeps it: shown as <U+0001>, not as a bad byte's �)
       out += text[pos++];
     }
     strClean = clean;
