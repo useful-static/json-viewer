@@ -75,18 +75,13 @@ const DEFAULT_MIN_SPAN = 16384;
 // reads the text itself (the tests compare the two)
 // (collections nested some thousands deep: the library composes them
 // recursively, and the stack runs out -- said so, not as a RangeError)
-// (an explicit !!float on any number: the library's core float tags read
-// only text with a point or an exponent -- "!!float 1" stayed the string
-// "1", exported so, one warning in Problems. Its .inf and .nan as theirs;
-// text that is no number an error, as the library says of other tags)
-const FLOAT_TAG = { tag: 'tag:yaml.org,2002:float', resolve(s, onError) {
-  const v = s.replace(/_/g, '').trim();
-  if (/^[-+]?\.(?:inf|Inf|INF)$/.test(v)) return v[0] === '-' ? -Infinity : Infinity;
-  if (/^\.(?:nan|NaN|NAN)$/.test(v)) return NaN;
-  const n = v === '' ? NaN : Number(v);
-  if (Number.isNaN(n)) { onError(`!!float of "${s}", which is not a number`); return s; }
-  return n;
-} };
+// (an explicit !!float on an integer's digits: the library's float tags read
+// only text with a point or an exponent -- "!!float 1" stayed the string "1",
+// exported so, one warning in Problems. Taken only where the test matches
+// (default + test: the library's own float tags first-matched for the rest --
+// 1.1's 190:20:30.15, .inf; anything else unresolved as before). Plain digits
+// never reach it: the int tags before it read them)
+const FLOAT_TAG = { tag: 'tag:yaml.org,2002:float', default: true, test: /^[-+]?[0-9]+$/, resolve: (s) => Number(s) };
 export function yamlDocument(Y, text, maxLen, opts) {
   try { return yamlDocument0(Y, text, maxLen, opts); } catch (err) {
     // (V8 and JavaScriptCore: a RangeError; Firefox: InternalError, too much recursion)

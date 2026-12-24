@@ -1029,7 +1029,7 @@ const handle = async (e) => {
       // the document as JSON text (a YAML document: what it converts to)
       // (a YAML document's: what the JSON leaves out or joins, said with "saved as" -- several documents one array, comments dropped)
       let about = {};
-      if (ysrc !== null) { let comments = false; if (ysrc.includes('#')) { const Y = await loadYaml(); for (const t of new Y.Lexer().lex(ysrc)) if (t[0] === '#') { comments = true; break; } } about = { documents: ylast?.documents ?? 1, comments }; }
+      if (ysrc !== null) { let comments = false; if (e.data.notes && /(?:^|[ \t])#/m.test(ysrc)) { const Y = await loadYaml(); let prev = ''; for (const t of new Y.Lexer().lex(ysrc)) { if (t[0] === '#' && prev !== '\x1f') { comments = true; break; } prev = t; } } /* (asked by Export only -- jq's reads did it too; a '#' after a space or at a line's start only -- a URL's lexed 10 MB, 3.3 s; a block scalar's line, after the scalar mark, no comment) */ about = { documents: ylast?.documents ?? 1, comments }; }
       send({ id, text: flat(), ...about });
     } else if (cmd === 'yaml') {
       const text = compact ? (flat(), jsonToYamlC(compact)) : jsonToYaml(R());

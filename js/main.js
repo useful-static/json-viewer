@@ -1628,7 +1628,7 @@ async function doExportYaml() {
   if (state.hasError) { tell('fix the problems listed before exporting'); return; }
   let res;
   if (state.kind === 'yaml') {
-    try { res = await work('writing JSON…', 'json'); } catch (err) { tell(err.message); return; }
+    try { res = await work('writing JSON…', 'json', { notes: true }); } catch (err) { tell(err.message); return; }
     saveAs(res.text, 'application/json', docBase() + '.json');
     // (said as it is saved: three documents became one array, comments and the Problems' warnings -- an unresolved tag, a "<<" kept as a key -- silent before)
     const notes = [];

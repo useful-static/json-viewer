@@ -233,13 +233,15 @@ function resourcesOf(root) {
 // (the subschemas under a schema object: data -- const, enum, default,
 // examples -- passed over; a map of names -- properties, $defs -- entered
 // whatever its names: one named "default" or "enum" hid what was under it)
-function childrenOf(o) {
+// (any: every word a schema of any draft holds subschemas under -- a draft-07 hint's search, not what the validator runs)
+const ANY_WORDS = new Set(['additionalItems', 'contentSchema']);
+function childrenOf(o, any = false) {
   if (Array.isArray(o)) return o.entries();
   const out = [];
   for (const [k, x] of Object.entries(o)) {
     if (!x || typeof x !== 'object') continue;
     if (NAME_MAPS.has(k) && !Array.isArray(x)) { for (const [nk, s] of Object.entries(x)) out.push([nk, s, k]); continue; }
-    if (SUB_WORDS.has(k) && (k === 'if' ? 'then' in o || 'else' in o : k === 'then' || k === 'else' ? 'if' in o : true)) out.push([k, x]); // (only the words that hold subschemas: an "x-ext" the validator never reads held a loop said as the cause)
+    if (any ? SUB_WORDS.has(k) || ANY_WORDS.has(k) : SUB_WORDS.has(k) && (k === 'if' ? 'then' in o || 'else' in o : k === 'then' || k === 'else' ? 'if' in o : true)) out.push([k, x]); // (only the words that hold subschemas: an "x-ext" the validator never reads held a loop said as the cause)
   }
   return out;
 }
@@ -282,7 +284,7 @@ const NAME_MAPS = new Set(['properties', 'patternProperties', '$defs', 'definiti
 // $ref's target gone into before what waits. No cap but 2,000,000 places: at
 // 200,000 a 260,000-property schema's first property's $ref, or its last's,
 // was never followed, by the order of the walk)
-function subschemas(schema, refs, visit) {
+function subschemas(schema, refs, visit, any = false) {
   const stack = [[schema, schema]], first = [], seen = new Set(); let n = 0;
   while ((first.length || stack.length) && n++ < 2000000) {
     let [o, res] = first.length ? first.pop() : stack.pop();
@@ -291,12 +293,12 @@ function subschemas(schema, refs, visit) {
     if (!Array.isArray(o) && o !== schema && typeof o.$id === 'string') res = o;
     if (!Array.isArray(o) && visit(o, res)) return true;
     if (refs && !Array.isArray(o) && typeof o.$ref === 'string') { const to = refAt(schema, o.$ref, res); if (to && to[0] && typeof to[0] === 'object') first.push(to); }
-    for (const [, x, map] of childrenOf(o)) { if (refs && (map === '$defs' || map === 'definitions')) continue; stack.push([x, res]); }
+    for (const [, x, map] of childrenOf(o, any)) { if (refs && (map === '$defs' || map === 'definitions')) continue; stack.push([x, res]); }
   }
   return false;
 }
 function reachable(schema) { const out = []; subschemas(schema, true, (o, res) => { out.push([o, res]); return false; }); return out; }
-function schemaHas(schema, test) { return subschemas(schema, false, test); }
+function schemaHas(schema, test) { return subschemas(schema, false, test, true); } // (a draft-07 items array under additionalItems: its hint was lost)
 function hasRef(schema) { return schemaHas(schema, (o) => typeof o.$ref === 'string' || typeof o.$dynamicRef === 'string' || typeof o.$recursiveRef === 'string'); }
 function depthOf(v) { let max = 0; const st = [[v, 1]]; while (st.length) { const [o, d] = st.pop(); if (d > max) max = d; if (max >= 1000) return max; if (o && typeof o === 'object') for (const x of Object.values(o)) if (x && typeof x === 'object') st.push([x, d + 1]); } return max; }
 
