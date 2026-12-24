@@ -288,7 +288,7 @@ function keyAt(p) {
 let out = [], len = 0, maxLen = Infinity, minSpan = 16384;
 const put = (s) => {
   len += s.length;
-  if (len > maxLen) throw new Error(`YAML: as JSON, the document is too large -- past the ${maxLen >= 1048576 ? Math.round(maxLen / 1048576) + ' MB' : maxLen.toLocaleString('en') + ' char'} limit${/(^|\n)[^#\n]*\*[A-Za-z0-9_-]/.test(T) ? ' (an alias expanding?)' : ''}`);
+  if (len > maxLen) throw new Error(`YAML: as JSON, the document is too large — past the ${maxLen >= 1048576 ? Math.round(maxLen / 1048576) + ' MB' : maxLen.toLocaleString('en') + ' char'} limit${/(^|\n)[^#\n]*\*[A-Za-z0-9_-]/.test(T) ? ' (an alias expanding?)' : ''}`);
   out.push(s);
 };
 let cap = 0, S = null, E = null, K = null, nv = 0;

@@ -85,7 +85,7 @@ const FLOAT_TAG = { tag: 'tag:yaml.org,2002:float', default: true, test: /^[-+]?
 export function yamlDocument(Y, text, maxLen, opts) {
   try { return yamlDocument0(Y, text, maxLen, opts); } catch (err) {
     // (V8 and JavaScriptCore: a RangeError; Firefox: InternalError, too much recursion)
-    if ((err instanceof RangeError && /call stack/i.test(err.message)) || (err && err.name === 'InternalError' && /recursion/i.test(err.message))) throw new Error('YAML: nested too deeply to convert');
+    if ((err instanceof RangeError && /call stack/i.test(err.message)) || (err && err.name === 'InternalError' && /recursion/i.test(err.message))) throw new Error(`YAML: nested too deeply to convert (deeper than ${YAML_NEST} levels)`);
     throw err;
   }
 }
@@ -204,7 +204,7 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
   // (uniqueKeys: false -- the library checks each key against every one
   // before it, quadratic: duplicateKeys finds them in one pass, where the
   // library would)
-  if (nestBound(text) > YAML_NEST) throw new Error('YAML: nested too deeply to convert');
+  if (nestBound(text) > YAML_NEST) throw new Error(`YAML: nested too deeply to convert (deeper than ${YAML_NEST} levels)`);
   let docs = quiet(() => [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: false, keepSourceTokens: true, customTags: [FLOAT_TAG], prettyErrors: false })]);
   let dups = docs.map((d) => duplicateKeys(Y, d));
   // (the library's own check, where it orders them among other errors -- a
@@ -252,7 +252,7 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
   let len = 0;
   const put = (s) => {
     len += s.length;
-    if (len > maxLen) throw new Error(`YAML: as JSON, the document is too large -- past the ${maxLen >= 1048576 ? Math.round(maxLen / 1048576) + ' MB' : maxLen.toLocaleString('en') + ' char'} limit${/(^|\n)[^#\n]*\*[A-Za-z0-9_-]/.test(text) ? ' (an alias expanding?)' : ''}`);
+    if (len > maxLen) throw new Error(`YAML: as JSON, the document is too large — past the ${maxLen >= 1048576 ? Math.round(maxLen / 1048576) + ' MB' : maxLen.toLocaleString('en') + ' char'} limit${/(^|\n)[^#\n]*\*[A-Za-z0-9_-]/.test(text) ? ' (an alias expanding?)' : ''}`);
     out.push(s);
   };
   const S = [], E = [], K = [];

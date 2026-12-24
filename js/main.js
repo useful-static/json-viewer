@@ -828,7 +828,7 @@ function pushed() {
 // which must name nothing kept now)
 const ENTRY_RUN = Math.random().toString(36).slice(2, 10);
 const nextEntry = () => `${ENTRY_RUN}:${++entrySeq}`;
-const ENTRY_KEEP = 8, ENTRY_MAX = 8 * 1048576;
+const ENTRY_KEEP = 8, ENTRY_MAX = 8 * 1048576, ENTRY_HELD_MAX = 200 * 1048576; // (characters held for Back, all entries: some 400 MB)
 function keepShown() {
   flushView();
   if (!shownEntry || !state.rootDesc) return;
@@ -845,6 +845,14 @@ function keepShown() {
     for (const [id, e] of entryDocs) if (!e.dirty) { drop = id; break; }
     if (drop == null) break;
     entryDocs.delete(drop);
+  }
+  // (edited ones too past a total: four 50 MB edits, New after each, held
+  // 288 MB and grew on -- the oldest let go first, and said, not the one
+  // just left)
+  const held = () => { let n = 0; for (const e of entryDocs.values()) n += e.text.length + (e.orig ? e.orig.length : 0); return n; };
+  while (held() > ENTRY_HELD_MAX && entryDocs.size > 1) {
+    const [id, e] = entryDocs.entries().next().value; if (id === shownEntry) break;
+    entryDocs.delete(id); if (e.dirty) tell(`the edits of ${plainName(e.name) || 'an earlier document'} are no longer kept for Back — too much held (Download or the shelf keeps a copy)`, 10000);
   }
 }
 async function loadText1(text, opts) {

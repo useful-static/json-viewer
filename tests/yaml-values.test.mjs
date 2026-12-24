@@ -12,7 +12,7 @@ test('a 1.1 timestamp is its text as written, and !!binary its base64', () => {
 });
 
 test('collections nested past the library\'s stack: said, not a RangeError', () => {
-  assert.throws(() => yamlDocument(Y, 'a: ' + '['.repeat(20000) + ']'.repeat(20000) + '\n'), /^Error: YAML: nested too deeply to convert$/);
+  assert.throws(() => yamlDocument(Y, 'a: ' + '['.repeat(20000) + ']'.repeat(20000) + '\n'), /^Error: YAML: nested too deeply to convert \(deeper than \d+ levels\)$/);
 });
 
 test('a 1.1 timestamp as a key is its text as written too', () => {
