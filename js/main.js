@@ -283,7 +283,7 @@ function rememberMode(read) { try { localStorage.setItem(MODE_KEY, read ? 'read'
 function onEditClick() { if (!state.editMode && $('viewer').hidden && loading) return; /* (during a load on the start page: nothing -- the mode was kept as Edit's) */ rememberMode(state.editMode); toggleEdit(true); }
 let entering = false; // an editor is being created: a second enter must not make another
 let yamlChecking = -1; // (the loadGen a YAML check is out for)
-let lastPanelFocus = null; document.addEventListener('focusin', (e) => { const p = e.target.closest && e.target.closest('.panel'); if (p && p.id !== 'helpbox') lastPanelFocus = e.target; }); // (where the focus was in a panel: Help closed over it returns there)
+let lastPanelFocus = null; document.addEventListener('focusin', (e) => { const p = e.target.closest && e.target.closest('.panel'); if (p && p.id !== 'helpbox') lastPanelFocus = e.target; else if (!p && e.target.id !== 'help') lastPanelFocus = null; }); /* (left for the tree or the page: forgotten -- Help then sent the focus back into a panel left before it) */ // (where the focus was in a panel: Help closed over it returns there)
 let yamlNoted = -1; // (the loadGen the read-only notice was said for)
 // (its size in bytes, as the status bar says it: 4M CJK characters, 12 MB, opened in an editor said to hold 10 MB)
 const docBytes = () => (state.stats && state.stats.bytes != null ? state.stats.bytes : state.len);

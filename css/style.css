@@ -169,8 +169,7 @@ button.selpath:hover { text-decoration: underline; }
 @media (max-width: 600px) { .statusbar { flex-wrap: wrap; row-gap: 2px; } .selpath { flex: 1 1 100%; } .status { margin-left: 0; } }
 
 .lint { border-bottom: 1px solid var(--line); background: var(--pane); max-height: min(160px, 25vh); overflow: auto; } /* (at 400% zoom 160 px of 208 left the code 0 high) */
-.lint.editing { height: clamp(min(44px, 19vh), 15vh, 76px); max-height: none; } /* (15vh: at 400% zoom 25vh left the code two lines; 44px: one problem's row whole) */ /* (editing: one height, three rows -- each problem's row moved the text as it was typed) */
-.lint.editing:has(.lint-note) { height: clamp(min(44px, 12vh), 15vh, 76px); } /* (min(44px, 19vh): one problem's row whole, no scrollbar at 400% zoom; "no problems" alone, less -- the code pane had 28 px) */
+.lint.editing { height: clamp(min(44px, 19vh), 15vh, 76px); max-height: none; } /* (min(44px, 19vh): at 400% zoom one problem's row whole, no scrollbar; one height with or without problems -- two moved the code 8 px each time) */ /* (15vh: at 400% zoom 25vh left the code two lines; 44px: one problem's row whole) */ /* (editing: one height, three rows -- each problem's row moved the text as it was typed) */
 .lint ul { margin: 0; padding: 6px 12px; list-style: none; }
 .lint li { cursor: pointer; padding: 2px 0; font-size: 13px; }
 .lint-error { color: var(--err); } .lint-warning { color: var(--warn); }

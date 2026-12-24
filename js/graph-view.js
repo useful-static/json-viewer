@@ -200,8 +200,9 @@ export function createGraph(container, opts = {}) {
       if (n.preview !== undefined && cellsOf(head) < MAX_CHARS - 4) { /* (room for some of it: a bare "…" was all of the value) */
         const v = document.createElementNS('http://www.w3.org/2000/svg', 'tspan');
         v.setAttribute('class', 'graph-val');
-        v.textContent = ' ' + cutCells(n.type === 'string' ? shownStr(n.preview) : String(n.preview), MAX_CHARS - cellsOf(head) - 1);
-        if (!/^ "?…$/.test(v.textContent)) text.append(v); // (a mark cut back to nothing -- "<U+0000>" -- left a bare "…": not shown)
+        const full = n.type === 'string' ? shownStr(n.preview) : String(n.preview), cut = cutCells(full, MAX_CHARS - cellsOf(head) - 1);
+        v.textContent = ' ' + cut;
+        if (cut === full || !/^"?…$/.test(cut)) text.append(v); // (cut to nothing -- a mark cut through -- not shown; a value that is "…" itself, shown) // (a mark cut back to nothing -- "<U+0000>" -- left a bare "…": not shown)
       }
       const tip = document.createElementNS('http://www.w3.org/2000/svg', 'title');
       // (its type said: "s: 1" and "n: 1" were one to a reader; children not drawn said)
