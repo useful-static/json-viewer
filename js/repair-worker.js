@@ -94,17 +94,22 @@ export function topValues(text) {
 // repairer made them strings ("0x1F"), a type changed, said only "repaired".
 // Outside strings and comments only (the CLOSE table's quotes); a big one
 // exactly (BigInt). n: how many were written.
+const HEX = /([-+]?)0[xX]([0-9a-fA-F]+)(?![\w.$])/y;
 export function hexToDecimal(text) {
-  let out = '', i = 0, n = 0, last = 0; const len = text.length;
+  let out = '', i = 0, n = 0, last = 0, prev = ''; const len = text.length; // (prev: the last character outside strings and comments, not a space)
   while (i < len) {
     const c = text[i];
-    if (CLOSE[c]) { const q = CLOSE[c]; let j = i + 1; for (; j < len && !q.includes(text[j]); j++) if (text[j] === '\\') j++; if (j < len || c === '"' || c === '`') { i = j + 1; continue; } i++; continue; }
+    if (CLOSE[c]) { const q = CLOSE[c]; let j = i + 1; for (; j < len && !q.includes(text[j]); j++) if (text[j] === '\\') j++; if (j < len || c === '"' || c === '`') { i = j + 1; prev = '"'; continue; } i++; prev = c; continue; }
     if (c === '/' && text[i + 1] === '/') { const e = text.indexOf('\n', i); i = e < 0 ? len : e; continue; }
     if (c === '/' && text[i + 1] === '*') { const e = text.indexOf('*/', i + 2); i = e < 0 ? len : e + 2; continue; }
-    if ((c === '0' || ((c === '-' || c === '+') && text[i + 1] === '0')) && !/[\w.$]/.test(text[i - 1] || '')) {
-      const m = /^([-+]?)0[xX]([0-9a-fA-F]+)(?![\w.])/.exec(text.slice(i, i + 80));
-      if (m) { const v = BigInt('0x' + m[2]); out += text.slice(last, i) + (m[1] === '-' && v !== 0n ? '-' : '') + v.toString(); i += m[0].length; last = i; n++; continue; }
+    // (a value only: after [ , : or the start, and before , ] } a comment or the end --
+    // "call 0x10 now" unquoted, and a key 0x1, were rewritten; the whole run of digits,
+    // not 80 characters of it: a 100-digit one was cut and written wrong)
+    if ((c === '0' || ((c === '-' || c === '+') && text[i + 1] === '0')) && (prev === '' || '[,:'.includes(prev))) {
+      HEX.lastIndex = i; const m = HEX.exec(text);
+      if (m && /^\s*(?:$|[,\]}]|\/[/*])/.test(text.slice(HEX.lastIndex, HEX.lastIndex + 200))) { const v = BigInt('0x' + m[2]); out += text.slice(last, i) + (m[1] === '-' && v !== 0n ? '-' : '') + v.toString(); i = HEX.lastIndex; last = i; n++; prev = '0'; continue; }
     }
+    if (!/\s/.test(c)) prev = c;
     i++;
   }
   return { text: n ? out + text.slice(last) : text, n };

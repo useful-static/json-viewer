@@ -103,7 +103,7 @@ let code = null;
 // (a timing mark kept once by name, the last: each load added its own, and
 // a long session held thousands)
 const mark = (name) => { performance.clearMarks(name); performance.mark(name); };
-const tree = createTree($('tree'), { query, onSelect: (parts, desc) => selectNode(parts, desc), onNoMatch: (w, unseen) => { if (w == null) { announcing.delete('typeahead'); return; } announce(`no key starting with “${w}”${unseen ? ' among the rows looked at — Search (Ctrl+F) finds any' : ''}`, { key: 'typeahead' }); } }); // (null: a row found after -- the queued "no key" dropped, not said over the match)
+const tree = createTree($('tree'), { query, onSelect: (parts, desc) => selectNode(parts, desc), onNoMatch: (w, unseen) => { if (w == null) { announcing.delete('typeahead'); return; } announce(`no key starting with “${w}”${unseen ? ' among the rows looked at — Search (Ctrl+F) finds any' : ''}`, { key: 'typeahead', ms: 750 }); } }); /* (750: after the burst's 700 ms, the whole of it said once) */ // (null: a row found after -- the queued "no key" dropped, not said over the match)
 // (a cell picked: the member, or its row when it holds a container or is none
 // -- the table kept on this array while the tree selects it)
 let tablePick = null;
@@ -531,7 +531,7 @@ const toLF = (t) => t.replace(/\r\n?/g, '\n');
 const FETCHING = 'fetching… (Esc stops it)';
 let loadStoppable = false;
 // (the encoding note as the load writes it, alone or after "— ": "2 items dropped: not UTF-8: n.json opened" was hidden)
-const ENC_NOTE = /(?:^|— )not (?:UTF-8: read as \S+ — Download saves it as UTF-8|valid UTF-8: [\d,.\s]+ bad bytes? shown as �)/;
+const ENC_NOTE = /(?:^|— )not (?:UTF-8: read as \S+ — Download saves it as UTF-8|valid UTF-8: \S+(?: \S+)? bad bytes? shown as �)/; // (any locale's count: de-CH writes 1'500)
 let repairUndone = false; // (a Repair or Replace undone: its text is not in the editor's history -- Redo said so, not "undone" left standing)
 function applyParsed(res, text, opts = {}) {
   // (the text as it came, its line ends -- CRLF, mixed, a lone CR -- and a
@@ -1308,7 +1308,7 @@ async function formatOnce(minify) {
   // would format the new one -- a text with syntax errors, its values lost)
   if (loading) { tell('wait for the document to load'); return; }
   if (!state.rootDesc) return;
-  if (state.hasError && !(state.kind === 'yaml' && !minify && yamlValuesOnly())) { tell(fixFirst()); return; } // (a YAML .inf is valid YAML: formatted as YAML, kept -- it was refused, fixable only by changing the data)
+  if (state.hasError && !(!minify && yamlInfOnly())) { tell(fixFirst()); return; } // (a YAML .inf is valid YAML: formatted as YAML, kept -- it was refused, fixable only by changing the data)
   // (its parts, not its path: which of a repeated key is selected)
   const keepParts = state.selectedPath !== null ? state.selectedParts : null;
   const what = minify ? 'minifying…' : 'formatting…';
@@ -1350,7 +1350,7 @@ async function formatOnce(minify) {
     if (tries === 3) { tell('the text changed while formatting; format again'); await sendEdits(); return; }
     await sendEdits();
     if (gen !== loadGen) return;
-    if (state.hasError) { tell(fixFirst()); return; }
+    if (state.hasError && !(!minify && yamlInfOnly())) { tell(fixFirst()); return; } // (as the first check: a .inf was refused here, typed during the Format)
     try { res = await format({ minify, indent: 2 }); } catch (err) { tell(err.message); return; }
     if (gen !== loadGen) return;
   }
@@ -1660,7 +1660,7 @@ async function doExportYaml() {
   if (!haveDoc()) return;
   await flushEdits(); // export the text as typed
   if (!state.rootDesc) return;
-  if (state.hasError && !(state.kind === 'yaml' && yamlValuesOnly())) { tell('fix the problems listed before exporting'); return; } // (a YAML .inf: exported as null, said with the notes)
+  if (state.hasError && !yamlInfOnly()) { tell('fix the problems listed before exporting'); return; } // (a YAML .inf: exported as null, said with the notes)
   let res;
   if (state.kind === 'yaml') {
     try { res = await work('writing JSON…', 'json', { notes: true }); } catch (err) { tell(err.message); return; }
@@ -1668,7 +1668,7 @@ async function doExportYaml() {
     const notes = [];
     if (res.documents > 1) notes.push(`its ${res.documents.toLocaleString()} documents are one array`);
     if (res.comments) notes.push('comments are left out (JSON has none)');
-    if (state.hasError) notes.push('the problems listed are written as the converter reads them (.inf and .nan as null, a repeated key its last value)'); // (exported now, not refused: said)
+    if (state.hasError) notes.push('.inf and .nan are written as null (JSON has no infinity or NaN)'); // (exported now, not refused: said)
     const warns = (state.errors || []).filter((e) => e.severity === 'warning').length;
     if (warns) notes.push(warns === 1 ? 'a warning in Problems applies to it' : `${warns.toLocaleString()} warnings in Problems apply to it`);
     saveAs(res.text, 'application/json', docBase() + '.json', notes.length ? `saved as ${docBase()}.json — ${notes.join('; ')}` : undefined, 8000); // (one message: "saved as x.json — saved as x.json — …")
@@ -2287,6 +2287,9 @@ let jqWorker = null, jqSeq = 0, jqStop = null, transformSeq = 0;
 // (a YAML document whose every error is of a value -- a repeated key, a .inf,
 // a map as a key, an alias JSON cannot hold -- read as the converter reads it;
 // a syntax error's guess ("c": null for "{c") refused, as JSON's is)
+// (Format and Export JSON: a .inf or .nan only -- valid YAML, null in JSON, said. A repeated key
+// was exported twice in one object, an alias to no anchor said in the library's words: refused)
+const yamlInfOnly = () => yamlValuesOnly() && state.errors.every((e) => e.severity !== 'error' || /^[-+]?\.(?:inf|nan)\b/i.test(String(e.message)));
 function yamlValuesOnly() {
   if (state.kind !== 'yaml' || (state.errorsTotal ?? 0) > state.errors.length) return false;
   return state.errors.every((e) => e.severity !== 'error' || YAML_VALUE_ERR.test(String(e.message)));

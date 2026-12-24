@@ -53,4 +53,8 @@ test('hex numbers written in decimal, outside strings and comments', () => {
   assert.deepEqual(hexToDecimal('{"a": 0x1F, "b": -0xff, "c": "0x10", d: +0X0A}'), { text: '{"a": 31, "b": -255, "c": "0x10", d: 10}', n: 3 });
   assert.deepEqual(hexToDecimal('[0x10, // 0x20\n 0xFFFFFFFFFFFFFFFFFF]'), { text: '[16, // 0x20\n 4722366482869645213695]', n: 2 });
   assert.equal(hexToDecimal('{"x0x1":1, "y": 10x1}').n, 0);
+  assert.equal(hexToDecimal('{msg: call 0x10 now, k: 1,}').n, 0);
+  assert.equal(hexToDecimal('{0x1: "a", b: 2,}').n, 0);
+  const big = '1'.repeat(100);
+  assert.equal(hexToDecimal(`[0x${big}, 1]`).text, `[${BigInt('0x' + big)}, 1]`);
 });
