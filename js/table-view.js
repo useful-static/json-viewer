@@ -305,6 +305,8 @@ export function createTable(container, opts = {}) {
           c.style.gridColumnStart = String(j + 1);
           c.style.gridRowStart = '1';
           c.textContent = cell;
+          // (said in words: "[2]" read as brackets, a missing member as blank -- a string of that look is quoted, so these are never one)
+          { const m = /^([[{])(\d+)[\]}]$/.exec(cell); if (m) c.setAttribute('aria-label', m[1] === '{' ? `object, ${m[2]} ${m[2] === '1' ? 'key' : 'keys'}` : `array, ${m[2]} ${m[2] === '1' ? 'item' : 'items'}`); else if (cell === '') c.setAttribute('aria-label', 'no such member'); }
           c.title = cell; /* (cut as shown; Enter or Ctrl+C gives the whole value) */
           cells.push(c);
         }
