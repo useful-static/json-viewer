@@ -694,11 +694,15 @@ function focusLoaded(text = null) {
   if (a && a.id === 'paste' && a.value.trim() && (text == null || a.value.trim() !== text.trim())) return;
   for (const id of ['tree', 'code']) { const el = $(id); if (el && el.getClientRects().length && !el.closest('[hidden]')) { el.focus(); return; } }
 }
+// (a document open: no Stop beside the fetch -- Escape stops it, said in the toast; only New cancelled it, closing the document)
+const FETCHING = 'fetching… (Esc stops it)';
+let loadStoppable = false;
 function loadBusy(label, stoppable = false) {
+  loadStoppable = stoppable;
   $('status').setAttribute('aria-live', 'polite');
   const d1 = busyAfter($('status'), label, 150, $('loadbar'));
   const d2 = !$('empty') || $('empty').hidden ? () => {} : ($('emptystop').hidden = !stoppable, busyAfter($('emptybusytext'), label, 150));
-  const done = () => { d1(); d2(); $('emptystop').hidden = true; if (loadDone === done) loadDone = null; };
+  const done = () => { d1(); d2(); $('emptystop').hidden = true; if (loadDone === done) { loadDone = null; loadStoppable = false; } };
   loadDone = done;
   return done;
 }
@@ -1026,8 +1030,9 @@ async function loadBytes1(src, opts, failed) {
   // shown unasked -- an open redirect anywhere walked past the ask-first card)
   if (res.finalUrl && opts.fromLink) {
     const host = localTarget(res.finalUrl, location.href);
-    if (host) { hideTell('fetching…'); askLocal(host, res.finalUrl, opts.path, true); return false; }
+    if (host) { hideTell(FETCHING); askLocal(host, res.finalUrl, opts.path, true); return false; }
   }
+  { const t = $('tell'); if (!t.hidden && /^not (valid )?UTF-8: /.test(t.textContent)) t.hidden = true; } // (the last document's encoding note stayed over this one)
   applyParsed(res, res.text, opts);
   focusLoaded(); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ const encNote = res.encoding === 'utf-8' ? `not valid UTF-8: ${res.badBytes.toLocaleString()} bad byte${res.badBytes === 1 ? '' : 's'} shown as �` : res.encoding ? `not UTF-8: read as ${res.encoding} — Download saves it as UTF-8` : '';
   if (res.from) toldFrom(res.from, encNote);
@@ -1052,6 +1057,19 @@ function openFile(file) {
 }
 // selectPath: ?path=, the node to select once it is open
 // fromLink: the page's own ?src= (asked first if it leads into this network)
+// a link's password out of the address (?src=, #src=): refused before any
+// request, the message masks it -- the address bar and history kept it whole
+function scrubPassword(abs) {
+  try {
+    if (!new URL(abs).password) return;
+    const here = new URL(location.href);
+    const clean = (params) => { let changed = false; for (const k of ['src', 'url']) { const v = params.get(k); if (!v) continue; try { const w = new URL(v, location.href); if (w.password) { w.password = ''; params.set(k, w.href); changed = true; } } catch { /* (no URL: left) */ } } return changed; };
+    const q = here.searchParams, h = new URLSearchParams(here.hash.slice(1));
+    const cq = clean(q), ch = here.hash.length > 1 && clean(h);
+    if (ch) here.hash = h.toString();
+    if (cq || ch) history.replaceState(history.state, '', here.href);
+  } catch { /* (an address no URL: nothing to take out) */ }
+}
 function loadUrl(url, selectPath = null, fromLink = false) {
   const nav = navLoad; // (Back's: the address is this one's -- read before the load takes it)
   if (!url) { navLoad = false; return; }
@@ -1069,12 +1087,14 @@ function loadUrl(url, selectPath = null, fromLink = false) {
   }
   // (a data: link is the document itself, in the address: ?src=data:... sent it to the page's server on every open -- refused, as a share link keeps it in the fragment)
   if (/^data:/i.test(abs)) { navLoad = false; if (nav && state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); } shareFail('a data: link is not opened here — it puts the document in the address, which goes to the server; Share makes a link that keeps it in the #fragment'); return; }
-  if ($('empty').hidden) tell('fetching…'); // (the start page says it beside Stop) (after the data: refusal: said, then left in the status region)
+  if ($('empty').hidden) tell(FETCHING); // (the start page says it beside Stop) (after the data: refusal: said, then left in the status region)
   const path = new URL(abs).pathname.replace(/\.gz$/i, ''), yaml = isYamlName(path), csv = !yaml && csvDelimiterOfName(path);
   // (a path that says nothing of its kind: the server's type, else the text)
   return loadBytes({ url: abs, yaml, csv, sniff: !yaml && !csv && !/\.(json|jsonc|json5|geojson)$/i.test(path) }, { name: url, nameUrl: true, path: selectPath, fromLink }, async (err) => {
     if (/^cancelled:/.test(err.message)) return null; // (another document opened: no failure card for this one)
-    if (err.message === 'stopped') { hideTell('fetching…'); tell('stopped — nothing was opened'); return ''; } // (Stop pressed: no failure card)
+    scrubPassword(abs); // (refused, a password in it: kept in the address bar and history -- taken out)
+    if (err.message === 'stopped') { hideTell(FETCHING); tell('stopped — nothing was opened'); return ''; } // (Stop pressed: no failure card)
+    if (/^not a text file/.test(err.message) && !state.rootDesc) { $('empty').hidden = false; $('urlwarn').hidden = false; $('urlwarn').textContent = `could not open ${abs}: ${err.message}`; hideTell(FETCHING); return ''; } // (on the start page's card, as a 404 is: a 10 s toast over an empty page, then nothing)
     if (/^(YAML|CSV|JSON Lines|not a text file)/.test(err.message)) return err.message;
     // A blocked read stays on the empty card. The status line hides after 4 s.
     // (a document open: asked for over it, it stays, and the failure is said;
@@ -1086,9 +1106,9 @@ function loadUrl(url, selectPath = null, fromLink = false) {
     $('urlwarn').hidden = false;
     $('urlwarn').textContent = await urlFailText(abs, err);
     $('urlwarn').scrollIntoView({ block: 'nearest' }); // (above the URL box: on a phone scrolled down to it, off the screen -- nothing seen to happen)
-    hideTell('fetching…'); // (said on the card: the toast stayed past 60 s)
+    hideTell(FETCHING); // (said on the card: the toast stayed past 60 s)
     return '';
-  }).then((ok) => { if (ok) { pageUrl(url, selectPath); hideTell('fetching…'); } return ok; }); // (the toast hidden on success too: it stayed 4 s over the opened document)
+  }).then((ok) => { if (ok) { pageUrl(url, selectPath); hideTell(FETCHING); } return ok; }); // (the toast hidden on success too: it stayed 4 s over the opened document)
 }
 // A link's ?src= at this device or its local network: asked first, on the
 // empty page's card. (Opened unasked, a link made the visitor's browser send a
@@ -1710,6 +1730,7 @@ async function doShare() {
 }
 function newDoc() {
   pasteTyped = false;
+  hideTell(FETCHING); // (a fetch New cancelled: its toast stayed over the start page)
   $('urlwarn').hidden = true; // (a bad link's card stayed on New's start page; a card wanted after -- not kept, ask first -- is set after this)
   // (a Format or Repair still running is of the document cleared: it must not
   // put that document back; nor may Share/Schema/Validate read it)
@@ -2843,6 +2864,8 @@ const fromPage = (e) => dragInside && !(e.dataTransfer && [...e.dataTransfer.typ
 window.addEventListener('dragover', (e) => { if (fromPage(e)) return; dragInside = false; e.preventDefault(); $('drop').hidden = false; });
 for (const t of ['pointermove', 'pointerdown', 'keydown']) window.addEventListener(t, () => { if (!$('drop').hidden) $('drop').hidden = true; }, true);
 window.addEventListener('dragleave', (e) => { if (e.relatedTarget === null) $('drop').hidden = true; });
+// the first dropped item that is a file (null: folders only), as a drop on the page reads it
+function firstFile(dt) { const fl = dt.files, its = dt.items ? [...dt.items] : []; if (!fl.length) return undefined; if (its.length !== fl.length) return fl[0]; const i = its.findIndex((it) => { const en = it.webkitGetAsEntry && it.webkitGetAsEntry(); return !en || en.isFile; }); return i < 0 ? null : fl[i]; }
 window.addEventListener('drop', (e) => {
   if (fromPage(e)) { dragInside = false; return; }
   // (onto the editor itself, the cover not up: the editor put it in -- in twice, this too)
@@ -2872,7 +2895,8 @@ window.addEventListener('drop', (e) => {
   // (onto the diff box: the second document -- it opened as the document, over the one shown)
   const db = $('difftext');
   if (db && !db.closest('[hidden]') && document.elementsFromPoint(e.clientX, e.clientY).includes(db)) {
-    const f = e.dataTransfer.files[0], dropped = e.dataTransfer.getData('text/plain');
+    const f = firstFile(e.dataTransfer), dropped = e.dataTransfer.getData('text/plain');
+    if (f === null) { tell('a folder cannot be read — drop a file'); return; } // ("Comparing against folder", then the browser's raw error)
     if (f) { const more = e.dataTransfer.files.length - 1; setDiffOther({ file: f }, `${f.name} · ${fmtBytes(f.size)}`, true); if (more) tell(`compared with ${f.name} — the first of ${more + 1} files dropped`); runDiff(); return; }
     if (dropped) { db.value = dropped; db.dispatchEvent(new Event('input', { bubbles: true })); db.focus(); return; }
     tell('drop a file or text on the box to compare against it'); return;
@@ -2880,7 +2904,8 @@ window.addEventListener('drop', (e) => {
   // (onto the schema box: into it -- it opened as the document, over the one shown)
   const sb = $('validatetext');
   if (sb && !sb.closest('[hidden]') && document.elementsFromPoint(e.clientX, e.clientY).includes(sb)) {
-    const f = e.dataTransfer.files[0], dropped = e.dataTransfer.getData('text/plain');
+    const f = firstFile(e.dataTransfer), dropped = e.dataTransfer.getData('text/plain');
+    if (f === null) { tell('a folder cannot be read — drop a file'); return; } // ("Comparing against folder", then the browser's raw error)
     // (a schema is text: an image's bytes went into the box; a link alone emptied it; a 30 MB file took 12 s)
     if (f) {
       if (f.type && !/^text\/|json|yaml/i.test(f.type)) { tell(`not a schema: ${f.name} is ${f.type}`); return; }
@@ -2995,6 +3020,7 @@ window.addEventListener('keydown', (e) => {
     // what opened it -- one Escape closed both, the focus to the tree)
     if (!$('helpbox').hidden) { closePanel('helpbox'); return; }
     const inPanel = Object.keys(PANEL_BUTTON).find((id) => $(id).contains(document.activeElement));
+    if (loadStoppable && loadDone && !inPanel) { worker.postMessage({ cmd: 'abortFetch', why: 'stopped' }); loadStoppable = false; return; } // (a link fetching over an open document: stopped, as the start page's Stop does)
     // (a repair stops from outside the panels -- after a menu, Help, the
     // editor's find bar: those close first, as before it ran)
     // (a jq run stops with its panel: its Stop was in it)

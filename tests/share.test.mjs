@@ -104,3 +104,11 @@ test('decodeShare: a link whose text is past the limit is refused as it inflates
   for (const buf of [Buffer.alloc(1001, 0x61), Buffer.from('€'.repeat(1001)), Buffer.alloc(1001, 0x80)])
     await assert.rejects(decodeShare(link(buf), 1000), /too large/);
 });
+
+test('a share link with letters percent-encoded reads as the same link', async () => {
+  const text = '{"a": [1, 2, "wx-y_z"]}';
+  const payload = await encodeShare(text);
+  const enc = [...payload].map((c, i) => (i > 0 && i % 3 === 0 ? '%' + c.charCodeAt(0).toString(16).padStart(2, '0') : c)).join('');
+  assert.equal(await decodeShare(enc), text);
+  await assert.rejects(() => decodeShare(payload.slice(0, 5) + '%2F' + payload.slice(5)), /damaged/);
+});

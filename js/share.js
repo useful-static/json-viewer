@@ -156,6 +156,9 @@ export async function decodeShare(payload, maxLen = Infinity, info = null) {
   // (white space -- a chat app wrapping the link, a space pasted in, %20 as
   // location.hash keeps it -- dropped, before the marker too)
   payload = String(payload || '').replace(/%(?:20|0[9AaDd])|\s+/g, '');
+  // (a letter, digit, - or _ percent-encoded -- %77 for w, as some apps write a
+  // link -- is the same link: read as the character, not "damaged")
+  payload = payload.replace(/%([0-9A-Fa-f]{2})/g, (m, h) => { const c = String.fromCharCode(parseInt(h, 16)); return /[A-Za-z0-9\-_]/.test(c) ? c : m; });
   if (!payload) throw new Error('empty share payload');
   const marker = payload[0];
   // (white space -- a chat app wrapping the link -- dropped; any other
