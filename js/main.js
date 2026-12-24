@@ -1982,8 +1982,11 @@ function showFrom(panel, parts) {
   const picked = tree.select(parts), my = ++showSeq; // (async: the row measured once it is the one selected -- the one before was, the dialog closed over nothing or left over the node)
   // (700 px: the dialogs' narrow layout's own width -- at 601-700 it stayed over the node; said, not a toast over the status path)
   // (wider: closed too when it covers the row -- Diff's centred dialog over the node it selected, a band's edge seen)
-  if (!matchMedia('(max-width: 700px)').matches) { Promise.resolve(picked).then(() => requestAnimationFrame(() => { if (my !== showSeq) return; const row = $('tree').querySelector('[aria-selected="true"]'); if ($(panel).hidden || !row) return; const a = row.getBoundingClientRect(), b = $(panel).getBoundingClientRect(); if (a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right) { $(panel).hidden = true; syncPressed(); $('tree').focus(); announce('shown in the document — its list is kept: open it again for the next'); } })).catch(() => {}); return; }
-  if (!$(panel).hidden) { $(panel).hidden = true; syncPressed(); $(state.tableView ? 'tablepane' : state.graphView ? 'graphpane' : 'tree').focus(); announce('shown in the document — its list is kept: open it again for the next'); }
+  // (a path the document no longer holds -- edited since the list: the panel kept and that said; the top was selected, unsaid)
+  const gone = () => { const m = 'not in the document now — it was edited since this list was made'; tell(m); announce(m); };
+  if (!matchMedia('(max-width: 700px)').matches) { Promise.resolve(picked).then((d) => { if (d == null) { if (my === showSeq) gone(); return; } requestAnimationFrame(() => { if (my !== showSeq) return; const row = $('tree').querySelector('[aria-selected="true"]'); if ($(panel).hidden || !row) return; const a = row.getBoundingClientRect(), b = $(panel).getBoundingClientRect(); if (a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right) { $(panel).hidden = true; syncPressed(); $('tree').focus(); announce('shown in the document — its list is kept: open it again for the next'); } }); }).catch(() => {}); return; }
+  const close = () => { if (!$(panel).hidden) { $(panel).hidden = true; syncPressed(); $(state.tableView ? 'tablepane' : state.graphView ? 'graphpane' : 'tree').focus(); announce('shown in the document — its list is kept: open it again for the next'); } };
+  Promise.resolve(picked).then((d) => { if (my !== showSeq) return; if (d == null) gone(); else close(); }, close);
 }
 // (a listbox only while it holds options: "✓ valid" or a failure alone in one was a listbox of nothing)
 function listRole(box) { box.setAttribute('role', box.querySelector('li[role="option"]') ? 'listbox' : 'list'); }
@@ -2594,6 +2597,7 @@ async function runDiff() {
   const askedOther = diffOther, askedText = $('difftext').value; // (typed during the run: its list marked once shown)
   if (loading) { tell('wait for the document to load, then diff'); return; } // (it said "paste a second document")
   if ((!req.otherFile && !req.otherText) || !state.rootDesc) { tell('paste a second document to diff against'); return; }
+  hideTell('paste a second document to diff against'); hideTell('wait for the document to load, then diff'); // (a toast of an earlier try -- "paste a second document" -- stood 10 s over the result)
   await flushEdits(); // (the worker compares its copy)
   // (this document with syntax errors: its tree is a guess -- "~ $.b[2]: null → 3" was of it, unsaid)
   if (my !== diffSeq) return; // (a later run since: its list, not this one's too)
@@ -2609,7 +2613,8 @@ async function runDiff() {
   box.append(fineLi(r.more ? `more than ${r.changes.length.toLocaleString()} changes (the first ${r.changes.length.toLocaleString()} found)` : `${r.changes.length.toLocaleString()} change${r.changes.length === 1 ? '' : 's'}`));
   // (its caveats with it: "0 changes" was heard for null against .inf, the note that made it so only shown)
   // (no brackets read out; and the second document's caveat as general as its cause -- an alias or a map key was heard as ".inf … compared as null")
-  announce([box.lastChild.textContent, state.hasError ? YAML_GUESS.slice(1, -1) : '', r.otherGuess ? 'the second document holds what JSON cannot, compared as the converter reads it' : ''].filter(Boolean).join(' — '));
+  // (the count and every note said once they are in -- the first 300 listed, a repeated key, arrays by position were shown only)
+  if (r.otherAs) box.append(fineLi(`the second document was read as ${r.otherAs} and compared as JSON, keys in any order`));
   if (state.hasError) box.append(fineLi(YAML_GUESS));
   if (r.otherGuess) box.append(fineLi('the second document holds what JSON cannot (a .inf, -.inf or .nan, a merge, a recursive alias): compared as the converter reads it — .inf, -.inf and .nan each as null, so they compare equal to one another')); // ("the problems listed": the second document's are listed nowhere) // (a YAML .inf compared as its null, as jq reads it -- either document's)
   // (a repeated key: its last value compared -- {"a":1,"a":2} against {"a":2} was "0 changes", unsaid)
@@ -2653,6 +2658,8 @@ async function runDiff() {
   }
   // (one Tab stop for the list, the arrows within it: 300 rows were 300 Tabs to the next control)
   rovingRows([...box.querySelectorAll('li[role="option"]')]); listRole(box);
+  // (no brackets read out; and the second document's caveat as general as its cause -- an alias or a map key was heard as ".inf … compared as null")
+  announce([...box.querySelectorAll('li.sr-none')].map((li) => li === box.firstChild || !li.textContent.startsWith('(') ? li.textContent : li.textContent.slice(1, -1)).map((t) => (/^the second document holds what JSON cannot/.test(t) ? 'the second document holds what JSON cannot, compared as the converter reads it' : t)).join(' — '));
   if (diffOther !== askedOther || $('difftext').value !== askedText) markDiffStale();
 }
 function toggleGraph() {
@@ -2873,6 +2880,7 @@ $('difftext').addEventListener('paste', (e) => {
   e.preventDefault(); e.stopPropagation(); // (not into the box, nor the page's paste-to-open)
   setDiffOther({ text: t }, `the pasted ${fmtBytes(t.length)}`);
 });
+$('difftext').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) { e.preventDefault(); $('diffgo').click(); } }); // (as the paste box's: nothing ran)
 $('difftext').addEventListener('input', () => {
   if (diffOther) setDiffOther(null);
   // (a list of the text before: marked, as a document's edit marks it)

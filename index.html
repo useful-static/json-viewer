@@ -169,7 +169,7 @@
     <tr><td>Ctrl/Cmd + S</td><td>Download</td></tr>
     <tr><td>Ctrl/Cmd + Shift + M</td><td>Minify</td></tr>
     <tr><td>Ctrl/Cmd + Shift + C</td><td>Copy text</td></tr>
-    <tr><td>Ctrl/Cmd + Enter</td><td>View pasted text</td></tr>
+    <tr><td>Ctrl/Cmd + Enter</td><td>View pasted text; in the Diff box, Diff</td></tr>
     <tr><td>Esc</td><td>Close panels</td></tr>
     <tr><td>?</td><td>This help · <a href="/help/">how-to guides</a></td></tr>
     <tr><td>Editor Ctrl + Alt + G</td><td>Go to a line (or line:column, the column counted from 0; Problems counts from 1); Mac: Cmd + Alt + G</td></tr>
@@ -223,7 +223,7 @@
   <textarea id="difftext" class="schemata" placeholder="Paste the second document (JSON or YAML)…" spellcheck="false"></textarea>
   <p id="diffsource" class="fine" hidden></p>
   <div class="emptyrow"><button id="diffgo" class="primary">Diff</button><button id="difffile">Compare with a file…</button></div>
-  <input id="difffilein" type="file" accept=".json,.geojson,.jsonl,.ndjson,.gz,.yaml,.yml,.csv,.tsv,application/json,application/geo+json,application/gzip,application/yaml,text/yaml,text/csv,text/tab-separated-values,text/plain" hidden>
+  <input id="difffilein" type="file" accept=".json,.geojson,.jsonl,.ndjson,.jsonc,.json5,.gz,.yaml,.yml,.csv,.tsv,application/json,application/geo+json,application/gzip,application/yaml,text/yaml,text/csv,text/tab-separated-values,text/plain" hidden>
   <ul id="diffresults" class="results" role="list" aria-label="Differences"></ul>
 </div>
 

@@ -1092,7 +1092,7 @@ const handle = async (e) => {
       // the second document: YAML (a .yaml/.yml file, or a text that reads as
       // YAML) through its JSON; a valid JSON one through the fast parser and
       // straight to a plain value (plainC); one with errors through parse()'s recovery
-      let otherPlain, otherOk = true, otherWhy = '', otherDup = null, otherDupUnnamed = false, otherGuess = false; // (otherDup: a key it repeats -- its last value compared, said)
+      let otherPlain, otherOk = true, otherWhy = '', otherDup = null, otherDupUnnamed = false, otherGuess = false, otherAs = ''; // (otherAs: the second document read as other than JSON -- said: a CSV or JSON Lines paste was compared as its array, unsaid) // (otherDup: a key it repeats -- its last value compared, said)
       // (a picked file: read here, as a load reads one)
       // (a .gz unpacked, as opening it does: its bytes were compared, "1 change")
       let otherBytes = e.data.otherFile ? new Uint8Array(await e.data.otherFile.arrayBuffer()) : null;
@@ -1105,13 +1105,13 @@ const handle = async (e) => {
       // (a file by its name, and one whose name says nothing by its text, as opening it reads it: y.txt of YAML against itself was "a problem")
       if (e.data.otherFile ? isYamlName(otherName) || (!/\.(json|jsonc|json5|geojson|jsonl|ndjson|csv|tsv)$/i.test(otherName) && looksLikeYaml(otherText)) : looksLikeYaml(otherText)) {
         const y = yamlDocument(await loadYaml(), otherText, MAX_TEXT);
-        otherPlain = plainC(parseFast(y.text), 0, true); const bad = y.errors.filter((x) => x.severity === 'error'); otherOk = bad.every((x) => YAML_VALUE_ERR.test(String(x.message))); if (!otherOk) otherWhy = (bad.find((x) => !YAML_VALUE_ERR.test(String(x.message))) || {}).message || ''; else { otherDupUnnamed = bad.some((x) => /^Map keys must be unique/.test(x.message)); otherGuess = bad.some((x) => !/^Map keys must be unique/.test(x.message)); } /* (a repeated key said as a JSON one's -- the converter names no key) */ // (a .inf, a repeated key: compared as read, said -- the first document's are)
+        otherAs = 'YAML'; otherPlain = plainC(parseFast(y.text), 0, true); const bad = y.errors.filter((x) => x.severity === 'error'); otherOk = bad.every((x) => YAML_VALUE_ERR.test(String(x.message))); if (!otherOk) otherWhy = (bad.find((x) => !YAML_VALUE_ERR.test(String(x.message))) || {}).message || ''; else { otherDupUnnamed = bad.some((x) => /^Map keys must be unique/.test(x.message)); otherGuess = bad.some((x) => !/^Map keys must be unique/.test(x.message)); } /* (a repeated key said as a JSON one's -- the converter names no key) */ // (a .inf, a repeated key: compared as read, said -- the first document's are)
       } else {
         // (JSON Lines and CSV read as a load reads them: a file against
         // itself said "1 change ~ $: [2] → {1}")
         const oname = otherName; // (a .csv as CSV, as opening it reads it, whatever it holds)
         const conv = await convertIn({ jsonl: true, csv: /\.(csv|tsv)$/i.test(oname) ? (/\.tsv$/i.test(oname) ? '\t' : true) : !startsAsJson(otherText) && looksLikeCsv(otherText) }, otherText);
-        const ot = conv ? conv.text : otherText;
+        const ot = conv ? conv.text : otherText; if (conv && conv.from) otherAs = conv.from.kind;
         try { const oc = parseFast(ot); otherPlain = plainC(oc, 0, true); if (oc.dups && oc.dups.length) otherDup = oc.dups[0][1]; }
         catch (err) {
           if (err !== BAIL) throw err;
@@ -1133,7 +1133,7 @@ const handle = async (e) => {
         kind: c.kind, path: c.path, parts: c.kind === 'added' ? [...lastOfDoc(c.parts.slice(0, -1)), ...c.parts.slice(-1)] : lastOfDoc(c.parts), // (this document's node, or an added one's parent: a repeated key's last)
         ...('old' in c && 'new' in c ? (([o, n]) => ({ old: o, new: n }))(diffPreviewPair(c.old, c.new)) : 'old' in c ? { old: diffPreview(c.old) } : 'new' in c ? { new: diffPreview(c.new) } : {}),
       }));
-      send({ id, changes, more: !!all.truncated, positional: !!all.positional, otherOk, otherWhy, otherDup, otherDupUnnamed, otherGuess });
+      send({ id, changes, more: !!all.truncated, positional: !!all.positional, otherOk, otherWhy, otherDup, otherDupUnnamed, otherGuess, otherAs });
     } else if (cmd === 'graph') {
       send({ id, ...(compact ? graphModelC(compact, e.data.parts, e.data.maxNodes ?? 200, e.data.sel || null) : graphModel(R(), e.data.parts, e.data.maxNodes ?? 200, e.data.sel || null)) });
     } else {
