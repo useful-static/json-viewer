@@ -109,7 +109,7 @@ let taTimer = 0;
 let tellAt = 0; // (when the toast was last set: one older than a load or New is of what came before)
 // (a toast older than the action that starts a load or New is hidden: "the gzip file is cut short", "too large"
 // stood over the next document and the start page; one this action said just now -- "2 items dropped" -- stays)
-const hideOldTell = () => { const t = document.getElementById('tell'); if (t && !t.hidden && Date.now() - tellAt > 250) t.hidden = true; };
+const hideOldTell = () => { const t = document.getElementById('tell'); if (t && !t.hidden && Date.now() - tellAt > 50) t.hidden = true; /* (50: what the action said in its own task; a failure 200 ms before stood over the next document) */ };
 const tree = createTree($('tree'), { query, onSelect: (parts, desc) => { clearTimeout(taTimer); selectNode(parts, desc); }, onNoMatch: (w, unseen) => { clearTimeout(taTimer); if (w == null) return; taTimer = setTimeout(() => announce(`no key starting with “${w}”${unseen ? ' among the rows looked at — Search (Ctrl+F) finds any' : ''}`), 750); } });
 // (a cell picked: the member, or its row when it holds a container or is none
 // -- the table kept on this array while the tree selects it)
@@ -290,7 +290,7 @@ const limitText = (n) => `${fmtBytes(n)} (${n.toLocaleString()} bytes)`;
 const roNote = () => `a document past ${limitText(EDIT_DEFAULT_MAX)} opens read-only — Edit to edit it anyway`;
 const yamlSlowText = () => `a YAML document past ${limitText(YAML_EDIT_DEFAULT_MAX)} opens read-only: an edit that makes a parse error converts all of it again (seconds per key) — Edit to edit anyway`;
 async function toggleEdit(ev) {
-  if (ev && !state.editMode && $('viewer').hidden) { tell('open a document first'); return; } // (no document: the toolbar went to Done with no editor, "no problems in this document")
+  if (ev && !state.editMode && $('viewer').hidden && !loading) { tell('open a document first'); return; } // (a load under way opens it) // (no document: the toolbar went to Done with no editor, "no problems in this document")
   if (!state.editMode) hideTell(roNote()); // (Edit pressed: "opens read-only" stood over the editor)
   setPre(null); // (edits since: Ctrl+Z would drop them)
   if (!state.editMode) {
@@ -434,6 +434,8 @@ if (matchMedia('(pointer: coarse)').matches) {
 function focusPanel(id) {
   showSeq++;
   const p = $(id);
+  // (one dialog at a time: Schema opened behind Diff, its field focused under it, Escape closing the one not seen)
+  if (p.classList.contains('dialog')) { for (const d of document.querySelectorAll('.panel.dialog')) if (d !== p && !d.hidden) d.hidden = true; syncPressed(); }
   if (document.activeElement && document.activeElement !== document.body && !p.contains(document.activeElement)) opener.set(id, openerOf(document.activeElement));
   // (on touch the panel itself: a field focused raised the keyboard over it as it
   // opened, and its first button is x -- Enter from a keyboard closed it)
@@ -596,7 +598,7 @@ function applyParsed(res, text, opts = {}) {
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
   if (opts.fromEdit || !opts.keepTree) repairUndone = false; // (typed, or another document: the undone Repair is no Redo's to speak of -- a Format leaves it)
   if (!opts.fromEdit && !opts.keepTree) { lintSaid = -1; clearTimeout(taTimer); const t = $('tell'); if (!t.hidden && (ENC_NOTE.test(t.textContent) || t.textContent === FETCHING || t.textContent === YAML_HINT)) t.hidden = true; } // (a fetch this replaced: its toast stayed 4 s over the file) (another document: the last one's encoding note -- also after "YAML: 2 documents —" -- does not stand over it; a paste, New's next, a file) // (a document opened, not typed: its count is the status's to say -- "4 problems" was announced on a load)
-  if ((opts.fromEdit || !opts.keepTree) && state.kind === 'json' && state.hasError && yamlHinted !== loadGen && (opts.len ?? (text || '').length) < (1 << 20) && ((tx) => !/^\s*(?:\uFEFF)?\s*(?:(?:\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)\s*)*[{["]/.test(tx) && /^(?:["']?[\w$][^:{}[\]\n]*:(?:[ \t]|$)|- |---|%YAML)/m.test(tx.replace(/^(?:\s*#[^\n]*\n)*\s*/, '').split('\n', 1)[0]) && looksLikeYaml(tx))(typeof text === 'string' ? text : currentText())) { /* (edits pass no text: the editor's, under 1 MiB; a file named .json that is YAML too) */ yamlHinted = loadGen; tell(YAML_HINT, 10000); }
+  if ((opts.fromEdit || !opts.keepTree) && state.kind === 'json' && state.hasError && yamlHinted !== loadGen && (opts.len ?? (text || '').length) < (1 << 20) && ((tx) => !/^\s*(?:\uFEFF)?\s*(?:(?:\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)\s*)*[{["]/.test(tx) && /^(?:["']?[\w$][^:{}[\]\n]*:(?:[ \t]+(?![{[]\s*["\]}])(?!.*,\s*$)|[ \t]*$)|- |---|%YAML)/m.test(tx.replace(/^(?:\s*#[^\n]*\n)*\s*/, '').split('\n', 1)[0]) && looksLikeYaml(tx))(typeof text === 'string' ? text : currentText())) { /* (edits pass no text: the editor's, under 1 MiB; a file named .json that is YAML too) */ yamlHinted = loadGen; tell(YAML_HINT, 10000); }
   renderLint();
   // (written only when it changes: a live region says each write -- ten edits
   // said the same line ten times)
@@ -911,7 +913,7 @@ function openOwnShare(text) {
 const loadPasted = (text) => {
   if (!text.replace(/^\uFEFF/, '').trim()) { tell('nothing to open — the box is empty'); return; } // (spaces only: "empty document" opened in the editor; pasted on the page it was "nothing to open")
   if (/^\s*https?:\/\/\S+\s*$/i.test(text) && openOwnShare(text)) return;
-  const typed = pasteTyped && text === $('paste').value; pasteTyped = false;
+  const typed = pasteTyped && text === $('paste').value; if (text === $('paste').value) pasteTyped = false; // (another text pasted on the page: the box's typed text stays, kept as on a file open)
   if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1); // (a byte order mark, as an opened file's: pasted, it was "unexpected character")
   const un = unwrapPasted(text);
   if (un) text = un.text;
@@ -2501,6 +2503,8 @@ let diffSeq = 0, diffBusy = 0; // (diffBusy: the run going, its list emptied by 
 async function runDiff() {
   const box = $('diffresults'); box.replaceChildren();
   const my = ++diffSeq; // (the last run's list only: two clicks appended both)
+  // (a link typed in the box: not read from here -- "unexpected character h" said nothing of why)
+  if (!diffOther && /^https?:\/\/\S+$/i.test($('difftext').value.trim())) { box.append(errLi('a link is not read here — open the second document as a file, or paste its text')); return; }
   const req = diffOther ? (diffOther.file ? { otherFile: diffOther.file } : { otherText: diffOther.text }) : { otherText: $('difftext').value.trim() };
   const askedOther = diffOther, askedText = $('difftext').value; // (typed during the run: its list marked once shown)
   if (loading) { tell('wait for the document to load, then diff'); return; } // (it said "paste a second document")
@@ -2551,7 +2555,7 @@ async function runDiff() {
     // (escaped as the path's own JSON string escapes, \u200b, as the worker writes \u202e: as <U+200B> it read as a key of that text)
     const alike = shownPaths.get(looksPath(c.path)).size > 1;
     // (a space not U+0020 alone escaped where none look alike: one no-break space escaped every letter of "日本 語")
-    const path = cutLabel((alike ? c.path.replace(/[^\x20-\x7e]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')) : c.path.replace(LOOK_SPACE, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'))).replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')), alike ? 4000 : 300); // (escaped: cut far later -- at 300 the difference, at the end, was cut off)
+    const path = ((s, k) => (s.length > k ? '…' + tail(s, k - 1) : s))((alike ? c.path.replace(/[^\x20-\x7e]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')) : c.path.replace(LOOK_SPACE, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'))).replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')), alike ? 4000 : 300); /* (cut from the start, as Search's: at 300 from the end the changed key was the part cut) */ // (escaped: cut far later -- at 300 the difference, at the end, was cut off)
     li.textContent = `${c.kind === 'added' ? '+' : c.kind === 'removed' ? '−' : '~'}\u00a0${path}: ${value}`; // (no break after the glyph: a long path wrapped, leaving it alone)
     li.setAttribute('aria-label', `${c.kind} ${path}: ${value}`); // (the kind in words, not a glyph)
     // to the node (an added one is not in this document: to its parent)
@@ -2742,7 +2746,7 @@ function fmtBytes(n) { return n < 1024 ? n.toLocaleString() + ' B' : n < 1048525
 // -- wiring ----------------------------------------------------------------
 $('open').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', (e) => { openFile(e.target.files[0]); e.target.value = ''; });
-$('new').addEventListener('click', () => { newDoc(); if (!$('empty').hidden && !matchMedia('(pointer: coarse)').matches) $('paste').focus(); }); // (focus on the start page's box, not the body; not on a touch screen: its keyboard)
+$('new').addEventListener('click', () => { newDoc(); if (!$('empty').hidden) $('emptyopen').focus(); }); // (focus on the start page, not the body -- its Open button: in the paste box, a Ctrl+V went into the box, not opened)
 $('format').addEventListener('click', () => doFormat(false));
 $('minify').addEventListener('click', () => doFormat(true));
 $('copy').addEventListener('click', doCopy);

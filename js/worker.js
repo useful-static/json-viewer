@@ -707,6 +707,7 @@ let vWorker = null; // (kept between validations: a new one and its validator lo
 let abortGen = 0; // (a validation asked before a new load: not run on the document gone)
 let validating = null; // (the running one's stop: a new load ends it)
 let notifyStop = false; // (the request asked to be told when it can be stopped)
+let validatedApart = false; // (the last validate() went to its own worker: its answer is sent when it comes, the queue goes on)
 function validateApart(schemaText, doc) {
   // (by the schema's keys as parsed: "pat\u0074ern" passed the text's test.
   // And any schema on a document under SMALL_DOC: its copy is cheap, and a
@@ -726,7 +727,9 @@ function validateApart(schemaText, doc) {
   // (refs that multiply -- each $defs entry two $refs to the next, 30 deep --
   // apart too, under a limit: in place a 22 MB document ran on past the
   // page's 2 minutes, and every later command waited behind it)
-  if ((!risky && !uniq && !small && !fans) || typeof Worker !== 'function') { self.__jpDocWorker = true; return import('./validate-worker.js').then((m) => m.runValidate(schemaText, doc)); }
+  if ((!risky && !uniq && !small && !fans) || typeof Worker !== 'function') { self.__jpDocWorker = true; validatedApart = false; return import('./validate-worker.js').then((m) => m.runValidate(schemaText, doc)); }
+  validatedApart = true;
+  if (validating) validating('validation stopped — a newer one asked'); // (not held by the queue now: two at once shared its worker)
   return new Promise((resolve, reject) => {
     const w = vWorker || (vWorker = new Worker(new URL('./validate-worker.js', import.meta.url), { type: 'module' }));
     let t = null;
@@ -833,7 +836,8 @@ const handle = async (e) => {
       // signature: control characters throughout. Read as windows-1252 they
       // were "0 nodes", and Download offered to save them as UTF-8)
       // (read as UTF-8 with bad bytes too: 4 KB of random bytes opened as "875 bad bytes shown as �", 0 nodes)
-      if ((encoding === 'windows-1252' || (!encoding && t.slice(0, 4096).includes('\uFFFD'))) && looksRandom(t)) { send({ id, error: 'not a text file — its bytes are not text in any encoding read here' }); return; }
+      // (UTF-8 only when a tenth of its start is bad bytes: one bad byte in a Japanese JSON text sequence, a CSV with \v, form-feed JSON Lines would pass looksRandom)
+      if ((encoding === 'windows-1252' || (encoding === 'utf-8' && (t.slice(0, 4096).match(/\uFFFD/g) || []).length * 10 > Math.min(t.length, 4096))) && looksRandom(t)) { send({ id, error: 'not a text file — its bytes are not text in any encoding read here' }); return; }
       // (YAML by the type a server gave -- a path with no extension -- or, for
       // a name that says nothing, by its text, as a paste is)
       // (+yaml: application/vnd.foo+yaml, RFC 9512's suffix)
@@ -1055,7 +1059,12 @@ const handle = async (e) => {
       send({ id, ...(compact ? tableWindowC(compact, parts, from, count) : tableWindow(root, parts, from, count)) });
     } else if (cmd === 'validate') {
       notifyStop = !!e.data.notifyStop;
-      send({ id, ...(await validate(e.data.schemaText, e.data.ag)) });
+      // (apart, not awaited here: a backtracking pattern held every edit and a Diff 30 s behind it, "validating…";
+      // the document it reads was copied to it -- its errors marked stale by the page if the text changed since)
+      validatedApart = false;
+      const p = validate(e.data.schemaText, e.data.ag);
+      if (validatedApart) { p.then((r) => send({ id, ...r }), (err) => send({ id, error: String(err && err.message || err) })); return; }
+      send({ id, ...(await p) });
     } else if (cmd === 'jsonpath') {
       // (the first 1000, each a short preview -- not its value: the page shows
       // a line of each, and $ alone is the whole document)
