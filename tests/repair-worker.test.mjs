@@ -2,7 +2,8 @@
 // as a new array
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { firstEmptyElement } from '../js/repair-worker.js';
+import { firstEmptyElement, repairSideBySide } from '../js/repair-worker.js';
+import { jsonrepair } from '../vendor/jsonrepair.mjs';
 
 test('empty elements found', () => {
   assert.equal(firstEmptyElement('[1,2,3,,4]'), 7);
@@ -24,4 +25,18 @@ test('quotes jsonrepair reads pass over their ,,', () => {
 });
 test('trailing commas are no empty element', () => {
   assert.equal(firstEmptyElement('{"a":[1,2,],"b":3,}'), -1);
+});
+
+// documents side by side: split only where a whole top-level value closed
+test('documents side by side become one array, every one kept', () => {
+  const [o, n] = repairSideBySide(jsonrepair, '{"a": 1}{"b": 2}');
+  assert.equal(n, 2); assert.deepEqual(JSON.parse(o), [{ a: 1 }, { b: 2 }]);
+  assert.deepEqual(JSON.parse(repairSideBySide(jsonrepair, '{"s":"}{"}{"t":1,}')[0]), [{ s: '}{' }, { t: 1 }]);
+  const many = Array.from({ length: 10050 }, (_, i) => `{"i":${i}}`).join(' ');
+  const [m, k] = repairSideBySide(jsonrepair, many);
+  assert.equal(k, 10050); assert.equal(JSON.parse(m).length, 10050);
+});
+test('a value missing a comma inside is not read as documents side by side', () => {
+  for (const s of ['{"a": 1 {"b": 2}}', '{"a":{"b":1}{"c":2}}', '{"a":[1,2]{"b":1}}', '{"a":1}}{"b":2}', '1 {"a":1}'])
+    assert.throws(() => repairSideBySide(jsonrepair, s), /Unexpected character/, s);
 });

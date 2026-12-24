@@ -333,7 +333,7 @@ async function toggleEdit(ev) {
       // link): a caret, not the node's range, or the first key would replace it
       const d = state.selectedDesc;
       if (d && state.selectedParts.length && !hadCR) { code.selectRange(d.start, d.start); code.scrollToOffset(d.start); }
-      else if (roTop > 0 && code.scrollToOffset) code.scrollToOffset(hadCR ? toLF(text0.slice(0, roTop)).length : roTop);
+      else if (roTop > 0 && code.scrollToOffset) { const o = hadCR ? toLF(text0.slice(0, roTop)).length : roTop; code.selectRange(o, o); code.scrollToOffset(o); } // (the caret there too: the first arrow took it to line 1's next)
       // (not on a touch screen when a document opens: each raised its keyboard
       // over half of it; Edit pressed is asked for, and focused)
       if (!acted && (ev || !matchMedia('(pointer: coarse)').matches)) code.focus();
@@ -569,6 +569,7 @@ function applyParsed(res, text, opts = {}) {
   else if (!code.isEditor && state.text != null) code.setSource(state.text, res.errors, { keep: true }); // (after Done: its problems, the read-only view's -- its scroll kept)
   if (code.setDiagnostics) code.setDiagnostics(res.errors);
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
+  if (!opts.fromEdit) lintSaid = -1; // (a document opened, not typed: its count is the status's to say -- "4 problems" was announced on a load)
   renderLint();
   // (written only when it changes: a live region says each write -- ten edits
   // said the same line ten times)
@@ -1895,7 +1896,7 @@ function listKeys(input, list, { stale = () => false, refresh = null } = {}) {
     if (li) { if (!li.id) li.id = 'opt-' + (++listSeq); input.setAttribute('aria-activedescendant', li.id); li.scrollIntoView({ block: 'nearest' }); }
     else input.removeAttribute('aria-activedescendant');
   };
-  new MutationObserver(() => { const all = rows(); for (const r of all) { r.setAttribute('role', 'option'); r.tabIndex = -1; } /* (arrows from the box move here: 200 Tab stops) */ input.setAttribute('aria-expanded', String(all.length > 0)); mark(null); }).observe(list, { childList: true });
+  new MutationObserver(() => { const all = rows(); for (const r of all) { r.setAttribute('role', 'option'); r.tabIndex = -1; } /* (arrows from the box move here: 200 Tab stops) */ const role = list.getAttribute('role'); if (role === 'listbox' && list.children.length && !all.length) list.setAttribute('role', 'list'); else if (role === 'list' && all.length) list.setAttribute('role', 'listbox'); /* (a listbox of one alert -- "$[", 0 matches -- is no listbox; jq's "group", its run's mark, left alone) */ input.setAttribute('aria-expanded', String(all.length > 0)); mark(null); }).observe(list, { childList: true });
   input.addEventListener('keydown', async (e) => {
     if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) return;
     // (a second Enter while the first waits: the same query, ignored -- it
@@ -2068,7 +2069,7 @@ async function validateOnce() {
     const li = document.createElement('li'); li.className = 'lint-error';
     li.textContent = `${jsonPath(e.parts)} ${shownText(e.message)}`;
     li.title = 'Show in the document';
-    actionable(li, () => showFrom('schemapanel', e.parts), 'option'); // (by keyboard too)
+    actionable(li, () => { if (box.querySelector('.stale')) { tell('the document changed since — validate it again'); return; } showFrom('schemapanel', e.parts); }, 'option'); // (by keyboard too) (stale: its path another value since -- $[1].id now held 1, selected unsaid)
     box.append(li);
   }
   rovingRows([...box.querySelectorAll('li[role="option"]')]); listRole(box); // (one Tab stop, the arrows within: 200 errors were 200 Tabs)
@@ -2094,7 +2095,8 @@ async function doCSV() {
 // (the editor's own first; past its history, a document a jq Replace or a
 // read-only Repair replaced)
 function doUndo() { if (code && code.undo) { if (!code.undo() && preRepair) undoRepair(); } else undoRepair(); }
-function doRedo() { if (code && code.redo) code.redo(); }
+let repairUndone = false; // (a Repair or Replace undone: its text is not in the editor's history -- Redo said so, not "undone" left standing)
+function doRedo() { if (code && code.redo && code.redo()) { repairUndone = false; return; } if (repairUndone) { repairUndone = false; tell('Redo cannot bring back a Repair or Replace that was undone — run it again'); } }
 // (read-only, a repair's original is kept: Ctrl+Z puts it back -- a repair
 // can guess wrong, and the read-only view has no undo of its own)
 let preRepair = null;
@@ -2213,7 +2215,7 @@ function repairText(text, gen) {
 }
 const isTextControl = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
 function undoRepair() {
-  const p = preRepair; setPre(null);
+  const p = preRepair; setPre(null); repairUndone = !!p;
   // (the change undone is not kept for Back as unsaved -- it asked on leaving
   // after the Undo, and after New -- and the text back is as unsaved as it was)
   if (p) typedDoc = false;
@@ -2229,6 +2231,7 @@ async function runJsonPath() {
   const my = ++transformSeq; // (a later run's results only: two quick runs appended both lists)
   if (jqStop) jqStop();
   if (!expr) return;
+  if (!state.rootDesc && !loading) { box.append(fineLi('open a document first — JSONPath queries the document shown')); announce(box.lastChild.textContent); return; } // (Enter did nothing, unsaid)
   await flushEdits(); // (the worker queries its copy)
   if (!state.rootDesc || my !== transformSeq) return;
   // (a broken document's tree is a guess: "$.b = null" was invented, a comment read as a key -- refused, as Diff does)
@@ -2240,6 +2243,7 @@ async function runJsonPath() {
   box.append(fineLi(r.more ? `more than ${r.total.toLocaleString()} matches (the first ${Math.min(200, r.total)} shown)` : `${r.total.toLocaleString()} match${r.total === 1 ? '' : 'es'}${r.total > 200 ? ' (the first 200 shown)' : ''}`));
   announce(box.lastChild.textContent);
   if (state.hasError) box.append(fineLi(YAML_GUESS));
+  if (r.badRegex != null) box.append(fineLi(`match() or search() was given ${jsonShown(cutText(JSON.stringify(r.badRegex), 40))}, not a regular expression JSONPath reads (I-Regexp, RFC 9485): it matches nothing`)); // ("0 matches" alone for match(@.a, '('))
   for (const m of r.matches.slice(0, 200)) {
     const li = document.createElement('li');
     li.textContent = cutLabel(m.path, 1000) + ' = ' + jsonShown(m.preview); // (worker: jsonpath.js previewJSON, a big integer as its digits; a path of 1 MiB keys froze the list)
@@ -2276,7 +2280,8 @@ async function runJq(retried = null) {
   ++transformSeq; // (a JSONPath query still answering: its list not put under this)
   const box = $('transformresults'); box.replaceChildren();
   const filter = retried ?? $('jqinput').value.trim(); // (a retry: the filter that failed, not what the box holds since)
-  if (!filter || !state.rootDesc) return;
+  if (!filter) return;
+  if (!state.rootDesc && !loading) { box.append(fineLi('open a document first — jq reads the document shown')); announce(box.lastChild.textContent); return; } // (Enter did nothing, unsaid)
   // (a document still opening: run once it is open, as JSONPath waits -- "run it again" was cleared by the load 250 ms later, unheard)
   if (loading) { const g = loadGen; box.append(fineLi('jq: runs once the document is open…')); announce('jq: runs once the document is open'); while (loading && g === loadGen) await new Promise((r) => setTimeout(r, 100)); if (!$('transformpanel') || $('transformpanel').hidden) return; if (g !== loadGen) { tell('jq: not run — the document changed while it waited (opened, failed or cleared); run it again'); return; } /* (a toast: a line in the list was cleared by the next load 200 ms later) */ return runJq(retried); } // (dropped unsaid: "runs once open" was the last word heard) // (it read the document being replaced)
   // (a YAML .inf or .nan went to jq as null, unsaid; a broken JSON one gave jq's parse error)
@@ -2325,7 +2330,7 @@ async function runJq(retried = null) {
   if (r.crashed && !aborted) {
     end();
     if (retried == null && w.runs > 1 && !r.stopped) return runJq(filter);
-    r.error = 'jq failed inside its engine — too deep for it: a document or a value nested past about 40 levels, or a filter that calls itself too deeply';
+    r.error = 'jq failed inside its engine — too deep for it: a document or a value nested past about 40 levels, a filter nested or chained very long, or a filter that calls itself too deeply';
   }
   else if (r.crashed) end();
   if (!r.stopped && (state.len > 8 << 20 || aborted || (r.out && r.out.length > 8 << 20))) end();
@@ -2349,6 +2354,8 @@ async function runJq(retried = null) {
   // (debug and stderr: in the console only, as a worker's warning)
   jqStderr(box, r);
   if (!text.trim()) { box.append(fineLi('jq: no output')); announce('jq: no output'); return; } // (`empty`, `select(false)`)
+  // (env, $ENV, input_filename: the engine's own stand-ins -- USER web_user, HOME /home/web_user -- read as real, unsaid)
+  if (/(?:^|[^\w$])(?:env|\$ENV|input_filename)(?![\w])/.test(filter)) box.append(fineLi('env, $ENV and input_filename are stand-ins here: the page has no environment and no file name'));
   // (typed into while it ran: its result is of the text before -- said, as an
   // edit after it says)
   // (ranOn null: a Format meanwhile reset it)
@@ -2640,7 +2647,7 @@ async function doShelfSave() {
     // (saved again unchanged, under its name: the row dated now, not a second
     // one -- two identical rows; another text under the name is another row)
     const { replaced } = await shelfSaveReplacing(name, text, kind, { bom, same: (a, b) => plainName(a) === plainName(b) });
-    keptText = kept; tell(replaced ? 'saved to shelf (in place of the same document)' : `saved to shelf as “${cutText(plainName(name), 60)}”`); /* (a new name: a new entry, said by its name -- read as a rename) */ refreshShelf();
+    keptText = kept; tell(replaced ? 'saved to shelf (in place of the same document)' : `saved to shelf as “${plainName(name).length > 60 ? cutText(plainName(name), 59) + '…' : plainName(name)}”`); /* (a new name: a new entry, said by its name -- read as a rename) */ refreshShelf();
   } catch (err) { tell('shelf: ' + shelfError(err)); }
 }
 

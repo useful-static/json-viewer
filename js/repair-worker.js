@@ -41,24 +41,37 @@ export function firstEmptyElement(t) {
 
 // Documents side by side on a line -- {"a":1}{"b":2}, [1][2] -- one array of
 // them, as JSON Lines on separate lines are read: the repairer stopped at the
-// second ("Unexpected character "{" at position 8"). The text up to where it
-// stopped repairs as one value, the rest likewise; else its own failure.
+// second ("Unexpected character "{" at position 8"). Split only where a whole
+// top-level value closed -- brackets balanced, strings skipped -- with only
+// space between: {"a": 1 {"b": 2}} (a comma missing inside) is one value, and
+// fails as before; every part repaired, or the repairer's own failure. No cap:
+// one past a cap was dropped unsaid.
+export function topValues(text) {
+  const out = []; let i = 0; const n = text.length;
+  while (i < n) {
+    while (i < n && /\s/.test(text[i])) i++;
+    if (i >= n) break;
+    if (text[i] !== '{' && text[i] !== '[') return null;
+    const s = i; let depth = 0, q = null;
+    for (; i < n; i++) {
+      const c = text[i];
+      if (q) { if (c === '\\') i++; else if (c === q) q = null; continue; }
+      if (c === '"' || c === "'") q = c;
+      else if (c === '{' || c === '[') depth++;
+      else if (c === '}' || c === ']') { depth--; if (depth === 0) { i++; break; } if (depth < 0) return null; }
+    }
+    if (depth !== 0) return null;
+    out.push(text.slice(s, i));
+  }
+  return out;
+}
 export function repairSideBySide(jsonrepair, text) {
   try { return [jsonrepair(text), 1]; } catch (err) {
-    const m = /^Unexpected character "([{[])" at position (\d+)/.exec(String(err && err.message || err));
-    if (!m) throw err;
-    const parts = []; let rest = text;
-    for (let n = 0; n < 10000; n++) {
-      let one;
-      try { one = jsonrepair(rest); parts.push(one); break; } catch (e2) {
-        const k = /^Unexpected character "([{[])" at position (\d+)/.exec(String(e2 && e2.message || e2));
-        if (!k) throw err;
-        const at = +k[2]; let head;
-        try { head = jsonrepair(rest.slice(0, at)); } catch { throw err; }
-        parts.push(head.trimEnd()); rest = rest.slice(at);
-      }
-    }
-    if (parts.length < 2) throw err;
+    if (!/^Unexpected character "([{[])" at position (\d+)/.test(String(err && err.message || err))) throw err;
+    const vals = topValues(text);
+    if (!vals || vals.length < 2) throw err;
+    const parts = [];
+    for (const v of vals) { try { parts.push(jsonrepair(v)); } catch { throw err; } }
     return ['[\n' + parts.join(',\n') + '\n]', parts.length];
   }
 }

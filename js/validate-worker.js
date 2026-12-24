@@ -190,6 +190,10 @@ export async function runValidate(schemaText, doc, ready) {
     if (!m) { const n = recNote(schema); if (n && err && err.message) throw new Error(err.message + n); throw err; }
     const parts = [...new Set(m[1].split(/, (?=data)/))];
     const old = parts.some((p) => /items must be object,boolean/.test(p)) && /"items"\s*:\s*\[/.test(JSON.stringify(schema)); // (anywhere: under properties/a too)
+    // (a misspelt type: Ajv's three lines named no value -- "data/type must be equal to one of the allowed values; …")
+    let badType = '';
+    if (parts.some((p) => /\/type must be equal to one of the allowed values/.test(p))) { const T = new Set(['string', 'number', 'integer', 'boolean', 'object', 'array', 'null']), st = [schema]; for (let n = 0; st.length && n < 200000 && !badType; n++) { const o = st.pop(); if (!o || typeof o !== 'object') continue; const ty = Array.isArray(o) ? undefined : o.type; for (const v of typeof ty === 'string' ? [ty] : Array.isArray(ty) ? ty : []) if (typeof v === 'string' && !T.has(v)) { badType = v; break; } for (const [k, x] of Array.isArray(o) ? o.entries() : Object.entries(o)) if (x && typeof x === 'object' && !(k === 'const' || k === 'enum' || k === 'default' || k === 'examples')) st.push(x); } }
+    if (badType) throw new Error(`schema is invalid: "type": ${JSON.stringify(badType)} is no type — the types are string, number, integer, boolean, object, array and null${recNote(schema)}`);
     throw new Error(`schema is invalid: ${parts.join('; ')}${old ? ' — "items" as an array is draft-07\'s form: 2020-12 calls it "prefixItems"' : ''}${recNote(schema)}`);
   }
   if (ready) ready();

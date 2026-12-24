@@ -42,6 +42,7 @@ export function jsonPath(value, expr, opts = {}) {
     if (err !== STOP) throw err;
     out.more = true;
   }
+  if (ctx.badRegex != null) out.badRegex = ctx.badRegex;
   return out;
 }
 
@@ -397,6 +398,7 @@ function iRegexp(src, ctx) {
 const regexTest = (s, r, whole, ctx) => {
   if (typeof s !== 'string' || typeof r !== 'string') return false;
   const re = iRegexp(r, ctx);
+  if (!re && ctx && ctx.badRegex == null) ctx.badRegex = r; // (said with the results: no match, by the RFC -- and why)
   return !!re && re.test(s, whole, (n) => tick(ctx, n));
 };
 const IMPL = {

@@ -112,7 +112,8 @@ function scanRepair(t) {
 export function repairNote(before, after) {
   const a = scanRepair(before), b = scanRepair(after), e = endScan(before);
   // (MongoDB's shell types -- ObjectId("…"), ISODate("…"), NumberLong(5) -- the repairer writes as their plain values: a type changed, unsaid)
-  const mongo = /\b(?:ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal|Timestamp|BinData|UUID|DBRef|MinKey|MaxKey)\s*\(/.test(before) && !/\b(?:ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal)\s*\(/.test(after);
+  const MONGO = /\b(?:ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal|Timestamp|BinData|UUID|DBRef|MinKey|MaxKey)\s*\(/g, calls = (s) => (s.match(MONGO) || []).length;
+  const mongo = calls(before) > calls(after); // (fewer after: some were read as values -- one in a string stays, "Timestamp(1) here" was said as converted)
   return { mongo, nan: b.odd > a.odd, undef: a.undef && b.nulls > a.nulls, cut: e.openDq || closedMore(before.slice(0, e.end), after, e.closers), comments: e.comments }; // (a "…" string still open at the end: cut, whatever it ends in -- {"a":"x} read as closed)
 }
 // (cut off: Repair's text ends in more ] and } than the text did (its

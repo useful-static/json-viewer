@@ -3,7 +3,7 @@
 // offset — never a clone of the whole tree. Parse, search, format, share and
 // the M2 insight queries (schema, census, table, csv, validate) run off-main.
 import { parse } from './json-parse.js';
-import { searchTree } from './fuzzy.js';
+import { searchTree, jsonShown } from './fuzzy.js';
 import { format, formatParsed } from './format.js';
 import { encodeShare, decodeShare } from './share.js';
 import { descOf, childrenWindow, locate, heroWalk, atOffset, toPlain, tableWindow, graphModel, lastParts } from './tree-query.js';
@@ -1009,7 +1009,7 @@ const handle = async (e) => {
       // (written here: 1000 levels of data are some 3000 of schema, past
       // JSON.stringify's stack -- an error said, not a RangeError in the page)
       let text;
-      try { text = JSON.stringify(schema, null, 2); if (text.length > (e.data.whole ? MAX_TEXT : SCHEMA_MAX)) text = JSON.stringify(schema); } catch (err) { if (!(err instanceof RangeError)) throw err; send({ id, error: 'the schema nests too deeply to write out' }); return; } // (too large indented -- 300 levels: 1.4 MB of spaces for 16 KB -- written on one line)
+      try { text = JSON.stringify(schema, null, 2); if (text.length > (e.data.whole ? MAX_TEXT : SCHEMA_MAX)) text = JSON.stringify(schema); text = jsonShown(text); /* (a key's U+202E or U+200B as \u escapes, as jq's output and the paths: raw, "x\u202ey" read backwards) */ } catch (err) { if (!(err instanceof RangeError)) throw err; send({ id, error: 'the schema nests too deeply to write out' }); return; } // (too large indented -- 300 levels: 1.4 MB of spaces for 16 KB -- written on one line)
       if (text.length > (e.data.whole ? MAX_TEXT : SCHEMA_MAX)) { send({ id, error: `the schema is ${(text.length / 1048576).toFixed(1)} MB${e.data.whole ? '' : ' or more'} — too large to show here (it lists every member, and nests as deep as the document)${e.data.whole ? '' : '; Tools → Schema, Download schema saves it'}` }); return; } // (its size on one line, the download's indented: "or more")
       send({ id, text });
     } else if (cmd === 'census') {
@@ -1064,7 +1064,7 @@ const handle = async (e) => {
         const parts = lastOfDoc(m.parts);
         return { path: m.path, parts, preview: writtenPreview(resolve(parts)) || previewJSON(m.value) };
       });
-      send({ id, matches: out, total: matches.length, more: !!matches.more });
+      send({ id, matches: out, total: matches.length, more: !!matches.more, ...(matches.badRegex != null ? { badRegex: matches.badRegex } : {}) });
     } else if (cmd === 'diff') {
       // the second document: YAML (a .yaml/.yml file, or a text that reads as
       // YAML) through its JSON; a valid JSON one through the fast parser and
