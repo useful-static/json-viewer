@@ -208,7 +208,7 @@ async function fetchBytes(url) {
         // (a body the browser could not unpack: "network error" said nothing of why)
         const enc = (res.headers.get('Content-Encoding') || '').trim().toLowerCase();
         // (another site's that does not show its Content-Encoding to the page: what failed is unknown -- the likeliest said as such)
-        if (!enc && !total && !ac.signal.aborted && err && err.name === 'TypeError' && new URL(res.url || url).origin !== self.location.origin) throw refuse('what the server sent could not be read as it began — often a broken gzip or br compression (the server does not let the page see which it used)');
+        if (!enc && !total && !ac.signal.aborted && err && err.name === 'TypeError' && new URL(res.url || url).origin !== self.location.origin) throw refuse('what the server sent could not be read as it began — the connection dropped, or its gzip or br compression is broken (the server does not let the page see which it used)');
         if (enc && enc !== 'identity' && !total && !ac.signal.aborted && err && err.name === 'TypeError') throw refuse(`the server's ${enc} compression is broken — the browser could not unpack what it sent`); // (at the start only: a connection dropped midway is that, not the compression)
         throw err;
       }

@@ -416,6 +416,7 @@ if (matchMedia('(pointer: coarse)').matches) {
   $('paste').placeholder = 'Paste JSON or YAML here, then press View…';
 }
 function focusPanel(id) {
+  showSeq++;
   const p = $(id);
   if (document.activeElement && document.activeElement !== document.body && !p.contains(document.activeElement)) opener.set(id, openerOf(document.activeElement));
   // (on touch the panel itself: a field focused raised the keyboard over it as it
@@ -1849,17 +1850,18 @@ function actionable(li, fn, role = 'button') {
 }
 // (a dialog's result shown: on a phone the dialog fills the screen -- the node
 // selected under it, unseen; closed then, the list kept for the next opening)
+let showSeq = 0; // (a pick, a panel opened, its list redrawn: a pending close is of a moment gone)
 function showFrom(panel, parts) {
-  const picked = tree.select(parts); // (async: the row measured once it is the one selected -- the one before was, the dialog closed over nothing or left over the node)
+  const picked = tree.select(parts), my = ++showSeq; // (async: the row measured once it is the one selected -- the one before was, the dialog closed over nothing or left over the node)
   // (700 px: the dialogs' narrow layout's own width -- at 601-700 it stayed over the node; said, not a toast over the status path)
   // (wider: closed too when it covers the row -- Diff's centred dialog over the node it selected, a band's edge seen)
-  if (!matchMedia('(max-width: 700px)').matches) { Promise.resolve(picked).then(() => requestAnimationFrame(() => { const row = $('tree').querySelector('[aria-selected="true"]'); if ($(panel).hidden || !row) return; const a = row.getBoundingClientRect(), b = $(panel).getBoundingClientRect(); if (a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right) { $(panel).hidden = true; syncPressed(); $('tree').focus(); announce('shown in the document — its list is kept: open it again for the next'); } })).catch(() => {}); return; }
+  if (!matchMedia('(max-width: 700px)').matches) { Promise.resolve(picked).then(() => requestAnimationFrame(() => { if (my !== showSeq) return; const row = $('tree').querySelector('[aria-selected="true"]'); if ($(panel).hidden || !row) return; const a = row.getBoundingClientRect(), b = $(panel).getBoundingClientRect(); if (a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right) { $(panel).hidden = true; syncPressed(); $('tree').focus(); announce('shown in the document — its list is kept: open it again for the next'); } })).catch(() => {}); return; }
   if (!$(panel).hidden) { $(panel).hidden = true; syncPressed(); $(state.tableView ? 'tablepane' : state.graphView ? 'graphpane' : 'tree').focus(); announce('shown in the document — its list is kept: open it again for the next'); }
 }
 // (a listbox only while it holds options: "✓ valid" or a failure alone in one was a listbox of nothing)
 function listRole(box) { box.setAttribute('role', box.querySelector('li[role="option"]') ? 'listbox' : 'list'); }
 // (on every change of them: each exit setting it by hand missed some -- Diff against "{not json" left a listbox of one alert)
-for (const id of ['diffresults', 'validateerrors']) { const b = document.getElementById(id); if (b) new MutationObserver(() => listRole(b)).observe(b, { childList: true }); }
+for (const id of ['diffresults', 'validateerrors']) { const b = document.getElementById(id); if (b) new MutationObserver(() => { showSeq++; listRole(b); }).observe(b, { childList: true }); }
 function rovingRows(rows) {
   rows.forEach((li, i) => {
     li.tabIndex = i === 0 ? 0 : -1;
@@ -3034,7 +3036,13 @@ if ('serviceWorker' in navigator) {
   // device offline: the files this page loads later come from that version's
   // copy -- jq's from v2 under a v1 page, nothing said. Said now)
   let hadController = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && myVersion !== 'dev') updateNote('another'); hadController = true; });
+  // (the version it serves read from its page -- the cached one offline, the live one online: a v1 worker that served this
+  // v2 page, then v2's took over, said "updated" over the version shown; noted by that version, so × keeps it dismissed)
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    const had = hadController; hadController = true;
+    if (!had || myVersion === 'dev') return;
+    fetch('./index.html', { cache: 'no-store' }).then((r) => (r.ok ? r.text() : '')).then((h) => { const v = (/<meta name="jp-version" content="([0-9a-f]{16})">/.exec(h) || [])[1]; if (v && v !== myVersion && v !== versionDismissed) updateNote(v); }).catch(() => {});
+  });
   // (online: the offline copy brought to this version, once the page is up)
   if (navigator.onLine) setTimeout(() => navigator.serviceWorker.ready.then((r) => r.active && r.active.postMessage('refresh')).catch(() => {}), 1000);
 }
