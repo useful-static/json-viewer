@@ -237,12 +237,12 @@ function call(p, name) {
   p.i += name.length + 1; // (name(: no space between, RFC 9535 2.4)
   const sig = FNS[name];
   if (!sig) { p.i = at; fail(p, `no function ${name}() (length, count, match, search, value)`); }
-  const args = [];
+  const args = [], starts = []; // starts: where each argument began -- a wrong one said there, not after the ")"
   ws(p);
   if (p.s[p.i] !== ')') {
     for (;;) {
       ws(p);
-      args.push(operand(p));
+      starts.push(p.i); args.push(operand(p));
       ws(p);
       if (p.s[p.i] === ',') { p.i++; continue; }
       if (p.s[p.i] === ')') break;
@@ -251,7 +251,9 @@ function call(p, name) {
   }
   p.i++;
   if (args.length !== sig[0].length) { p.i = at; fail(p, `${name}() takes ${sig[0].length} argument${sig[0].length > 1 ? 's' : ''}`); }
-  const fs = args.map((a, k) => (sig[0][k] === 'nodes' ? nodesOf(p, a, name) : comparable(p, a)));
+  const end = p.i;
+  const fs = args.map((a, k) => { p.i = starts[k]; return sig[0][k] === 'nodes' ? nodesOf(p, a, name) : comparable(p, a); });
+  p.i = end;
   const impl = IMPL[name];
   return { kind: 'fn', name, type: sig[1], run: (v, ctx) => impl(...fs.map((f) => f(v, ctx)), ctx) };
 }

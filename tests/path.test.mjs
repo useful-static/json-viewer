@@ -65,3 +65,10 @@ test('parsePath: a dotted number is an index, marked as dotted (perhaps an objec
   assert.equal(p[1].dotted, true);
   assert.equal(p[2].dotted, undefined);
 });
+
+test('JSONPath query: a wrong function argument is said where it begins, not after the ")"', async () => {
+  const { jsonPath: query } = await import('../js/jsonpath.js');
+  assert.throws(() => query({ a: [] }, '$.a[?length(@.*) > 1]'), /at character 13$/);
+  assert.throws(() => query({ a: [] }, '$[?count(1) == 1]'), /count\(\) takes a query at character 10$/);
+  assert.throws(() => query({ a: [] }, '$[?count(@.a, @.b) == 1]'), /takes 1 argument at character 4$/);
+});
