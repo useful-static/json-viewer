@@ -99,34 +99,31 @@ function sameResource(base, id) {
   if (!/^[a-z][a-z0-9+.-]*:|^\//i.test(id) && base.startsWith('/')) return false;
   try { const root = new URL(strip(id), 'x-json-place:/'); return new URL(base, root).href === root.href; } catch { return strip(base) === strip(id || ''); }
 }
-// How many subschemas a check of one place goes through, a local "$ref" counted as its
-// target's (each target counted once on a path: one back to itself is the
-// document's to end), capped. Values -- enum, const, default, examples -- are no subschemas.
+// How many subschemas a check of one place can go through: those applied to
+// the same place -- allOf, anyOf, oneOf, not, if/then/else, dependentSchemas
+// and every $ref or $dynamicRef, read where it is, as the validator reads it
+// (refAt: "#/…", an $anchor, another resource's $id) -- the most of any
+// subschema, capped. properties, items and the like move to other places:
+// a layered schema of 280 $defs was no fan-out, and was counted one.
 const FANOUT_CAP = 1e6;
 export function refFanout(schema, cap = FANOUT_CAP) {
-  const memo = new Map(), busy = new Set();
-  const target = (ref) => {
-    if (ref === '#') return schema;
-    if (!ref.startsWith('#/')) return undefined;
-    let o = schema;
-    for (const seg of ref.slice(2).split('/')) { let k; try { k = decodeURIComponent(seg); } catch { return undefined; } k = k.replace(/~1/g, '/').replace(/~0/g, '~'); if (o === null || typeof o !== 'object' || !Object.hasOwn(o, k)) return undefined; o = o[k]; }
-    return o;
-  };
-  const size = (o) => {
-    if (o === null || typeof o !== 'object') return 0;
+  const resOf = new Map(reachable(schema)), memo = new Map(), busy = new Set();
+  const size = (o, res) => {
+    if (o === null || typeof o !== 'object' || Array.isArray(o)) return 0;
     if (memo.has(o)) return memo.get(o);
-    if (busy.has(o)) return 1;
+    if (busy.has(o)) return 1; // (back to itself: the document's depth ends it)
     busy.add(o); let n = 1;
-    for (const k of Object.keys(o)) {
-      if (n > cap) break;
-      const v = o[k];
-      if (!Array.isArray(o) && (k === 'enum' || k === 'const' || k === 'default' || k === 'examples')) continue;
-      if (k === '$ref' && typeof v === 'string' && !Array.isArray(o)) { const t = target(v); if (t !== undefined) n += size(t); }
-      else n += size(v);
-    }
+    const at = resOf.get(o) || res;
+    const add = (x) => { if (n <= cap) n += size(x, at); };
+    for (const k of ['allOf', 'anyOf', 'oneOf']) if (Array.isArray(o[k])) for (const x of o[k]) add(x);
+    for (const k of ['not', 'if', 'then', 'else']) add(o[k]);
+    if (o.dependentSchemas && typeof o.dependentSchemas === 'object') for (const x of Object.values(o.dependentSchemas)) add(x);
+    for (const k of ['$ref', '$dynamicRef']) if (typeof o[k] === 'string') { const r = refAt(schema, o[k], at); if (r && r[0] && typeof r[0] === 'object') { if (n <= cap) n += size(r[0], r[1] || at); } }
     busy.delete(o); n = Math.min(n, cap + 1); memo.set(o, n); return n;
   };
-  return size(schema);
+  let most = size(schema, schema);
+  for (const [o, res] of resOf) { if (most > cap) break; most = Math.max(most, size(o, res)); }
+  return most;
 }
 // (one row a place and message: a schema reaching a place by two routes listed 200 rows of "$ must be integer")
 function shownErrors(all, doc) { const out = [], seen = new Set(); for (const e of all) { if (out.length >= SHOWN_ERRORS) break; const p = placed(e, doc); if (!p) continue; const k = p.path + '\u0000' + p.message; if (seen.has(k)) continue; seen.add(k); out.push(p); } return out; }
@@ -230,8 +227,10 @@ export async function runValidate(schemaText, doc, ready) {
   }
   let validateFn;
   // (a schema whose $refs fan out -- 30 levels of allOf [$ref next, $ref next], 1.3 KB -- checks a place 2^30 times, and
-  // every failing path keeps its error: the tab ran out of memory and died with the document. Past a million checks: the first error only, said)
-  const firstOnly = refFanout(schema) > FANOUT_CAP; if (firstOnly) ajv.opts.allErrors = false;
+  // every failing path keeps its error: the tab ran out of memory and died with the document. The first error only
+  // bounded allOf, not anyOf's branches (2^24: out of memory still): refused, said -- no real schema reaches it)
+  let fan; try { fan = refFanout(schema); } catch (err) { if (err instanceof RangeError) throw new Error('the schema is too large or nests too deeply for the validator here to compile (it ran out of stack)' + recNote(schema)); throw err; }
+  if (fan > FANOUT_CAP) throw new Error('the schema checks a place over a million times — its "$ref"s lead through allOf, anyOf or oneOf to the same subschemas again and again — too many to check here, nor would every error fit in memory');
   try { validateFn = ajv.compile(schema); } catch (err) {
     // (100,000 properties: said as a loop or nesting, which it had not)
     if (err instanceof RangeError && /call stack/i.test(err.message)) { const loop = refLoop(schema); throw new Error(loop ? `the schema's "$ref" leads back to itself with nothing between (${loop}): it cannot be compiled` : 'the schema is too large or nests too deeply for the validator here to compile (it ran out of stack)' + recNote(schema)); }
@@ -278,7 +277,7 @@ export async function runValidate(schemaText, doc, ready) {
   // (what this validator reads wrong, said beside its verdict -- by the schema's keywords, not its text: a description reading "contains" flagged it)
   const dyn = subschemas(schema, false, (o) => typeof o.$dynamicRef === 'string');
   const unevC = subschemas(schema, false, (o) => Object.hasOwn(o, 'unevaluatedItems') && subschemas(o, false, (x) => Object.hasOwn(x, 'contains')));
-  return { firstOnly, dyn, unevC, valid, errors: shownErrors(all, doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
+  return { dyn, unevC, valid, errors: shownErrors(all, doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
 }
 
 // (a local $ref chain that comes back to where it began, nothing between: "#/$defs/a → #/$defs/a")

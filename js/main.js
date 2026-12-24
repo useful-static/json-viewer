@@ -2190,7 +2190,6 @@ async function validateRun() {
   finally { clearTimeout(stopT); onStoppable = null; const had = document.activeElement === stop; stopLi.remove(); if (had) $('validatebtn').focus(); } // (its focus not dropped to the page)
   // (what the validator does not check, said beside its verdict)
   const notes = () => {
-    if (r.firstOnly) box.append(fineLi('the schema\'s "$ref"s check each place over a million times: the first error only is listed — all of them would not fit in memory'));
     if (r.inexact) box.append(fineLi('numbers of 16 digits or more are compared as doubles here: maximum, minimum, const, enum and uniqueItems on them may be wrong'));
     if (r.formats) box.append(fineLi('"format" is not checked — draft 2020-12 makes it an annotation'));
     if (r.unknown && r.unknown.length) box.append(fineLi(`not keywords of draft 2020-12, so not checked: ${r.unknown.map((k) => JSON.stringify(k)).join(', ')}${r.unknownMore ? ` and ${r.unknownMore.toLocaleString()} more` : ''} — a misspelling?`));

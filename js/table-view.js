@@ -27,8 +27,8 @@ const INVIS = /(?! )(?!(?<=[^\s"])\p{Zs}(?=[^\s"]))(?!(?<=[\p{Extended_Pictograp
 // space but U+0020 escaped: three "a b" columns were shown)
 // (and alike but for a joiner or selector -- "ab" and "a\u200db", "東京" and "東\ufe01京":
 // every invisible character of theirs escaped)
-const INVIS_STRICT = /(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu;
-const clashes = (cols) => { const look = (c) => String(c).replace(/\r\n|[\r\n]/g, '\n').replace(/\p{Zs}/gu, ' ') /* (CR, LF, CRLF: each ⏎) */.replace(/[\u200c\u200d\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u180b-\u180f]/gu, ''), n = new Map(); for (const c of cols) n.set(look(c), (n.get(look(c)) || 0) + 1); return new Set(cols.filter((c) => n.get(look(c)) > 1)); };
+const INVIS_STRICT = /(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800\p{M}]/gu; // (\p{M} too: "é" composed and "e\u0301" were two é columns -- alike once composed)
+const clashes = (cols) => { const look = (c) => String(c).normalize('NFC').replace(/\r\n|[\r\n]/g, '\n').replace(/\p{Zs}/gu, ' ') /* (CR, LF, CRLF: each ⏎) */.replace(/[\u200c\u200d\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u180b-\u180f]/gu, ''), n = new Map(); for (const c of cols) n.set(look(c), (n.get(look(c)) || 0) + 1); return new Set(cols.filter((c) => n.get(look(c)) > 1)); };
 // (escaped where it is in the key, not in its JSON: "a\n\u00a0b" had its
 // space read beside the "n" of "\n", kept)
 const SHORT = { '\n': '\\n', '\t': '\\t', '\r': '\\r', '\b': '\\b', '\f': '\\f' }; // (as JSON writes them: "a\u0009b" for a tab)
@@ -54,6 +54,7 @@ export function createTable(container, opts = {}) {
   let total = 0;
   let template = '';
   let colX = null; // each column's left edge, px (and the right edge last)
+  let colW = null, cellMeasure = null; // each column's width, px; a cell's text measured
   const cache = new Map();
   const inflight = new Set();
   let generation = 0;
@@ -191,6 +192,26 @@ export function createTable(container, opts = {}) {
       for (let i = 0; i < SIZE_ROWS; i++) { const row = cache.get(i); if (row && row[j] != null) w = Math.max(w, textWidth(String(row[j]).slice(0, 80), cellFont, cls)); }
       return Math.round(Math.min(MAX_COL, Math.max(MIN_COL, w + PAD)));
     });
+    colW = widths; cellMeasure = (s) => textWidth(s, cellFont, cls);
+    applyWidths();
+  }
+  // (the rows and columns drawn: a column wider there grows -- never narrower, as one scrolls;
+  // sized on the first 30 rows alone, 1,000,000 records' "i" read "99…" at the end)
+  function growColumns(first, last) {
+    if (!colW || !cellMeasure) return;
+    const [c0, c1] = colRange(colW.length);
+    let grew = false;
+    for (let i = first; i < last; i++) { const row = cache.get(i); if (row) for (let j = c0; j < c1 && j < row.length; j++) {
+      if (row[j] == null || colW[j] >= MAX_COL) continue;
+      const s = String(row[j]).slice(0, 80);
+      if (s.length * 16 + PAD <= colW[j]) continue; // (no character wider: not measured -- every cell of 64 rows x 1000 columns took seconds)
+      const w = Math.round(Math.min(MAX_COL, cellMeasure(s) + PAD));
+      if (w > colW[j]) { colW[j] = w; grew = true; }
+    } }
+    if (grew) applyWidths();
+  }
+  function applyWidths() {
+    const widths = colW;
     const full = widths.reduce((a, b) => a + b, 0);
     colX = new Float64Array(widths.length + 1);
     for (let j = 0; j < widths.length; j++) colX[j + 1] = colX[j] + widths[j];
@@ -280,6 +301,7 @@ export function createTable(container, opts = {}) {
     const top = tall.top(), h = body.clientHeight, shift = body.scrollTop - top;
     const first = Math.max(0, Math.floor(top / ROW_H) - 4);
     const last = Math.min(total, Math.ceil((top + h) / ROW_H) + 4);
+    growColumns(first, last); // (before the rows take the template)
     const frag = document.createDocumentFragment();
     let needFrom = -1;
     for (let i = first; i < last; i++) {
@@ -334,7 +356,7 @@ export function createTable(container, opts = {}) {
     setTarget(p, row = -1, col = null) {
       if (total > 0 && JSON.stringify(p) === JSON.stringify(parts)) { selRow = row; if (row >= 0) { showRow(row); const i = col != null ? columns.indexOf(col) : -1; if (cur.r !== row || i >= 0) cur = { r: row, c: i >= 0 ? i : Math.max(0, cur.c) }; if (i >= 0) showCol(i); } render(); return; }
       selRow = row; pendingRow = row; pendingCol = col; cur = { r: row, c: 0 };
-      generation++; parts = p; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; note.hidden = true; container.setAttribute('role', 'grid');
+      generation++; parts = p; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; colW = null; note.hidden = true; container.setAttribute('role', 'grid');
       head.replaceChildren(); layer.replaceChildren(); tall.size(0); spacer.style.width = '1px'; layer.style.minWidth = '';
       tall.reset(); body.scrollLeft = 0; head.scrollLeft = 0;
       fetchWindow(0);
@@ -346,6 +368,6 @@ export function createTable(container, opts = {}) {
       generation++; cache.clear();
       fetchWindow(Math.floor(tall.top() / ROW_H / WINDOW) * WINDOW);
     },
-    clear() { guess.hidden = true; cur = { r: -1, c: 0 }; generation++; parts = []; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; note.hidden = true; container.setAttribute('role', 'grid'); head.replaceChildren(); layer.replaceChildren(); tall.size(0); },
+    clear() { guess.hidden = true; cur = { r: -1, c: 0 }; generation++; parts = []; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; colW = null; note.hidden = true; container.setAttribute('role', 'grid'); head.replaceChildren(); layer.replaceChildren(); tall.size(0); },
   };
 }

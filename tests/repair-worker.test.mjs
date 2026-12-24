@@ -95,7 +95,11 @@ test('jsonishFixes: unknown escapes kept, # comments out, JSON5 numbers, raw con
   assert.equal(hx('{\n  "a": 1,\n  # "b": 2\n}').text, '{\n  "a": 1,\n  \n}'); // (a line commented out, its quotes with it)
   assert.equal(hx('[\n  # list\n  1, # one\n  2 # two\n]').text, '[\n  \n  1, \n  2 \n]');
   assert.equal(hx('{\n  "a": 1, # don\'t touch\n  "b": 2 # the "b" field\n}').hash, 2);
-  for (const s of ['[# -1.5e-3, -0.5]', '{note: see # below, n: 1}', '{"a": "it"s", "b": "1 # y"}', '{"a": "5" tall",\n "md": "x\n# H \\"q\\"",\n "c": 1}']) assert.equal(hx(s).hash, 0, s);
+  for (const s of ['[# -1.5e-3, -0.5]', '{note: see # below, n: 1}', '{"a": "it"s", "b": "1 # y"}', '{"a": "it"s 5 # y z", "b": [1, 2]}']) assert.equal(hx(s).hash, 0, s);
+  // (a key line commented out, its value a string; no space after , or {)
+  assert.equal(hx('{\n  "deps": {\n    "x": "1",\n    # "y": "2",\n    "z": "3"\n  }\n}').hash, 1);
+  assert.equal(hx('[\n  "a",\n  # "b",\n  "c"\n]').text, '[\n  "a",\n  \n  "c"\n]');
+  assert.equal(hx('{"a": 1,# c\n "b": 2}').text, '{"a": 1,\n "b": 2}');
   assert.equal(hx('[false, 42]\r\n# end "z"').text, '[false, 42]\r\n'); // (no space; after a word; cuts ending as a string ends)
   assert.deepEqual(JSON.parse(jsonrepair(fx('[.5// c\n, 1]'))), [0.5, 1]);
   assert.equal(fx('{c: +Infinity, d: +1, e: .5, f: -.5}'), '{c: Infinity, d: 1, e: 0.5, f: -0.5}');

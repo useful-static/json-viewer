@@ -123,14 +123,12 @@ export function stripStrayBom(text) {
 //   a raw control character (but tab and line ends, which it escapes) as
 //   \u00XX: "a\u0001b" written raw failed, "Invalid character";
 // - with hashes, a # comment -- # then a space or the line's end -- taken out
-//   to its line's end: one first on its line, or after [ { , or a whole
-//   value (2, true, "x", ], }) and spaces -- "# top" above a document became
-//   ["# top", {...}], "1, # one" an item, "  # \"b\": 2" failed. Not after a
-//   word: "see # below" is a value's. And none whose cut ends as a string
-//   ends, a " then only , ] } or spaces: a stray " turns this scan inside out
-//   -- "it"s", "b": "1 # y"} -- and "1 # y" in a string was cut with the rest
-//   of the document; a comment's own quotes ("# the \"a\" field") end in words
-//   -- a line's first #, a " then a , ] or }: "# end \"z\"" is a comment;
+//   to its line's end: one first on its line, whatever it holds ("  # \"y\":
+//   \"2\"," a key commented out; a JSON string spans no line); one after [ { ,
+//   its cut not ending in a closer ("[# -1.5e-3, -0.5]"); one after a whole
+//   value (2, true, "x", ], }) and a space, its cut holding no JSON shape --
+//   a ", or ": or an odd number of " is a stray quote's string ("it"s 5 # y
+//   z", "b": [1, 2]} lost "b"). Not after a word: "see # below" is a value's;
 // - JSON5's numbers -- +1, .5, -.5, +Infinity -- as JSON's: each failed, or
 //   ".5" was kept as it is, still a problem -- a whole token only, its end a
 //   , ] } or space ("-.5\"" is a string's, cut by a stray quote).
@@ -162,8 +160,13 @@ export function jsonishFixes(text, hashes = false) {
       const p = b < 0 ? '\n' : text[b], word = /[\w$]/.test(p) ? /([\w$.+-]+)$/.exec(text.slice(Math.max(0, b - 40), b + 1))[1] : '';
       const after = p === '\n' || p === '\r' || '[{,"]}'.includes(p) || (word && /^(?:-?\d[\d.eE+-]*|true|false|null|Infinity|NaN)$/.test(word));
       let e = text.indexOf('\n', i); if (e < 0) e = len; if (text[e - 1] === '\r') e--;
-      const line = b < 0 || p === '\n' || p === '\r'; // (a line's own: "# end \"z\"" ends in a quoted word -- refused only ending in a " and a , ] or })
-      if ((b < i - 1 || line) && after && !(line ? /"\s*[,\]}][\s,\]}]*$/ : /"[\s,\]}]*$/).test(text.slice(i, e))) { put(i, e, ''); hash++; i = e; continue; }
+      // (a line's own: always -- a key commented out, '# "y": "2",', is JSON's shape and a comment; a string spans no line.
+      // After [ { , : no space needed but the cut not ending in a closer -- "[# -1.5e-3, -0.5]" lost the line. After a value
+      // and a space: not a cut holding JSON's shape -- a ", or ": or an odd number of " -- that is a stray quote's string,
+      // "it"s 5 # y z", "b": [1, 2]} lost "b"; a comment's own quotes, "# the \"a\" field", are words)
+      const line = b < 0 || p === '\n' || p === '\r', cut = text.slice(i, e);
+      const ok = line || ('[{,'.includes(p) ? !/[\]}]\s*$/.test(cut) : b < i - 1 && !/"\s*[,:\]}]/.test(cut) && (cut.split('"').length - 1) % 2 === 0);
+      if (after && ok) { put(i, e, ''); hash++; i = e; continue; }
     }
     if (start && (c === '+' || c === '-' || c === '.')) {
       const m = /^([-+]?)(\.\d|Infinity\b|\d)/.exec(text.slice(i, i + 10)), tok = /^[-+]?(?:Infinity|[\d.]+(?:[eE][-+]?\d+)?)(?=$|[\s,\]})/;])/.test(text.slice(i, i + 400)); // (a comment or a call's ) after it too: [.5// c, cb(+1))
