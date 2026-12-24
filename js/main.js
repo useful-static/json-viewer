@@ -1002,11 +1002,11 @@ let lintSaid = -1;
 function renderLint() {
   const errs = state.errors, n = state.errorsTotal ?? errs.length;
   // (editing: a change of the count said, quietly -- a comma typed that broke the document said nothing; the status is silent while typing)
-  if (state.editMode && n !== lintSaid && lintSaid >= 0) announce(n ? `${n.toLocaleString()} problem${n === 1 ? '' : 's'}` : 'no problems', { key: 'lint', ms: 1200 });
+  if (state.editMode && n !== lintSaid && lintSaid >= 0) announce(n ? `${n.toLocaleString('en-US')} problem${n === 1 ? '' : 's'}` : 'no problems', { key: 'lint', ms: 1200 });
   lintSaid = state.editMode ? n : -1;
   $('lintcount').textContent = n ? n.toLocaleString() : ''; // (grouped, as the list's note: "120000" beside "120,000")
   // the icons-only bar hides the label, so the count is in the name too
-  $('linttoggle').setAttribute('aria-label', n ? `Problems (${n.toLocaleString()})` : 'Problems');
+  $('linttoggle').setAttribute('aria-label', n ? `Problems (${n.toLocaleString('en-US')})` : 'Problems');
   $('lint').hidden = n === 0 && !state.editMode; // (kept while editing: each pause on a broken state opened it and the text moved down 37 px, and back)
   $('linttoggle').setAttribute('aria-expanded', String(!$('lint').hidden && !$('lintlist').hidden)); // (as shown: the editing bar's "no problems" list is shown too)
   $('lint').classList.toggle('editing', !!state.editMode && !$('lintlist').hidden); // (one height while editing, whatever the count: each problem's row moved the text; folded, none -- a blank 76 px band) // (as shown: "expanded" with the bar hidden and no problems)
@@ -2502,7 +2502,7 @@ async function runJq(retried = null) {
   for (let i = 0, n = 0; (i = shown.indexOf('\n', i) + 1) > 0;) if (++n === JQ_LINES) { shown = shown.slice(0, i - 1); break; }
   pre.textContent = jsonShown(shown.length < text.length ? shown + '\n…' : text); box.append(pre.parentNode); // (its hidden characters as JSON escapes, as JSONPath's results: keys of U+202E drawn raw turned them around)
   // (said, as JSONPath's count is: a short result itself, a long one by its size)
-  { const one = text.trim(); announce(one.length <= 120 && !one.includes('\n') ? `jq result: ${jsonShown(one)}` : (() => { const n = (text.replace(/\n+$/, '').match(/\n/g) || []).length + 1; return `jq result: ${n.toLocaleString()} line${n === 1 ? '' : 's'}`; })()); }
+  { const one = text.trim(); announce(one.length <= 120 && !one.includes('\n') ? `jq result: ${jsonShown(one)}` : (() => { const n = (text.replace(/\n+$/, '').match(/\n/g) || []).length + 1; return `jq result: ${n.toLocaleString('en-US')} line${n === 1 ? '' : 's'}`; })()); }
   if (shown.length < text.length) box.append(fineLi(`the first ${shown.length.toLocaleString()} of ${text.length.toLocaleString()} characters shown — Replace document opens all of it`));
   const apply = document.createElement('button'); apply.textContent = 'Replace document with result';
   apply.addEventListener('click', () => {

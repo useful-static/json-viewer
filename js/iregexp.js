@@ -129,7 +129,7 @@ function charClass(p) {
     } else items.push([lo, lo]);
   }
   const has = (x) => items.some((it) => (typeof it === 'function' ? it(x) : x >= it[0] && x <= it[1]));
-  return { t: 'set', test: neg ? (x) => !has(x) : has };
+  return { t: 'set', test: neg ? (x) => !has(x) : has, cost: items.length };
 }
 // a character in a class: any but - [ \ ] (CCchar), or an escape
 function classChar(p) {
@@ -149,7 +149,7 @@ function build(ast) {
   const make = (n, next) => {
     switch (n.t) {
       case 'char': return state({ test: (x) => x === n.c, next });
-      case 'set': return state({ test: n.test, next });
+      case 'set': return state({ test: n.test, next, cost: n.cost });
       // (each target once: 50,000 empty branches, (||||...)*, all lead to
       // the same state -- a step walked every edge, uncounted, for 35 s)
       case 'alt': return state({ eps: [...new Set(n.list.map((b) => make(b, next)))] });
@@ -194,11 +194,13 @@ function run(start, s, whole, tick) {
     if (!whole && cur.some((x) => x.accept)) return true;
     gen = Symbol();
     const next = [];
-    for (const x of cur) if (x.test && x.test(c.codePointAt(0))) add(next, x.next);
+    // (a class's items each a test: 1000 of them, one state, 1000 tests a character)
+    let tests = 0;
+    for (const x of cur) if (x.test) { if (x.cost > 1) tests += x.cost - 1; if (x.test(c.codePointAt(0))) add(next, x.next); }
     if (!whole) add(next, start);
     // (the states this step reached, live ones included; and the edges
     // followed, at a sixteenth -- reaching a state again is cheap, not free)
-    if (tick) { tick(walked + (pushed >> 4) + 1); walked = 0; pushed = 0; }
+    if (tick) { tick(walked + (pushed >> 4) + tests + 1); walked = 0; pushed = 0; }
     cur = next;
     if (!cur.length) return false;
   }
