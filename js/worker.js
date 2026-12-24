@@ -689,7 +689,8 @@ async function convertIn(data, t) {
   }
   if (seq) return { text: t };
   if (data.csv) {
-    const c = csvToJson(t, typeof data.csv === 'string' ? data.csv : undefined, !!data.csvPipe); // (| sniffed in an opened file only: a pasted markdown table or shell line was one)
+    const c = csvToJson(t, typeof data.csv === 'string' ? data.csv : undefined, !!data.csvPipe, MAX_TEXT); // (| sniffed in an opened file only: a pasted markdown table or shell line was one)
+    if (c.over) throw new Error(`CSV: as JSON, past the ${MAX_TEXT / 1048576} MB limit by row ${c.rows.toLocaleString('en-US')} — its JSON is larger than the CSV (keys on every row); open part of it`);
     if (c.text.length > MAX_TEXT) throw new Error(`CSV: as JSON, ${tooLarge(c.text.length)}`);
     return { text: c.text, from: { kind: c.delim === '\t' ? 'TSV' : 'CSV', rows: c.rows, columns: c.columns, renamed: c.renamed, extraCols: c.extraCols, jsonCells: c.jsonCells, shortRows: c.shortRows, numHeader: c.numHeader, delim: c.delim } };
   }

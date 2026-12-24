@@ -125,13 +125,16 @@ function cellJSON({ v, q }) {
 // (Excel's first line "sep=;": the delimiter, not the header -- it was read
 // as {"sep=": "a"}, the real header a row)
 const SEP_LINE = /^\uFEFF?sep=([^\p{L}\p{N}\p{Z}\s"\u{10000}-\u{10FFFF}]|\t)\r?\n/iu; // (one code unit: an emoji split a surrogate pair; ¦ § · kept) // (a delimiter: "sep=x" over "xylophone" is a one-column table's header)
-export function csvToJson(text, delim, pipe = false) {
+// (max: past that many characters of JSON, stopped where it is -- a 99.5 MB
+// CSV was converted whole, 6.6 s, to be refused at 239.8 MB)
+export function csvToJson(text, delim, pipe = false, max = Infinity) {
   const sep = SEP_LINE.exec(text);
   if (sep) { text = text.slice(sep[0].length); if (delim === undefined) delim = sep[1]; }
   if (delim === undefined) delim = sniffDelimiter(text, pipe);
   let keys = null, rows = 0, renamed = 0, extraCols = 0, shortRows = 0, numHeader = false, named = 0; // (named: up to the header's last named column -- "a,b," a trailing comma: rows of 2 are not short) // (short rows: keys left out, said; a header of numbers only: likely data, said)
   jsonCells = 0;
   const out = [];
+  let size = 0, over = false;
   const taken = new Set();
   // (a row longer than the header: its extra column's name, made once --
   // free of the header's: "column 3,b" then 1,2,3 kept every value)
@@ -142,7 +145,8 @@ export function csvToJson(text, delim, pipe = false) {
     for (let i = 0; i < row.length; i++) {
       line += (i ? ', ' : '') + (keys[i] ?? extra(i)) + ': ' + cellJSON(row[i]);
     }
-    out.push(line);
+    out.push(line); size += line.length;
+    if (size > max) over = true;
   };
   eachRow(text, delim, (row) => {
     if (!keys) {
@@ -159,9 +163,11 @@ export function csvToJson(text, delim, pipe = false) {
       for (let i = row.length - 1; i >= 0; i--) if (row[i].v !== '' || row[i].q) { named = i + 1; break; }
       return true;
     }
+    if (over) return false;
     emit(row);
-    return true;
+    return !over;
   });
+  if (over) return { over: true, rows, size };
   // (what was made of it, said: a header renamed, a column the header has
   // not, a cell of JSON text read as its value -- "2 rows, 4 columns" said none)
   const notes = { renamed, extraCols, jsonCells, shortRows, numHeader };
