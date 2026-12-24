@@ -76,10 +76,12 @@ export function createGraph(container, opts = {}) {
     if (!gw) return; const h = container.clientHeight - head.offsetHeight - 8, z = Math.min(1, (container.clientWidth - 8) / gw, h / gh);
     // (a strip under 40 px high -- a chain 60 deep, 632 x 4 px at 5.6% -- is no fit either: nothing on it read)
     const note2 = (msg) => { const s = msg ? (noteBase ? noteBase + ' — ' : '') + msg : noteBase; note.hidden = !s; note.title = note.textContent = s; svg.setAttribute('aria-label', s ? `Nodes of the document: ${s}` : 'Nodes of the document'); };
-    if (z >= 0.05 && gh * z >= 40) { zoomTo(z); container.scrollTop = 0; container.scrollLeft = 0; note2(''); return; }
-    zoomTo(Math.min(1, h / gh)); container.scrollTop = 0; container.scrollLeft = 0;
+    if (z >= 0.05 && gh * z >= 40 && gw * z >= 40) { zoomTo(z); container.scrollTop = 0; container.scrollLeft = 0; note2(''); return; }
+    // (too tall as well as too wide: 1000 keys fitted as a 37 px column at 8.6%, "too wide" at 360 px -- the long side scrolls, said as that)
+    const tall = gh / Math.max(1, h) > gw / Math.max(1, container.clientWidth - 8);
+    zoomTo(tall ? Math.min(1, (container.clientWidth - 8) / gw) : Math.min(1, h / gh)); container.scrollTop = 0; container.scrollLeft = 0;
     const s = svg.querySelector('.selected'); if (s) reveal(s);
-    note2('too wide to fit at a size that can be read — scroll sideways, or move with the arrow keys');
+    note2(`too ${tall ? 'tall' : 'wide'} to fit at a size that can be read — scroll ${tall ? 'down' : 'sideways'}, or move with the arrow keys`);
   };
   container.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || !gw) return;

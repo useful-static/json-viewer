@@ -2793,6 +2793,8 @@ $('selpath').addEventListener('click', async () => {
   }
   copyText(text, rep ? 'path — the document repeats this key; a path to it reads its last one' : 'path'); // (the whole, not the shown end)
 });
+// (the graph's node is the tree's selection: Ctrl+C copies it as the tree's does -- it did nothing)
+$('graphpane').addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c' && !String(getSelection()) && e.target.closest && !e.target.closest('.graph-head') && copyNode()) e.preventDefault(); });
 $('tree').addEventListener('keydown', (e) => {
   // (a selection that is the selected node's own text -- the code view selects
   // it -- copies as the node: under a YAML alias that is its value, not "*b")
