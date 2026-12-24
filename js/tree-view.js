@@ -313,7 +313,8 @@ export function createTree(container, opts = {}) {
     // (said once for a word -- "zzz" was said three times -- naming what was typed, not its last key)
     // (each key's miss replaces the last, said once the burst has ended (main.js): "zzz" was said three times; a
     // 2 s memory kept a new burst silent and "qxw" said as "q")
-    onNoMatch(burst.trimEnd() || (word ?? typed), unseen);
+    const said = burst.trimEnd() || (word ?? typed);
+    onNoMatch(/^(.)\1+$/u.test(said) ? [...said][0] : said, unseen); // (a key held: "qqqqqqqqqq" named as "q")
   }
   container.addEventListener('keydown', (e) => {
     const page = Math.max(1, Math.floor(container.clientHeight / ROW_H) - 1);

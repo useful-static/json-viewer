@@ -75,13 +75,16 @@ export function createGraph(container, opts = {}) {
   const fit = () => {
     if (!gw) return; const h = container.clientHeight - head.offsetHeight - 8, z = Math.min(1, (container.clientWidth - 8) / gw, h / gh);
     // (a strip under 40 px high -- a chain 60 deep, 632 x 4 px at 5.6% -- is no fit either: nothing on it read)
-    const note2 = (msg) => { const s = msg ? (noteBase ? noteBase + ' — ' : '') + msg : noteBase; note.hidden = !s; note.title = note.textContent = s; svg.setAttribute('aria-label', s ? `Nodes of the document: ${s}` : 'Nodes of the document'); };
-    if (z >= 0.05 && gh * z >= 40 && gw * z >= 40) { zoomTo(z); container.scrollTop = 0; container.scrollLeft = 0; note2(''); return; }
+    const note2 = (msg) => { const s = msg ? msg + (noteBase ? ' — ' + noteBase : '') : noteBase; /* (Fit's own words first: at 360 px the note was cut before them) */ note.hidden = !s; note.title = note.textContent = s; svg.setAttribute('aria-label', s ? `Nodes of the document: ${s}` : 'Nodes of the document'); };
+    // (and not under a fifth: 150 keys fitted at 11.7%, nodes 18 x 3 px -- the long side scrolls instead)
+    if (z >= 0.2 && gh * z >= 40 && gw * z >= 40) { zoomTo(z); container.scrollTop = 0; container.scrollLeft = 0; note2(''); return; }
     // (too tall as well as too wide: 1000 keys fitted as a 37 px column at 8.6%, "too wide" at 360 px -- the long side scrolls, said as that)
     const tall = gh / Math.max(1, h) > gw / Math.max(1, container.clientWidth - 8);
-    zoomTo(tall ? Math.min(1, (container.clientWidth - 8) / gw) : Math.min(1, h / gh)); container.scrollTop = 0; container.scrollLeft = 0;
+    // (the other side fitted, when that is readable; else both scroll at full size -- a 40-deep chain with 150 leaves fitted its height at 11.3%)
+    let zf = Math.min(1, tall ? (container.clientWidth - 8) / gw : h / gh); const both = zf < 0.2; if (both) zf = 1;
+    zoomTo(zf); container.scrollTop = 0; container.scrollLeft = 0;
     const s = svg.querySelector('.selected'); if (s) reveal(s);
-    note2(`too ${tall ? 'tall' : 'wide'} to fit at a size that can be read — scroll ${tall ? 'down' : 'sideways'}, or move with the arrow keys`);
+    note2(both ? 'too large to fit at a size that can be read — scroll, or move with the arrow keys' : `too ${tall ? 'tall' : 'wide'} to fit at a size that can be read — scroll ${tall ? 'down' : 'sideways'}, or move with the arrow keys`);
   };
   container.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || !gw) return;

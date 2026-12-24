@@ -96,20 +96,21 @@ export function topValues(text) {
 // exactly (BigInt). n: how many were written.
 const HEX = /([-+]?)0[xX]([0-9a-fA-F]+)(?![\w.$])/y;
 export function hexToDecimal(text) {
-  let out = '', i = 0, n = 0, last = 0, prev = ''; const len = text.length; // (prev: the last character outside strings and comments, not a space)
+  let out = '', i = 0, n = 0, last = 0, prev = '', nl = false; const len = text.length; // (prev: the last character outside strings and comments, not a space; nl: a line break since)
   while (i < len) {
     const c = text[i];
-    if (CLOSE[c]) { const q = CLOSE[c]; let j = i + 1; for (; j < len && !q.includes(text[j]); j++) if (text[j] === '\\') j++; if (j < len || c === '"' || c === '`') { i = j + 1; prev = '"'; continue; } i++; prev = c; continue; }
+    if (CLOSE[c]) { const q = CLOSE[c]; let j = i + 1; for (; j < len && !q.includes(text[j]); j++) if (text[j] === '\\') j++; if (j < len || c === '"' || c === '`') { i = j + 1; prev = '"'; nl = false; continue; } i++; prev = c; nl = false; continue; }
     if (c === '/' && text[i + 1] === '/') { const e = text.indexOf('\n', i); i = e < 0 ? len : e; continue; }
     if (c === '/' && text[i + 1] === '*') { const e = text.indexOf('*/', i + 2); i = e < 0 ? len : e + 2; continue; }
-    // (a value only: after [ , : or the start, and before , ] } a comment or the end --
-    // "call 0x10 now" unquoted, and a key 0x1, were rewritten; the whole run of digits,
-    // not 80 characters of it: a 100-digit one was cut and written wrong)
-    if ((c === '0' || ((c === '-' || c === '+') && text[i + 1] === '0')) && (prev === '' || '[,:'.includes(prev))) {
+    // (not inside unquoted words on its line -- "call 0x10 now" -- nor a key, 0x1: ...; a value
+    // on its own line, after "(", or past a missing comma is one: a rule of [ , : before and
+    // , ] } after left {a: 0x10 NL b: 1}, NumberLong(0x10) and [1 0x2] strings. The whole run
+    // of digits read: a 100-digit one was cut at 80 and written wrong)
+    if ((c === '0' || ((c === '-' || c === '+') && text[i + 1] === '0')) && !/[\w.$]/.test(text[i - 1] || '') && (nl || !/[A-Za-z_$+-]/.test(prev))) { // ("- 0x10": a sign apart, read as -0 and 16)
       HEX.lastIndex = i; const m = HEX.exec(text);
-      if (m && /^\s*(?:$|[,\]}]|\/[/*])/.test(text.slice(HEX.lastIndex, HEX.lastIndex + 200))) { const v = BigInt('0x' + m[2]); out += text.slice(last, i) + (m[1] === '-' && v !== 0n ? '-' : '') + v.toString(); i = HEX.lastIndex; last = i; n++; prev = '0'; continue; }
+      if (m && /^[ \t]*(?:$|[\r\n]|[^\w$:\s])/.test(text.slice(HEX.lastIndex, HEX.lastIndex + 200))) { const v = BigInt('0x' + m[2]); out += text.slice(last, i) + (m[1] === '-' && v !== 0n ? '-' : '') + v.toString(); i = HEX.lastIndex; last = i; n++; prev = '0'; nl = false; continue; }
     }
-    if (!/\s/.test(c)) prev = c;
+    if (c === '\n' || c === '\r') nl = true; else if (!/\s/.test(c)) { prev = c; nl = false; }
     i++;
   }
   return { text: n ? out + text.slice(last) : text, n };

@@ -3,7 +3,8 @@
 // page it froze everything, with no way to stop it; here the page stays live
 // and Stop ends the run by ending this worker.
 // jq 1.7 (vendor/jq.mjs: deps/jq-entry.mjs) keeps the numbers it passes
-// through as written.
+// through as written, but for one with an exponent (1e5 is written 1E+5; the
+// page says so), and arithmetic is in doubles.
 // in:  { id, text, filter }   out: { id, out } | { id, error }
 import { loadLib } from './lib-load.js';
 let jq = null;

@@ -103,7 +103,10 @@ let code = null;
 // (a timing mark kept once by name, the last: each load added its own, and
 // a long session held thousands)
 const mark = (name) => { performance.clearMarks(name); performance.mark(name); };
-const tree = createTree($('tree'), { query, onSelect: (parts, desc) => selectNode(parts, desc), onNoMatch: (w, unseen) => { if (w == null) { announcing.delete('typeahead'); return; } announce(`no key starting with “${w}”${unseen ? ' among the rows looked at — Search (Ctrl+F) finds any' : ''}`, { key: 'typeahead', ms: 750 }); } }); /* (750: after the burst's 700 ms, the whole of it said once) */ // (null: a row found after -- the queued "no key" dropped, not said over the match)
+// (a no-match said on its own timer, 750 ms after the last key -- the shared announce timer held every other message
+// with it, "copied value" 800 ms late -- and dropped by a move or another document: said after either, of neither)
+let taTimer = 0;
+const tree = createTree($('tree'), { query, onSelect: (parts, desc) => { clearTimeout(taTimer); selectNode(parts, desc); }, onNoMatch: (w, unseen) => { clearTimeout(taTimer); if (w == null) return; taTimer = setTimeout(() => announce(`no key starting with “${w}”${unseen ? ' among the rows looked at — Search (Ctrl+F) finds any' : ''}`), 750); } });
 // (a cell picked: the member, or its row when it holds a container or is none
 // -- the table kept on this array while the tree selects it)
 let tablePick = null;
@@ -576,7 +579,7 @@ function applyParsed(res, text, opts = {}) {
   if (code.setDiagnostics) code.setDiagnostics(res.errors);
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
   if (opts.fromEdit || !opts.keepTree) repairUndone = false; // (typed, or another document: the undone Repair is no Redo's to speak of -- a Format leaves it)
-  if (!opts.fromEdit && !opts.keepTree) { lintSaid = -1; const t = $('tell'); if (!t.hidden && (ENC_NOTE.test(t.textContent) || t.textContent === FETCHING)) t.hidden = true; } // (a fetch this replaced: its toast stayed 4 s over the file) (another document: the last one's encoding note -- also after "YAML: 2 documents —" -- does not stand over it; a paste, New's next, a file) // (a document opened, not typed: its count is the status's to say -- "4 problems" was announced on a load)
+  if (!opts.fromEdit && !opts.keepTree) { lintSaid = -1; clearTimeout(taTimer); const t = $('tell'); if (!t.hidden && (ENC_NOTE.test(t.textContent) || t.textContent === FETCHING)) t.hidden = true; } // (a fetch this replaced: its toast stayed 4 s over the file) (another document: the last one's encoding note -- also after "YAML: 2 documents —" -- does not stand over it; a paste, New's next, a file) // (a document opened, not typed: its count is the status's to say -- "4 problems" was announced on a load)
   renderLint();
   // (written only when it changes: a live region says each write -- ten edits
   // said the same line ten times)
@@ -1953,6 +1956,7 @@ let announceTimer = null;
 const announcing = new Map();
 function announce(t, { key = null, ms = 60 } = {}) {
   const el = $('announce');
+  if (key == null && [...announcing.values()].includes(t)) return; // (one message said once: an edit's stale note and Replace's refusal joined as two)
   announcing.set(key ?? Symbol(), t);
   clearTimeout(announceTimer);
   announceTimer = setTimeout(() => { el.textContent = ''; const all = [...announcing.values()]; announcing.clear(); setTimeout(() => { el.textContent = all.join(' — '); }, 30); }, Math.max(ms, key ? ms : 60));
@@ -2105,7 +2109,7 @@ async function doCSV() {
   if (!haveDoc()) return;
   await flushEdits(); // (the worker writes its copy)
   if (!state.rootDesc) return;
-  if (state.hasError) { tell('fix the problems listed before exporting'); return; } // (a recovered tree: keys made up, members lost)
+  if (state.hasError && !yamlValuesOnly()) { tell('fix the problems listed before exporting'); return; } // (a recovered tree: keys made up, members lost; a YAML .inf read as the table and jq read it: said)
   let r;
   try { r = await work('writing CSV…', 'csv', { parts: nearestArray(state.selectedParts) }); } catch (err) { tell(err.message); return; }
   // ([{}, {}]: no column -- blank lines, read back as no rows)
@@ -2114,7 +2118,8 @@ async function doCSV() {
   // (a BOM: Excel reads UTF-8 without one as its own code page -- Ünïcödé as
   // mojibake; and "ID" first read as SYLK. json.place drops it on import)
   const defusedNote = r.defused ? `saved as ${docBase()}.csv — ${r.defused.toLocaleString()} cell${r.defused === 1 ? '' : 's'} starting with = + - @, a tab or a carriage return ${r.defused === 1 ? 'has' : 'have'} a ' put first, so a spreadsheet does not run ${r.defused === 1 ? 'it' : 'them'} as a formula` : undefined;
-  saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', docBase() + '.csv', defusedNote, 8000); // (one message: two tells at once were said joined, "saved as x.csv — saved as x.csv — 6 cells…")
+  const csvNote = state.hasError ? `${defusedNote || `saved as ${docBase()}.csv`} ${YAML_GUESS}` : defusedNote;
+  saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', docBase() + '.csv', csvNote, 8000); // (one message: two tells at once were said joined, "saved as x.csv — saved as x.csv — 6 cells…")
 }
 
 // -- M3 workbench: edit / repair / transform / diff / graph / shelf ---------
@@ -2387,6 +2392,8 @@ async function runJq(retried = null) {
   // (env, $ENV, input_filename: the engine's own stand-ins -- USER web_user, HOME /home/web_user -- read as real, unsaid)
   // (the builtins only: strings and comments out, and not a key -- .env, {env: 1}, "env" were said)
   if (usesEnv(filter)) box.append(fineLi('env, $ENV and input_filename are stand-ins here: the page has no environment and no file name'));
+  // (jq writes a number with an exponent its own way -- 1e5 as 1E+5 -- the same value, in the result and in a Replace, unsaid)
+  { const src = ranOn || '', ex = (text.slice(0, 1 << 20).match(/-?\b\d+(?:\.\d+)?E[+-]\d+\b/g) || []).slice(0, 200); if (ex.some((x) => !src.includes(x))) box.append(fineLi('numbers with an exponent are written as jq writes them (1e5 as 1E+5): the same values')); }
   // (typed into while it ran: its result is of the text before -- said, as an
   // edit after it says)
   // (ranOn null: a Format meanwhile reset it)
@@ -2412,7 +2419,7 @@ async function runJq(retried = null) {
     // editor, and a YAML one came back as JSON)
     // (typed into since jq ran: the result is the old text's -- applied, the
     // typing went, silently)
-    if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { tell('the document changed since jq ran — run it again'); return; }
+    if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { tell('the document changed since — run it again'); return; }
     const before = { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind, unsaved: docUnsaved() };
     // (the document's name and line ends: saved as "jq result.json", LF, from a CRLF file; and the result is nowhere else -- leaving asks)
     const crlf = state.crlf && before.kind !== 'yaml', out = resultDocument(vals);
@@ -2425,7 +2432,7 @@ async function runJq(retried = null) {
   // first 38,883 characters, and Replace was the only way to all of it)
   const copy = document.createElement('button'); copy.textContent = 'Copy result';
   // (of the document as jq read it: edited since, refused, as Replace is)
-  const fresh = () => { if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { tell('the document changed since jq ran — run it again'); return false; } return true; };
+  const fresh = () => { if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { tell('the document changed since — run it again'); return false; } return true; };
   copy.addEventListener('click', () => { if (fresh()) copyText(text, 'jq result'); });
   const dl = document.createElement('button'); dl.textContent = 'Download result';
   dl.addEventListener('click', () => { if (!fresh()) return; const one = !raw && collectTexts(text).length === 1; saveAs(text, one ? 'application/json' : 'text/plain', jqBase() + (one ? '.jq.json' : '.jq.txt')); }); // (several outputs: jq's stream, as text)
