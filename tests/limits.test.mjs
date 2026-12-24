@@ -74,8 +74,3 @@ test('usesEnv: the builtins, not a field, a key, a string or a comment', async (
     assert.equal(usesEnv(f), false, f);
 });
 
-test('repairNote: members glued into a string by an unmatched quote', () => {
-  assert.equal(repairNote(`{"a": 'x", "b": "y'}`, '{"a": "x\\", \\"b\\": \\"y"}').glued, true);
-  assert.equal(repairNote(`{'a': 'say "hi"'}`, '{"a": "say \\"hi\\""}').glued, false);
-  assert.equal(repairNote('{"a": "x\\", \\"y"}', '{"a": "x\\", \\"y"}').glued, false);
-});

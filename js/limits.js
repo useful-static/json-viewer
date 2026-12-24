@@ -114,9 +114,7 @@ export function repairNote(before, after) {
   // (MongoDB's shell types -- ObjectId("…"), ISODate("…"), NumberLong(5) -- the repairer writes as their plain values: a type changed, unsaid)
   const MONGO = /\b(?:ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal|Timestamp|BinData|UUID|DBRef|MinKey|MaxKey)\s*\(/g, calls = (s) => (s.match(MONGO) || []).length;
   const mongo = calls(before) > calls(after); // (fewer after: some were read as values -- one in a string stays, "Timestamp(1) here" was said as converted)
-  // (a quote that did not match -- {"a": 'x", "b": "y'} -- read as one string holding the members after it: escaped quotes around a , or : that the text did not have)
-  const glued = (s) => (s.match(/\\"\s*[,:]\s*\\"/g) || []).length;
-  return { glued: glued(after) > glued(before), mongo, nan: b.odd > a.odd, undef: a.undef && b.nulls > a.nulls, cut: e.openDq || closedMore(before.slice(0, e.end), after, e.closers), comments: e.comments }; // (a "…" string still open at the end: cut, whatever it ends in -- {"a":"x} read as closed)
+  return { mongo, nan: b.odd > a.odd, undef: a.undef && b.nulls > a.nulls, cut: e.openDq || closedMore(before.slice(0, e.end), after, e.closers), comments: e.comments }; // (a "…" string still open at the end: cut, whatever it ends in -- {"a":"x} read as closed)
 }
 // (cut off: Repair's text ends in more ] and } than the text did (its
 // comments after the value left out) -- from what it did, not a scan of what

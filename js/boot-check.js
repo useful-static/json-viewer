@@ -16,6 +16,8 @@
     // that; "files did not load" offered a Reload that could not help)
     // (only what it cannot run without: without WebAssembly it runs, slower)
     var lacks = ['Worker', 'Promise'].filter(function (k) { return !(k in window); });
+    // (JavaScript modules, which the app is made of: a browser without them was told its files did not load, and offered a Reload)
+    if (!(window.HTMLScriptElement && 'noModule' in HTMLScriptElement.prototype)) lacks.unshift('JavaScript modules');
     if (lacks.length) { p.textContent = 'json.place cannot run in this browser: it lacks ' + lacks.join(', ') + ' — open it in a current browser.'; (document.body || document.documentElement).appendChild(p); return; }
     p.textContent = 'json.place could not start: some of its files did not load, or are from another version (an update may be arriving). ';
     var b = document.createElement('button');

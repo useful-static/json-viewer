@@ -75,7 +75,7 @@ const PAGE = new URL('index.html', self.location.href).href;
 // (an error answer is not kept; a redirected one is kept as the page it
 // ended at -- a redirect itself is no page offline: a host may answer
 // index.html with '/', or help/x.html with help/x)
-const keepable = (res) => res.ok && res.type === 'basic';
+const keepable = (res) => res.ok && res.status !== 206 && res.type === 'basic'; // (a part -- a Range request's 206 -- no file: Cache.put threw on it, uncaught)
 const plain = async (res) => (res.redirected ? new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers: res.headers }) : res);
 // (a file is kept once, by its path: a query -- ?v=2 -- made a copy each)
 const keyOf = (url) => { let p = url.pathname.slice(scope.length);

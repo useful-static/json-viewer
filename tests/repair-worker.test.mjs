@@ -73,4 +73,7 @@ test('stripStrayBom: outside strings only', () => {
   assert.deepEqual(stripStrayBom('{"a":"\ufeff"}'), { text: '{"a":"\ufeff"}', n: 0 });
   assert.deepEqual(stripStrayBom('{"a":"x\\"\ufeff"}'), { text: '{"a":"x\\"\ufeff"}', n: 0 });
   assert.equal(stripStrayBom('[1]').n, 0);
+  assert.equal(stripStrayBom("{'a': '\ufeffx'}").n, 0);
+  assert.equal(stripStrayBom('{"a": "l1\nl2\ufeff"}').n, 0);
+  assert.deepEqual(stripStrayBom('/* say " */ \ufeff"b"'), { text: '/* say " */ "b"', n: 1 });
 });
