@@ -211,7 +211,7 @@ async function fetchBytes(url) {
         if (!enc && !total && !ac.signal.aborted && err && err.name === 'TypeError' && new URL(res.url || url).origin !== self.location.origin) throw refuse('what the server sent could not be read as it began — the connection dropped, or its gzip or br compression is broken (the server does not let the page see which it used)');
         if (enc && enc !== 'identity' && !total && !ac.signal.aborted && err && err.name === 'TypeError') throw refuse(`the server's ${enc} compression is broken — the browser could not unpack what it sent`); // (at the start only: a connection dropped midway is that, not the compression)
         // (cut off partway: "network error" said nothing of the part that came)
-        if (total && !ac.signal.aborted && err && err.name === 'TypeError') { const len = +res.headers.get('Content-Length'); throw refuse(`the connection dropped partway — ${total.toLocaleString()} byte${total === 1 ? '' : 's'}${len > total && !(res.headers.get('Content-Encoding') || '').trim() ? ` of ${len.toLocaleString()}` : ''} came, then it closed: try again`); }
+        if (total && !ac.signal.aborted && err && err.name === 'TypeError') { const len = +res.headers.get('Content-Length'); throw refuse(`the connection dropped partway — ${total.toLocaleString()} byte${total === 1 ? '' : 's'}${len > total && !(res.headers.get('Content-Encoding') || '').trim() && (res.headers.has('Content-Encoding') || new URL(res.url || url).origin === self.location.origin) ? ` of ${len.toLocaleString()}` : ''} came, then it closed: try again`); }
         throw err;
       }
       const { done, value } = got;
@@ -833,7 +833,7 @@ const handle = async (e) => {
       let { text: t, utf8, encoding, badBytes, bom, maybe } = utf8Text(bytes, fetchCharset);
       if (t.length > MAX_TEXT) { send({ id, error: tooLarge(t.length) }); return; }
       // (a web page -- a login, an error page served 200 -- said as one: it opened as "0 nodes · 2 problems")
-      if (!e.data.file && (/^(text\/html|application\/xhtml\+xml)$/.test(fetchType) ? /^\s*</.test(t.slice(0, 1024)) : /^\s*<(!doctype html|html[\s>])/i.test(t.slice(0, 1024)))) /* (an error page served as application/json too: by its own first tag) */ { send({ id, error: `the server sent a web page (${fetchType}), not JSON — the address may need a sign-in, or lead to a page about the file rather than the file` }); return; }
+      if (!e.data.file && (/^(text\/html|application\/xhtml\+xml)$/.test(fetchType) ? /^\s*</.test(t.slice(0, 1024)) : !e.data.yaml && !/yaml/i.test(fetchType) && /^\s*<(!doctype html|html[\s>])/i.test(t.slice(0, 1024)))) /* (an error page served as application/json too: by its own first tag) */ { send({ id, error: `the server sent a web page (${fetchType}), not JSON — the address may need a sign-in, or lead to a page about the file rather than the file` }); return; }
       // (bytes no encoding reads as text -- random, or a format with no known
       // signature: control characters throughout. Read as windows-1252 they
       // were "0 nodes", and Download offered to save them as UTF-8)

@@ -70,8 +70,11 @@ export function utf8Text(bytes, charset = null) {
   // (or with none, by its first character -- an ASCII one, as JSON's and
   // YAML's are -- spelled 00 00 00 xx or xx 00 00 00: read as Windows-1252,
   // NULs throughout, "17 problems")
-  const nb32be = n >= 8 && n % 4 === 0 && bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 0 && bytes[3] !== 0 && bytes[3] < 0x80;
-  const nb32le = n >= 8 && n % 4 === 0 && bytes[0] !== 0 && bytes[0] < 0x80 && bytes[1] === 0 && bytes[2] === 0 && bytes[3] === 0;
+  // (and its first units -- up to 64 -- each a code point, 0 to 10FFFF: a
+  // binary header 0C 00 00 00 opened as UTF-32, and UTF-16 "\u0000…" so)
+  const units32 = (le) => { for (let i = 0; i < Math.min(n, 256); i += 4) { const hi = le ? bytes[i + 3] : bytes[i], mid = le ? bytes[i + 2] : bytes[i + 1]; if (hi !== 0 || mid > 0x10) return false; } return true; };
+  const nb32be = n >= 8 && n % 4 === 0 && bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 0 && bytes[3] !== 0 && bytes[3] < 0x80 && units32(false);
+  const nb32le = n >= 8 && n % 4 === 0 && bytes[0] !== 0 && bytes[0] < 0x80 && bytes[1] === 0 && bytes[2] === 0 && bytes[3] === 0 && units32(true);
   const be32 = nb32be || (n >= 4 && bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 0xfe && bytes[3] === 0xff);
   if (be32 || nb32le || (n >= 4 && bytes[0] === 0xff && bytes[1] === 0xfe && bytes[2] === 0 && bytes[3] === 0)) {
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), parts = [];
@@ -156,8 +159,14 @@ export function utf8Text(bytes, charset = null) {
     // (no lone high byte -- every one in a run, as double-byte East Asian
     // text's are -- and the bytes read whole as one of those: said beside
     // Windows-1252, which garbled "日本語" in Shift_JIS to "“ú–{Œê", unsaid)
-    if (!named && !lone && w1252 && n <= 16 * 1048576) {
-      const maybe = ['shift_jis', 'gbk', 'big5', 'euc-kr'].filter((l) => { try { new TextDecoder(l, { fatal: true }).decode(bytes); return true; } catch { return false; } });
+    // (and only where the high bytes are many against the letters -- a
+    // Latin text's "ação", "“Hello", "Œuvre" read as GBK too; read in its
+    // first 256 KB, as a stream: the whole of 16 MB by four decoders was
+    // 292% of the time to open it)
+    const head = bytes.subarray(0, 262144); let hi = 0, letters = 0;
+    for (let i = 0; i < head.length; i++) { const b = head[i]; if (b >= 0x80) hi++; else if ((b | 0x20) >= 0x61 && (b | 0x20) <= 0x7a) letters++; }
+    if (!named && !lone && w1252 && hi >= 4 && hi >= letters /* (as many high bytes as ASCII letters at least: "ação Größe" throughout is 40%, a Japanese value under English keys 80%) */) {
+      const maybe = ['shift_jis', 'gbk', 'big5', 'euc-kr'].filter((l) => { try { new TextDecoder(l, { fatal: true }).decode(head, { stream: head.length < n }); return true; } catch { return false; } });
       if (maybe.length) r.maybe = maybe.map((l) => (l === 'gbk' ? 'GBK' : l === 'big5' ? 'Big5' : l === 'euc-kr' ? 'EUC-KR' : 'Shift_JIS'));
     }
     return r;

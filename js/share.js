@@ -187,12 +187,12 @@ export async function decodeShare(payload, maxLen = Infinity, info = null) {
     // it opened as the check's 4 bytes and the deflated text, "2 problems")
     if (bytes.length >= 4) {
       const c = ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>> 0, rest = bytes.subarray(4);
-      // (an r link that is good UTF-8 is opened even so: one whose first 4
-      // bytes are by chance the check of the rest -- {"hv":3227650} -- was
-      // refused; a w link's check bytes are rarely UTF-8)
-      let text8 = true; if ('rR'.includes(marker)) { try { new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { text8 = false; } }
-      if (crc32(rest) === c && !(marker === 'r' && text8)) throw new Error(DAMAGED);
-      if (typeof DecompressionStream === 'function' && !(marker === 'r' && text8)) { let inf = null; try { inf = await unpipe(rest, 'deflate-raw', maxBytes, maxLen); } catch {} if (inf && crc32(inf) === c && !(marker === 'r' && text8)) throw new Error(DAMAGED); }
+      // (refused even when the rest is good UTF-8: a w link's check bytes are
+      // UTF-8 one time in twelve, and opened so as an older link, its 4 bytes
+      // in front -- a genuine old link whose first 4 bytes are the check of
+      // the rest is one in 2^32, or made so on purpose)
+      if (crc32(rest) === c) throw new Error(DAMAGED);
+      if (typeof DecompressionStream === 'function') { let inf = null; try { inf = await unpipe(rest, 'deflate-raw', maxBytes, maxLen); } catch {} if (inf && crc32(inf) === c) throw new Error(DAMAGED); }
     }
     if (marker === 'z' || marker === 'Z') {
       if (typeof DecompressionStream !== 'function') throw new Error('this browser cannot decompress the share link');
