@@ -69,11 +69,12 @@ test('hex numbers written in decimal, outside strings and comments', () => {
 });
 
 test('stripStrayBom: outside strings only', () => {
-  assert.deepEqual(stripStrayBom('{"a":1,\ufeff"b":2}'), { text: '{"a":1,"b":2}', n: 1 });
-  assert.deepEqual(stripStrayBom('{"a":"\ufeff"}'), { text: '{"a":"\ufeff"}', n: 0 });
-  assert.deepEqual(stripStrayBom('{"a":"x\\"\ufeff"}'), { text: '{"a":"x\\"\ufeff"}', n: 0 });
+  assert.deepEqual(stripStrayBom('{"a":1,\ufeff"b":2}'), { text: '{"a":1,"b":2}', n: 1, at: [7] });
+  assert.deepEqual(stripStrayBom('{"a":"\ufeff"}'), { text: '{"a":"\ufeff"}', n: 0, at: [] });
+  assert.deepEqual(stripStrayBom('{"a":"x\\"\ufeff"}'), { text: '{"a":"x\\"\ufeff"}', n: 0, at: [] });
+  assert.deepEqual(stripStrayBom('[1,\ufeff\ufeff2]'), { text: '[1,2]', n: 2, at: [3, 3] });
   assert.equal(stripStrayBom('[1]').n, 0);
   assert.equal(stripStrayBom("{'a': '\ufeffx'}").n, 0);
   assert.equal(stripStrayBom('{"a": "l1\nl2\ufeff"}').n, 0);
-  assert.deepEqual(stripStrayBom('/* say " */ \ufeff"b"'), { text: '/* say " */ "b"', n: 1 });
+  assert.deepEqual(stripStrayBom('/* say " */ \ufeff"b"'), { text: '/* say " */ "b"', n: 1, at: [12] });
 });

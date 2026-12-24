@@ -105,16 +105,16 @@ const HEX = /([-+]?)0[xX]([0-9a-fA-F]+)(?![\w.$])/y;
 const NUM_TOKEN = /^(?:[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[-+]?0[xX][0-9a-fA-F]+)$/;
 // U+FEFF outside strings and comments taken out (in a string, a character of its value, kept)
 export function stripStrayBom(text) {
-  if (!text.includes('\ufeff')) return { text, n: 0 };
-  let out = '', last = 0, n = 0;
+  if (!text.includes('\ufeff')) return { text, n: 0, at: [] };
+  let out = '', last = 0, n = 0; const at = [];
   for (let i = 0; i < text.length; i++) {
     const c = text.charCodeAt(i);
     if (c === 34 || c === 39 || c === 96) { i++; while (i < text.length && text.charCodeAt(i) !== c) { if (text.charCodeAt(i) === 92) i++; i++; } } /* (" ' ` strings: a BOM in one is its value's) */
     else if (c === 47 && text[i + 1] === '/') { while (i < text.length && text[i] !== '\n') i++; }
     else if (c === 47 && text[i + 1] === '*') { const j = text.indexOf('*/', i + 2); i = j < 0 ? text.length : j + 1; } /* (a quote in a comment no string's start) */
-    else if (c === 0xfeff) { out += text.slice(last, i); last = i + 1; n++; }
+    else if (c === 0xfeff) { out += text.slice(last, i); last = i + 1; n++; at.push(i - n + 1); } /* (at: where each was, in the text after it -- a failure there maps back) */
   }
-  return { text: n ? out + text.slice(last) : text, n };
+  return { text: n ? out + text.slice(last) : text, n, at };
 }
 export function hexToDecimal(text) {
   let out = '', i = 0, n = 0, last = 0, clean = true, tok = ''; const len = text.length;
@@ -162,9 +162,13 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     // (tried only when the text as it is will not repair: a BOM in a single-quoted string is a value's -- taken out first, it changed -- and the failure said is the text's own, at its own columns)
     let bom = 0, hex = 0;
     const run = (t0) => { const hx = hexToDecimal(t0); if (hx.n) { try { const [o, d] = repairSideBySide(jsonrepair, hx.text); return [o, d, hx.n]; } catch { /* the text as it was */ } } const [o, d] = repairSideBySide(jsonrepair, t0); return [o, d, 0]; };
-    try { try { [out, docs, hex] = run(text); } catch (e0) { const s = stripStrayBom(text); if (!s.n || e0 instanceof RangeError || (e0 && e0.name === 'InternalError')) throw e0; try { [out, docs, hex] = run(s.text); bom = s.n; } catch { throw e0; } } } catch (err) {
+    // (taken out first, as before: tried as it was, the repairer kept each as a value's -- [1,\ufeff2] became [1,"\ufeff2"], two documents joined three -- and a failing text was repaired twice. Not when nothing else is left)
+    const s0 = stripStrayBom(text), src = s0.n && s0.text.trim() ? s0.text : text; if (src !== text) bom = s0.n;
+    // (a failure's place, in the text shown: one past each mark taken out before it)
+    const back = (p) => { if (src === text) return p; for (const r of s0.at) { if (r <= p) p++; else break; } return p; };
+    try { [out, docs, hex] = run(src); } catch (err) {
       // (nested past the stack: said as Format says it -- "Maximum call stack size exceeded" was the repairer's)
-      if (err instanceof RangeError || (err && err.name === 'InternalError')) throw new Error('the document nests too deeply to repair here'); const msg0 = String(err && err.message || err), m = /position (\d+)/.exec(msg0), b = text.slice(0, at); const msg = m ? msg0.replace(/at position \d+/, () => { const q = text.slice(0, +m[1]); return `at line ${q.split('\n').length}, column ${+m[1] - q.lastIndexOf('\n')}`; }) : msg0; /* (a character count said as the Problems list says places) */ throw new Error(msg + (at >= 0 && (!m || +m[1] >= at) ? ` — perhaps the empty element (,,) at line ${b.split('\n').length}, column ${at - b.lastIndexOf('\n')}: remove it, then Repair` : '')); }
+      if (err instanceof RangeError || (err && err.name === 'InternalError')) throw new Error('the document nests too deeply to repair here'); const msg0 = String(err && err.message || err), m = /position (\d+)/.exec(msg0), b = text.slice(0, at); const msg = m ? msg0.replace(/at position \d+/, () => { const p = back(+m[1]), q = text.slice(0, p); return `at line ${q.split('\n').length}, column ${p - q.lastIndexOf('\n')}`; }) : msg0; /* (a character count said as the Problems list says places) */ throw new Error(msg + (at >= 0 && (!m || back(+m[1]) >= at) ? ` — perhaps the empty element (,,) at line ${b.split('\n').length}, column ${at - b.lastIndexOf('\n')}: remove it, then Repair` : '')); }
     self.postMessage({ id, text: out, ...(at >= 0 ? { emptyAt: at } : null), ...(docs > 1 ? { docs } : null), ...(hex ? { hex } : null), ...(bom ? { bom } : null) });
   } catch (err) {
     self.postMessage({ id, error: String(err && err.message || err) });
