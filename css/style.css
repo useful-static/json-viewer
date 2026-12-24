@@ -206,6 +206,7 @@ button.selpath:hover { text-decoration: underline; }
 .warn { color: var(--warn); font-size: 12px; }
 .help { width: 100%; border-collapse: collapse; padding: 8px 12px; }
 .help td { padding: 3px 12px; font-size: 13px; }
+@media (prefers-reduced-motion: reduce) { .cm-editor .cm-cursorLayer { animation: none !important; } } /* (the caret steady: the page's reduced-motion rule ran the editor's blink at 0.01 ms, the caret unseen for most frames) */
 .help td:first-child { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--accent-text); white-space: nowrap; }
 /* (a phone: the keys above what they do -- a 40% column broke "Ctrl/Cmd + / O") */
 @media (max-width: 499px) { .help tr { display: block; padding: 3px 0; } .help td { display: block; padding: 0 12px; } .help td:first-child { white-space: normal; } }

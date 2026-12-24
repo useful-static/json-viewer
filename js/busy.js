@@ -36,6 +36,8 @@ export function busyAfter(el, label, ms = 150, bar = null) {
     }
     el.removeAttribute('aria-busy');
     if (bar) bar.hidden = true;
-    if (ours) el.textContent = st.base;
+    // (put back unsaid: a live status line read the stats again after each "validating…", "running jq…" -- the result is what is new)
+    if (ours && !el.getAttribute) el.textContent = st.base; /* (no element's attributes: a test's stand-in) */
+    else if (ours) { const prev = el.getAttribute('aria-live'); el.setAttribute('aria-live', 'off'); el.textContent = st.base; setTimeout(() => { if (prev == null) el.removeAttribute('aria-live'); else el.setAttribute('aria-live', prev); }, 0); }
   };
 }
