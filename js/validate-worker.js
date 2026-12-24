@@ -93,9 +93,9 @@ function shownValue(v) {
 function sameResource(base, id) {
   if (!base) return true;
   const strip = (u) => String(u).replace(/#$/, '');
-  // (no $id: a base no ref names -- "/#top" under "x:/" was this schema)
-  const B = 'x-json-place:/a/b/~root~';
-  try { const root = new URL(strip(id || B), B); return new URL(base, root).href === root.href; } catch { return strip(base) === strip(id || ''); }
+  // (no $id: only a ref with no file part is this schema -- "/#top" under a stand-in base was, and any stand-in a ref can name)
+  if (!id) return false;
+  try { const root = new URL(strip(id), 'x-json-place:/'); return new URL(base, root).href === root.href; } catch { return strip(base) === strip(id || ''); }
 }
 function shownErrors(all, doc) { const out = []; for (const e of all) { if (out.length >= SHOWN_ERRORS) break; const p = placed(e, doc); if (p) out.push(p); } return out; }
 function placed(e, doc) {

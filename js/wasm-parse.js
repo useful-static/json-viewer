@@ -168,7 +168,7 @@ export function utf8Text(bytes, charset = null) {
     // in runs of 4 or more -- two East Asian characters; a Latin text's are
     // runs of 1 or 2, "ação", "Größe". A Shift_JIS trail in 40-7E after its
     // lead, at an odd place in the run, counted in it: "日本語" is 93 FA 96 7B 8C EA)
-    const head = bytes.subarray(0, 262144); let hiAll = 0, hiLong = 0;
+    const head = bytes.subarray(0, 262144); let hiAll = 0, hiLong = 0, pairN = 0, pairK = 0, pairH = 0;
     for (let i = 0; i < head.length;) {
       if (head[i] < 0x80) { i++; continue; }
       // (k: the run's bytes, for a trail's place; h: its high bytes alone -- "x—y—z" in Windows-1252, an ASCII letter after each 97, was a run of 4)
@@ -179,8 +179,14 @@ export function utf8Text(bytes, charset = null) {
       // high bytes, and three-letter katakana words lost the note)
       const p = i > 0 ? head[i - 1] : 0, afterWord = (p >= 0x30 && p <= 0x39) || (p >= 0x41 && p <= 0x5a) || (p >= 0x61 && p <= 0x7a);
       // (and a run of two pairs alone, its ASCII trail none: cp1250 "Žďár" is 8E EF E1 'r', a Shift_JIS shape -- the note on a Czech town; "日本" with it)
-      const w = afterWord || k < 6 ? h : k; hiAll += w; if (w >= 4) hiLong += w; i = j;
+      const w = afterWord || k < 6 ? h : k; hiAll += w; if (w >= 4) hiLong += w;
+      if (!afterWord && k >= 4 && k < 6 && h < 4) { pairN++; pairK += k; pairH += h; }
+      i = j;
     }
+    // (three such two-pair words or more, all their bytes: one is a Czech
+    // town as well as a Japanese word, a list of them is Japanese --
+    // {"名前":"山田","住所":"東京"} lost the note)
+    if (pairN >= 3) { hiAll += pairK - pairH; hiLong += pairK; }
     if (!named && !lone && w1252 && hiAll >= 4 && hiLong * 2 >= hiAll) {
       const maybe = ['shift_jis', 'gbk', 'big5', 'euc-kr'].filter((l) => { try { new TextDecoder(l, { fatal: true }).decode(head, { stream: head.length < n }); return true; } catch { return false; } });
       if (maybe.length) r.maybe = maybe.map((l) => (l === 'gbk' ? 'GBK' : l === 'big5' ? 'Big5' : l === 'euc-kr' ? 'EUC-KR' : 'Shift_JIS'));

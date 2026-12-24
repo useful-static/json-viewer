@@ -96,6 +96,9 @@ export function createTree(container, opts = {}) {
     // (shown again: to the selection only if it changed while hidden -- a
     // graph click; else where it was scrolled)
     if (was <= 0 && h > 0 && movedHidden) ensureVisible(cursorRow);
+    // (made shorter -- a note or panel put in above it after a reload's select --
+    // the keyboard row kept in view if it was: it ended under the pane's foot)
+    else if (was > h && h > 0 && cursorRow >= 0) { const y = cursorRow * ROW_H, top = viewTop(); if (y >= top && y + ROW_H <= top + was) ensureVisible(cursorRow); }
     if (h > 0) movedHidden = false;
     render();
   }).observe(container);

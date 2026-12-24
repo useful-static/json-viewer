@@ -2582,7 +2582,8 @@ async function runDiff() {
   if (!r.otherOk) { box.append(errLi(`the second document has a problem${r.otherWhy ? ' — ' + cutText(r.otherWhy, 200) : ''}; fix it before diffing (its tree is a guess at what was meant)`)); announce(box.lastChild.textContent); return; }
   box.append(fineLi(r.more ? `more than ${r.changes.length.toLocaleString()} changes (the first ${r.changes.length.toLocaleString()} found)` : `${r.changes.length.toLocaleString()} change${r.changes.length === 1 ? '' : 's'}`));
   // (its caveats with it: "0 changes" was heard for null against .inf, the note that made it so only shown)
-  announce([box.lastChild.textContent, state.hasError ? YAML_GUESS : '', r.otherGuess ? 'the second document\'s .inf, -.inf and .nan compared as null' : ''].filter(Boolean).join(' — '));
+  // (no brackets read out; and the second document's caveat as general as its cause -- an alias or a map key was heard as ".inf … compared as null")
+  announce([box.lastChild.textContent, state.hasError ? YAML_GUESS.slice(1, -1) : '', r.otherGuess ? 'the second document holds what JSON cannot, compared as the converter reads it' : ''].filter(Boolean).join(' — '));
   if (state.hasError) box.append(fineLi(YAML_GUESS));
   if (r.otherGuess) box.append(fineLi('the second document holds what JSON cannot (a .inf, -.inf or .nan, a merge, a recursive alias): compared as the converter reads it — .inf, -.inf and .nan each as null, so they compare equal to one another')); // ("the problems listed": the second document's are listed nowhere) // (a YAML .inf compared as its null, as jq reads it -- either document's)
   // (a repeated key: its last value compared -- {"a":1,"a":2} against {"a":2} was "0 changes", unsaid)
@@ -2718,7 +2719,8 @@ async function openShelfEntry(id, quiet = false, nav = false) {
   const gen = loadGen; // (New while it is read: not wanted)
   let rec; try { rec = await shelfLoad(id); } catch (err) { if (!quiet) tell('shelf: ' + err.message); return false; }
   if (gen !== loadGen) return false;
-  if (!rec) { if (!quiet) { tell('that document is no longer on the shelf'); refreshShelf(); } return null; } // (null: gone -- a reload of it said "open it again", nowhere to)
+  // (its row too, if one is left with no document -- a click said "no longer on the shelf" and the row stayed)
+  if (!rec) { try { await shelfDelete(id); } catch { /* (gone too) */ } if (!quiet) { tell('that document is no longer on the shelf'); refreshShelf(); } return null; } // (null: gone -- a reload of it said "open it again", nowhere to)
   if (typeof rec.text !== 'string') { if (!quiet) tell('that shelf entry holds no document — it may be from an older version; delete it'); return false; }
   if (nav) navLoad = true; // (this entry's own: no new one)
   const ok = await loadText(rec.kind === 'jsonl' && rec.bom ? '\ufeff' + rec.text : rec.text, { name: rec.name ?? undefined, yaml: rec.kind === 'yaml', jsonl: rec.kind === 'jsonl', jsonlNamed: rec.kind === 'jsonl', bom: !!rec.bom });
