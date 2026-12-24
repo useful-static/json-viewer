@@ -106,6 +106,10 @@ const mark = (name) => { performance.clearMarks(name); performance.mark(name); }
 // (a no-match said on its own timer, 750 ms after the last key -- the shared announce timer held every other message
 // with it, "copied value" 800 ms late -- and dropped by a move or another document: said after either, of neither)
 let taTimer = 0;
+let tellAt = 0; // (when the toast was last set: one older than a load or New is of what came before)
+// (a toast older than the action that starts a load or New is hidden: "the gzip file is cut short", "too large"
+// stood over the next document and the start page; one this action said just now -- "2 items dropped" -- stays)
+const hideOldTell = () => { const t = document.getElementById('tell'); if (t && !t.hidden && Date.now() - tellAt > 250) t.hidden = true; };
 const tree = createTree($('tree'), { query, onSelect: (parts, desc) => { clearTimeout(taTimer); selectNode(parts, desc); }, onNoMatch: (w, unseen) => { clearTimeout(taTimer); if (w == null) return; taTimer = setTimeout(() => announce(`no key starting with “${w}”${unseen ? ' among the rows looked at — Search (Ctrl+F) finds any' : ''}`), 750); } });
 // (a cell picked: the member, or its row when it holds a container or is none
 // -- the table kept on this array while the tree selects it)
@@ -236,6 +240,7 @@ async function asLoad(fn) {
   worker.postMessage({ cmd: 'abortFetch' }); worker.postMessage({ cmd: 'abortValidate' });
   setPre(null);
   if (jqStop) jqStop();
+  hideOldTell();
   const nav = navLoad; navLoad = false;
   if (!nav) leaving();
   dropEdits(); loading++; loadGen++;
@@ -285,6 +290,7 @@ const limitText = (n) => `${fmtBytes(n)} (${n.toLocaleString()} bytes)`;
 const roNote = () => `a document past ${limitText(EDIT_DEFAULT_MAX)} opens read-only — Edit to edit it anyway`;
 const yamlSlowText = () => `a YAML document past ${limitText(YAML_EDIT_DEFAULT_MAX)} opens read-only: an edit that makes a parse error converts all of it again (seconds per key) — Edit to edit anyway`;
 async function toggleEdit(ev) {
+  if (ev && !state.editMode && $('viewer').hidden) { tell('open a document first'); return; } // (no document: the toolbar went to Done with no editor, "no problems in this document")
   if (!state.editMode) hideTell(roNote()); // (Edit pressed: "opens read-only" stood over the editor)
   setPre(null); // (edits since: Ctrl+Z would drop them)
   if (!state.editMode) {
@@ -543,6 +549,7 @@ const ENC_NOTE = /(?:^|— )not (?:UTF-8: read as \S+ — Download saves it as U
 // (a JSON document's text replaced in the editor by a YAML one -- select all, paste -- stays JSON, "unexpected
 // character" only: its kind is the document's. Said once a document, with the way to open it as YAML)
 let yamlHinted = -1;
+const YAML_HINT = 'this text reads as YAML — the document is JSON: copy it, New, then paste it to open it as YAML';
 let doneAt = null; // (Done's caret and top, for the Edit after it)
 let repairUndone = false; // (a Repair or Replace undone: its text is not in the editor's history -- Redo said so, not "undone" left standing)
 function applyParsed(res, text, opts = {}) {
@@ -554,7 +561,7 @@ function applyParsed(res, text, opts = {}) {
   // Ctrl+Z -- comes as opts.bom)
   // (an undoable change in the editor -- Repair, Format -- keeps them: its own
   // Ctrl+Z gives back the original, which then went out as LF, no BOM)
-  if (!opts.fromEdit && !opts.lfCopy && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : text.includes('\r\n'); if (!opts.keepCrlf) state.crOnly = !state.crlf && text.includes('\r') && !text.includes('\n'); state.orig = opts.keepCrlf && state.crlf && !text.includes('\r') ? text.replace(/\n/g, '\r\n') : opts.keepCrlf && state.crOnly && !text.includes('\r') ? text.replace(/\n/g, '\r') : text; /* (CR alone too: read-only Format wrote LF) */ origSeq++; typedDoc = false; keptText = null; pasteTyped = false; /* (what the box held is not this document) */ state.bom = !!(res.bom || opts.bom || (opts.undoable && state.bom)) && !res.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
+  if (!opts.fromEdit && !opts.lfCopy && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : text.includes('\r\n'); if (!opts.keepCrlf) state.crOnly = !state.crlf && text.includes('\r') && !text.includes('\n'); state.orig = opts.keepCrlf && state.crlf && !text.includes('\r') ? text.replace(/\n/g, '\r\n') : opts.keepCrlf && state.crOnly && !text.includes('\r') ? text.replace(/\n/g, '\r') : text; /* (CR alone too: read-only Format wrote LF) */ origSeq++; typedDoc = false; keptText = null; /* (pasteTyped kept: text typed into the box and not opened stays for New and Back -- it was cleared, unasked; unsaved() asks of it only while the box shows) */ state.bom = !!(res.bom || opts.bom || (opts.undoable && state.bom)) && !res.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
   if (!opts.fromEdit && code.isEditor && text.includes('\r')) {
     const lf = toLF(text);
     // (a load still, to its end: an edit to the old text meanwhile is dropped,
@@ -588,8 +595,8 @@ function applyParsed(res, text, opts = {}) {
   if (code.setDiagnostics) code.setDiagnostics(res.errors);
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
   if (opts.fromEdit || !opts.keepTree) repairUndone = false; // (typed, or another document: the undone Repair is no Redo's to speak of -- a Format leaves it)
-  if (opts.fromEdit && state.kind === 'json' && state.hasError && yamlHinted !== loadGen && (opts.len ?? (text || '').length) < (1 << 20) && ((tx) => !/^\s*(?:\uFEFF)?\s*(?:(?:\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)\s*)*[{["]/.test(tx) && looksLikeYaml(tx))(typeof text === 'string' ? text : currentText())) { /* (edits pass no text: the editor's, under 1 MiB) */ yamlHinted = loadGen; tell('this text reads as YAML — the document is JSON: copy it, New, then paste it to open it as YAML', 10000); }
-  if (!opts.fromEdit && !opts.keepTree) { lintSaid = -1; clearTimeout(taTimer); const t = $('tell'); if (!t.hidden && (ENC_NOTE.test(t.textContent) || t.textContent === FETCHING)) t.hidden = true; } // (a fetch this replaced: its toast stayed 4 s over the file) (another document: the last one's encoding note -- also after "YAML: 2 documents —" -- does not stand over it; a paste, New's next, a file) // (a document opened, not typed: its count is the status's to say -- "4 problems" was announced on a load)
+  if (!opts.fromEdit && !opts.keepTree) { lintSaid = -1; clearTimeout(taTimer); const t = $('tell'); if (!t.hidden && (ENC_NOTE.test(t.textContent) || t.textContent === FETCHING || t.textContent === YAML_HINT)) t.hidden = true; } // (a fetch this replaced: its toast stayed 4 s over the file) (another document: the last one's encoding note -- also after "YAML: 2 documents —" -- does not stand over it; a paste, New's next, a file) // (a document opened, not typed: its count is the status's to say -- "4 problems" was announced on a load)
+  if ((opts.fromEdit || !opts.keepTree) && state.kind === 'json' && state.hasError && yamlHinted !== loadGen && (opts.len ?? (text || '').length) < (1 << 20) && ((tx) => !/^\s*(?:\uFEFF)?\s*(?:(?:\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)\s*)*[{["]/.test(tx) && /^(?:["']?[\w$][^:{}[\]\n]*:(?:[ \t]|$)|- |---|%YAML)/m.test(tx.replace(/^(?:\s*#[^\n]*\n)*\s*/, '').split('\n', 1)[0]) && looksLikeYaml(tx))(typeof text === 'string' ? text : currentText())) { /* (edits pass no text: the editor's, under 1 MiB; a file named .json that is YAML too) */ yamlHinted = loadGen; tell(YAML_HINT, 10000); }
   renderLint();
   // (written only when it changes: a live region says each write -- ten edits
   // said the same line ten times)
@@ -640,7 +647,7 @@ function applyParsed(res, text, opts = {}) {
     // be string" about a value fixed since, unmarked)
     for (const [id, words] of [['transformresults', 'the document changed since — run it again'], ['validateerrors', 'the document changed since — validate it again'], ['diffresults', 'the document changed since — compare it again']]) {
       const tb = $(id); if (!tb || !tb.children.length || tb.querySelector('.stale')) continue;
-      const li = fineLi(words); li.classList.add('stale'); tb.prepend(li); { const tl = $('tell'); if (tl.hidden || tl.textContent !== words) announce(words); } // (each panel's, not only Transform's; not again when Replace has just said it -- the edit's parse came after, said twice)
+      const li = fineLi(words); li.classList.add('stale'); tb.prepend(li); { const tl = $('tell'); if (tl.hidden || tl.textContent !== words || Date.now() - tellAt > 1500) announce(words); } /* (said just now, not a refusal still shown from before) */ // (each panel's, not only Transform's; not again when Replace has just said it -- the edit's parse came after, said twice)
     }
   }
   // (Validate's list, the inferred schema and the Share link followed no
@@ -752,6 +759,7 @@ let navigating = 0, pushFor = 0, navLoad = false;
 let titleAfter = null; // (the title of a load whose entry is pushed next)
 const titleNow = () => { if (titleAfter !== null) { document.title = titleAfter; titleAfter = null; } };
 function pageUrl(src, path = null) {
+  if (src && /^(?:blob|data):/i.test(src)) src = null; // (a blob: link lives one page session: written as ?src= it failed on reload)
   // (?path= kept with ?src=: the link still selects that node -- README)
   const want = location.pathname + (src ? '?src=' + encodeURIComponent(src) + (path ? '&path=' + encodeURIComponent(path) : '') : '');
   shownEntry = nextEntry();
@@ -767,7 +775,8 @@ function pageUrl(src, path = null) {
 function leaving() {
   // (a load still going holds this entry -- Back's refetch: the next load is
   // a new entry, not this one's)
-  if (!state.rootDesc && !pushFor && !loading) return;
+  // (nor the start page with text typed into its box: a file opened over it left no entry, the text lost)
+  if (!state.rootDesc && !pushFor && !loading && !(pasteTyped && $('paste').value.trim())) return;
   if (state.rootDesc) keepShown();
   pushFor = loadGen + 1; // (this load's, asLoad's next)
 }
@@ -900,6 +909,7 @@ function openOwnShare(text) {
   return true;
 }
 const loadPasted = (text) => {
+  if (!text.replace(/^\uFEFF/, '').trim()) { tell('nothing to open — the box is empty'); return; } // (spaces only: "empty document" opened in the editor; pasted on the page it was "nothing to open")
   if (/^\s*https?:\/\/\S+\s*$/i.test(text) && openOwnShare(text)) return;
   const typed = pasteTyped && text === $('paste').value; pasteTyped = false;
   if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1); // (a byte order mark, as an opened file's: pasted, it was "unexpected character")
@@ -1744,7 +1754,7 @@ async function doShare() {
   $('shareurl').focus(); $('shareurl').setSelectionRange(0, url.length, 'backward'); $('shareurl').scrollLeft = 0; // (selected, its start in sight: the host -- it opened at the payload's tail)
 }
 function newDoc() {
-  pasteTyped = false;
+  hideOldTell();
   hideTell(FETCHING); // (a fetch New cancelled: its toast stayed over the start page)
   { const tl = $('tell'); if (!tl.hidden && ENC_NOTE.test(tl.textContent)) tl.hidden = true; } // (nor the closed document's encoding note)
   $('urlwarn').hidden = true; // (a bad link's card stayed on New's start page; a card wanted after -- not kept, ask first -- is set after this)
@@ -1772,7 +1782,8 @@ function newDoc() {
   $('insightpanel').hidden = true; $('schemapanel').hidden = true; $('transformpanel').hidden = true; $('diffpanel').hidden = true; $('shelfpanel').hidden = true;
   syncPressed(); // (the panes closed, their buttons up: Table stayed pressed over the tree after New)
   $('viewer').hidden = true; $('empty').hidden = false; $('lint').hidden = true;
-  $('paste').value = ''; $('status').textContent = ''; $('selpath').textContent = '$'; $('selpath').dataset.path = '$'; $('selpath').title = 'Copy this path: $'; $('selpath').setAttribute('aria-label', 'Copy this path: $'); // (the last document's path stayed in its title)
+  if (!(pasteTyped && $('paste').value.trim())) { $('paste').value = ''; pasteTyped = false; } $('status').textContent = ''; // (text typed into the box and not opened stays: New threw it away, unasked)
+   $('selpath').textContent = '$'; $('selpath').dataset.path = '$'; $('selpath').title = 'Copy this path: $'; $('selpath').setAttribute('aria-label', 'Copy this path: $'); // (the last document's path stayed in its title)
   document.title = BASE_TITLE; // (as the page starts: "json.place" after New, the full title on load)
   if (push && !(history.state && history.state.dup)) { pushed(); history.pushState({ pos: shownPos }, '', location.pathname); } else history.replaceState({ pos: shownPos }, '', location.pathname);
   shownEntry = 0;
@@ -2404,7 +2415,11 @@ async function runJq(retried = null) {
   if (usesEnv(filter)) box.append(fineLi('env, $ENV and input_filename are stand-ins here: the page has no environment and no file name'));
   // (jq writes a number with an exponent its own way -- 1e5 as 1E+5 -- the same value, in the result and in a Replace, unsaid)
   // (a number of the document's spelled another way -- not one jq computed, 1e300*10 --; numbers only, outside strings, and whole: "1E+5" in a string, raw text, and 1e5 beside a 21E+5 in the document were taken for it)
-  if (!raw) { const nums = (s) => new Set((s.slice(0, 1 << 20).replace(/"(?:[^"\\]|\\.)*"/g, '""').match(/-?(?<![\w.])\d+(?:\.\d+)?[eE][+-]?\d+/g) || []).slice(0, 2000)); const src = nums(ranOn || ''), out = nums(text), vals = new Set([...src].map(Number)); if ([...out].some((x) => !src.has(x) && vals.has(Number(x)))) box.append(fineLi('numbers with an exponent are written as jq writes them (1e5 as 1E+5): the same values')); }
+  // (raw output: the lines that are a number alone -- the text of a string is not one; a document number written
+  // without an exponent too -- 0.00000001 came out 1E-8, unsaid)
+  { const strip = (s) => s.slice(0, 1 << 20).replace(/"(?:[^"\\]|\\.)*"/g, '""'), NUM = /-?(?<![\w.])\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+    const outEx = raw ? (text.slice(0, 1 << 20).match(/^-?\d+(?:\.\d+)?E[+-]\d+$/gm) || []) : (strip(text).match(/-?(?<![\w.])\d+(?:\.\d+)?[eE][+-]?\d+/g) || []);
+    if (outEx.length) { const srcNums = strip(ranOn || '').match(NUM) || [], spelt = new Set(srcNums), vals = new Set(srcNums.map(Number)); if (outEx.slice(0, 2000).some((x) => !spelt.has(x) && vals.has(Number(x)))) box.append(fineLi('numbers with an exponent are written as jq writes them (1e5 as 1E+5): the same values')); } }
   // (typed into while it ran: its result is of the text before -- said, as an
   // edit after it says)
   // (ranOn null: a Format meanwhile reset it)
@@ -2713,7 +2728,7 @@ function tell(msg, ms0 = /^(could not|fix |bad |no |the |not |wait |repair faile
   // nothing, the page then silent)
   tellCount++;
   const ms = workerDead && msg === WORKER_DEAD ? 0 : ms0;
-  const el = $('tell'); el.textContent = msg; el.hidden = false; clearTimeout(tellTimer); tellMs = ms; announce(msg);
+  const el = $('tell'); el.textContent = msg; el.hidden = false; clearTimeout(tellTimer); tellMs = ms; tellAt = Date.now(); announce(msg);
   if (ms && !tellHeld) tellTimer = setTimeout(() => { if (workerDead && msg !== WORKER_DEAD) tell(WORKER_DEAD, 0); else el.hidden = true; }, ms); // (one coming while the pointer is over it: held too)
 }
 $('tell').addEventListener('pointerenter', () => { tellHeld = true; clearTimeout(tellTimer); });
@@ -2727,7 +2742,7 @@ function fmtBytes(n) { return n < 1024 ? n.toLocaleString() + ' B' : n < 1048525
 // -- wiring ----------------------------------------------------------------
 $('open').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', (e) => { openFile(e.target.files[0]); e.target.value = ''; });
-$('new').addEventListener('click', newDoc);
+$('new').addEventListener('click', () => { newDoc(); if (!$('empty').hidden && !matchMedia('(pointer: coarse)').matches) $('paste').focus(); }); // (focus on the start page's box, not the body; not on a touch screen: its keyboard)
 $('format').addEventListener('click', () => doFormat(false));
 $('minify').addEventListener('click', () => doFormat(true));
 $('copy').addEventListener('click', doCopy);

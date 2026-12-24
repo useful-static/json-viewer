@@ -59,8 +59,11 @@ test('hex numbers written in decimal, outside strings and comments', () => {
   assert.equal(hexToDecimal('{\n  a: 0x10\n  b: 0x20\n}').text, '{\n  a: 16\n  b: 32\n}');
   assert.equal(hexToDecimal('0x1\n0x2').text, '1\n2');
   assert.equal(hexToDecimal('{n: NumberLong(0x10)}').text, '{n: NumberLong(16)}');
-  for (const s of ['[1 0x2]', '[0x1 0x2 0x3]', '{m: café 0x10}', '{m: 0x10é}', '{m: issue #0x1F}', '{a: 0x10;}', '[- 0x10]', '{m: room 101 0x10}']) assert.equal(hexToDecimal(s).n, 0, s);
+  for (const s of ['{m: 1.2.3.4 0x10}', '{m: v1.2 0x10}', '{m: café 0x10}', '{m: 0x10é}', '{m: issue #0x1F}', '{a: 0x10;}', '[- 0x10]', '{m: room 101 0x10}']) assert.equal(hexToDecimal(s).n, 0, s);
   assert.equal(hexToDecimal('{a: 0x10\r\n b: 0x20}').text, '{a: 16\r\n b: 32}');
+  assert.equal(hexToDecimal('[1 0x2]').text, '[1 2]');
+  assert.equal(hexToDecimal('["a" 0x10]').text, '["a" 16]');
+  assert.equal(hexToDecimal('[0x1 0x2 0x3]').text, '[1 2 3]');
   const big = '1'.repeat(100);
   assert.equal(hexToDecimal(`[0x${big}, 1]`).text, `[${BigInt('0x' + big)}, 1]`);
 });
