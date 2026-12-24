@@ -273,6 +273,8 @@ button.selpath:hover { text-decoration: underline; }
 }
 /* forced colours: a selection the system's own, not a background the mode drops */
 @media (forced-colors: active) {
+  /* (the editor's problem marks: a background-image squiggle the mode drops -- an underline it keeps) */
+  .cm-editor .cm-lintRange-error, .cm-editor .cm-lintRange-warning { background-image: none; text-decoration: underline wavy CanvasText; text-decoration-skip-ink: none; }
   /* (the editor's selection: an accent tint the mode paints black on black) */
   .cm-editor .cm-selectionBackground, .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: Highlight !important; forced-color-adjust: none; }
   .cm-editor .cm-content ::selection { background: Highlight; color: HighlightText; }

@@ -289,6 +289,7 @@ async function toggleEdit(ev) {
     const text0 = state.text; // (by the text: a load begun and failed meanwhile -- a damaged .gz -- is no other document)
     if (ev && state.kind === 'yaml' && docBytes() > YAML_EDIT_DEFAULT_MAX) tell('editing a large YAML document: an edit that makes a parse error converts all of it again — seconds per key', 8000);
     entering = true;
+    const roTop = code && !code.isEditor && code.topOffset ? code.topOffset() : 0; // (where the read-only view was: Edit opened at line 1)
     if (code && code.destroy) code.destroy(); // (the read-only view: its listeners on #code)
     $('code').replaceChildren();
     let ed;
@@ -332,6 +333,7 @@ async function toggleEdit(ev) {
       // link): a caret, not the node's range, or the first key would replace it
       const d = state.selectedDesc;
       if (d && state.selectedParts.length && !hadCR) { code.selectRange(d.start, d.start); code.scrollToOffset(d.start); }
+      else if (roTop > 0 && code.scrollToOffset) code.scrollToOffset(hadCR ? toLF(text0.slice(0, roTop)).length : roTop);
       // (not on a touch screen when a document opens: each raised its keyboard
       // over half of it; Edit pressed is asked for, and focused)
       if (!acted && (ev || !matchMedia('(pointer: coarse)').matches)) code.focus();
@@ -927,8 +929,12 @@ function onCaret() {
     ask('atOffset', { offset: off }).then((h) => { if (gen !== loadGen) return; if (code.hasChanges() || flushing) onCaret(); else caretNode(h); }, () => {});
   }, 150);
 }
+let lintSaid = -1;
 function renderLint() {
   const errs = state.errors, n = state.errorsTotal ?? errs.length;
+  // (editing: a change of the count said, quietly -- a comma typed that broke the document said nothing; the status is silent while typing)
+  if (state.editMode && n !== lintSaid && lintSaid >= 0) announce(n ? `${n.toLocaleString()} problem${n === 1 ? '' : 's'}` : 'no problems', { key: 'lint', ms: 1200 });
+  lintSaid = state.editMode ? n : -1;
   $('lintcount').textContent = n ? n.toLocaleString() : ''; // (grouped, as the list's note: "120000" beside "120,000")
   // the icons-only bar hides the label, so the count is in the name too
   $('linttoggle').setAttribute('aria-label', n ? `Problems (${n.toLocaleString()})` : 'Problems');
@@ -976,6 +982,7 @@ function renderLint() {
       // (the editor focused, a caret at the problem: Enter on the item left the focus in the list; the
       // problem's character left selected, the next key typed replaced it -- [1,] became [1a])
       if (code.isEditor && code.focus) { code.selectRange(off, off); code.focus(); }
+      else $('code').focus({ preventScroll: true }); // (read-only: the code's line, as the editor's -- it went to the tree)
     });
     return li;
   }));
@@ -1766,7 +1773,7 @@ async function runSearch(q) {
     const nth = m.parts.length && m.parts[m.parts.length - 1].nth;
     li.querySelector('.sr-path').textContent = cutLabel(jsonPath(m.parts), 200) + (nth ? /* (a 3000-character key: a 419 px row) */ ` (#${nth + 1} of this key)` : ''); // (1 MiB keys: 1.2 s laying the list out)
     li.querySelector('.sr-kind').textContent = m.kind;
-    li.querySelector('.sr-prev').textContent = m.kind === 'key' && /^\s|\s$/.test(m.preview) ? `"${m.preview}"` : m.preview; // (" lead" quoted, as the tree's and graph's keys) // (shown as the tree shows it, by matchPreview: a U+202E turned it around)
+    li.querySelector('.sr-prev').textContent = m.kind === 'key' && /^[\s⇥⏎]|[\s⇥⏎]$/.test(m.preview) ? `"${m.preview}"` : m.preview; // (" lead" quoted, as the tree's and graph's keys) // (shown as the tree shows it, by matchPreview: a U+202E turned it around)
     li.addEventListener('click', () => { if (box.dataset.stale) { tell('the document changed — searching again'); return; } tree.select(m.parts); }); // (a row of the text before an edit selected another node)
     return li;
   }));
@@ -2161,7 +2168,7 @@ async function doRepair() {
   // (an empty element: said where, after -- the repairer may have read it as a new array, [1,2,3,,4] as [[1,2,3],4])
   let emptyNote = '';
   if (rep.emptyAt != null) { const b0 = orig0.slice(0, rep.emptyAt); emptyNote = `; check the empty element (,,) that was at line ${b0.split('\n').length}, column ${rep.emptyAt - b0.lastIndexOf('\n')}: the repairer may read it as a new array`; }
-  const made = [bare.cut && 'the text ended early: what was open is closed — check the end', bare.comments && 'comments taken out', bare.nan && 'NaN and Infinity became strings', bare.undef && 'undefined became null'].filter(Boolean).join(', ');
+  const made = [bare.cut && 'the text ended early: what was open is closed — check the end', bare.comments && 'comments taken out', rep.docs > 1 && `${rep.docs.toLocaleString()} documents side by side became one array`, bare.mongo && 'MongoDB types (ObjectId(…), ISODate(…), NumberLong(…)) became plain strings and numbers', bare.nan && 'NaN and Infinity became strings', bare.undef && 'undefined became null'].filter(Boolean).join(', ');
   tell((before ? 'repaired — Ctrl+Z puts the original back' : 'repaired') + (made ? ` (${made})` : '') + emptyNote, emptyNote ? 12000 : undefined);
 }
 // Repair runs in its own worker (js/repair-worker.js), ended on Esc, after
@@ -2522,6 +2529,7 @@ const UNDO_CHARS = 32 << 20; // (the deleted held for Undo, by size too: six 20 
 let shelfFocusId = null; // (put back: its row focused, not the list)
 async function refreshShelf() {
   const box = $('shelflist'), g = ++shelfGen;
+  box.dataset.next = box.dataset.prev = ''; // (a delete's neighbours: of that list only -- an Undo, another tab's delete, left them)
   // (by the document and the button, not the place in the list: a save in
   // another tab put the focus from "Delete b" on "Delete c", and Enter
   // deleted c)
@@ -2564,7 +2572,7 @@ async function refreshShelf() {
       if (await openShelfEntry(it.id)) { $('shelfpanel').hidden = true; syncPressed(); $('tree').focus(); }
     });
     const del = document.createElement('button'); del.dataset.id = it.id; del.textContent = '×'; del.className = 'x'; del.setAttribute('aria-label', 'Delete ' + (plainName(it.name) || 'document'));
-    del.addEventListener('click', async () => { { const sib = (el) => el && el.querySelector('button.shelf-open') && el.querySelector('button.shelf-open').dataset.id; $('shelflist').dataset.next = sib(li.nextElementSibling) || ''; $('shelflist').dataset.prev = sib(li.previousElementSibling) || ''; } try { const rec = await shelfLoad(it.id).catch(() => null); await shelfDelete(it.id); const ok = rec && typeof rec.text === 'string'; let dropped = 0, big = false; if (ok) { shelfUndos.push(rec); let held = 0; for (const r of shelfUndos) held += r.text.length; while (shelfUndos.length > 1 && (shelfUndos.length > 20 || held > UNDO_CHARS)) { big = big || shelfUndos.length <= 20; held -= shelfUndos.shift().text.length; dropped++; } } tell(`deleted ${plainName(it.name) || 'document'} from the shelf${ok ? ' — Undo at the top of the list' : ''}${dropped ? ` (the oldest ${dropped === 1 ? 'delete' : dropped + ' deletes'} can no longer be undone: ${big ? 'too much to hold' : 'the last 20 are kept'})` : ''}`); /* (an Undo dropped was not said: a large document lost with no word) */ } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); const box = $('shelflist'); if (box.querySelector('button')) { box.tabIndex = -1; box.focus(); } else $('shelfname').focus(); }); // (none left: the name field, not an empty list; the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
+    del.addEventListener('click', async () => { const sib = (el) => el && el.querySelector('button.shelf-open') && el.querySelector('button.shelf-open').dataset.id, nextId = sib(li.nextElementSibling) || '', prevId = sib(li.previousElementSibling) || ''; try { const rec = await shelfLoad(it.id).catch(() => null); await shelfDelete(it.id); const ok = rec && typeof rec.text === 'string'; let dropped = 0, big = false; if (ok) { shelfUndos.push(rec); let held = 0; for (const r of shelfUndos) held += r.text.length; while (shelfUndos.length > 1 && (shelfUndos.length > 20 || held > UNDO_CHARS)) { big = big || shelfUndos.length <= 20; held -= shelfUndos.shift().text.length; dropped++; } } tell(`deleted ${plainName(it.name) || 'document'} from the shelf${ok ? ' — Undo at the top of the list' : ''}${dropped ? ` (the oldest ${dropped === 1 ? 'delete' : dropped + ' deletes'} can no longer be undone: ${big ? 'too much to hold' : 'the last 20 are kept'})` : ''}`); /* (an Undo dropped was not said: a large document lost with no word) */ } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); const box = $('shelflist'); box.dataset.next = nextId; box.dataset.prev = prevId; /* (set after the list is redrawn: any other redraw clears them) */ if (box.querySelector('button')) { box.tabIndex = -1; box.focus(); } else $('shelfname').focus(); }); // (none left: the name field, not an empty list; the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
     li.append(load, del); box.append(li);
   }
 }
@@ -2632,7 +2640,7 @@ async function doShelfSave() {
     // (saved again unchanged, under its name: the row dated now, not a second
     // one -- two identical rows; another text under the name is another row)
     const { replaced } = await shelfSaveReplacing(name, text, kind, { bom, same: (a, b) => plainName(a) === plainName(b) });
-    keptText = kept; tell(replaced ? 'saved to shelf (in place of the same document)' : `saved to shelf as “${plainName(name)}”`); /* (a new name: a new entry, said by its name -- read as a rename) */ refreshShelf();
+    keptText = kept; tell(replaced ? 'saved to shelf (in place of the same document)' : `saved to shelf as “${cutText(plainName(name), 60)}”`); /* (a new name: a new entry, said by its name -- read as a rename) */ refreshShelf();
   } catch (err) { tell('shelf: ' + shelfError(err)); }
 }
 
@@ -2730,7 +2738,7 @@ $('help').addEventListener('click', () => { if ($('helpbox').hidden) { $('helpbo
 $('helpclose').addEventListener('click', () => closePanel('helpbox'));
 // (open again over the list it had: expanded again -- closing said it collapsed, nothing said it was back)
 const searchShown = () => $('searchinput').setAttribute('aria-expanded', String($('searchresults').dataset.q === $('searchinput').value.trim() && [...$('searchresults').children].some((li) => li.tagName === 'LI' && !li.classList.contains('sr-none'))));
-$('searchtoggle').addEventListener('click', () => { const p = $('search'); p.hidden = !p.hidden; if (!p.hidden) { searchShown(); $('searchinput').focus(); const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q); } syncPressed(); });
+$('searchtoggle').addEventListener('click', () => { const p = $('search'); p.hidden = !p.hidden; if (!p.hidden) { if (matchMedia('(max-width: 700px)').matches && !$('shelfpanel').hidden) closePanel('shelfpanel'); /* (a phone: one panel, either way) */ searchShown(); $('searchinput').focus(); const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q); } syncPressed(); });
 $('searchclose').addEventListener('click', () => closePanel('search'));
 // (a repeated key's path reads its last member -- as JSON readers keep it --
 // said when the key is one the document repeats: the earlier one selected,
@@ -3041,7 +3049,8 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     const had = hadController; hadController = true;
     if (!had || myVersion === 'dev') return;
-    fetch('./index.html', { cache: 'no-store' }).then((r) => (r.ok ? r.text() : '')).then((h) => { const v = (/<meta name="jp-version" content="([0-9a-f]{16})">/.exec(h) || [])[1]; if (v && v !== myVersion && v !== versionDismissed) updateNote(v); }).catch(() => {});
+    const say = (v) => { if (v !== myVersion && v !== versionDismissed) updateNote(v); }; /* (its page not read -- refused, unstamped: another version took over all the same, said) */
+    fetch('./index.html', { cache: 'no-store' }).then((r) => (r.ok ? r.text() : '')).then((h) => say((/<meta name="jp-version" content="([0-9a-f]{16})">/.exec(h) || [])[1] || 'another'), () => say('another'));
   });
   // (online: the offline copy brought to this version, once the page is up)
   if (navigator.onLine) setTimeout(() => navigator.serviceWorker.ready.then((r) => r.active && r.active.postMessage('refresh')).catch(() => {}), 1000);

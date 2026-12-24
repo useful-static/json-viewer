@@ -458,6 +458,8 @@ export function createCode(container, opts = {}) {
       container.setAttribute('aria-label', (lang === 'yaml' ? 'YAML' : 'JSON') + ' source, read-only');
       render();
     },
+    // (the first line shown, by its offset: Edit opens the editor there)
+    topOffset() { if (!lineCount) return 0; const li = Math.min(lineCount - 1, Math.max(0, Math.floor(viewTop() / ROW_H))); return lineStarts[li]; },
     scrollToOffset(offset) {
       const li = lineOfOffset(offset);
       scrollToY(li * ROW_H - container.clientHeight / 3);

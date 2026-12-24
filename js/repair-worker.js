@@ -39,6 +39,30 @@ export function firstEmptyElement(t) {
   return -1;
 }
 
+// Documents side by side on a line -- {"a":1}{"b":2}, [1][2] -- one array of
+// them, as JSON Lines on separate lines are read: the repairer stopped at the
+// second ("Unexpected character "{" at position 8"). The text up to where it
+// stopped repairs as one value, the rest likewise; else its own failure.
+export function repairSideBySide(jsonrepair, text) {
+  try { return [jsonrepair(text), 1]; } catch (err) {
+    const m = /^Unexpected character "([{[])" at position (\d+)/.exec(String(err && err.message || err));
+    if (!m) throw err;
+    const parts = []; let rest = text;
+    for (let n = 0; n < 10000; n++) {
+      let one;
+      try { one = jsonrepair(rest); parts.push(one); break; } catch (e2) {
+        const k = /^Unexpected character "([{[])" at position (\d+)/.exec(String(e2 && e2.message || e2));
+        if (!k) throw err;
+        const at = +k[2]; let head;
+        try { head = jsonrepair(rest.slice(0, at)); } catch { throw err; }
+        parts.push(head.trimEnd()); rest = rest.slice(at);
+      }
+    }
+    if (parts.length < 2) throw err;
+    return ['[\n' + parts.join(',\n') + '\n]', parts.length];
+  }
+}
+
 if (typeof WorkerGlobalScope !== 'undefined') self.postMessage({ ready: true });
 if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
   const { id, text } = e.data;
@@ -49,8 +73,11 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     // (a failure said with the ,, that may be its cause: "Colon expected at
     // position 11" was all of {"a":1,,"b":2})
     // (only when the failure is at or past it: "{"x" ::: 1, "a": [1,,2]}" failed at 6, the ,, at 21)
-    try { out = jsonrepair(text); } catch (err) { const msg = String(err && err.message || err), m = /position (\d+)/.exec(msg), b = text.slice(0, at); throw new Error(msg + (at >= 0 && (!m || +m[1] >= at) ? ` — perhaps the empty element (,,) at line ${b.split('\n').length}, column ${at - b.lastIndexOf('\n')}: remove it, then Repair` : '')); }
-    self.postMessage({ id, text: out, ...(at >= 0 ? { emptyAt: at } : null) });
+    let docs = 0;
+    try { [out, docs] = repairSideBySide(jsonrepair, text); } catch (err) {
+      // (nested past the stack: said as Format says it -- "Maximum call stack size exceeded" was the repairer's)
+      if (err instanceof RangeError || (err && err.name === 'InternalError')) throw new Error('the document nests too deeply to repair here'); const msg0 = String(err && err.message || err), m = /position (\d+)/.exec(msg0), b = text.slice(0, at); const msg = m ? msg0.replace(/at position \d+/, () => { const q = text.slice(0, +m[1]); return `at line ${q.split('\n').length}, column ${+m[1] - q.lastIndexOf('\n')}`; }) : msg0; /* (a character count said as the Problems list says places) */ throw new Error(msg + (at >= 0 && (!m || +m[1] >= at) ? ` — perhaps the empty element (,,) at line ${b.split('\n').length}, column ${at - b.lastIndexOf('\n')}: remove it, then Repair` : '')); }
+    self.postMessage({ id, text: out, ...(at >= 0 ? { emptyAt: at } : null), ...(docs > 1 ? { docs } : null) });
   } catch (err) {
     self.postMessage({ id, error: String(err && err.message || err) });
   }

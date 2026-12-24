@@ -74,10 +74,12 @@ export function createGraph(container, opts = {}) {
   // fitted, the selected node shown, and said)
   const fit = () => {
     if (!gw) return; const h = container.clientHeight - head.offsetHeight - 8, z = Math.min(1, (container.clientWidth - 8) / gw, h / gh);
-    if (z >= 0.05) { zoomTo(z); container.scrollTop = 0; container.scrollLeft = 0; return; }
+    // (a strip under 40 px high -- a chain 60 deep, 632 x 4 px at 5.6% -- is no fit either: nothing on it read)
+    const note2 = (msg) => { const s = msg ? (noteBase ? noteBase + ' — ' : '') + msg : noteBase; note.hidden = !s; note.title = note.textContent = s; svg.setAttribute('aria-label', s ? `Nodes of the document: ${s}` : 'Nodes of the document'); };
+    if (z >= 0.05 && gh * z >= 40) { zoomTo(z); container.scrollTop = 0; container.scrollLeft = 0; note2(''); return; }
     zoomTo(Math.min(1, h / gh)); container.scrollTop = 0; container.scrollLeft = 0;
     const s = svg.querySelector('.selected'); if (s) reveal(s);
-    note.hidden = false; note.title = note.textContent = 'too wide to fit at a size that can be read — scroll sideways, or move with the arrow keys';
+    note2('too wide to fit at a size that can be read — scroll sideways, or move with the arrow keys');
   };
   container.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || !gw) return;
@@ -111,6 +113,7 @@ export function createGraph(container, opts = {}) {
   // (what was drawn, said where the graph is -- a toast gone in 5 s, and the
   // root's "[500]" over 199 children)
   const note = document.createElement('p'); note.className = 'graph-note'; note.hidden = true;
+  let noteBase = '';
   head.append(note, ctrls);
   container.append(head, svg);
   const byParts = new Map(); let selKey = null;
@@ -134,6 +137,7 @@ export function createGraph(container, opts = {}) {
     const guess = model.guess ? 'the document has syntax errors — a guess at what was meant' + (model.truncated || model.from ? '; ' : '') : '';
     if (!note.hidden) note.title = note.textContent = guess + up + (model.truncated ? `${nodes.length} nodes drawn, breadth first, with the selected node and its parents — the tree shows all; nodes marked +N have more not drawn` : model.from ? 'the tree shows all' : '');
     svg.setAttribute('aria-label', !note.hidden ? `Nodes of the document: ${note.textContent}` : 'Nodes of the document'); // (the note whole: on a phone it shows two lines)
+    noteBase = note.hidden ? '' : note.textContent; // (Fit's word added to it, not in its place)
     if (!nodes.length) return;
     const children = new Map();
     for (const l of links) {
