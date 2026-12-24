@@ -1122,6 +1122,7 @@ function openShare(frag, path) {
       const res = await work('opening the shared document…', 'parseShare', frag);
       if (gen !== loadGen) return false; // (New since)
       applyParsed(res, res.text, { path });
+      if (res.badBytes) tell(`not valid UTF-8: ${res.badBytes.toLocaleString()} bad byte${res.badBytes === 1 ? '' : 's'} shown as �`, 8000); // (as a file's: a link's bad bytes opened unsaid)
       return true;
     } catch (err) { shareFail('bad share link: ' + err.message); return false; }
   });
@@ -1206,6 +1207,8 @@ function framedElsewhere() {
 // (an old link's ?path= into the fragment: left in the address, a reload, a
 // bookmark, a copy of it sent the document's keys to the server again)
 function fragOnly(frag, params) {
+  // (a ?src= page's query: not this document's -- a link typed over it kept ?src= beside #data=, two documents in one address)
+  if (params.get('src') || params.get('url')) { const u = new URL(location.href); u.search = ''; return u.href; }
   if (!params.get('path')) return undefined;
   if (frag.path != null) { const u = new URL(location.href); u.searchParams.delete('path'); return u.href; } // (both: the fragment's is the one opened)
   return shareUrl(location.href, frag.payload, frag.kind);
@@ -1847,10 +1850,10 @@ function actionable(li, fn, role = 'button') {
 // (a dialog's result shown: on a phone the dialog fills the screen -- the node
 // selected under it, unseen; closed then, the list kept for the next opening)
 function showFrom(panel, parts) {
-  tree.select(parts);
+  const picked = tree.select(parts); // (async: the row measured once it is the one selected -- the one before was, the dialog closed over nothing or left over the node)
   // (700 px: the dialogs' narrow layout's own width -- at 601-700 it stayed over the node; said, not a toast over the status path)
   // (wider: closed too when it covers the row -- Diff's centred dialog over the node it selected, a band's edge seen)
-  if (!matchMedia('(max-width: 700px)').matches) { requestAnimationFrame(() => { const row = $('tree').querySelector('[aria-selected="true"]'); if ($(panel).hidden || !row) return; const a = row.getBoundingClientRect(), b = $(panel).getBoundingClientRect(); if (a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right) { $(panel).hidden = true; syncPressed(); $('tree').focus(); announce('shown in the document — its list is kept: open it again for the next'); } }); return; }
+  if (!matchMedia('(max-width: 700px)').matches) { Promise.resolve(picked).then(() => requestAnimationFrame(() => { const row = $('tree').querySelector('[aria-selected="true"]'); if ($(panel).hidden || !row) return; const a = row.getBoundingClientRect(), b = $(panel).getBoundingClientRect(); if (a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right) { $(panel).hidden = true; syncPressed(); $('tree').focus(); announce('shown in the document — its list is kept: open it again for the next'); } })).catch(() => {}); return; }
   if (!$(panel).hidden) { $(panel).hidden = true; syncPressed(); $(state.tableView ? 'tablepane' : state.graphView ? 'graphpane' : 'tree').focus(); announce('shown in the document — its list is kept: open it again for the next'); }
 }
 // (a listbox only while it holds options: "✓ valid" or a failure alone in one was a listbox of nothing)
@@ -3025,6 +3028,11 @@ if ('serviceWorker' in navigator) {
     const w = reg.installing;
     if (w && !reg.active) w.addEventListener('statechange', () => { if (w.state === 'redundant' && !reg.active && !reg.installing && !reg.waiting) noOffline('no room, or the files did not load — tried again next visit'); });
   }).catch(() => noOffline('it could not be set up — tried again next visit'));
+  // (another version's worker took this tab over -- a tab opened since, the
+  // device offline: the files this page loads later come from that version's
+  // copy -- jq's from v2 under a v1 page, nothing said. Said now)
+  let hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && myVersion !== 'dev') updateNote('another'); hadController = true; });
   // (online: the offline copy brought to this version, once the page is up)
   if (navigator.onLine) setTimeout(() => navigator.serviceWorker.ready.then((r) => r.active && r.active.postMessage('refresh')).catch(() => {}), 1000);
 }

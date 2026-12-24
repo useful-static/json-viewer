@@ -150,7 +150,8 @@ export const TOO_LARGE = 'too large to share as a link — download the file and
 // (maxLen: the text's limit, in chars -- a link inflating to a text surely
 // longer is refused as it inflates, so past maxLen chars, not 3 bytes a char;
 // the rest once decoded)
-export async function decodeShare(payload, maxLen = Infinity) {
+// (info: given, its badBytes set to a link's bytes that were no UTF-8 -- each shown as U+FFFD, said as a file's are)
+export async function decodeShare(payload, maxLen = Infinity, info = null) {
   const maxBytes = 3 * maxLen;
   // (white space -- a chat app wrapping the link, a space pasted in, %20 as
   // location.hash keeps it -- dropped, before the marker too)
@@ -186,7 +187,17 @@ export async function decodeShare(payload, maxLen = Infinity) {
     throw new Error('this link is not one this version reads — it may be from a newer version: reload the page online'); // (said as the app's, not the link's fault)
   }
   if (crc !== null && crc32(out) !== crc) throw new Error(DAMAGED);
-  const text = marker === 'Z' || marker === 'R' || marker === 'X' || marker === 'W' ? unwtf8(out) : utf8().decode(out);
+  let text;
+  if (marker === 'Z' || marker === 'R' || marker === 'X' || marker === 'W') text = unwtf8(out);
+  else {
+    try { text = new TextDecoder('utf-8', { ignoreBOM: true, fatal: true }).decode(out); } catch {
+      text = utf8().decode(out);
+      // (each replacement the decoder made: its U+FFFDs less those the bytes spelled)
+      let made = 0, spelt = 0; for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 0xfffd) made++;
+      for (let i = 0; i + 2 < out.length; i++) if (out[i] === 0xef && out[i + 1] === 0xbf && out[i + 2] === 0xbd) spelt++;
+      if (info) info.badBytes = Math.max(1, made - spelt);
+    }
+  }
   if (text.length > maxLen) throw new Error('the shared document is too large');
   return text;
 }

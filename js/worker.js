@@ -145,6 +145,8 @@ const STALL_MS = 30000;
 let fetching = null; // the running fetch's AbortController
 let fetchCharset = null, fetchType = '', fetchFinal = null; // the last response's charset, if it named one, its type, and where a redirect ended
 async function fetchBytes(url) {
+  // (a user name or password in it: the browser refuses to send one -- its own words were "Request cannot be constructed from a URL that includes credentials")
+  { let u = null; try { u = new URL(url); } catch { /* the fetch says */ } if (u && (u.username || u.password)) throw new Error('the address holds a user name or password (user:…@), which browsers do not send with a request — take them out, and use a link the server accepts without them'); }
   const ac = new AbortController();
   fetching = ac;
   let timer = null, stalled = false, slow = null, refused = false;
@@ -205,6 +207,8 @@ async function fetchBytes(url) {
       try { got = await reader.read(); } catch (err) {
         // (a body the browser could not unpack: "network error" said nothing of why)
         const enc = (res.headers.get('Content-Encoding') || '').trim().toLowerCase();
+        // (another site's that does not show its Content-Encoding to the page: what failed is unknown -- the likeliest said as such)
+        if (!enc && !total && !ac.signal.aborted && err && err.name === 'TypeError' && new URL(res.url || url).origin !== self.location.origin) throw refuse('what the server sent could not be read as it began — often a broken gzip or br compression (the server does not let the page see which it used)');
         if (enc && enc !== 'identity' && !total && !ac.signal.aborted && err && err.name === 'TypeError') throw refuse(`the server's ${enc} compression is broken — the browser could not unpack what it sent`); // (at the start only: a connection dropped midway is that, not the compression)
         throw err;
       }
@@ -909,11 +913,11 @@ const handle = async (e) => {
       const r = parseResult(t);
       send({ id, ...r, editMs: ms() });
     } else if (cmd === 'parseShare') {
-      const t0 = await decodeShare(e.data.payload, MAX_TEXT);
+      const info = {}, t0 = await decodeShare(e.data.payload, MAX_TEXT, info);
       // (a document with a BOM: read without it, said as a file's is -- kept for Download)
       const bom = t0.charCodeAt(0) === 0xfeff, t = bom ? t0.slice(1) : t0;
       if (t.length > MAX_TEXT) { send({ id, error: tooLarge(t.length) }); return; }
-      send({ id, text: t, ...(e.data.kind === 'yaml' ? await yamlResult(t) : parseResult(t)), ...(bom ? { bom: true } : {}) });
+      send({ id, text: t, ...(e.data.kind === 'yaml' ? await yamlResult(t) : parseResult(t)), ...(bom ? { bom: true } : {}), ...(info.badBytes ? { badBytes: info.badBytes } : {}) });
     } else if (cmd === 'children') {
       const { parts, from, count } = e.data;
       send({ id, ...(compact ? childrenWindowC(compact, parts, from, count) : childrenWindow(root, parts, from, count)) });

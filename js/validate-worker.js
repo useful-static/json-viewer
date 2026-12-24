@@ -299,7 +299,7 @@ function subschemas(schema, refs, visit, any = false) {
 }
 function reachable(schema) { const out = []; subschemas(schema, true, (o, res) => { out.push([o, res]); return false; }); return out; }
 function schemaHas(schema, test) { return subschemas(schema, false, test, true); } // (a draft-07 items array under additionalItems: its hint was lost)
-function hasRef(schema) { return schemaHas(schema, (o) => typeof o.$ref === 'string' || typeof o.$dynamicRef === 'string' || typeof o.$recursiveRef === 'string'); }
+function hasRef(schema) { return subschemas(schema, false, (o) => typeof o.$ref === 'string' || typeof o.$dynamicRef === 'string' || typeof o.$recursiveRef === 'string'); } // (the words the validator runs: a $ref under contentSchema made "nests too deeply" a loop)
 function depthOf(v) { let max = 0; const st = [[v, 1]]; while (st.length) { const [o, d] = st.pop(); if (d > max) max = d; if (max >= 1000) return max; if (o && typeof o === 'object') for (const x of Object.values(o)) if (x && typeof x === 'object') st.push([x, d + 1]); } return max; }
 
 if (typeof WorkerGlobalScope !== 'undefined' && typeof self !== 'undefined' && !self.__jpDocWorker) {
