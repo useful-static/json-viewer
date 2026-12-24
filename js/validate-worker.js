@@ -120,8 +120,8 @@ const MAPS = new Set(['properties', 'patternProperties', '$defs', 'definitions',
 // additionalItems: 2020-12's validator passes it unread), and
 // the annotations OpenAPI writes; "x-" vendor keys are no keywords. (Ajv's
 // strict log was tried: it threw on every "format".)
-const KNOWN = new Set(('$schema $id $ref $anchor $dynamicRef $dynamicAnchor $vocabulary $comment $defs definitions $recursiveRef $recursiveAnchor ' +
-  'allOf anyOf oneOf not if then else dependentSchemas prefixItems items contains properties patternProperties additionalProperties propertyNames dependencies ' +
+const KNOWN = new Set(('$schema $id $ref $anchor $dynamicRef $dynamicAnchor $vocabulary $comment $defs definitions ' +
+  'allOf anyOf oneOf not if then else dependentSchemas prefixItems items contains properties patternProperties additionalProperties propertyNames ' +
   'unevaluatedItems unevaluatedProperties type enum const multipleOf maximum exclusiveMaximum minimum exclusiveMinimum maxLength minLength pattern ' +
   'maxItems minItems uniqueItems maxContains minContains maxProperties minProperties required dependentRequired format ' +
   'contentEncoding contentMediaType contentSchema title description default deprecated readOnly writeOnly examples ' +
@@ -135,7 +135,6 @@ function unknownKeywords(s, out = new Set(), depth = 0) {
     if (MAPS.has(k) && v && typeof v === 'object' && !Array.isArray(v)) for (const x of Object.values(v)) unknownKeywords(x, out, depth + 1);
     else if (LISTS.has(k) && Array.isArray(v)) for (const x of v) unknownKeywords(x, out, depth + 1);
     else if (SUBS.has(k)) unknownKeywords(v, out, depth + 1);
-    else if (k === 'dependencies' && v && typeof v === 'object') for (const x of Object.values(v)) if (!Array.isArray(x)) unknownKeywords(x, out, depth + 1);
   }
   return [...out];
 }
@@ -143,6 +142,9 @@ function scan(s, out, depth = 0) {
   if (!s || typeof s !== 'object' || depth > 200) return out;
   if (Array.isArray(s)) { for (const x of s) scan(x, out, depth + 1); return out; }
   if (typeof s.format === 'string') out.formats = true;
+  // (what this validator reads wrong, said beside its verdict: "$dynamicRef" to an anchor in the same resource failed every item; items "contains" did not match passed "unevaluatedItems": false)
+  if (typeof s.$dynamicRef === 'string') out.dyn = true;
+  if (Object.hasOwn(s, 'unevaluatedItems') && JSON.stringify(s).includes('"contains"')) out.unevC = true;
   for (const [k, v] of Object.entries(s)) {
     if (MAPS.has(k) && v && typeof v === 'object' && !Array.isArray(v)) { if (k === 'properties' && Object.prototype.hasOwnProperty.call(v, '__proto__')) out.proto = true; for (const x of Object.values(v)) scan(x, out, depth + 1); }
     else if (k !== 'enum' && k !== 'const' && k !== 'examples' && k !== 'default') scan(v, out, depth + 1);
@@ -157,7 +159,16 @@ export async function runValidate(schemaText, doc, ready) {
   // double's remainder said it was not)
   // ("format" is an annotation in 2020-12, not checked -- the panel says so: validateFormats off,
   // as it was, without Ajv's "unknown format … ignored" in the console for each)
-  const ajv = new Ajv({ allErrors: true, strict: false, ownProperties: true, multipleOfPrecision: 12, validateFormats: false });
+  const ajv = new Ajv({ allErrors: true, strict: false, ownProperties: true, validateFormats: false });
+  // (multipleOf exact, by the numbers' decimals: Ajv's multipleOfPrecision 12
+  // let 3.0000000000001 be a multiple of 1, and 1e308 of 0.123456789; its own
+  // remainder said 0.3 was no multiple of 0.1)
+  ajv.removeKeyword('multipleOf');
+  ajv.addKeyword({ keyword: 'multipleOf', type: 'number', schemaType: 'number', errors: true, validate: function mo(m, x) { const ok = multipleOfExact(x, m); mo.errors = ok ? null : [{ keyword: 'multipleOf', message: `must be multiple of ${m}`, params: { multipleOf: m } }]; return ok; } });
+  // (draft 2019-09's and draft-07's words, which 2020-12 has not: not read,
+  // and said as not keywords -- "dependencies" made {"a":1} invalid while
+  // 2020-12 calls it dependentRequired; "$recursiveRef" ran out of stack)
+  for (const k of ['dependencies', '$recursiveRef', '$recursiveAnchor']) { try { ajv.removeKeyword(k); } catch { /* (not one of this build's) */ } }
   let schema;
   // (comments, as a .jsonc or a schema.json headed "// see …" has them: read past -- dropped, it was refused as "not JSON")
   try { schema = JSON.parse(schemaText); } catch (err) { const s2 = noComments(schemaText); try { if (s2 === schemaText) throw err; schema = JSON.parse(s2); } catch { throw new Error('the schema is not JSON: ' + err.message); } } // (said as the schema's: it read as the document's)
@@ -181,6 +192,9 @@ export async function runValidate(schemaText, doc, ready) {
     // (a $ref elsewhere: not fetched, said so)
     // (a local one, "#/$defs/missing", is not there: no fetching to speak of)
     const ref = /can't resolve reference (\S+)/.exec(String(err && err.message));
+    // (an "$anchor" in this schema -- on its root -- that this validator does not find: said as such, not as a file not fetched)
+    const anc = ref && /#([A-Za-z_][-A-Za-z0-9._]*)$/.exec(ref[1]);
+    if (anc && schemaHas(schema, (o) => o.$anchor === anc[1])) throw new Error(`the validator here cannot resolve "$ref": ${JSON.stringify(ref[1])} to the "$anchor" ${JSON.stringify(anc[1])} where it is — move that subschema under "$defs" and refer to it there ("#/$defs/…")`);
     if (ref && !ref[1].startsWith('#')) throw new Error(`${err.message} — references to other files or URLs are not fetched here: put the referenced schema in "$defs"`);
     // (each failing place said once -- "data/items must be object,boolean" came
     // eight times -- and an items array named as the older drafts' form)
@@ -313,6 +327,15 @@ function subschemas(schema, refs, visit, any = false) {
   return false;
 }
 function reachable(schema) { const out = []; subschemas(schema, true, (o, res) => { out.push([o, res]); return false; }); return out; }
+// x a multiple of m, exactly: each as the decimal its shortest form spells
+// (0.1 is 1e-1, not the double just above it), both scaled to whole numbers
+function decOf(x) { const m = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(String(x)); if (!m) return null; const f = m[3] || ''; return { n: BigInt(m[1] + m[2] + f), e: (+m[4] || 0) - f.length }; }
+export function multipleOfExact(x, m) {
+  if (!Number.isFinite(x) || !Number.isFinite(m) || m <= 0) return true; // (not a number this can say: the type and the meta-schema speak of it)
+  const a = decOf(x), b = decOf(m); if (!a || !b) return true;
+  const e = Math.min(a.e, b.e), A = a.n * 10n ** BigInt(a.e - e), B = b.n * 10n ** BigInt(b.e - e);
+  return A % B === 0n;
+}
 function schemaHas(schema, test) { return subschemas(schema, false, test, true); } // (a draft-07 items array under additionalItems: its hint was lost)
 function hasRef(schema) { return subschemas(schema, false, (o) => typeof o.$ref === 'string' || typeof o.$dynamicRef === 'string' || typeof o.$recursiveRef === 'string'); } // (the words the validator runs: a $ref under contentSchema made "nests too deeply" a loop)
 function depthOf(v) { let max = 0; const st = [[v, 1]]; while (st.length) { const [o, d] = st.pop(); if (d > max) max = d; if (max >= 1000) return max; if (o && typeof o === 'object') for (const x of Object.values(o)) if (x && typeof x === 'object') st.push([x, d + 1]); } return max; }

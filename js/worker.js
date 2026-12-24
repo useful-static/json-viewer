@@ -723,7 +723,9 @@ function validateApart(schemaText, doc) {
   // -- 4.3 ms a check an MB, 100 anyOf branches over 50 MB ran 57 s and on,
   // no Stop, every command behind it -- apart, where Stop and the limit are;
   // its copy, 1.8 s of 50 MB, is then the lesser cost)
-  if (fanOut * (compact ? compact.text.length : text.length) / 1048576 > FAN_MB_IN_PLACE) fans = true;
+  // (an enum compares each value with each of its members: 1000 of them over 22 MB ran in place, no Stop, a paste waiting 6 s behind it)
+  let enumN = 0; try { const walk = (s, d) => { if (!s || typeof s !== 'object' || d > 200) return; if (Array.isArray(s.enum)) enumN = Math.max(enumN, s.enum.length); for (const v of Object.values(s)) walk(v, d + 1); }; walk(JSON.parse(schemaText), 0); } catch { /* (not JSON: refused below) */ }
+  if ((fanOut + enumN) * (compact ? compact.text.length : text.length) / 1048576 > FAN_MB_IN_PLACE) fans = true;
   // (a large document with only refs: in place, as before -- apart, its copy
   // doubled the time of a 54 MB one; a small one apart, its limit below)
   // (refs that multiply -- each $defs entry two $refs to the next, 30 deep --

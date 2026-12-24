@@ -1375,7 +1375,7 @@ async function formatOnce(minify) {
   if (state.hasError && !(!minify && yamlInfOnly())) { tell(fixFirst()); return; } // (a YAML .inf is valid YAML: formatted as YAML, kept -- it was refused, fixable only by changing the data)
   // (its parts, not its path: which of a repeated key is selected)
   const keepParts = state.selectedPath !== null ? state.selectedParts : null;
-  pendingCaret = caretInNode();
+  const caret0 = caretInNode(); // (put to pendingCaret only where the node is selected again: a Format refused or failed left it, and the next tree click gave a caret)
   const what = minify ? 'minifying…' : 'formatting…';
   const gen = loadGen; // (a load since: the document is another -- not this Format's)
   // Typing while the worker formats is held in the editor (flushOnce): sent
@@ -1398,6 +1398,7 @@ async function formatOnce(minify) {
     if (code.isEditor && !code.isFilling() && !code.hasChanges() && code.length() === res.base) {
       const old = code.getText();
       const sameText = old.slice(res.from, res.to) === res.mid; // (nothing to format: no stale mark)
+      pendingCaret = caret0;
       code.replaceRange(res.from, res.to, res.mid);
       const d = document.documentElement.dataset; d.formatSpan = String(Number(d.formatSpan || 0) + 1); // for the tests
       applyParsed(res, null, { fromEdit: true, keepTree: true, len: res.len, sameText });
@@ -1430,6 +1431,7 @@ async function formatOnce(minify) {
   if (res.text === curT || (state.crlf && !/(?:^|[^\r])\n/.test(curT) && res.text === toLF(curT)) || (state.crOnly && !curT.includes('\n') && res.text === curT.replace(/\r/g, '\n'))) { tell(minify ? 'already minified — nothing changed' : 'already formatted — nothing changed'); return; }
   // (its line ends the file's: a CRLF file formatted read-only went out LF, the editor's CRLF)
   const wasTyped = typedDoc; // (a typed paste formatted read-only: still nowhere else -- leaving asked no more)
+  pendingCaret = caret0;
   applyParsed(res, res.text, { keepTree: true, parts: keepParts, undoable: true, keepCrlf: true });
   if (wasTyped) typedDoc = true;
   // (a Repair's or a Format's before it kept: the oldest -- Repair then Format, Ctrl+Z gave the repaired text)
@@ -2166,6 +2168,8 @@ async function validateRun() {
     if (r.formats) box.append(fineLi('"format" is not checked — draft 2020-12 makes it an annotation'));
     if (r.unknown && r.unknown.length) box.append(fineLi(`not keywords of draft 2020-12, so not checked: ${r.unknown.map((k) => JSON.stringify(k)).join(', ')}${r.unknownMore ? ` and ${r.unknownMore.toLocaleString()} more` : ''} — a misspelling?`));
     if (r.proto) box.append(fineLi('a schema property named "__proto__" is not checked by this validator'));
+    if (r.dyn) box.append(fineLi('"$dynamicRef" is read by this validator only in part: a verdict that rests on it may be wrong'));
+    if (r.unevC) box.append(fineLi('"unevaluatedItems" with "contains": this validator counts every item as evaluated by "contains" — items it did not match pass'));
     if (state.hasError) box.append(fineLi(YAML_GUESS)); // (a .inf validated as its null)
   };
   // (keyed: two runs close together said as one -- "1 error — valid"; the verdict scrolled into sight -- on a phone it was under the panel's edge)
@@ -2245,7 +2249,7 @@ async function doRepair() {
   const before = code.isEditor ? null : { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind, unsaved: docUnsaved() }; // (its line ends as it came)
   const sent0 = editsSent;
   if (state.kind === 'yaml') { tell('Repair is for JSON; YAML problems are listed in Problems'); return; }
-  pendingCaret = caretInNode();
+  const caret0 = caretInNode(); // (to pendingCaret where the repair is applied: one stopped or failed left it)
   let res, rep;
   if (repairStop) { tell('a repair is running — Esc stops it'); return; }
   try { rep = await repairText(state.jsonlAs != null ? linesForRepair(orig0) : orig0, gen); } catch (err) {
@@ -2269,6 +2273,7 @@ async function doRepair() {
     tell('the text changed while repairing; repair again');
     return;
   }
+  pendingCaret = caret0;
   applyParsed(res, rep.text, { keepTree: true, undoable: true, parts: state.selectedPath !== null && rep.emptyAt == null ? state.selectedParts : null }); // (the parse's reply has no text: the repairer's) (an empty element (,,) put the items before it in an array of their own: the same path, another value -- $ then) (the selection kept, as Format keeps it: it went to $)
   if (!code.isEditor) typedDoc = true; // (read-only, the repaired text is nowhere else: leaving asks, as in the editor -- Ctrl+Z's reload clears it)
   setPre(before); if (before) before.after = currentText();

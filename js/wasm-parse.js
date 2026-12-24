@@ -163,9 +163,19 @@ export function utf8Text(bytes, charset = null) {
     // Latin text's "ação", "“Hello", "Œuvre" read as GBK too; read in its
     // first 256 KB, as a stream: the whole of 16 MB by four decoders was
     // 292% of the time to open it)
-    const head = bytes.subarray(0, 262144); let hi = 0, letters = 0;
-    for (let i = 0; i < head.length; i++) { const b = head[i]; if (b >= 0x80) hi++; else if ((b | 0x20) >= 0x61 && (b | 0x20) <= 0x7a) letters++; }
-    if (!named && !lone && w1252 && hi >= 4 && hi >= letters /* (as many high bytes as ASCII letters at least: "ação Größe" throughout is 40%, a Japanese value under English keys 80%) */) {
+    // (by the runs, not against the letters -- a Japanese value under English
+    // keys was 20% of them, and lost the note: at least half the high bytes
+    // in runs of 4 or more -- two East Asian characters; a Latin text's are
+    // runs of 1 or 2, "ação", "Größe". A Shift_JIS trail in 40-7E after its
+    // lead, at an odd place in the run, counted in it: "日本語" is 93 FA 96 7B 8C EA)
+    const head = bytes.subarray(0, 262144); let hiAll = 0, hiLong = 0;
+    for (let i = 0; i < head.length;) {
+      if (head[i] < 0x80) { i++; continue; }
+      let j = i, k = 0;
+      while (j < head.length) { const c = head[j]; if (c >= 0x80) { j++; k++; } else if (k % 2 === 1 && c >= 0x40 && c <= 0x7e && ((head[j - 1] >= 0x81 && head[j - 1] <= 0x9f) || (head[j - 1] >= 0xe0 && head[j - 1] <= 0xef))) { j++; k++; } else break; }
+      hiAll += k; if (k >= 4) hiLong += k; i = j;
+    }
+    if (!named && !lone && w1252 && hiAll >= 4 && hiLong * 2 >= hiAll) {
       const maybe = ['shift_jis', 'gbk', 'big5', 'euc-kr'].filter((l) => { try { new TextDecoder(l, { fatal: true }).decode(head, { stream: head.length < n }); return true; } catch { return false; } });
       if (maybe.length) r.maybe = maybe.map((l) => (l === 'gbk' ? 'GBK' : l === 'big5' ? 'Big5' : l === 'euc-kr' ? 'EUC-KR' : 'Shift_JIS'));
     }
