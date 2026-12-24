@@ -368,15 +368,16 @@ function tick(ctx, n) {
 }
 // a Decimal's digits: compared one by one (a Number, a BigInt: a step)
 const digitsOf = (v) => (v instanceof Decimal ? v.digits.length : 0); // (counted at a 512th: a memory compare, 9 ns a step at a 64th -- 18-digit numbers compared 6M times were stopped at a 16th)
-// an object's keys listed: a short list a quarter step a key, a long one (past
-// 4096, dictionary objects) two -- 40-key templates on 1M items were stopped at two
-const keysCost = (n) => (n > 4096 ? n * 2 : n >> 2);
+// an object's keys listed: a quarter step a key, past 4096 (dictionary objects,
+// slower) a step a key more -- 40-key templates on 1M items were stopped at two;
+// smooth: 4096 and 4097 keys took the same time, the steps were 8x apart
+const keysCost = (n) => (n > 4096 ? 1024 + (n - 4096) : n >> 2);
 function equal(a, b, ctx) {
   tick(ctx, 1);
   if (a === NOTHING || b === NOTHING) return a === b;
   if (isNum(a) && isNum(b)) { tick(ctx, (digitsOf(a) + digitsOf(b)) >> 9); return numCompare(a, b) === 0; } // (Number, BigInt, Decimal: by value)
   if (isNum(a) || isNum(b)) return false;
-  if (typeof a === 'string') { if (typeof b === 'string' && a.length === b.length && a !== b) tick(ctx, a.length >> 4); return a === b; } /* (=== compares lengths first: unequal ones are a step) */
+  if (typeof a === 'string') { if (typeof b === 'string' && a.length === b.length) tick(ctx, a.length >> 4); return a === b; } /* (=== compares lengths first: unequal ones are a step; two equal copies all their characters -- a !== b here skipped exactly those: 112 s) */
   if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => equal(x, b[i], ctx));
   if (isObj(a)) {
     if (!isObj(b)) return false;
