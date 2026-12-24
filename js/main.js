@@ -1234,6 +1234,13 @@ addEventListener('hashchange', () => {
   if (!readShareFragment(location.hash) && state.rootDesc && !(history.state && history.state.jp)) { history.replaceState(hstate(), ''); return; }
   onNav();
 });
+// an entry's kept selection and view put back on its document, opened again
+// from its link or address -- as a reload's viewBack does
+function entryViewBack(hs0, keptSel) {
+  if (keptSel) tree.select(keptSel).catch(() => {});
+  if (hs0 && 'view' in hs0) { const v = hs0.view; if (v === 'table' && !state.tableView) toggleTable(); else if (v === 'graph' && !state.graphView) toggleGraph(); }
+}
+
 async function onNav() {
   navigating++;
   try { await onNav1(); } finally { navigating--; if (droppedSay && !navigating) { tell(droppedSay, 10000); droppedSay = null; } }
@@ -1276,12 +1283,14 @@ async function onNav1() {
     navLoad = true;
     // (a ?src= page's own &path= is its document's: not the link's -- "not one this document has", and kept in the address)
     const own = new URLSearchParams(params); if (own.get('src') || own.get('url')) own.delete('path');
-    if (await openShare(frag, frag.path ?? own.get('path'))) { shownEntry = nextEntry(); history.replaceState(hstate(), '', fragOnly(frag, own)); }
+    // (the entry's own selection and view, as a reload restores them: Back to it after a reload opened it at $, no table, and wrote that over them)
+    const keptSel = hs0 && Array.isArray(hs0.sel) && hs0.sel.length ? hs0.sel : null;
+    if (await openShare(frag, keptSel ? null : frag.path ?? own.get('path'))) { entryViewBack(hs0, keptSel); shownEntry = nextEntry(); history.replaceState(hstate(), '', fragOnly(frag, own)); }
     // (a link that opened nothing, the document before still shown: the entry
     // made its -- left as "#data=", the Back from the next document landed on
     // it, that document still shown and the link refused again; A a Back later)
     else if (state.rootDesc && shownEntry && entryDocs.has(shownEntry)) history.replaceState({ ...hstate(), dup: true }, '', location.pathname + location.search);
-  } else if (params.get('src') || params.get('url')) { navLoad = true; await openSrc(params.get('src') || params.get('url'), params.get('path')); }
+  } else if (params.get('src') || params.get('url')) { navLoad = true; const keptSel = hs0 && Array.isArray(hs0.sel) && hs0.sel.length ? hs0.sel : null; if (await openSrc(params.get('src') || params.get('url'), keptSel ? null : params.get('path'))) entryViewBack(hs0, keptSel); }
   else if (state.rootDesc || loading) {
     newDoc(); shownEntry = 0;
     { const a = document.activeElement; if (!$('empty').hidden && (!a || a === document.body || !a.isConnected || a.closest('[hidden]'))) $('emptyopen').focus(); } /* (not offsetParent: a fixed dialog's -- Help open -- has none, and the focus left it) */ // (Forward to the start page: the focus was left on the page, as New puts it on Open)

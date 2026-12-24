@@ -208,7 +208,7 @@ export async function createEditor(container, opts = {}) {
     // (the page's keys, before basicSetup's: Ctrl+Shift+M opened its lint
     // panel, not Minify; Ctrl+Shift+Z redid on Linux and Mac only -- Windows
     // had Ctrl+Y alone, the help saying Ctrl+Shift+Z)
-    ...(keymap ? [keymap.of([{ key: 'Mod-Shift-z', run: (v) => redo(v) || redoBig() }, { key: 'Mod-y', run: (v) => redo(v) || redoBig() }, ...(opts.onMinify ? [{ key: 'Mod-Shift-m', run: () => (opts.onMinify(), true) }] : [])])] : []),
+    ...(keymap ? [keymap.of([{ key: 'Mod-Shift-z', run: (v) => redoAll(v) }, { key: 'Mod-y', run: (v) => redoAll(v) }, ...(opts.onMinify ? [{ key: 'Mod-Shift-m', run: () => (opts.onMinify(), true) }] : [])])] : []),
     basicSetup,
     lang.of(langExt()),
     labelC.of(label()),
@@ -231,7 +231,7 @@ export async function createEditor(container, opts = {}) {
       // (an edit after an Undo: no Redo, as the editor's own -- but not the editor's
       // own undo or redo: undoing the typing in a state put back emptied it, the
       // Minify and the Format after it no longer redone)
-      if (u.transactions.some((tr) => tr.isUserEvent('redo'))) { if (redoN <= redoFloor) { bigRedo = []; redoFloor = 0; } redoN = Math.max(0, redoN - 1); }
+      if (u.transactions.some((tr) => tr.isUserEvent('redo'))) redoN = Math.max(0, redoN - 1);
       else if (u.transactions.some((tr) => tr.isUserEvent('undo'))) redoN++;
       else { bigRedo = []; redoN = 0; redoFloor = 0; }
       pending = pending ? pending.compose(u.changes) : u.changes;
@@ -352,6 +352,11 @@ export async function createEditor(container, opts = {}) {
     if (opts.onChange) opts.onChange();
     return was;
   }
+  // (the editor's own redo while it has steps of its own since the state was
+  // kept; past them, the branch a big step left behind is no redo -- the big
+  // step's is: Z typed, undone, Minify, Undo, Redo brought Z back, the Minify
+  // never redone)
+  function redoAll(v) { if (redoN > redoFloor) return redo(v) || redoBig(); return redoBig(); }
   function undoBig() { if (!bigUndo.length) return false; const s0 = bigUndo.pop(); bigRedo.push(swapBig(s0)); return true; }
   function redoBig() { if (!bigRedo.length) return false; const s0 = bigRedo.pop(); bigUndo.push(swapBig(s0)); return true; }
   const clamp = (n) => Math.max(0, Math.min(n, view.state.doc.length));
@@ -390,7 +395,9 @@ export async function createEditor(container, opts = {}) {
       if (my !== gen) return false;
       mark('jp:edit-fill-split');
       try {
-        if (undoable && (doc.length > BIG_STEP || view.state.doc.length > BIG_STEP)) bigStep(doc);
+        // (the same text: no step at all -- a Format of a formatted text took an Undo to pass, and its Redo away)
+        if (undoable && doc.length === view.state.doc.length && doc.eq(view.state.doc)) { /* unchanged */ }
+        else if (undoable && (doc.length > BIG_STEP || view.state.doc.length > BIG_STEP)) bigStep(doc);
         else if (undoable) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc }, userEvent: 'format' });
         else { bigUndo = []; bigRedo = []; redoN = 0; redoFloor = 0; view.setState(EditorState.create({ doc, extensions: extensions() })); }
       } finally { suppress = false; filling = false; pending = null; if (undoable) lock(false); }
@@ -408,7 +415,7 @@ export async function createEditor(container, opts = {}) {
       const doc = await toText(insert, () => my === gen);
       if (my !== gen) return false;
       // its own Undo step: a change with no user event joins the typing before it
-      try { if (view.state.doc.length > BIG_STEP || doc.length > BIG_STEP) { const st = view.state; bigStep(st.doc.replace(from, to, doc)); } else view.dispatch({ changes: { from, to, insert: doc }, userEvent: 'format' }); }
+      try { if (to - from === doc.length && view.state.doc.sliceString(from, to) === doc.toString()) { /* (the same text: no step) */ } else if (view.state.doc.length > BIG_STEP || doc.length > BIG_STEP) { const st = view.state; bigStep(st.doc.replace(from, to, doc)); } else view.dispatch({ changes: { from, to, insert: doc }, userEvent: 'format' }); }
       finally { suppress = false; filling = false; pending = null; lock(false); }
       mark('jp:edit-fill-view');
       if (wantDiags) { applyDiags(wantDiags); wantDiags = null; }
@@ -463,7 +470,7 @@ export async function createEditor(container, opts = {}) {
     selectionFrom() { return view.state.selection.main.from; },
     selectionTo() { return view.state.selection.main.to; }, // (a node's selection starts at it; its end is past it)
     undo() { return undo(view) || undoBig(); }, // (false: nothing to undo)
-    redo() { return redo(view) || redoBig(); },
+    redo() { return redoAll(view); },
     focus() { view.focus(); },
     clear() { this.setText(''); },
     destroy() { gen++; if (resizeObs) resizeObs.disconnect(); view.destroy(); },

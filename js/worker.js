@@ -691,7 +691,7 @@ async function convertIn(data, t) {
   if (data.csv) {
     const c = csvToJson(t, typeof data.csv === 'string' ? data.csv : undefined, !!data.csvPipe, MAX_TEXT); // (| sniffed in an opened file only: a pasted markdown table or shell line was one)
     if (c.over) throw new Error(`${c.delim === '\t' ? 'TSV' : 'CSV'}: as JSON, past the ${MAX_TEXT / 1048576} MB limit by row ${c.rows.toLocaleString('en-US')} — JSON is larger (the keys on every row, quotes and line breaks escaped); open part of it`);
-    if (c.text.length > MAX_TEXT) throw new Error(`CSV: as JSON, ${tooLarge(c.text.length)}`);
+    if (c.text.length > MAX_TEXT) throw new Error(`${c.delim === '\t' ? 'TSV' : 'CSV'}: as JSON, ${tooLarge(c.text.length)}`);
     return { text: c.text, from: { kind: c.delim === '\t' ? 'TSV' : 'CSV', rows: c.rows, columns: c.columns, renamed: c.renamed, extraCols: c.extraCols, jsonCells: c.jsonCells, shortRows: c.shortRows, numHeader: c.numHeader, delim: c.delim } };
   }
   return null;
