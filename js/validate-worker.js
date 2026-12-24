@@ -95,6 +95,8 @@ function sameResource(base, id) {
   const strip = (u) => String(u).replace(/#$/, '');
   // (no $id: only a ref with no file part is this schema -- "/#top" under a stand-in base was, and any stand-in a ref can name)
   if (!id) return false;
+  // (a relative $id: a ref from the root of a path is another file -- "/a.json" under "a.json" read as the same)
+  if (!/^[a-z][a-z0-9+.-]*:|^\//i.test(id) && base.startsWith('/')) return false;
   try { const root = new URL(strip(id), 'x-json-place:/'); return new URL(base, root).href === root.href; } catch { return strip(base) === strip(id || ''); }
 }
 function shownErrors(all, doc) { const out = []; for (const e of all) { if (out.length >= SHOWN_ERRORS) break; const p = placed(e, doc); if (p) out.push(p); } return out; }

@@ -173,7 +173,7 @@ export function utf8Text(bytes, charset = null) {
       if (head[i] < 0x80) { i++; continue; }
       // (k: the run's bytes, for a trail's place; h: its high bytes alone -- "x—y—z" in Windows-1252, an ASCII letter after each 97, was a run of 4)
       let j = i, k = 0, h = 0;
-      while (j < head.length) { const c = head[j]; if (c >= 0x80) { j++; k++; h++; } else if (k % 2 === 1 && c >= 0x40 && c <= 0x7e && ((head[j - 1] >= 0x81 && head[j - 1] <= 0x9f) || (head[j - 1] >= 0xe0 && head[j - 1] <= 0xef))) { j++; k++; } else break; }
+      while (j < head.length) { const c = head[j]; if (c >= 0x80) { j++; k++; h++; } else if (k % 2 === 1 && c >= 0x40 && c <= 0x7e && head[j - 1] >= 0x81 && head[j - 1] <= 0x9f) { j++; k++; } /* (a lead of 81-9F only: kana and the common kanji -- E0-EF are à to ï, before a letter in every Latin word: "Žďár" three times was Japanese) */ else break; }
       // (a run right after a letter or digit, its ASCII trails no part of it --
       // "x—y—z"; any other, all its bytes: "テスト" is 83 65 83 58 83 67, three
       // high bytes, and three-letter katakana words lost the note)

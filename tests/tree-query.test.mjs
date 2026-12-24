@@ -58,13 +58,13 @@ function linearAt(root, offset) {
     if (node.type === 'object') {
       let found = null;
       for (const c of node.children) {
-        if ((offset >= c.node.start && offset < c.node.end) || (offset >= c.keyStart && offset < c.keyEnd)) { found = c; break; }
+        if ((offset >= c.node.start && offset <= c.node.end) || (offset >= c.keyStart && offset < c.keyEnd)) { found = c; break; }
       }
       if (!found) return { parts, node };
       parts.push({ key: found.key ?? '' }); node = found.node;
     } else if (node.type === 'array') {
       let idx = -1;
-      for (let i = 0; i < node.children.length; i++) if (offset >= node.children[i].start && offset < node.children[i].end) { idx = i; break; }
+      for (let i = 0; i < node.children.length; i++) if (offset >= node.children[i].start && offset <= node.children[i].end) { idx = i; break; } // (a caret just after a value is at it)
       if (idx < 0) return { parts, node };
       parts.push({ index: idx }); node = node.children[idx];
     } else return { parts, node };

@@ -104,14 +104,14 @@ export function atOffset(root, offset) {
       const cs = node.children;
       let lo = 0, hi = cs.length - 1, idx = -1;
       while (lo <= hi) { const mid = (lo + hi) >> 1; if (cs[mid].keyStart <= offset) { idx = mid; lo = mid + 1; } else hi = mid - 1; }
-      if (idx >= 0 && offset < cs[idx].node.end) { parts.push(keyPart(cs, idx)); node = cs[idx].node; continue; }
+      if (idx >= 0 && offset <= cs[idx].node.end) { /* (<=: a caret just after a value is at it -- compact-query.js the same) */ parts.push(keyPart(cs, idx)); node = cs[idx].node; continue; }
       return { parts, desc: descOf(node) };
     }
     if (node.type === 'array') {
       const cs = node.children;
       let lo = 0, hi = cs.length - 1, idx = -1;
       while (lo <= hi) { const mid = (lo + hi) >> 1; if (cs[mid].start <= offset) { idx = mid; lo = mid + 1; } else hi = mid - 1; }
-      if (idx >= 0 && offset < cs[idx].end) { parts.push({ index: idx }); node = cs[idx]; continue; }
+      if (idx >= 0 && offset <= cs[idx].end) { parts.push({ index: idx }); node = cs[idx]; continue; }
       return { parts, desc: descOf(node) };
     }
     return { parts, desc: descOf(node) };

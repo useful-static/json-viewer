@@ -13,7 +13,7 @@ import { createGraph } from './graph-view.js';
 import { collectTexts, resultDocument } from './tree-query.js';
 import { createEditor } from './editor.js';
 import { previewLabel } from './preview.js';
-import { shelfSave, shelfSaveReplacing, shelfList, shelfLoad, shelfDelete, onShelfChange, textBytes } from './shelf.js';
+import { shelfSave, shelfSaveReplacing, shelfList, shelfLoad, shelfDelete, shelfDropOrphan, onShelfChange, textBytes } from './shelf.js';
 import { createFold } from './fold.js';
 import { createMenus } from './menus.js';
 import { looksLikeYaml, isYamlName } from './yaml.js';
@@ -2720,7 +2720,7 @@ async function openShelfEntry(id, quiet = false, nav = false) {
   let rec; try { rec = await shelfLoad(id); } catch (err) { if (!quiet) tell('shelf: ' + err.message); return false; }
   if (gen !== loadGen) return false;
   // (its row too, if one is left with no document -- a click said "no longer on the shelf" and the row stayed)
-  if (!rec) { try { await shelfDelete(id); } catch { /* (gone too) */ } if (!quiet) { tell('that document is no longer on the shelf'); refreshShelf(); } return null; } // (null: gone -- a reload of it said "open it again", nowhere to)
+  if (!rec) { try { await shelfDropOrphan(id); } catch { /* (gone too) */ } if (!quiet) { tell('that document is no longer on the shelf'); refreshShelf(); } return null; } // (null: gone -- a reload of it said "open it again", nowhere to)
   if (typeof rec.text !== 'string') { if (!quiet) tell('that shelf entry holds no document — it may be from an older version; delete it'); return false; }
   if (nav) navLoad = true; // (this entry's own: no new one)
   const ok = await loadText(rec.kind === 'jsonl' && rec.bom ? '\ufeff' + rec.text : rec.text, { name: rec.name ?? undefined, yaml: rec.kind === 'yaml', jsonl: rec.kind === 'jsonl', jsonlNamed: rec.kind === 'jsonl', bom: !!rec.bom });

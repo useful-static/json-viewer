@@ -178,7 +178,11 @@ export async function createEditor(container, opts = {}) {
   // grew the heap to 2.9 GB -- but this one slot: the text before the last,
   // which Undo puts back once the editor's own steps are used up)
   const BIG_STEP = 1048576;
-  let bigUndo = null, bigRedo = null;
+  // (a few steps back, each the whole state: one slot, an 18 MB Format after a
+  // Minify left the typing before both out of reach -- up to 3, and past the
+  // first no more than 32M characters kept in all: three 18 MB texts held 426 MB)
+  const BIG_KEEP = 3, BIG_KEEP_CHARS = 32 * 1048576;
+  let bigUndo = [], bigRedo = [];
   const hasLongLine = (t) => { for (let i = 0; i < t.length;) { const j = t.indexOf('\n', i); const e = j < 0 ? t.length : j; if (e - i > LONG_LINE) return true; i = e + 1; } return false; };
   const langExt = () => (plain ? [] : language === 'yaml' ? [yaml(), yamlScalars] : json());
   const label = () => EditorView.contentAttributes.of({ 'aria-label': (language === 'yaml' ? 'YAML' : 'JSON') + ' source editor', spellcheck: 'false' });
@@ -219,7 +223,7 @@ export async function createEditor(container, opts = {}) {
       // (the caret moved by a click or a key: the page selects the node there)
       if (!u.docChanged && u.selectionSet && !suppress && opts.onCaret && u.transactions.some((tr) => tr.isUserEvent('select'))) opts.onCaret();
       if (!u.docChanged || suppress) return;
-      bigRedo = null; // (an edit after an Undo: no Redo, as the editor's own)
+      bigRedo = []; // (an edit after an Undo: no Redo, as the editor's own)
       pending = pending ? pending.compose(u.changes) : u.changes;
       // (not mid-composition: an IME's uncommitted "にほ" was parsed; at its end, once)
       if (opts.onChange) { if (u.view.composing) composeWaiting = true; else opts.onChange(); }
@@ -288,7 +292,10 @@ export async function createEditor(container, opts = {}) {
     // (the caret's line kept where it was on the screen: the old scrollTop put
     // line 20000 off it when the text above changed height)
     const offset = view.lineBlockAt(head).top - view.scrollDOM.scrollTop;
-    const was = { doc: st.doc, anchor: st.selection.main.anchor, head, offset };
+    // (the state itself kept, its history with it: an Undo of the step goes
+    // back to it, and on through what was typed before -- an 18 MB Minify
+    // undone stopped there, the typing before it out of reach)
+    const was = { doc: st.doc, anchor: st.selection.main.anchor, head, offset, state: st };
     const panel = view.dom.querySelector('.cm-search');
     // (every field of the find box: the replace text and the case, regexp and
     // word toggles were lost, the query alone kept)
@@ -300,7 +307,11 @@ export async function createEditor(container, opts = {}) {
     if (keep) sel = { anchor: Math.min(keep.anchor, doc.length), head: Math.min(keep.head, doc.length) };
     else { const ln = Math.min(st.doc.lineAt(head).number, doc.lines); const at = doc.line(ln).from; sel = { anchor: at, head: at }; }
     const p = isPlain(doc.toString()); plain = p;
-    view.setState(EditorState.create({ doc, selection: sel, extensions: extensions() }));
+    if (keep && keep.state && keep.state.doc === doc) {
+      // (its settings as they are now: it may have been kept read-only, mid-step)
+      view.setState(keep.state);
+      view.dispatch({ effects: [lockC.reconfigure([]), lang.reconfigure(langExt()), labelC.reconfigure(label())] });
+    } else view.setState(EditorState.create({ doc, selection: sel, extensions: extensions() }));
     const off = keep ? keep.offset : offset;
     const place = () => { view.scrollDOM.scrollTop = Math.max(0, view.lineBlockAt(sel.head).top - off); };
     place(); requestAnimationFrame(place); // (again once measured: the first is on estimated heights)
@@ -322,7 +333,7 @@ export async function createEditor(container, opts = {}) {
     } else if (hadFocus) view.focus();
     return was;
   }
-  function bigStep(doc) { bigUndo = fresh(doc, null); bigRedo = null; }
+  function bigStep(doc) { bigUndo.push(fresh(doc, null)); while (bigUndo.length > 1 && (bigUndo.length > BIG_KEEP || bigUndo.reduce((n, s) => n + s.doc.length, 0) > BIG_KEEP_CHARS)) bigUndo.shift(); bigRedo = []; }
   // the slot put back -- an edit as any other: the page re-parses it
   function swapBig(slot) {
     const cs = view.state.changes({ from: 0, to: view.state.doc.length, insert: slot.doc });
@@ -331,8 +342,8 @@ export async function createEditor(container, opts = {}) {
     if (opts.onChange) opts.onChange();
     return was;
   }
-  function undoBig() { if (!bigUndo) return false; const s0 = bigUndo; bigUndo = null; bigRedo = swapBig(s0); return true; }
-  function redoBig() { if (!bigRedo) return false; const s0 = bigRedo; bigRedo = null; bigUndo = swapBig(s0); return true; }
+  function undoBig() { if (!bigUndo.length) return false; const s0 = bigUndo.pop(); bigRedo.push(swapBig(s0)); return true; }
+  function redoBig() { if (!bigRedo.length) return false; const s0 = bigRedo.pop(); bigUndo.push(swapBig(s0)); return true; }
   const clamp = (n) => Math.max(0, Math.min(n, view.state.doc.length));
   const applyDiags = (errors) => {
     // (a warning too -- a repeated key -- as the read-only view and Problems mark it)
@@ -371,7 +382,7 @@ export async function createEditor(container, opts = {}) {
       try {
         if (undoable && (doc.length > BIG_STEP || view.state.doc.length > BIG_STEP)) bigStep(doc);
         else if (undoable) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc }, userEvent: 'format' });
-        else { bigUndo = null; bigRedo = null; view.setState(EditorState.create({ doc, extensions: extensions() })); }
+        else { bigUndo = []; bigRedo = []; view.setState(EditorState.create({ doc, extensions: extensions() })); }
       } finally { suppress = false; filling = false; pending = null; if (undoable) lock(false); }
       mark('jp:edit-fill-view');
       if (wantDiags) { applyDiags(wantDiags); wantDiags = null; }

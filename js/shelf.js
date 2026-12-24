@@ -124,4 +124,8 @@ export async function shelfList() {
 }
 // (undefined: no such document -- deleted, in another tab perhaps)
 export function shelfLoad(id) { return tx('readonly', (s) => s.get(id)); }
+// a row whose document is gone, dropped -- read and deleted in one
+// transaction: an Undo in another tab between a read and a delete put the
+// document back, and the delete took it again
+export async function shelfDropOrphan(id) { await tx('readwrite', ([d, m]) => { const g = d.getKey(id); g.onsuccess = () => { if (g.result === undefined) m.delete(id); }; return g; }, [STORE, META]); changed(); }
 export async function shelfDelete(id) { await tx('readwrite', ([d, m]) => { m.delete(id); return d.delete(id); }, [STORE, META]); changed(); }

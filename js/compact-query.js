@@ -521,7 +521,8 @@ export function atOffsetC(c, offset) {
     const from = t === OBJ ? K : S; // a member starts at its key
     let lo = 0, hi = ids.length - 1, idx = -1;
     while (lo <= hi) { const mid = (lo + hi) >> 1; if (from[ids[mid]] <= offset) { idx = mid; lo = mid + 1; } else hi = mid - 1; }
-    if (idx >= 0 && offset < E[ids[idx]] && !(c.src && S[ids[idx]] === S[id] && E[ids[idx]] === E[id])) {
+    // (<=: a caret just after a value is at it, as the editor's own words take it -- after "12" in "count": 12 the bar said $)
+    if (idx >= 0 && offset <= E[ids[idx]] && !(c.src && S[ids[idx]] === S[id] && E[ids[idx]] === E[id])) {
       parts.push(t === OBJ ? keyPartC(c, id, idx) : { index: idx });
       id = ids[idx];
       continue;
