@@ -191,9 +191,19 @@ export async function runValidate(schemaText, doc, ready) {
     const parts = [...new Set(m[1].split(/, (?=data)/))];
     const old = parts.some((p) => /items must be object,boolean/.test(p)) && /"items"\s*:\s*\[/.test(JSON.stringify(schema)); // (anywhere: under properties/a too)
     // (a misspelt type: Ajv's three lines named no value -- "data/type must be equal to one of the allowed values; …")
-    let badType = '';
-    if (parts.some((p) => /\/type must be equal to one of the allowed values/.test(p))) { const T = new Set(['string', 'number', 'integer', 'boolean', 'object', 'array', 'null']), st = [schema]; for (let n = 0; st.length && n < 200000 && !badType; n++) { const o = st.pop(); if (!o || typeof o !== 'object') continue; const ty = Array.isArray(o) ? undefined : o.type; for (const v of typeof ty === 'string' ? [ty] : Array.isArray(ty) ? ty : []) if (typeof v === 'string' && !T.has(v)) { badType = v; break; } for (const [k, x] of Array.isArray(o) ? o.entries() : Object.entries(o)) if (x && typeof x === 'object' && !(k === 'const' || k === 'enum' || k === 'default' || k === 'examples')) st.push(x); } }
-    if (badType) throw new Error(`schema is invalid: "type": ${JSON.stringify(badType)} is no type — the types are string, number, integer, boolean, object, array and null${recNote(schema)}`);
+    // (the value Ajv named by its path -- data/properties/a/type -- not one
+    // found by walking: an "x-doc": {"type": "note"} was named; the other
+    // errors kept beside it)
+    const T = new Set(['string', 'number', 'integer', 'boolean', 'object', 'array', 'null']);
+    const at = (ptr) => { let o = schema; for (const s of ptr.split('/').slice(1)) { const k = s.replace(/~1/g, '/').replace(/~0/g, '~'); if (o == null || typeof o !== 'object' || !Object.hasOwn(o, k)) return undefined; o = o[k]; } return o; };
+    const named = new Map();
+    for (const p of parts) { const mm = /^data((?:\/[^ ]*)?)\/type must be equal to one of the allowed values/.exec(p); if (!mm) continue; const ty = at(mm[1] + '/type'); const bad = (typeof ty === 'string' ? [ty] : Array.isArray(ty) ? ty : []).find((v) => typeof v === 'string' && !T.has(v)); if (bad != null) named.set(mm[1], bad); }
+    if (named.size) {
+      const mine = (p) => [...named.keys()].some((k) => p.startsWith(`data${k}/type `) || new RegExp(`^data${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/type/\\d+ `).test(p));
+      const said = [...named].map(([k, v]) => `${k ? `at ${k.slice(1)}, ` : ''}"type": ${JSON.stringify(v)} is no type`);
+      const rest = parts.filter((p) => !mine(p));
+      throw new Error(`schema is invalid: ${said.join('; ')} — the types are string, number, integer, boolean, object, array and null${rest.length ? '; ' + rest.join('; ') : ''}${recNote(schema)}`);
+    }
     throw new Error(`schema is invalid: ${parts.join('; ')}${old ? ' — "items" as an array is draft-07\'s form: 2020-12 calls it "prefixItems"' : ''}${recNote(schema)}`);
   }
   if (ready) ready();

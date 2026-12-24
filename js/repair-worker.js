@@ -47,20 +47,44 @@ export function firstEmptyElement(t) {
 // fails as before; every part repaired, or the repairer's own failure. No cap:
 // one past a cap was dropped unsaid.
 export function topValues(text) {
+  // (what the repairer reads as strings and comments skipped -- "", '', ``,
+  // “”, ‘’, // and /* */: an apostrophe in a comment, a } in one, were
+  // counted; a closer closes up to its own opener, as the repairer reads
+  // {"a":[1} -- and a value unclosed at the end is no split)
+  const CLOSE = { '"': '"', "'": "'", '`': '`', '“': '”', '‘': '’' };
   const out = []; let i = 0; const n = text.length;
+  const space = () => {
+    for (;;) {
+      while (i < n && /\s/.test(text[i])) i++;
+      if (text.startsWith('//', i)) { const e = text.indexOf('\n', i); i = e < 0 ? n : e + 1; }
+      else if (text.startsWith('/*', i)) { const e = text.indexOf('*/', i + 2); if (e < 0) return false; i = e + 2; }
+      else return true;
+    }
+  };
   while (i < n) {
-    while (i < n && /\s/.test(text[i])) i++;
+    if (!space()) return null;
     if (i >= n) break;
     if (text[i] !== '{' && text[i] !== '[') return null;
-    const s = i; let depth = 0, q = null;
+    const s = i; const stack = [];
     for (; i < n; i++) {
       const c = text[i];
-      if (q) { if (c === '\\') i++; else if (c === q) q = null; continue; }
-      if (c === '"' || c === "'") q = c;
-      else if (c === '{' || c === '[') depth++;
-      else if (c === '}' || c === ']') { depth--; if (depth === 0) { i++; break; } if (depth < 0) return null; }
+      if (CLOSE[c]) {
+        const q = CLOSE[c];
+        for (i++; i < n && text[i] !== q; i++) if (text[i] === '\\') i++;
+        if (i >= n) return null;
+        continue;
+      }
+      if (c === '/' && text[i + 1] === '/') { const e = text.indexOf('\n', i); if (e < 0) return null; i = e; continue; }
+      if (c === '/' && text[i + 1] === '*') { const e = text.indexOf('*/', i + 2); if (e < 0) return null; i = e + 1; continue; }
+      if (c === '{' || c === '[') stack.push(c);
+      else if (c === '}' || c === ']') {
+        const k = stack.lastIndexOf(c === '}' ? '{' : '[');
+        if (k < 0) return null;
+        stack.length = k;
+        if (!stack.length) { i++; break; }
+      }
     }
-    if (depth !== 0) return null;
+    if (stack.length) return null;
     out.push(text.slice(s, i));
   }
   return out;

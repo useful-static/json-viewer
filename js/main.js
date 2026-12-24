@@ -527,6 +527,7 @@ function setKind(kind) {
 // text goes in as \n-only, and the worker parses that same text. (Read mode
 // keeps the file's own line endings.)
 const toLF = (t) => t.replace(/\r\n?/g, '\n');
+let repairUndone = false; // (a Repair or Replace undone: its text is not in the editor's history -- Redo said so, not "undone" left standing)
 function applyParsed(res, text, opts = {}) {
   // (the text as it came, its line ends -- CRLF, mixed, a lone CR -- and a
   // BOM: while it is unedited it is written back as it came; the editor holds
@@ -569,7 +570,8 @@ function applyParsed(res, text, opts = {}) {
   else if (!code.isEditor && state.text != null) code.setSource(state.text, res.errors, { keep: true }); // (after Done: its problems, the read-only view's -- its scroll kept)
   if (code.setDiagnostics) code.setDiagnostics(res.errors);
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
-  if (!opts.fromEdit) lintSaid = -1; // (a document opened, not typed: its count is the status's to say -- "4 problems" was announced on a load)
+  repairUndone = false; // (typed, or another document: the undone Repair is no Redo's to speak of)
+  if (!opts.fromEdit && !opts.keepTree) lintSaid = -1; // (a document opened, not typed: its count is the status's to say -- "4 problems" was announced on a load)
   renderLint();
   // (written only when it changes: a live region says each write -- ten edits
   // said the same line ten times)
@@ -1549,11 +1551,11 @@ function docUnsaved() {
   return !(t === base || sameButCR(t, base));
 }
 addEventListener('beforeunload', (e) => { if (unsaved()) { e.preventDefault(); e.returnValue = ''; } });
-function saveAs(text, type, name) {
+function saveAs(text, type, name, note, ms) {
   const t0 = tellCount, blob = new Blob([wellFormed(text, type)], { type }), told = tellCount !== t0;
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name; a.click();
-  if (!told) tell('saved as ' + name); // (said, as Copy and Share are: a download, YAML or CSV said nothing; a note of the text's -- unpaired surrogates -- not replaced)
+  if (note) tell(note, ms); else if (!told) tell('saved as ' + name); // (said, as Copy and Share are: a download, YAML or CSV said nothing; a note of the text's -- unpaired surrogates -- not replaced)
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 // (the file's own line breaks: the editor holds \n only -- a CRLF file came
@@ -2087,15 +2089,14 @@ async function doCSV() {
   if (/^[^\n]*\n?$/.test(r.text)) { tell('nothing to export as CSV: the array is empty'); return; } // (a header alone: [] gave a file of "value")
   // (a BOM: Excel reads UTF-8 without one as its own code page -- Ünïcödé as
   // mojibake; and "ID" first read as SYLK. json.place drops it on import)
-  saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', docBase() + '.csv');
-  if (r.defused) tell(`saved as ${docBase()}.csv — ${r.defused.toLocaleString()} cell${r.defused === 1 ? '' : 's'} starting with = + - @, a tab or a carriage return ${r.defused === 1 ? 'has' : 'have'} a ' put first, so a spreadsheet does not run ${r.defused === 1 ? 'it' : 'them'} as a formula`, 8000);
+  const defusedNote = r.defused ? `saved as ${docBase()}.csv — ${r.defused.toLocaleString()} cell${r.defused === 1 ? '' : 's'} starting with = + - @, a tab or a carriage return ${r.defused === 1 ? 'has' : 'have'} a ' put first, so a spreadsheet does not run ${r.defused === 1 ? 'it' : 'them'} as a formula` : undefined;
+  saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', docBase() + '.csv', defusedNote, 8000); // (one message: two tells at once were said joined, "saved as x.csv — saved as x.csv — 6 cells…")
 }
 
 // -- M3 workbench: edit / repair / transform / diff / graph / shelf ---------
 // (the editor's own first; past its history, a document a jq Replace or a
 // read-only Repair replaced)
 function doUndo() { if (code && code.undo) { if (!code.undo() && preRepair) undoRepair(); } else undoRepair(); }
-let repairUndone = false; // (a Repair or Replace undone: its text is not in the editor's history -- Redo said so, not "undone" left standing)
 function doRedo() { if (code && code.redo && code.redo()) { repairUndone = false; return; } if (repairUndone) { repairUndone = false; tell('Redo cannot bring back a Repair or Replace that was undone — run it again'); } }
 // (read-only, a repair's original is kept: Ctrl+Z puts it back -- a repair
 // can guess wrong, and the read-only view has no undo of its own)
@@ -2215,12 +2216,12 @@ function repairText(text, gen) {
 }
 const isTextControl = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
 function undoRepair() {
-  const p = preRepair; setPre(null); repairUndone = !!p;
+  const p = preRepair; setPre(null);
   // (the change undone is not kept for Back as unsaved -- it asked on leaving
   // after the Undo, and after New -- and the text back is as unsaved as it was)
   if (p) typedDoc = false;
   // (said: 30 MB put back in silence, the "formatted" message still up)
-  if (p) Promise.resolve(loadText(p.text, { name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml', bom: p.bom, parts: state.selectedPath !== null ? state.selectedParts : undefined })).then((ok) => { if (ok) { if (p.unsaved) typedDoc = true; tell('undone — the document as it was before'); } }); // (a YAML document back as YAML)
+  if (p) Promise.resolve(loadText(p.text, { name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml', bom: p.bom, parts: state.selectedPath !== null ? state.selectedParts : undefined })).then((ok) => { if (ok) { repairUndone = true; if (p.unsaved) typedDoc = true; tell('undone — the document as it was before'); } }); // (a YAML document back as YAML)
   return !!p;
 }
 function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden; if (!p.hidden) focusPanel('transformpanel'); else if (jqStop) jqStop(); syncPressed(); } // (closed: its jq run stopped, as Escape stops it -- its Stop was in the closed panel) // (as every panel: on touch the keyboard raised as it opened)
@@ -2243,7 +2244,7 @@ async function runJsonPath() {
   box.append(fineLi(r.more ? `more than ${r.total.toLocaleString()} matches (the first ${Math.min(200, r.total)} shown)` : `${r.total.toLocaleString()} match${r.total === 1 ? '' : 'es'}${r.total > 200 ? ' (the first 200 shown)' : ''}`));
   announce(box.lastChild.textContent);
   if (state.hasError) box.append(fineLi(YAML_GUESS));
-  if (r.badRegex != null) box.append(fineLi(`match() or search() was given ${jsonShown(cutText(JSON.stringify(r.badRegex), 40))}, not a regular expression JSONPath reads (I-Regexp, RFC 9485): it matches nothing`)); // ("0 matches" alone for match(@.a, '('))
+  if (r.badRegex != null) box.append(fineLi(`match() or search() was given ${jsonShown(JSON.stringify(r.badRegex).length > 40 ? cutText(JSON.stringify(r.badRegex), 39) + '…' : JSON.stringify(r.badRegex))}, not a regular expression JSONPath reads (I-Regexp, RFC 9485): it matches nothing`)); // ("0 matches" alone for match(@.a, '('))
   for (const m of r.matches.slice(0, 200)) {
     const li = document.createElement('li');
     li.textContent = cutLabel(m.path, 1000) + ' = ' + jsonShown(m.preview); // (worker: jsonpath.js previewJSON, a big integer as its digits; a path of 1 MiB keys froze the list)
@@ -2355,7 +2356,8 @@ async function runJq(retried = null) {
   jqStderr(box, r);
   if (!text.trim()) { box.append(fineLi('jq: no output')); announce('jq: no output'); return; } // (`empty`, `select(false)`)
   // (env, $ENV, input_filename: the engine's own stand-ins -- USER web_user, HOME /home/web_user -- read as real, unsaid)
-  if (/(?:^|[^\w$])(?:env|\$ENV|input_filename)(?![\w])/.test(filter)) box.append(fineLi('env, $ENV and input_filename are stand-ins here: the page has no environment and no file name'));
+  // (the builtins only: strings and comments out, and not a key -- .env, {env: 1}, "env" were said)
+  if (/(?:^|[\s|(,;=<>!+*\/-])(?:env|\$ENV|input_filename)(?![\w$]|\s*:)/.test(filter.replace(/"(?:[^"\\]|\\.)*"?|#[^\n]*/g, ' '))) box.append(fineLi('env, $ENV and input_filename are stand-ins here: the page has no environment and no file name'));
   // (typed into while it ran: its result is of the text before -- said, as an
   // edit after it says)
   // (ranOn null: a Format meanwhile reset it)

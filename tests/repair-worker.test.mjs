@@ -40,3 +40,12 @@ test('a value missing a comma inside is not read as documents side by side', () 
   for (const s of ['{"a": 1 {"b": 2}}', '{"a":{"b":1}{"c":2}}', '{"a":[1,2]{"b":1}}', '{"a":1}}{"b":2}', '1 {"a":1}'])
     assert.throws(() => repairSideBySide(jsonrepair, s), /Unexpected character/, s);
 });
+test('comments, other quotes and a mismatched closer do not stop the split', () => {
+  for (const [s, want] of [
+    ['{"a":1, // it\'s\n "b":2}{"c":3}', [{ a: 1, b: 2 }, { c: 3 }]],
+    ['{"a":1} /* x */ {"b":2}', [{ a: 1 }, { b: 2 }]],
+    ['{"a":1 /* } */}{"b":2}', [{ a: 1 }, { b: 2 }]],
+    ['{"a":[1}{"b":2}', [{ a: [1] }, { b: 2 }]],
+    ['{“a”: “}”}{"b":1}', [{ a: '}' }, { b: 1 }]],
+  ]) assert.deepEqual(JSON.parse(repairSideBySide(jsonrepair, s)[0]), want, s);
+});

@@ -176,8 +176,13 @@ export function createTable(container, opts = {}) {
   const spacing = (cs) => ({ ls: parseFloat(cs.letterSpacing) || 0, ws: parseFloat(cs.wordSpacing) || 0 });
   function sizeColumns() {
     const bcs = getComputedStyle(body), hcs = getComputedStyle(head);
-    const cellFont = bcs.font || '12px sans-serif';
-    const headFont = hcs.font || cellFont;
+    // (from its parts: the shorthand reads "" in forced colours -- measured at
+    // 12px sans-serif, a 23-digit number was cut)
+    const fontOf = (cs) => `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    // (a cell's size is the header's -- both 12px in style.css; the body's 15px
+    // made columns a quarter too wide -- in the body's weight)
+    const cellFont = `${bcs.fontStyle} ${bcs.fontWeight} ${hcs.fontSize} ${bcs.fontFamily}`;
+    const headFont = fontOf(hcs);
     const cls = spacing(bcs), hls = spacing(hcs);
     const cl = clashes(columns);
     const widths = columns.map((c, j) => {
