@@ -185,7 +185,7 @@ export function createTree(container, opts = {}) {
       const val = document.createElement('span'); val.className = 'tree-val t-' + (desc ? desc.type : 'pending'); val.textContent = desc && desc.type === 'string' ? showHidden(summary(desc)) : summary(desc);
       el.append(toggle, key, val);
       // (a container's count in words to a reader: "beta {2}" was read "beta left brace 2 right brace")
-      if (desc && (desc.type === 'object' || desc.type === 'array')) { val.setAttribute('aria-hidden', 'true'); const w = document.createElement('span'); w.className = 'sr-only'; const n = desc.size; w.textContent = desc.type === 'object' ? `, object, ${n.toLocaleString()} ${n === 1 ? 'key' : 'keys'}` : `, array, ${n.toLocaleString()} ${n === 1 ? 'item' : 'items'}`; el.append(w); }
+      if (desc && (desc.type === 'object' || desc.type === 'array')) { val.setAttribute('aria-hidden', 'true'); const w = document.createElement('span'); w.className = 'sr-only'; const n = desc.size; w.textContent = desc.type === 'object' ? `, object, ${n.toLocaleString('en-US')} ${n === 1 ? 'key' : 'keys'}` : `, array, ${n.toLocaleString('en-US')} ${n === 1 ? 'item' : 'items'}`; el.append(w); }
       // a collapsed object says which one it is (its name, id...: hint.js)
       // (shown as keys and values are: a U+202E drew "gnp.exe" as "exe.png")
       if (desc && desc.hint && !isOpen) { const h = document.createElement('span'); h.className = 'tree-hint'; h.textContent = showHidden(String(desc.hint).replace(/\r\n|[\n\r\u2028\u2029]/g, '⏎')); el.append(h); }

@@ -306,7 +306,7 @@ export function createTable(container, opts = {}) {
           c.style.gridRowStart = '1';
           c.textContent = cell;
           // (said in words: "[2]" read as brackets, a missing member as blank -- a string of that look is quoted, so these are never one)
-          { const m = /^([[{])(\d+)[\]}]$/.exec(cell); if (m) { const n = Number(m[2]).toLocaleString(); c.setAttribute('aria-label', m[1] === '{' ? `object, ${n} ${m[2] === '1' ? 'key' : 'keys'}` : `array, ${n} ${m[2] === '1' ? 'item' : 'items'}`); } else if (cell === '') c.setAttribute('aria-label', 'no such member'); }
+          { const m = /^([[{])(\d+)[\]}]$/.exec(cell); if (m) { const n = Number(m[2]).toLocaleString('en-US'); /* (the label's language's grouping: de-DE read "array, 1.234.567 items") */ c.setAttribute('aria-label', m[1] === '{' ? `object, ${n} ${m[2] === '1' ? 'key' : 'keys'}` : `array, ${n} ${m[2] === '1' ? 'item' : 'items'}`); } else if (cell === '') c.setAttribute('aria-label', 'no such member'); }
           c.title = cell; /* (cut as shown; Enter or Ctrl+C gives the whole value) */
           cells.push(c);
         }

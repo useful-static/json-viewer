@@ -223,7 +223,7 @@ export function createGraph(container, opts = {}) {
       // (by keyboard too: one Tab stop for the graph -- every node was one,
       // 200 for a large graph -- and the arrows move between nodes; Enter
       // or Space selects one)
-      g.setAttribute('tabindex', svg.querySelector('[tabindex="0"]') ? '-1' : '0'); g.setAttribute('role', 'treeitem'); /* (its size in words, as the tree's rows say it: "nums [4]" was read as brackets) */ g.setAttribute('aria-label', (n.preview !== undefined ? tip.textContent : `${tipCut(label)}, ${n.type}, ${n.size.toLocaleString()} ${n.type === 'object' ? (n.size === 1 ? 'key' : 'keys') : (n.size === 1 ? 'item' : 'items')}${hidden > 0 ? ` — ${hidden.toLocaleString()} not drawn` : ''}`));
+      g.setAttribute('tabindex', svg.querySelector('[tabindex="0"]') ? '-1' : '0'); g.setAttribute('role', 'treeitem'); /* (its size in words, as the tree's rows say it: "nums [4]" was read as brackets) */ g.setAttribute('aria-label', (n.preview !== undefined ? tip.textContent : `${tipCut(label)}, ${n.type}, ${n.size.toLocaleString('en-US')} ${n.type === 'object' ? (n.size === 1 ? 'key' : 'keys') : (n.size === 1 ? 'item' : 'items')}${hidden > 0 ? ` — ${hidden.toLocaleString('en-US')} not drawn` : ''}`));
       g.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(n.parts); return; }
         // (Left: its parent; Right: its first child -- as a tree's; Up/Down in order)
