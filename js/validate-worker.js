@@ -88,7 +88,12 @@ function shownValue(v) {
   return s.slice(0, c) + '…';
 }
 // (the first SHOWN_ERRORS placed only: each error's value said cost every one of 500,000 its text)
-function shownErrors(all, doc) { const out = []; for (const e of all) { if (out.length >= SHOWN_ERRORS) break; const p = placed(e, doc); if (p) out.push(p); } return out; }
+// (the exact multipleOf's errors are Ajv's plain "must pass" -- an error list
+// of its own per failure grew as the square, 2.6M odd numbers never
+// answered: worded here for those shown, its value read at its schemaPath)
+let shownSchema = null;
+const atPtr = (s, ptr) => { if (!ptr.startsWith('#')) return undefined; let o = s; for (const seg of ptr.slice(1).split('/').slice(1)) { const k = decodeURIComponent(seg).replace(/~1/g, '/').replace(/~0/g, '~'); if (o == null || typeof o !== 'object' || !Object.hasOwn(o, k)) return undefined; o = o[k]; } return o; };
+function shownErrors(all, doc) { const out = []; for (const e of all) { if (out.length >= SHOWN_ERRORS) break; if (e.keyword === 'multipleOf' && e.params && e.params.multipleOf === undefined) { const m = atPtr(shownSchema, e.schemaPath); e.message = `must be multiple of ${m}`; e.params = { multipleOf: m }; } const p = placed(e, doc); if (p) out.push(p); } return out; }
 function placed(e, doc) {
   const p = e.params || {};
   // (an item checked against "contains" and not matching is no error of its
@@ -142,9 +147,6 @@ function scan(s, out, depth = 0) {
   if (!s || typeof s !== 'object' || depth > 200) return out;
   if (Array.isArray(s)) { for (const x of s) scan(x, out, depth + 1); return out; }
   if (typeof s.format === 'string') out.formats = true;
-  // (what this validator reads wrong, said beside its verdict: "$dynamicRef" to an anchor in the same resource failed every item; items "contains" did not match passed "unevaluatedItems": false)
-  if (typeof s.$dynamicRef === 'string') out.dyn = true;
-  if (Object.hasOwn(s, 'unevaluatedItems') && JSON.stringify(s).includes('"contains"')) out.unevC = true;
   for (const [k, v] of Object.entries(s)) {
     if (MAPS.has(k) && v && typeof v === 'object' && !Array.isArray(v)) { if (k === 'properties' && Object.prototype.hasOwnProperty.call(v, '__proto__')) out.proto = true; for (const x of Object.values(v)) scan(x, out, depth + 1); }
     else if (k !== 'enum' && k !== 'const' && k !== 'examples' && k !== 'default') scan(v, out, depth + 1);
@@ -164,7 +166,7 @@ export async function runValidate(schemaText, doc, ready) {
   // let 3.0000000000001 be a multiple of 1, and 1e308 of 0.123456789; its own
   // remainder said 0.3 was no multiple of 0.1)
   ajv.removeKeyword('multipleOf');
-  ajv.addKeyword({ keyword: 'multipleOf', type: 'number', schemaType: 'number', errors: true, validate: function mo(m, x) { const ok = multipleOfExact(x, m); mo.errors = ok ? null : [{ keyword: 'multipleOf', message: `must be multiple of ${m}`, params: { multipleOf: m } }]; return ok; } });
+  ajv.addKeyword({ keyword: 'multipleOf', type: 'number', schemaType: 'number', errors: false, validate: (m, x) => multipleOfExact(x, m) });
   // (draft 2019-09's and draft-07's words, which 2020-12 has not: not read,
   // and said as not keywords -- "dependencies" made {"a":1} invalid while
   // 2020-12 calls it dependentRequired; "$recursiveRef" ran out of stack)
@@ -193,8 +195,8 @@ export async function runValidate(schemaText, doc, ready) {
     // (a local one, "#/$defs/missing", is not there: no fetching to speak of)
     const ref = /can't resolve reference (\S+)/.exec(String(err && err.message));
     // (an "$anchor" in this schema -- on its root -- that this validator does not find: said as such, not as a file not fetched)
-    const anc = ref && /#([A-Za-z_][-A-Za-z0-9._]*)$/.exec(ref[1]);
-    if (anc && schemaHas(schema, (o) => o.$anchor === anc[1])) throw new Error(`the validator here cannot resolve "$ref": ${JSON.stringify(ref[1])} to the "$anchor" ${JSON.stringify(anc[1])} where it is — move that subschema under "$defs" and refer to it there ("#/$defs/…")`);
+    const anc = ref && /#([A-Za-z_][-A-Za-z0-9._]*)$/.exec(ref[1]), refBase = ref ? ref[1].split('#')[0] : '';
+    if (anc && (!refBase || refBase === schema.$id) && schemaHas(schema, (o) => o.$anchor === anc[1])) throw new Error(`the validator here cannot resolve "$ref": ${JSON.stringify(ref[1])} to the "$anchor" ${JSON.stringify(anc[1])} where it is — move that subschema under "$defs" and refer to it there ("#/$defs/…")`);
     if (ref && !ref[1].startsWith('#')) throw new Error(`${err.message} — references to other files or URLs are not fetched here: put the referenced schema in "$defs"`);
     // (each failing place said once -- "data/items must be object,boolean" came
     // eight times -- and an items array named as the older drafts' form)
@@ -224,9 +226,13 @@ export async function runValidate(schemaText, doc, ready) {
   if (ready) ready();
   // (no $ref in it: not a loop -- 50,000 properties on a flat document were said as one, or as the document's depth)
   let valid; try { valid = validateFn(doc); } catch (err) { if (err instanceof RangeError && /call stack/i.test(err.message)) { const loop = refLoop(schema); if (loop) throw new Error(`the schema's "$ref" leads back to itself with nothing between (${loop}): it cannot be checked`); } if (err instanceof RangeError && /call stack/i.test(err.message) && !hasRef(schema)) throw new Error(depthOf(doc) < 1000 ? 'the schema is too large for the validator here (it ran out of stack checking it)' : 'the document nests too deeply for the validator here (it ran out of stack)'); if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the validator ran out of stack on this document — the schema refers to itself without end (a $ref to itself, with nothing to stop it), or the document nests too deeply for it' + recNote(schema)); throw err; } // ("Maximum call stack size exceeded" alone)
+  shownSchema = schema;
   const all = validateFn.errors || [];
   const unknown = unknownKeywords(schema);
-  return { valid, errors: shownErrors(all, doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
+  // (what this validator reads wrong, said beside its verdict -- by the schema's keywords, not its text: a description reading "contains" flagged it)
+  const dyn = subschemas(schema, false, (o) => typeof o.$dynamicRef === 'string');
+  const unevC = subschemas(schema, false, (o) => Object.hasOwn(o, 'unevaluatedItems') && subschemas(o, false, (x) => Object.hasOwn(x, 'contains')));
+  return { dyn, unevC, valid, errors: shownErrors(all, doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
 }
 
 // (a local $ref chain that comes back to where it began, nothing between: "#/$defs/a → #/$defs/a")
