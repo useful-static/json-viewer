@@ -334,8 +334,9 @@ async function toggleEdit(ev) {
     if (await filled) {
       // the caret starts at the node selected before the editor came (a ?path=
       // link): a caret, not the node's range, or the first key would replace it
-      const d = state.selectedDesc;
-      if (d && state.selectedParts.length && !hadCR) { code.selectRange(d.start, d.start); code.scrollToOffset(d.start); }
+      const d = state.selectedDesc, back = doneAt && !hadCR && doneAt.text === text0 && doneAt.roTop === roTop && doneAt.caret <= state.text.length ? doneAt : null; doneAt = null;
+      if (back) { code.selectRange(back.caret, back.caret); code.scrollTopTo(back.top); }
+      else if (d && state.selectedParts.length && !hadCR) { code.selectRange(d.start, d.start); code.scrollToOffset(d.start); }
       else if (roTop > 0 && code.scrollToOffset) { const o = hadCR ? toLF(text0.slice(0, roTop)).length : roTop; code.selectRange(o, o); code.scrollToOffset(o); } // (the caret there too: the first arrow took it to line 1's next)
       // (not on a touch screen when a document opens: each raised its keyboard
       // over half of it; Edit pressed is asked for, and focused)
@@ -347,6 +348,7 @@ async function toggleEdit(ev) {
     // re-parse from it in the background (the switch does not wait)
     clearTimeout(editTimer);
     const top = code.topOffset ? code.topOffset() : 0; // (where the editor was: Done after typing, or with the selected node deleted, went to line 1)
+    const caret = code.cursorOffset ? code.cursorOffset() : 0;
     const unsent = code.takeChanges();
     if (!code.isFilling()) state.text = code.getText(); // mid-fill, state.text is the incoming text
     if (unsent) {
@@ -356,6 +358,9 @@ async function toggleEdit(ev) {
     if (code.destroy) code.destroy();
     $('code').replaceChildren();
     code = makeReadOnly(); code.setSource(state.text, state.errors); state.editMode = false;
+    // (the caret and the top line kept for Edit, if the read-only view is left where it opened: Edit put
+    // the caret at its top, line 2955 col 1 for 3000:7, and the view crept up a few lines each round)
+    { const kept = { text: state.text, caret, top, roTop: null }; doneAt = kept; requestAnimationFrame(() => { if (doneAt === kept && code && !code.isEditor && code.topOffset) kept.roTop = code.topOffset(); }); }
     // (at the selected node: Done went back to line 1, the path bar naming a node at line 400,000)
     { const d = state.selectedDesc; if (d && state.selectedParts.length && !unsent && d.end <= state.text.length && code.selectAndScroll) code.selectAndScroll(d.start, d.end); else if (top > 0 && code.scrollToOffset) code.scrollToOffset(top); }
   }
@@ -535,6 +540,10 @@ const FETCHING = 'fetching… (Esc stops it)';
 let loadStoppable = false;
 // (the encoding note as the load writes it, alone or after "— ": "2 items dropped: not UTF-8: n.json opened" was hidden)
 const ENC_NOTE = /(?:^|— )not (?:UTF-8: read as \S+ — Download saves it as UTF-8|valid UTF-8: \S+(?: \S+)? bad bytes? shown as �)/; // (any locale's count: de-CH writes 1'500)
+// (a JSON document's text replaced in the editor by a YAML one -- select all, paste -- stays JSON, "unexpected
+// character" only: its kind is the document's. Said once a document, with the way to open it as YAML)
+let yamlHinted = -1;
+let doneAt = null; // (Done's caret and top, for the Edit after it)
 let repairUndone = false; // (a Repair or Replace undone: its text is not in the editor's history -- Redo said so, not "undone" left standing)
 function applyParsed(res, text, opts = {}) {
   // (the text as it came, its line ends -- CRLF, mixed, a lone CR -- and a
@@ -579,6 +588,7 @@ function applyParsed(res, text, opts = {}) {
   if (code.setDiagnostics) code.setDiagnostics(res.errors);
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
   if (opts.fromEdit || !opts.keepTree) repairUndone = false; // (typed, or another document: the undone Repair is no Redo's to speak of -- a Format leaves it)
+  if (opts.fromEdit && state.kind === 'json' && state.hasError && yamlHinted !== loadGen && (opts.len ?? (text || '').length) < (1 << 20) && ((tx) => !/^\s*(?:\uFEFF)?\s*(?:(?:\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)\s*)*[{["]/.test(tx) && looksLikeYaml(tx))(typeof text === 'string' ? text : currentText())) { /* (edits pass no text: the editor's, under 1 MiB) */ yamlHinted = loadGen; tell('this text reads as YAML — the document is JSON: copy it, New, then paste it to open it as YAML', 10000); }
   if (!opts.fromEdit && !opts.keepTree) { lintSaid = -1; clearTimeout(taTimer); const t = $('tell'); if (!t.hidden && (ENC_NOTE.test(t.textContent) || t.textContent === FETCHING)) t.hidden = true; } // (a fetch this replaced: its toast stayed 4 s over the file) (another document: the last one's encoding note -- also after "YAML: 2 documents —" -- does not stand over it; a paste, New's next, a file) // (a document opened, not typed: its count is the status's to say -- "4 problems" was announced on a load)
   renderLint();
   // (written only when it changes: a live region says each write -- ten edits

@@ -895,7 +895,10 @@ const handle = async (e) => {
       if (text.length !== base) { send({ id, stale: true }); return; }
       // as pieces: no copy of the whole text (a parse reads a window of it)
       let t = typeof text === 'string' ? PieceText.of(text) : text;
-      for (let i = changes.length - 1; i >= 0; i--) {
+      // (in one pass: a change at a time copied the piece list per change, Replace all on 100k matches 118 s)
+      const many = changes.length > 1 ? t.editMany(changes) : null;
+      if (many) t = many;
+      else for (let i = changes.length - 1; i >= 0; i--) {
         const [from, to, ins] = changes[i];
         t = t.edit(from, to, ins);
       }

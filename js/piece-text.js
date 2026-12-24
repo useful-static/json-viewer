@@ -54,6 +54,27 @@ export class PieceText {
     }
     return new PieceText(parts, ends);
   }
+  // many edits at once: [[from, to, s], ...] in this text's offsets, in order and not
+  // overlapping -- one pass, its pieces the text between them and each s (an edit() per
+  // change copied the piece list each time: Replace all on 100k matches took 118 s).
+  // null if they are not in order (the caller edits one by one)
+  editMany(changes) {
+    const parts = [], ends = [];
+    let n = 0, pos = 0;
+    const put = (p) => { if (p.length) { parts.push(p); ends.push(n += p.length); } };
+    for (const [from, to, s] of changes) {
+      if (!(from >= pos && to >= from && to <= this.length)) return null;
+      if (from > pos) this.pieceRange(pos, from, put);
+      put(s); pos = to;
+    }
+    if (pos < this.length) this.pieceRange(pos, this.length, put);
+    return new PieceText(parts, ends);
+  }
+  // the pieces of [a, b), each piece's own part (no join), to put
+  pieceRange(a, b, put) {
+    let k = this.at(a);
+    while (a < b) { const lo = k ? this.ends[k - 1] : 0, e = Math.min(this.ends[k], b); put(lo === a && e === this.ends[k] ? this.parts[k] : this.parts[k].slice(a - lo, e - lo)); a = e; k++; }
+  }
   toString() { return this.parts.length === 1 ? this.parts[0] : this.parts.join(''); }
 }
 

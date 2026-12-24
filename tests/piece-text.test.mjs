@@ -54,3 +54,18 @@ test('PieceText edits at the ends, all of it, and sharing', () => {
   const want = Array.from({ length: 50 }, (_, i) => `<${i}>`).join('');
   for (const i of [200, 3, 150, 0, want.length - 1, 77, 76, 78]) assert.equal(many.charCodeAt(i), want.charCodeAt(i), `charCodeAt(${i})`);
 });
+
+test('editMany is the edits one by one, in one pass', () => {
+  let seed = 7; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  for (let round = 0; round < 200; round++) {
+    let base = PieceText.of('abcdefghijklmnopqrstuvwxyz0123456789'.repeat(1 + rnd(3)));
+    for (let j = rnd(4); j > 0; j--) { const a = rnd(base.length + 1), b = a + rnd(base.length - a + 1); base = base.edit(a, b, 'XY'.slice(0, rnd(3))); }
+    const changes = []; let pos = 0;
+    while (pos <= base.length && changes.length < 12) { const from = pos + rnd(6); if (from > base.length) break; const to = Math.min(base.length, from + rnd(4)); changes.push([from, to, 'Q'.repeat(rnd(3))]); pos = to + (rnd(2) ? 1 : 0); if (to === base.length) break; }
+    let one = base; for (let i = changes.length - 1; i >= 0; i--) one = one.edit(...changes[i]);
+    const many = base.editMany(changes);
+    assert.equal(many.toString(), one.toString(), JSON.stringify(changes));
+    assert.equal(many.length, one.length);
+  }
+  assert.equal(PieceText.of('abc').editMany([[2, 3, ''], [0, 1, '']]), null); // out of order
+});
