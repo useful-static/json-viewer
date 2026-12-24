@@ -104,6 +104,7 @@ export function createTable(container, opts = {}) {
   });
   const cellText = (r, c) => { const row = cache.get(r); return row && row[c] != null ? String(row[c]) : ''; };
   container.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && opts.onClose && !e.defaultPrevented) { e.stopPropagation(); opts.onClose(); return; } // (as the graph's: the table closed, the focus to the tree -- it stayed open)
     if (!note.hidden || !total || e.altKey) return;
     if (cur.r < 0) cur = { r: Math.max(0, selRow), c: 0 };
     const page = Math.max(1, Math.floor(body.clientHeight / ROW_H) - 1), ctrl = e.ctrlKey || e.metaKey;
@@ -299,7 +300,7 @@ export function createTable(container, opts = {}) {
           const cell = row[j];
           const c = document.createElement('span');
           c.className = 'table-td';
-          c.setAttribute('role', 'gridcell'); c.setAttribute('aria-colindex', String(j + 1));
+          c.setAttribute('role', 'gridcell'); c.setAttribute('aria-colindex', String(j + 1)); c.setAttribute('aria-readonly', 'true'); // (the grid read-only, each cell said editable)
           if (i === cur.r && j === cur.c) { c.id = idBase + 'cur'; c.classList.add('cursor'); }
           c.style.gridColumnStart = String(j + 1);
           c.style.gridRowStart = '1';

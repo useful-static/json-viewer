@@ -123,7 +123,7 @@ function cellNode({ parts, row, col, index, text, rowsMode }, copy = false) {
   // (a repeated key: its last member, the one the cell shows)
   return { item, at, want: at.length > item.length ? ask('lastParts', { parts: [...at.slice(0, -1).map((p) => (p.index !== undefined || p.nth !== undefined ? p : { key: p.key, nth: 0 })), at[at.length - 1]] }).then((r) => (r && r.parts) || at, () => at) : Promise.resolve(at) };
 }
-const table = createTable($('tablepane'), { query, onCopyEmpty: () => tell('the cell is empty (no such member) — nothing copied'), onCopy: (cell) => {
+const table = createTable($('tablepane'), { query, onClose: () => { if (state.tableView) { toggleTable(); $('tree').focus(); } }, onCopyEmpty: () => tell('the cell is empty (no such member) — nothing copied'), onCopy: (cell) => {
   // (a string as its text, any other value as its JSON -- as a spreadsheet takes a
   // cell. The text shown is already on the clipboard (table-view.js): written over
   // when the value is read, kept when it is not or the clipboard refuses)
@@ -282,6 +282,8 @@ function editByDefault() { let v = null; try { v = localStorage.getItem(MODE_KEY
 function rememberMode(read) { try { localStorage.setItem(MODE_KEY, read ? 'read' : 'edit'); } catch { /* private mode: not kept */ } }
 function onEditClick() { if (!state.editMode && $('viewer').hidden && loading) return; /* (during a load on the start page: nothing -- the mode was kept as Edit's) */ rememberMode(state.editMode); toggleEdit(true); }
 let entering = false; // an editor is being created: a second enter must not make another
+let yamlChecking = -1; // (the loadGen a YAML check is out for)
+let lastPanelFocus = null; document.addEventListener('focusin', (e) => { const p = e.target.closest && e.target.closest('.panel'); if (p && p.id !== 'helpbox') lastPanelFocus = e.target; }); // (where the focus was in a panel: Help closed over it returns there)
 let yamlNoted = -1; // (the loadGen the read-only notice was said for)
 // (its size in bytes, as the status bar says it: 4M CJK characters, 12 MB, opened in an editor said to hold 10 MB)
 const docBytes = () => (state.stats && state.stats.bytes != null ? state.stats.bytes : state.len);
@@ -598,7 +600,7 @@ function applyParsed(res, text, opts = {}) {
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
   if (opts.fromEdit || !opts.keepTree) repairUndone = false; // (typed, or another document: the undone Repair is no Redo's to speak of -- a Format leaves it)
   if (!opts.fromEdit && !opts.keepTree) { lintSaid = -1; clearTimeout(taTimer); const t = $('tell'); if (!t.hidden && (ENC_NOTE.test(t.textContent) || t.textContent === FETCHING || t.textContent === YAML_HINT)) t.hidden = true; } // (a fetch this replaced: its toast stayed 4 s over the file) (another document: the last one's encoding note -- also after "YAML: 2 documents —" -- does not stand over it; a paste, New's next, a file) // (a document opened, not typed: its count is the status's to say -- "4 problems" was announced on a load)
-  if ((opts.fromEdit || !opts.keepTree) && state.kind === 'json' && state.hasError && yamlHinted !== loadGen && (opts.len ?? (text || '').length) < (1 << 20) && ((tx) => !/^\s*(?:\uFEFF)?\s*(?:(?:\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)\s*)*[{["]/.test(tx) && /^(?:["']?[\w$][^:{}[\]\n]*:(?:[ \t]+(?![{[]\s*")(?!.*,\s*$)|[ \t]*$)|- |---|%YAML)/m.test(tx.replace(/^(?:\s*#[^\n]*\n)*\s*/, '').split('\n', 1)[0]) && looksLikeYaml(tx))(typeof text === 'string' ? text : currentText())) { /* (edits pass no text: the editor's, under 1 MiB; a file named .json that is YAML too) */ const g = loadGen, tx = typeof text === 'string' ? text : currentText(); yamlHinted = g; work(null, 'yamlClean', { text: tx }, { quiet: true }).then((r) => { if (r && r.ok && g === loadGen && state.hasError && (typeof text === 'string' || currentText() === tx)) tell(YAML_HINT, 10000); }, () => {}); } /* (told only if it parses as YAML with no error -- and still this text) */
+  if ((opts.fromEdit || !opts.keepTree) && state.kind === 'json' && state.hasError && yamlHinted !== loadGen && (opts.len ?? (text || '').length) < (1 << 20) && ((tx) => !/^\s*(?:\uFEFF)?\s*(?:(?:\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)\s*)*[{["]/.test(tx) && /^(?:["']?[\w$][^:{}[\]\n]*:(?:[ \t]+(?![{[]\s*")(?!.*,\s*$)|[ \t]*$)|- |---|%YAML)/m.test(tx.replace(/^(?:\s*#[^\n]*\n)*\s*/, '').split('\n', 1)[0]) && looksLikeYaml(tx))(typeof text === 'string' ? text : currentText())) { /* (edits pass no text: the editor's, under 1 MiB; a file named .json that is YAML too) */ const g = loadGen, tx = typeof text === 'string' ? text : currentText(); if (yamlChecking !== g) { yamlChecking = g; work(null, 'yamlClean', { text: tx }, { quiet: true }).then((r) => { if (yamlChecking === g) yamlChecking = -1; if (r && r.ok && g === loadGen && yamlHinted !== g && state.hasError && (typeof text === 'string' || currentText() === tx)) { yamlHinted = g; tell(YAML_HINT, 10000); } }, () => { if (yamlChecking === g) yamlChecking = -1; }); } } /* (used up only when told: a text not yet YAML, fixed after, was hinted no more; one check at a time) */ /* (told only if it parses as YAML with no error -- and still this text) */
   renderLint();
   // (written only when it changes: a live region says each write -- ten edits
   // said the same line ten times)
@@ -2315,7 +2317,7 @@ async function runJsonPath() {
   if (r.badRegex != null) box.append(fineLi(`match() or search() was given ${jsonShown(JSON.stringify(r.badRegex).length > 40 ? cutText(JSON.stringify(r.badRegex), 39) + '…' : JSON.stringify(r.badRegex))}, not a regular expression JSONPath reads (I-Regexp, RFC 9485): it matches nothing`)); // ("0 matches" alone for match(@.a, '('))
   for (const m of r.matches.slice(0, 200)) {
     const li = document.createElement('li');
-    isoTokens(li, cutLabel(m.path, 1000) + ' = ' + jsonShown(m.preview)); li.dir = 'ltr'; /* (each string and word isolated: Hebrew keys and an Arabic value ran together, drawn right to left over the JSON's punctuation) */ // (worker: jsonpath.js previewJSON, a big integer as its digits; a path of 1 MiB keys froze the list)
+    { const s = cutLabel(m.path, 1000) + ' = ' + jsonShown(m.preview); if (/[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/.test(s)) isoTokens(li, s); else li.textContent = s; } li.dir = 'ltr'; /* (isolated only with right-to-left letters in it: 1000 <bdi> doubled a list's time) */ /* (each string and word isolated: Hebrew keys and an Arabic value ran together, drawn right to left over the JSON's punctuation) */ // (worker: jsonpath.js previewJSON, a big integer as its digits; a path of 1 MiB keys froze the list)
     actionable(li, () => { if (box.querySelector('.stale')) { tell('the document changed since — run it again'); return; } tree.select(m.parts || parsePath(m.path)); }); // (its path another value since: [{..},{..}] with one put in front)
     box.append(li);
   }
@@ -3083,7 +3085,7 @@ window.addEventListener('keydown', (e) => {
     if (escMenu) return;
     // (the innermost first: Help over a panel closes alone, the focus back to
     // what opened it -- one Escape closed both, the focus to the tree)
-    if (!$('helpbox').hidden) { closePanel('helpbox'); { const d = [...document.querySelectorAll('.panel.dialog')].find((x) => !x.hidden); if (d && !d.contains(document.activeElement)) (d.querySelector('input:not([readonly]), textarea:not([readonly]), button:not(.x)') || d).focus(); } return; } // (a dialog under Help: the focus back in it, not on the toolbar outside it)
+    if (!$('helpbox').hidden) { closePanel('helpbox'); { const p = lastPanelFocus && lastPanelFocus.isConnected && lastPanelFocus.closest('.panel'); if (p && !p.hidden && !p.contains(document.activeElement)) lastPanelFocus.focus(); } return; } /* (a panel under Help: the focus back where it was in it -- Share's link box, Schema's text, Shelf, Insight -- not on the toolbar outside it) */ // (a dialog under Help: the focus back in it, not on the toolbar outside it)
     const inPanel = Object.keys(PANEL_BUTTON).find((id) => $(id).contains(document.activeElement));
     if (loadStoppable && loadDone && !inPanel && !Object.keys(PANEL_BUTTON).some((id) => !$(id).hidden)) { /* (panels open: closed first, as before; the next Escape stops) */ worker.postMessage({ cmd: 'abortFetch', why: 'stopped' }); loadStoppable = false; return; } // (a link fetching over an open document: stopped, as the start page's Stop does)
     // (a repair stops from outside the panels -- after a menu, Help, the

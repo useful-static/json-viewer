@@ -1046,7 +1046,7 @@ const handle = async (e) => {
       send({ id, text: flat(), ...about });
     } else if (cmd === 'yamlClean') {
       // (the hint's "reads as YAML" proven: a first line alone hinted `items: [], other: {}` and JSON's tail, which as YAML had problems)
-      let ok = false; try { ok = !yamlDocument(await loadYaml(), e.data.text, MAX_TEXT).errors.some((x) => x.severity !== 'warning'); } catch { ok = false; }
+      let ok = false; try { ok = !yamlDocument(await loadYaml(), e.data.text, MAX_TEXT).errors.some((x) => x.severity !== 'warning' && !/keys must be unique/i.test(x.message)); /* (a repeated key: YAML still, opened with it listed) */ } catch { ok = false; }
       send({ id, ok });
     } else if (cmd === 'yaml') {
       const text = compact ? (flat(), jsonToYamlC(compact)) : jsonToYaml(R());
