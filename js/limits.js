@@ -116,18 +116,25 @@ export function repairNote(before, after) {
   const mongo = calls(before) > calls(after); // (fewer after: some were read as values -- one in a string stays, "Timestamp(1) here" was said as converted)
   // (from what Repair did, not only the scan of the text before: a stray " -- "it"s" -- turned the scan
   // inside out, and every one-character slip was said as "ended early" and "comments taken out":
-  // comments when fewer // and /* are left; a cut string only when the text ends in no ] or })
+  // comments when fewer // and /* are left)
   // (no // or /* gone: the scan's comment was a misread -- "http://" in a string it thought closed -- and its end, there, no end: the text's own)
   const marks = (s) => (s.match(/\/[/*]/g) || []).length, dropped = marks(before) > marks(after);
   const tail = e.comments && !dropped ? before.trimEnd() : before.slice(0, e.end);
   const closers = Math.max(e.closers, (/[\]}][\]}\s,;)]*$/.exec(tail) || [''])[0].replace(/[^\]}]/g, '').length);
-  return { mongo, nan: b.odd > a.odd, undef: a.undef && b.nulls > a.nulls, cut: (e.openDq && !/[\]}]\s*$/.test(tail)) || closedMore(tail, after, closers), comments: e.comments && dropped }; // (a "…" string still open at the end: cut, whatever it ends in -- {"a":"x} read as closed)
+  return { mongo, nan: b.odd > a.odd, undef: a.undef && b.nulls > a.nulls, cut: (e.openDq && quoteAdded(before, after)) || closedMore(tail, after, closers), comments: e.comments && dropped }; // (a "…" string still open at the end: cut, whatever it ends in -- {"a":"x} read as closed)
 }
 // (cut off: Repair's text ends in more ] and } than the text did (its
 // comments after the value left out) -- from what it did, not a scan of what
 // it read: a scan's rules for ' never matched jsonrepair's. Brackets only: a
 // " it adds quoting a last bare value -- [a, b], ["a",] -- is no cut; a lone
 // string cut short, its closing quote added, is)
+// (a string left open at the end: the repairer's " put before the closers --
+// {"a":"x} is {"a":"x"}; a stray " -- {"a": "it"s", "b": 2} -- the scan reads
+// as open too, but its end was a " already: escaped, no cut)
+function quoteAdded(before, after) {
+  const strip = (s) => s.trimEnd().replace(/[\]}\s]*$/, '');
+  return /"$/.test(strip(after)) && !/"$/.test(strip(before));
+}
 function closedMore(before, after, closersBefore) {
   const run = (s) => { const m = /[\]})\s;]*$/.exec(s); return m ? m[0].replace(/[\s);]/g, '').length : 0; }; // (JSONP's ); left out)
   const wrapped = /^\[\n/.test(after) && !/^\s*\[\s*\n/.test(before) ? 1 : 0; // (values one after another put in an array: its ] no closer of the text's)

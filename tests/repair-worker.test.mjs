@@ -84,8 +84,12 @@ test('jsonishFixes: unknown escapes kept, # comments out, JSON5 numbers, raw con
   const fx = (s) => jsonishFixes(s).text;
   assert.equal(fx('{"a":"x\\qy"}'), '{"a":"x\\\\qy"}');
   assert.equal(JSON.parse(jsonrepair(fx('{"a":"\\x41"}'))).a, '\\x41');
-  assert.equal(fx('# top\n{"a":1}'), '\n{"a":1}');
-  assert.deepEqual(JSON.parse(jsonrepair(fx('{"a":1, # c\n"b":2}'))), { a: 1, b: 2 });
+  // (# comments: only asked for -- the worker asks when nothing else repairs -- and never a cut holding a ")
+  assert.equal(fx('# top\n{"a":1}'), '# top\n{"a":1}');
+  assert.equal(jsonishFixes('# top\n{"a":1}', true).text, '\n{"a":1}');
+  assert.deepEqual(JSON.parse(jsonrepair(jsonishFixes('{"a":1, # c\n"b":2}', true).text)), { a: 1, b: 2 });
+  for (const s of ['{"a": "it"s", "b": "x # y"}', '{"a": "5" tall", "b": "x # y", "c": 3}', '["a # b"," [["a # b", 1e5]]]']) assert.equal(jsonishFixes(s, true).hash, 0, s);
+  assert.equal(fx('["x", -.5"]'), '["x", -.5"]'); // (a stray quote's string: no whole token)
   assert.equal(fx('{c: +Infinity, d: +1, e: .5, f: -.5}'), '{c: Infinity, d: 1, e: 0.5, f: -0.5}');
   assert.equal(fx('.5'), '0.5');
   assert.equal(fx('{"a":"a\u0001b"}'), '{"a":"a\\u0001b"}');
