@@ -25,6 +25,7 @@ const capLabel = (t) => (t.length > LABEL_MAX ? t.slice(0, LABEL_MAX - (t.charCo
 export function createTree(container, opts = {}) {
   const query = opts.query;
   const onSelect = opts.onSelect || (() => {});
+  const onNoMatch = opts.onNoMatch || (() => {}); // (type-ahead found no row: said -- 100,001 keys, "z" did nothing)
   let rootDesc = null;
   let expanded = new Map();
   let model = { segments: [], totalRows: 0, childRowStart: new Map() };
@@ -179,6 +180,8 @@ export function createTree(container, opts = {}) {
       { const k = showHidden(capLabel(String(label)).replace(/\r\n|[\n\r\u2028\u2029]/g, '⏎').replace(/\t/g, '⇥')); key.textContent = typeof label === 'string' && /^\s|\s$/.test(label) ? '"' + k + '"' : k; } // (" lead" quoted, as the graph's: a leading space unseen) // (one line, as a value's; cut as a value is -- 8 keys of 1 MiB froze the page 4 s)
       const val = document.createElement('span'); val.className = 'tree-val t-' + (desc ? desc.type : 'pending'); val.textContent = desc && desc.type === 'string' ? showHidden(summary(desc)) : summary(desc);
       el.append(toggle, key, val);
+      // (a container's count in words to a reader: "beta {2}" was read "beta left brace 2 right brace")
+      if (desc && (desc.type === 'object' || desc.type === 'array')) { val.setAttribute('aria-hidden', 'true'); const w = document.createElement('span'); w.className = 'sr-only'; const n = desc.size; w.textContent = desc.type === 'object' ? `, object, ${n.toLocaleString()} ${n === 1 ? 'key' : 'keys'}` : `, array, ${n.toLocaleString()} ${n === 1 ? 'item' : 'items'}`; el.append(w); }
       // a collapsed object says which one it is (its name, id...: hint.js)
       // (shown as keys and values are: a U+202E drew "gnp.exe" as "exe.png")
       if (desc && desc.hint && !isOpen) { const h = document.createElement('span'); h.className = 'tree-hint'; h.textContent = showHidden(String(desc.hint).replace(/\r\n|[\n\r\u2028\u2029]/g, '⏎')); el.append(h); }
@@ -294,14 +297,17 @@ export function createTree(container, opts = {}) {
     // (from the next row for a first letter -- the same letter again goes on -- from this one as the word grows;
     // rows not fetched yet are passed over, at most 5,000 looked at)
     const from = typed.length === 1 ? cursorRow + 1 : cursorRow;
+    let unseen = n > 5000;
     for (let k = 0; k < Math.min(n, 5000); k++) {
       const row = (from + k) % n, r = rowInfo(row);
+      if (!r) unseen = true;
       if (!r || !r.parts || !r.parts.length) continue;
       const last = r.parts[r.parts.length - 1];
       if (String(last.key !== undefined ? last.key : last.index).toLocaleLowerCase().startsWith(want)) { goTo(row); return; }
     }
     // (no row for the word: the last letter alone, from the next row -- "g" then "z" found nothing)
-    if (typed.length > 1) { typed = ''; typedAt = 0; typeAhead(ch); }
+    if (typed.length > 1) { typed = ''; typedAt = 0; typeAhead(ch); return; }
+    onNoMatch(want, unseen);
   }
   container.addEventListener('keydown', (e) => {
     const page = Math.max(1, Math.floor(container.clientHeight / ROW_H) - 1);
@@ -310,7 +316,7 @@ export function createTree(container, opts = {}) {
     if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); goTo(e.key === 'Home' ? 0 : model.totalRows - 1); return; }
     // (type-ahead, as the ARIA tree pattern has it: the next row whose key starts with what was typed)
     // (letters and digits only: "?" is the page's help, taken here it never opened)
-    if (/^[\p{L}\p{N}_$@.#:~+-]$/u.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); typeAhead(e.key); return; }
+    if ((/^[\p{L}\p{N}_$@.#:~+-]$/u.test(e.key) || (e.key === ' ' && typed && Date.now() - typedAt <= 700)) && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); typeAhead(e.key); return; } // (a space inside a word typed: "key w" reaches "key with space" -- alone it is no letter)
     // (Enter opens or closes the row, as a click on its toggle; * opens its siblings is not had here)
     if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey) { const r0 = rowInfo(cursorRow); if (r0 && r0.desc && r0.parts && isOpenable(r0.desc)) { e.preventDefault(); toggleRow(r0.parts, r0.desc, r0.childIndex, r0.seg); } return; }
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;

@@ -103,7 +103,7 @@ let code = null;
 // (a timing mark kept once by name, the last: each load added its own, and
 // a long session held thousands)
 const mark = (name) => { performance.clearMarks(name); performance.mark(name); };
-const tree = createTree($('tree'), { query, onSelect: (parts, desc) => selectNode(parts, desc) });
+const tree = createTree($('tree'), { query, onSelect: (parts, desc) => selectNode(parts, desc), onNoMatch: (w, unseen) => announce(`no key starting with “${w}”${unseen ? ' among the rows looked at — Search (Ctrl+F) finds any' : ''}`, { key: 'typeahead' }) });
 // (a cell picked: the member, or its row when it holds a container or is none
 // -- the table kept on this array while the tree selects it)
 let tablePick = null;
@@ -527,6 +527,9 @@ function setKind(kind) {
 // text goes in as \n-only, and the worker parses that same text. (Read mode
 // keeps the file's own line endings.)
 const toLF = (t) => t.replace(/\r\n?/g, '\n');
+// (a document open: no Stop beside the fetch -- Escape stops it, said in the toast; only New cancelled it, closing the document)
+const FETCHING = 'fetching… (Esc stops it)';
+let loadStoppable = false;
 let repairUndone = false; // (a Repair or Replace undone: its text is not in the editor's history -- Redo said so, not "undone" left standing)
 function applyParsed(res, text, opts = {}) {
   // (the text as it came, its line ends -- CRLF, mixed, a lone CR -- and a
@@ -571,7 +574,7 @@ function applyParsed(res, text, opts = {}) {
   if (code.setDiagnostics) code.setDiagnostics(res.errors);
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
   if (opts.fromEdit || !opts.keepTree) repairUndone = false; // (typed, or another document: the undone Repair is no Redo's to speak of -- a Format leaves it)
-  if (!opts.fromEdit && !opts.keepTree) lintSaid = -1; // (a document opened, not typed: its count is the status's to say -- "4 problems" was announced on a load)
+  if (!opts.fromEdit && !opts.keepTree) { lintSaid = -1; const t = $('tell'); if (!t.hidden && (/\bnot (valid )?UTF-8: /.test(t.textContent) || t.textContent === FETCHING)) t.hidden = true; } // (a fetch this replaced: its toast stayed 4 s over the file) (another document: the last one's encoding note -- also after "YAML: 2 documents —" -- does not stand over it; a paste, New's next, a file) // (a document opened, not typed: its count is the status's to say -- "4 problems" was announced on a load)
   renderLint();
   // (written only when it changes: a live region says each write -- ten edits
   // said the same line ten times)
@@ -694,9 +697,6 @@ function focusLoaded(text = null) {
   if (a && a.id === 'paste' && a.value.trim() && (text == null || a.value.trim() !== text.trim())) return;
   for (const id of ['tree', 'code']) { const el = $(id); if (el && el.getClientRects().length && !el.closest('[hidden]')) { el.focus(); return; } }
 }
-// (a document open: no Stop beside the fetch -- Escape stops it, said in the toast; only New cancelled it, closing the document)
-const FETCHING = 'fetching… (Esc stops it)';
-let loadStoppable = false;
 function loadBusy(label, stoppable = false) {
   loadStoppable = stoppable;
   $('status').setAttribute('aria-live', 'polite');
@@ -1032,7 +1032,6 @@ async function loadBytes1(src, opts, failed) {
     const host = localTarget(res.finalUrl, location.href);
     if (host) { hideTell(FETCHING); askLocal(host, res.finalUrl, opts.path, true); return false; }
   }
-  { const t = $('tell'); if (!t.hidden && /^not (valid )?UTF-8: /.test(t.textContent)) t.hidden = true; } // (the last document's encoding note stayed over this one)
   applyParsed(res, res.text, opts);
   focusLoaded(); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ const encNote = res.encoding === 'utf-8' ? `not valid UTF-8: ${res.badBytes.toLocaleString()} bad byte${res.badBytes === 1 ? '' : 's'} shown as �` : res.encoding ? `not UTF-8: read as ${res.encoding} — Download saves it as UTF-8` : '';
   if (res.from) toldFrom(res.from, encNote);
@@ -1091,7 +1090,7 @@ function loadUrl(url, selectPath = null, fromLink = false) {
   const path = new URL(abs).pathname.replace(/\.gz$/i, ''), yaml = isYamlName(path), csv = !yaml && csvDelimiterOfName(path);
   // (a path that says nothing of its kind: the server's type, else the text)
   return loadBytes({ url: abs, yaml, csv, sniff: !yaml && !csv && !/\.(json|jsonc|json5|geojson)$/i.test(path) }, { name: url, nameUrl: true, path: selectPath, fromLink }, async (err) => {
-    if (/^cancelled:/.test(err.message)) return null; // (another document opened: no failure card for this one)
+    if (/^cancelled:/.test(err.message)) { hideTell(FETCHING); return null; } // (another document opened: no failure card for this one -- nor its toast, 4 s over the file)
     scrubPassword(abs); // (refused, a password in it: kept in the address bar and history -- taken out)
     if (err.message === 'stopped') { hideTell(FETCHING); tell('stopped — nothing was opened'); return ''; } // (Stop pressed: no failure card)
     if (/^not a text file/.test(err.message) && !state.rootDesc) { $('empty').hidden = false; $('urlwarn').hidden = false; $('urlwarn').textContent = `could not open ${abs}: ${err.message}`; hideTell(FETCHING); return ''; } // (on the start page's card, as a 404 is: a 10 s toast over an empty page, then nothing)
@@ -1731,6 +1730,7 @@ async function doShare() {
 function newDoc() {
   pasteTyped = false;
   hideTell(FETCHING); // (a fetch New cancelled: its toast stayed over the start page)
+  { const tl = $('tell'); if (!tl.hidden && /\bnot (valid )?UTF-8: /.test(tl.textContent)) tl.hidden = true; } // (nor the closed document's encoding note)
   $('urlwarn').hidden = true; // (a bad link's card stayed on New's start page; a card wanted after -- not kept, ask first -- is set after this)
   // (a Format or Repair still running is of the document cleared: it must not
   // put that document back; nor may Share/Schema/Validate read it)
@@ -1794,7 +1794,7 @@ async function runSearch(q) {
     li.innerHTML = `<span class="sr-path"></span> <span class="sr-kind"></span> <span class="sr-prev"></span>`;
     // (which of a repeated key: {"a":1,"a":2} listed two rows "$.a", alike)
     const nth = m.parts.length && m.parts[m.parts.length - 1].nth;
-    li.querySelector('.sr-path').textContent = cutLabel(jsonPath(m.parts), 200) + (nth ? /* (a 3000-character key: a 419 px row) */ ` (#${nth + 1} of this key)` : ''); // (1 MiB keys: 1.2 s laying the list out)
+    { const fp = jsonPath(m.parts); li.querySelector('.sr-path').textContent = (fp.length > 200 ? '…' + tail(fp, 199) : fp) + (nth ? /* (a 3000-character key: a 419 px row) */ ` (#${nth + 1} of this key)` : ''); if (fp.length > 200) li.title = fp; } /* (cut from the start, as the path bar is: a 1000-deep path hid its leaf) */ // (1 MiB keys: 1.2 s laying the list out)
     li.querySelector('.sr-kind').textContent = m.kind;
     li.querySelector('.sr-prev').textContent = m.kind === 'key' && /^[\s⇥⏎]|[\s⇥⏎]$/.test(m.preview) ? `"${m.preview}"` : m.preview; // (" lead" quoted, as the tree's and graph's keys) // (shown as the tree shows it, by matchPreview: a U+202E turned it around)
     li.addEventListener('click', () => { if (box.dataset.stale) { tell('the document changed — searching again'); return; } tree.select(m.parts); }); // (a row of the text before an edit selected another node)
@@ -1853,7 +1853,7 @@ async function updateInsight(parts) {
   const pv = document.createElement('div'); pv.className = 'insight-sec';
   const h = document.createElement('h3'); h.textContent = 'Value'; pv.append(h);
   // (a plain value shown, not its type alone: "number" was all a number said)
-  const plain = () => { const t = ins.desc ? ins.desc.type : 'no value'; if (ins.value == null || !ins.desc) return fineText(t); const p = fineText(`${t}: `); const b = document.createElement('bdi'); b.className = 'asis'; const v = ins.desc.type === 'string' ? JSON.stringify(String(ins.value)) : String(ins.value); b.textContent = showHidden(v.length > 300 ? cutText(v, 299) + '…' : v); p.append(b); return p; };
+  const plain = () => { const t = ins.desc ? ins.desc.type : 'no value'; if (ins.value == null || !ins.desc) return fineText(t); const p = fineText(`${t}: `); const b = document.createElement('bdi'); b.className = 'asis'; const v = ins.desc.type === 'string' ? JSON.stringify(String(ins.value)) : String(ins.value); b.textContent = (ins.desc.type === 'string' ? jsonShown : showHidden)(v.length > 300 ? cutText(v, 299) + '…' : v); p.append(b); return p; }; // (a string as JSON, its hidden characters as \u escapes: \u0000 and <U+200B> were mixed in one)
   pv.append((ins.preview && ins.preview.kind !== 'none' && renderPreview(ins.preview, ins.value)) || plain());
   body.append(pv);
   if (cen.census && cen.census.arrayPath !== null && cen.census.total > 1) {
@@ -2865,7 +2865,11 @@ window.addEventListener('dragover', (e) => { if (fromPage(e)) return; dragInside
 for (const t of ['pointermove', 'pointerdown', 'keydown']) window.addEventListener(t, () => { if (!$('drop').hidden) $('drop').hidden = true; }, true);
 window.addEventListener('dragleave', (e) => { if (e.relatedTarget === null) $('drop').hidden = true; });
 // the first dropped item that is a file (null: folders only), as a drop on the page reads it
-function firstFile(dt) { const fl = dt.files, its = dt.items ? [...dt.items] : []; if (!fl.length) return undefined; if (its.length !== fl.length) return fl[0]; const i = its.findIndex((it) => { const en = it.webkitGetAsEntry && it.webkitGetAsEntry(); return !en || en.isFile; }); return i < 0 ? null : fl[i]; }
+// (the items that are files, matched to files by order -- a text item beside them made the counts differ, the folder taken)
+function fileEntries(dt) { const fl = dt.files, its = dt.items ? [...dt.items].filter((it) => it.kind === 'file') : []; if (its.length !== fl.length) return [...fl].map((f) => ({ f, file: true })); return its.map((it, i) => { const en = it.webkitGetAsEntry && it.webkitGetAsEntry(); return { f: fl[i], file: !en || en.isFile }; }); }
+function firstFile(dt) { const es = fileEntries(dt); if (!es.length) return undefined; const e = es.find((x) => x.file); return e ? e.f : null; }
+// (files dropped beside the one used: folders not counted -- "the first of 2 files" for a folder and a.json)
+const otherFiles = (dt) => fileEntries(dt).filter((x) => x.file).length - 1;
 window.addEventListener('drop', (e) => {
   if (fromPage(e)) { dragInside = false; return; }
   // (onto the editor itself, the cover not up: the editor put it in -- in twice, this too)
@@ -2897,7 +2901,7 @@ window.addEventListener('drop', (e) => {
   if (db && !db.closest('[hidden]') && document.elementsFromPoint(e.clientX, e.clientY).includes(db)) {
     const f = firstFile(e.dataTransfer), dropped = e.dataTransfer.getData('text/plain');
     if (f === null) { tell('a folder cannot be read — drop a file'); return; } // ("Comparing against folder", then the browser's raw error)
-    if (f) { const more = e.dataTransfer.files.length - 1; setDiffOther({ file: f }, `${f.name} · ${fmtBytes(f.size)}`, true); if (more) tell(`compared with ${f.name} — the first of ${more + 1} files dropped`); runDiff(); return; }
+    if (f) { const more = otherFiles(e.dataTransfer); setDiffOther({ file: f }, `${f.name} · ${fmtBytes(f.size)}`, true); if (more) tell(`compared with ${f.name} — the first of ${more + 1} files dropped`); runDiff(); return; }
     if (dropped) { db.value = dropped; db.dispatchEvent(new Event('input', { bubbles: true })); db.focus(); return; }
     tell('drop a file or text on the box to compare against it'); return;
   }
@@ -2912,7 +2916,7 @@ window.addEventListener('drop', (e) => {
       if (f.size > 5 * 1048576) { tell(`not a schema: ${f.name} is ${(f.size / 1048576).toFixed(1)} MB`); return; }
       // (said at the drop: Validate then said "not JSON" of what the drop had taken)
       if (isYamlName(f.name)) { tell(`${f.name} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; }
-      const more = e.dataTransfer.files.length - 1;
+      const more = otherFiles(e.dataTransfer);
       // (by its text too: a .json or a .txt of YAML, a type of application/yaml)
       f.text().then((t) => { if (/yaml/i.test(f.type) || (!/^\s*(?:(?:\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)\s*)*[{[]/.test(t.replace(/^\uFEFF/, '')) && looksLikeYaml(t))) { tell(`${f.name} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; } sb.value = t; sb.focus(); tell('schema from ' + f.name + (more ? ` (the first of ${more + 1} files dropped)` : '')); }, () => tell('could not read ' + f.name));
       return;
@@ -3020,7 +3024,7 @@ window.addEventListener('keydown', (e) => {
     // what opened it -- one Escape closed both, the focus to the tree)
     if (!$('helpbox').hidden) { closePanel('helpbox'); return; }
     const inPanel = Object.keys(PANEL_BUTTON).find((id) => $(id).contains(document.activeElement));
-    if (loadStoppable && loadDone && !inPanel) { worker.postMessage({ cmd: 'abortFetch', why: 'stopped' }); loadStoppable = false; return; } // (a link fetching over an open document: stopped, as the start page's Stop does)
+    if (loadStoppable && loadDone && !inPanel && !Object.keys(PANEL_BUTTON).some((id) => !$(id).hidden)) { /* (panels open: closed first, as before; the next Escape stops) */ worker.postMessage({ cmd: 'abortFetch', why: 'stopped' }); loadStoppable = false; return; } // (a link fetching over an open document: stopped, as the start page's Stop does)
     // (a repair stops from outside the panels -- after a menu, Help, the
     // editor's find bar: those close first, as before it ran)
     // (a jq run stops with its panel: its Stop was in it)
