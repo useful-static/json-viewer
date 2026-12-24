@@ -59,6 +59,9 @@ export function fuzzyScorer(query) {
     // (no object a try: 1.75x the time was its allocation; rFirst/rLast its place)
     let bs = scoreFrom(t, text, sub >= 0 ? sub : 0);
     if (bs === null) return null;
+    // (whole, as one run, over its letters scattered on word starts: "id" in
+    // uuid scored 8 against i_d's 14, "log" in catalog 17 against l_o_g's 21)
+    if (sub >= 0) bs += m * 4;
     let at = rFirst;
     if (sub < 0 && rLast - rFirst >= span) bs -= Math.floor((rLast - rFirst + 1 - m) / 4); // (no second try: it cost 75% on prose)
     // (where it matched, in the text's own units: a fold of another length

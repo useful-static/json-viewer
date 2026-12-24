@@ -7,6 +7,7 @@ import { partsKey } from './path.js';
 import { tallScroll } from './tall-scroll.js';
 import { buildModel, segmentAt, rowIndexForPath, parentPathOf } from './tree-model.js';
 import { hiddenRe } from './hidden.js';
+import { fold } from './fuzzy.js';
 // (a character that draws nothing -- NUL, a zero-width space, a BOM, a bidi
 // control -- by its code point, <U+0000> (a \\u0000 was the same as the text \\u0000): keys "k", "k\u0000" and "k\u200b" were three rows
 // called k; the joiners an emoji is made of are left as they are)
@@ -276,7 +277,7 @@ export function createTree(container, opts = {}) {
     const now = Date.now();
     if (word == null) burst = now - typedAt > 700 ? ch : burst + ch; // (all the keys of this burst, past a word's restart: "k99" then "99" were said apart)
     typed = now - typedAt > 700 ? ch : typed + ch; typedAt = now;
-    const want = typed.toLocaleLowerCase(), n = model.totalRows;
+    const want = fold(typed), n = model.totalRows; // (folded as Search folds: "e" passed é-key by)
     // (an array's children are their indexes, fetched or not: digits go to that
     // one -- the rows not fetched were passed over, "123456" ended at $[56])
     if (/^\d+$/.test(typed)) {
@@ -304,7 +305,7 @@ export function createTree(container, opts = {}) {
       if (!r) unseen = true;
       if (!r || !r.parts || !r.parts.length) continue;
       const last = r.parts[r.parts.length - 1];
-      if (String(last.key !== undefined ? last.key : last.index).toLocaleLowerCase().startsWith(want)) { onNoMatch(null); goTo(row); return; }
+      if (fold(String(last.key !== undefined ? last.key : last.index)).startsWith(want)) { onNoMatch(null); goTo(row); return; }
     }
     // (no row for the word: the last letter alone, from the next row -- "g" then "z" found nothing)
     // (a space ending a word that found nothing is no new word: " " alone went to a key " lead")
