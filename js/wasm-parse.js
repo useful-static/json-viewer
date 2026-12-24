@@ -174,7 +174,11 @@ export function utf8Text(bytes, charset = null) {
       // (k: the run's bytes, for a trail's place; h: its high bytes alone -- "x—y—z" in Windows-1252, an ASCII letter after each 97, was a run of 4)
       let j = i, k = 0, h = 0;
       while (j < head.length) { const c = head[j]; if (c >= 0x80) { j++; k++; h++; } else if (k % 2 === 1 && c >= 0x40 && c <= 0x7e && ((head[j - 1] >= 0x81 && head[j - 1] <= 0x9f) || (head[j - 1] >= 0xe0 && head[j - 1] <= 0xef))) { j++; k++; } else break; }
-      hiAll += h; if (h >= 4) hiLong += h; i = j;
+      // (a run right after a letter or digit, its ASCII trails no part of it --
+      // "x—y—z"; any other, all its bytes: "テスト" is 83 65 83 58 83 67, three
+      // high bytes, and three-letter katakana words lost the note)
+      const p = i > 0 ? head[i - 1] : 0, afterWord = (p >= 0x30 && p <= 0x39) || (p >= 0x41 && p <= 0x5a) || (p >= 0x61 && p <= 0x7a);
+      const w = afterWord ? h : k; hiAll += w; if (w >= 4) hiLong += w; i = j;
     }
     if (!named && !lone && w1252 && hiAll >= 4 && hiLong * 2 >= hiAll) {
       const maybe = ['shift_jis', 'gbk', 'big5', 'euc-kr'].filter((l) => { try { new TextDecoder(l, { fatal: true }).decode(head, { stream: head.length < n }); return true; } catch { return false; } });

@@ -88,12 +88,14 @@ function shownValue(v) {
   return s.slice(0, c) + '…';
 }
 // (the first SHOWN_ERRORS placed only: each error's value said cost every one of 500,000 its text)
-// (the exact multipleOf's errors are Ajv's plain "must pass" -- an error list
-// of its own per failure grew as the square, 2.6M odd numbers never
-// answered: worded here for those shown, its value read at its schemaPath)
-let shownSchema = null;
-const atPtr = (s, ptr) => { if (!ptr.startsWith('#')) return undefined; let o = s; for (const seg of ptr.slice(1).split('/').slice(1)) { const k = decodeURIComponent(seg).replace(/~1/g, '/').replace(/~0/g, '~'); if (o == null || typeof o !== 'object' || !Object.hasOwn(o, k)) return undefined; o = o[k]; } return o; };
-function shownErrors(all, doc) { const out = []; for (const e of all) { if (out.length >= SHOWN_ERRORS) break; if (e.keyword === 'multipleOf' && e.params && e.params.multipleOf === undefined) { const m = atPtr(shownSchema, e.schemaPath); e.message = `must be multiple of ${m}`; e.params = { multipleOf: m }; } const p = placed(e, doc); if (p) out.push(p); } return out; }
+// (a $ref's file part, read against the root's $id as Ajv reads it: "a.json"
+// or "./a.json" under .../dir/a.json, or an $id ending in "#", is this schema)
+function sameResource(base, id) {
+  if (!base) return true;
+  const strip = (u) => String(u).replace(/#$/, '');
+  try { const root = new URL(strip(id || 'x:/'), 'x:/'); return new URL(base, root).href === root.href; } catch { return strip(base) === strip(id || ''); }
+}
+function shownErrors(all, doc) { const out = []; for (const e of all) { if (out.length >= SHOWN_ERRORS) break; const p = placed(e, doc); if (p) out.push(p); } return out; }
 function placed(e, doc) {
   const p = e.params || {};
   // (an item checked against "contains" and not matching is no error of its
@@ -155,7 +157,7 @@ function scan(s, out, depth = 0) {
 }
 
 export async function runValidate(schemaText, doc, ready) {
-  const Ajv = (await loadLib(new URL('../vendor/ajv2020.mjs', import.meta.url), 'the schema validator')).default;
+  const ajvLib = await loadLib(new URL('../vendor/ajv2020.mjs', import.meta.url), 'the schema validator'), Ajv = ajvLib.default, { _, str } = ajvLib;
   // (ownProperties: a document member only -- not an object's inherited
   // "constructor"; multipleOfPrecision: 0.3 is a multiple of 0.1, which a
   // double's remainder said it was not)
@@ -166,7 +168,14 @@ export async function runValidate(schemaText, doc, ready) {
   // let 3.0000000000001 be a multiple of 1, and 1e308 of 0.123456789; its own
   // remainder said 0.3 was no multiple of 0.1)
   ajv.removeKeyword('multipleOf');
-  ajv.addKeyword({ keyword: 'multipleOf', type: 'number', schemaType: 'number', errors: false, validate: (m, x) => multipleOfExact(x, m) });
+  // (a keyword of generated code, as Ajv's own: its errors pushed one by one
+  // with their number -- a function keyword's error list was concatenated
+  // per failure, the square of them; and one without, worded after, read the
+  // number at a schemaPath that is relative to a $ref's target: "of 5" for
+  // "of 3", "of undefined")
+  ajv.addKeyword({ keyword: 'multipleOf', type: 'number', schemaType: 'number',
+    error: { message: ({ schemaCode }) => str`must be multiple of ${schemaCode}`, params: ({ schemaCode }) => _`{multipleOf: ${schemaCode}}` },
+    code(cxt) { const f = cxt.gen.scopeValue('func', { ref: multipleOfExact }); cxt.fail(_`!${f}(${cxt.data}, ${cxt.schemaCode})`); } });
   // (draft 2019-09's and draft-07's words, which 2020-12 has not: not read,
   // and said as not keywords -- "dependencies" made {"a":1} invalid while
   // 2020-12 calls it dependentRequired; "$recursiveRef" ran out of stack)
@@ -196,7 +205,7 @@ export async function runValidate(schemaText, doc, ready) {
     const ref = /can't resolve reference (\S+)/.exec(String(err && err.message));
     // (an "$anchor" in this schema -- on its root -- that this validator does not find: said as such, not as a file not fetched)
     const anc = ref && /#([A-Za-z_][-A-Za-z0-9._]*)$/.exec(ref[1]), refBase = ref ? ref[1].split('#')[0] : '';
-    if (anc && (!refBase || refBase === schema.$id) && schemaHas(schema, (o) => o.$anchor === anc[1])) throw new Error(`the validator here cannot resolve "$ref": ${JSON.stringify(ref[1])} to the "$anchor" ${JSON.stringify(anc[1])} where it is — move that subschema under "$defs" and refer to it there ("#/$defs/…")`);
+    if (anc && sameResource(refBase, schema.$id) && schemaHas(schema, (o) => o.$anchor === anc[1])) throw new Error(`the validator here cannot resolve "$ref": ${JSON.stringify(ref[1])} to the "$anchor" ${JSON.stringify(anc[1])} where it is — move that subschema under "$defs" and refer to it there ("#/$defs/…")`);
     if (ref && !ref[1].startsWith('#')) throw new Error(`${err.message} — references to other files or URLs are not fetched here: put the referenced schema in "$defs"`);
     // (each failing place said once -- "data/items must be object,boolean" came
     // eight times -- and an items array named as the older drafts' form)
@@ -226,7 +235,6 @@ export async function runValidate(schemaText, doc, ready) {
   if (ready) ready();
   // (no $ref in it: not a loop -- 50,000 properties on a flat document were said as one, or as the document's depth)
   let valid; try { valid = validateFn(doc); } catch (err) { if (err instanceof RangeError && /call stack/i.test(err.message)) { const loop = refLoop(schema); if (loop) throw new Error(`the schema's "$ref" leads back to itself with nothing between (${loop}): it cannot be checked`); } if (err instanceof RangeError && /call stack/i.test(err.message) && !hasRef(schema)) throw new Error(depthOf(doc) < 1000 ? 'the schema is too large for the validator here (it ran out of stack checking it)' : 'the document nests too deeply for the validator here (it ran out of stack)'); if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the validator ran out of stack on this document — the schema refers to itself without end (a $ref to itself, with nothing to stop it), or the document nests too deeply for it' + recNote(schema)); throw err; } // ("Maximum call stack size exceeded" alone)
-  shownSchema = schema;
   const all = validateFn.errors || [];
   const unknown = unknownKeywords(schema);
   // (what this validator reads wrong, said beside its verdict -- by the schema's keywords, not its text: a description reading "contains" flagged it)
