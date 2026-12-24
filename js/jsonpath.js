@@ -367,25 +367,25 @@ function tick(ctx, n) {
   if ((ctx.steps += n) > ctx.limit && over(ctx)) throw stopped(ctx);
 }
 // a Decimal's digits: compared one by one (a Number, a BigInt: a step)
-const digitsOf = (v) => (v instanceof Decimal ? v.digits.length : 0);
+const digitsOf = (v) => (v instanceof Decimal ? v.digits.length : 0); // (counted at a 64th: a memory compare -- 18-digit numbers compared 6M times were stopped at a 16th; 10M digits still 312k steps)
 function equal(a, b, ctx) {
   tick(ctx, 1);
   if (a === NOTHING || b === NOTHING) return a === b;
-  if (isNum(a) && isNum(b)) { tick(ctx, (digitsOf(a) + digitsOf(b)) >> 4); return numCompare(a, b) === 0; } // (Number, BigInt, Decimal: by value)
+  if (isNum(a) && isNum(b)) { tick(ctx, (digitsOf(a) + digitsOf(b)) >> 6); return numCompare(a, b) === 0; } // (Number, BigInt, Decimal: by value)
   if (isNum(a) || isNum(b)) return false;
   if (typeof a === 'string') { if (typeof b === 'string') tick(ctx, Math.min(a.length, b.length) >> 4); return a === b; }
   if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => equal(x, b[i], ctx));
   if (isObj(a)) {
     if (!isObj(b)) return false;
     const ka = Object.keys(a), kb = Object.keys(b);
-    tick(ctx, (ka.length + kb.length) >> 4); // (two objects of 1M keys on each of 100 items: 75 s, uncounted)
+    tick(ctx, (ka.length + kb.length) * 2); // (two objects of 1M keys on each of 100 items: 75 s, uncounted; a key listed some 350 ns, two steps' time -- at a 16th 1M steps took 4 s, the 30 s said at 34.6)
     return ka.length === kb.length && ka.every((k) => own(b, k) && equal(a[k], b[k], ctx));
   }
   return a === b;
 }
 function less(a, b, ctx) {
   tick(ctx, 1);
-  if (isNum(a) && isNum(b)) { tick(ctx, (digitsOf(a) + digitsOf(b)) >> 4); return numCompare(a, b) < 0; }
+  if (isNum(a) && isNum(b)) { tick(ctx, (digitsOf(a) + digitsOf(b)) >> 6); return numCompare(a, b) < 0; }
   if (typeof a === 'string' && typeof b === 'string') return codePointLess(a, b, ctx);
   return false;
 }

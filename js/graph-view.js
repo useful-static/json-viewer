@@ -196,7 +196,8 @@ export function createGraph(container, opts = {}) {
       const size = n.type === 'object' ? ` {${n.size}}` : n.type === 'array' ? ` [${n.size}]` : '';
       const label = n.depth === 0 && !n.parts.length ? n.label : shownKey(n.label); // (deep, the graph starts at an ancestor: its key)
       const head = cutCells(label, Math.max(4, MAX_CHARS - cellsOf(size))) + size;
-      const k = document.createElementNS('http://www.w3.org/2000/svg', 'tspan'); k.setAttribute('class', 'graph-key'); k.textContent = head; text.append(k); // (a span of its own: isolated from the value)
+      // (the key isolated, FSI..PDI: an Arabic key took the count to its left, "{1} تجربة" -- the tree reads "تجربة {1}")
+      const k = document.createElementNS('http://www.w3.org/2000/svg', 'tspan'); k.setAttribute('class', 'graph-key'); k.textContent = size ? '\u2068' + head.slice(0, head.length - size.length) + '\u2069' + size : head; text.append(k); // (a span of its own: isolated from the value)
       if (n.preview !== undefined && cellsOf(head) < MAX_CHARS - 4) { /* (room for some of it: a bare "…" was all of the value) */
         const v = document.createElementNS('http://www.w3.org/2000/svg', 'tspan');
         v.setAttribute('class', 'graph-val');
