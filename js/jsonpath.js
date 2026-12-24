@@ -23,6 +23,17 @@ import { jsonPath as showPath } from './path.js';
 import { compileIRegexp, TooLarge } from './iregexp.js';
 
 const LIMIT = 20e6;
+// (past LIMIT, the budget made 8 steps a node of the document -- counted
+// once, then: a filter over every node of a 57 MB document, 13M of them, is
+// linear and was stopped at 20M; $..a..a..a still is, its work the square)
+function over(ctx) {
+  if (ctx.counted) return true;
+  ctx.counted = true;
+  let n = 0; const st = [ctx.root];
+  while (st.length) { const v = st.pop(); n++; if (v && typeof v === 'object' && !(v instanceof Decimal)) { if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) st.push(v[i]); } else for (const k in v) if (Object.hasOwn(v, k)) st.push(v[k]); } }
+  ctx.limit = Math.max(LIMIT, n * 8);
+  return ctx.steps > ctx.limit;
+}
 const NOTHING = Symbol('nothing');
 const STOP = Symbol('stop');
 
@@ -30,7 +41,7 @@ export function jsonPath(value, expr, opts = {}) {
   const cap = opts.cap ?? Infinity;
   const q = parse(expr);
   const out = [];
-  const ctx = { root: value, steps: 0 };
+  const ctx = { root: value, steps: 0, limit: LIMIT, counted: false };
   const parts = [];
   try {
     run(q.segs, 0, value, parts, ctx, (v) => {
@@ -285,7 +296,7 @@ const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) &&
 const own = (v, k) => Object.hasOwn(v, k);
 // segment k on, from value: emit(v) for each match (parts, when tracked, is its path)
 function run(segs, k, value, parts, ctx, emit) {
-  if (++ctx.steps > LIMIT) throw new Error(`JSONPath: stopped after ${LIMIT.toLocaleString('en')} steps -- the query does too much work on this document`);
+  if (++ctx.steps > ctx.limit && over(ctx)) throw new Error(`JSONPath: stopped after ${ctx.limit.toLocaleString('en')} steps -- the query does too much work on this document`);
   if (k === segs.length) { emit(value); return; }
   const seg = segs[k];
   const next = (v, part) => {
@@ -296,7 +307,7 @@ function run(segs, k, value, parts, ctx, emit) {
   if (!seg.desc) { for (const sel of seg.sels) select(sel, value, ctx, next); return; }
   // (descendants: the node and each below it, a node before those below it)
   const visit = (v) => {
-    if (++ctx.steps > LIMIT) throw new Error(`JSONPath: stopped after ${LIMIT.toLocaleString('en')} steps -- the query does too much work on this document`);
+    if (++ctx.steps > ctx.limit && over(ctx)) throw new Error(`JSONPath: stopped after ${ctx.limit.toLocaleString('en')} steps -- the query does too much work on this document`);
     for (const sel of seg.sels) select(sel, v, ctx, next);
     if (Array.isArray(v)) for (let i = 0; i < v.length; i++) { if (parts) parts.push({ index: i }); visit(v[i]); if (parts) parts.pop(); }
     else if (isObj(v)) for (const key of Object.keys(v)) { if (parts) parts.push({ key }); visit(v[key]); if (parts) parts.pop(); }
@@ -339,7 +350,7 @@ function select(sel, v, ctx, next) {
 // comparisons (RFC 9535 2.3.5.2.2); each counts its work toward LIMIT
 const isNum = (v) => typeof v === 'number' || typeof v === 'bigint' || v instanceof Decimal;
 function tick(ctx, n) {
-  if ((ctx.steps += n) > LIMIT) throw new Error(`JSONPath: stopped after ${LIMIT.toLocaleString('en')} steps -- the query does too much work on this document`);
+  if ((ctx.steps += n) > ctx.limit && over(ctx)) throw new Error(`JSONPath: stopped after ${ctx.limit.toLocaleString('en')} steps -- the query does too much work on this document`);
 }
 function equal(a, b, ctx) {
   tick(ctx, 1);
