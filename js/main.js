@@ -1266,7 +1266,7 @@ async function onNav1() {
   } else if (params.get('src') || params.get('url')) { navLoad = true; await openSrc(params.get('src') || params.get('url'), params.get('path')); }
   else if (state.rootDesc || loading) {
     newDoc(); shownEntry = 0;
-    { const a = document.activeElement; if (!$('empty').hidden && (!a || a === document.body || !a.offsetParent)) $('emptyopen').focus(); } // (Forward to the start page: the focus was left on the page, as New puts it on Open)
+    { const a = document.activeElement; if (!$('empty').hidden && (!a || a === document.body || !a.isConnected || a.closest('[hidden]'))) $('emptyopen').focus(); } /* (not offsetParent: a fixed dialog's -- Help open -- has none, and the focus left it) */ // (Forward to the start page: the focus was left on the page, as New puts it on Open)
     // (an entry that had a document no longer kept -- past the last 8: said,
     // not an empty page unexplained)
     if (id) notKeptOrShelf(id, hs0);
@@ -2781,15 +2781,16 @@ function fmtBytes(n) { return n < 1024 ? n.toLocaleString() + ' B' : n < 1048525
 $('open').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', (e) => { openFile(e.target.files[0]); e.target.value = ''; });
 $('new').addEventListener('click', () => { newDoc(); if (!$('empty').hidden) $('emptyopen').focus(); }); // (focus on the start page, not the body -- its Open button: in the paste box, a Ctrl+V went into the box, not opened)
-$('format').addEventListener('click', () => { if (haveDoc()) doFormat(false); }); // (no document: said, as Download says it -- it did nothing)
-$('minify').addEventListener('click', () => { if (haveDoc()) doFormat(true); });
+$('format').addEventListener('click', () => { if (loading || haveDoc()) doFormat(false); }); // (loading: doFormat says to wait) // (no document: said, as Download says it -- it did nothing)
+$('minify').addEventListener('click', () => { if (loading || haveDoc()) doFormat(true); });
 $('copy').addEventListener('click', doCopy);
 $('download').addEventListener('click', doDownload);
 $('sharebtn').addEventListener('click', doShare);
 $('shareclose').addEventListener('click', () => closePanel('share'));
 $('csv').addEventListener('click', doCSV);
 $('yamlout').addEventListener('click', doExportYaml);
-$('table').addEventListener('click', () => { if (state.tableView || haveDoc()) toggleTable(); });
+const waitLoad = () => { if (!loading || state.rootDesc) return false; tell('wait for the document to load'); return true; }; // (a load running, nothing shown yet: not "no document open")
+$('table').addEventListener('click', () => { if (state.tableView || (!waitLoad() && haveDoc())) toggleTable(); });
 $('insight').addEventListener('click', toggleInsight);
 $('insightclose').addEventListener('click', () => closePanel('insightpanel'));
 $('schema').addEventListener('click', toggleSchema);
@@ -2827,7 +2828,7 @@ function markDiffStale() {
   const box = $('diffresults');
   if (box.firstChild && !box.querySelector('.diff-stale')) { const li = fineLi('the second document changed since — Diff again'); li.classList.add('diff-stale'); box.prepend(li); announce(li.textContent); } // (announced, as the document's own edit is)
 }
-$('graph').addEventListener('click', () => { if (state.graphView || haveDoc()) toggleGraph(); });
+$('graph').addEventListener('click', () => { if (state.graphView || (!waitLoad() && haveDoc())) toggleGraph(); });
 $('shelf').addEventListener('click', toggleShelf);
 $('shelfclose').addEventListener('click', () => closePanel('shelfpanel'));
 $('saveshelf').addEventListener('click', doSaveShelf);
@@ -3097,7 +3098,7 @@ window.addEventListener('keydown', (e) => {
   // (the editor's own Undo/Redo from the tree or a panel -- as the buttons: a Repair's Ctrl+Z did nothing unless the editor had the focus)
   else if (mod && e.key.toLowerCase() === 'z' && code && code.isEditor && !$('code').contains(document.activeElement) && !isTextControl(document.activeElement)) { e.preventDefault(); if (e.shiftKey) doRedo(); else doUndo(); }
   else if (mod && !e.shiftKey && e.key.toLowerCase() === 'y' && code && code.isEditor && !$('code').contains(document.activeElement) && !isTextControl(document.activeElement)) { e.preventDefault(); doRedo(); }
-  else if (mod && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); doFormat(true); }
+  else if (mod && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); if (loading || haveDoc()) doFormat(true); }
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); doCopy(); }
   else if (e.key === 'Escape') {
     if (escMenu) return;
