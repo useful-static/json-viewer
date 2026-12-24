@@ -280,7 +280,7 @@ const MODE_KEY = 'jp.mode';
 // keyboard over half the document)
 function editByDefault() { let v = null; try { v = localStorage.getItem(MODE_KEY); } catch { /* private mode */ } return v === 'read' ? false : v === 'edit' ? true : !matchMedia('(pointer: coarse)').matches; }
 function rememberMode(read) { try { localStorage.setItem(MODE_KEY, read ? 'read' : 'edit'); } catch { /* private mode: not kept */ } }
-function onEditClick() { rememberMode(state.editMode); toggleEdit(true); }
+function onEditClick() { if (!state.editMode && $('viewer').hidden && loading) return; /* (during a load on the start page: nothing -- the mode was kept as Edit's) */ rememberMode(state.editMode); toggleEdit(true); }
 let entering = false; // an editor is being created: a second enter must not make another
 let yamlNoted = -1; // (the loadGen the read-only notice was said for)
 // (its size in bytes, as the status bar says it: 4M CJK characters, 12 MB, opened in an editor said to hold 10 MB)
@@ -598,7 +598,7 @@ function applyParsed(res, text, opts = {}) {
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
   if (opts.fromEdit || !opts.keepTree) repairUndone = false; // (typed, or another document: the undone Repair is no Redo's to speak of -- a Format leaves it)
   if (!opts.fromEdit && !opts.keepTree) { lintSaid = -1; clearTimeout(taTimer); const t = $('tell'); if (!t.hidden && (ENC_NOTE.test(t.textContent) || t.textContent === FETCHING || t.textContent === YAML_HINT)) t.hidden = true; } // (a fetch this replaced: its toast stayed 4 s over the file) (another document: the last one's encoding note -- also after "YAML: 2 documents —" -- does not stand over it; a paste, New's next, a file) // (a document opened, not typed: its count is the status's to say -- "4 problems" was announced on a load)
-  if ((opts.fromEdit || !opts.keepTree) && state.kind === 'json' && state.hasError && yamlHinted !== loadGen && (opts.len ?? (text || '').length) < (1 << 20) && ((tx) => !/^\s*(?:\uFEFF)?\s*(?:(?:\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)\s*)*[{["]/.test(tx) && /^(?:["']?[\w$][^:{}[\]\n]*:(?:[ \t]+(?![{[]\s*")(?!.*,\s*$)|[ \t]*$)|- |---|%YAML)/m.test(tx.replace(/^(?:\s*#[^\n]*\n)*\s*/, '').split('\n', 1)[0]) && looksLikeYaml(tx))(typeof text === 'string' ? text : currentText())) { /* (edits pass no text: the editor's, under 1 MiB; a file named .json that is YAML too) */ yamlHinted = loadGen; tell(YAML_HINT, 10000); }
+  if ((opts.fromEdit || !opts.keepTree) && state.kind === 'json' && state.hasError && yamlHinted !== loadGen && (opts.len ?? (text || '').length) < (1 << 20) && ((tx) => !/^\s*(?:\uFEFF)?\s*(?:(?:\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)\s*)*[{["]/.test(tx) && /^(?:["']?[\w$][^:{}[\]\n]*:(?:[ \t]+(?![{[]\s*")(?!.*,\s*$)|[ \t]*$)|- |---|%YAML)/m.test(tx.replace(/^(?:\s*#[^\n]*\n)*\s*/, '').split('\n', 1)[0]) && looksLikeYaml(tx))(typeof text === 'string' ? text : currentText())) { /* (edits pass no text: the editor's, under 1 MiB; a file named .json that is YAML too) */ const g = loadGen, tx = typeof text === 'string' ? text : currentText(); yamlHinted = g; work(null, 'yamlClean', { text: tx }, { quiet: true }).then((r) => { if (r && r.ok && g === loadGen && state.hasError && (typeof text === 'string' || currentText() === tx)) tell(YAML_HINT, 10000); }, () => {}); } /* (told only if it parses as YAML with no error -- and still this text) */
   renderLint();
   // (written only when it changes: a live region says each write -- ten edits
   // said the same line ten times)
@@ -1747,7 +1747,7 @@ async function doShare() {
   try { await navigator.clipboard.writeText(url); } catch { copied = false; }
   if (gen !== loadGen) return; // (the link of a document gone since: not shown over the new one)
   $('shareurl').value = url; $('share').hidden = false;
-  { const m = /#[a-z]+=/i.exec(url); if (m) $('sharemark').textContent = m[0]; } // (a YAML one's is #yaml=, not the #data= said)
+  { const m = /[#&](?!path=)([a-z]+)=/i.exec(url.slice(url.indexOf('#'))); if (m) $('sharemark').textContent = '#' + m[1] + '='; } /* (not path=: first with a node selected) */ // (a YAML one's is #yaml=, not the #data= said)
   $('sharewarn').hidden = payload.length <= SHARE_SOFT_CAP;
   $('sharenoquery').hidden = !($('jqinput').value.trim() || $('jpathinput').value.trim()); // (a query typed: left out of the link, unsaid)
   // (said, and the link focused and selected: a blocked clipboard was silent)
@@ -1971,6 +1971,8 @@ function listKeys(input, list, { stale = () => false, refresh = null } = {}) {
   });
 }
 // (a long label cut on a whole character, said with …)
+// (a line of code-like text with each quoted string and word in its own <bdi>: no characters added, a copy unchanged)
+function isoTokens(el, s) { const re = /"(?:[^"\\]|\\.)*"?|[^\s"{}[\],:.=$]+/g; let at = 0, m; el.replaceChildren(); while ((m = re.exec(s))) { if (m.index > at) el.append(s.slice(at, m.index)); const b = document.createElement('bdi'); b.textContent = m[0]; el.append(b); at = re.lastIndex; } if (at < s.length) el.append(s.slice(at)); }
 const cutLabel = (t, n) => (t.length > n ? cutText(t, n) + '…' : t);
 function fineLi(t) { const li = document.createElement('li'); li.className = 'sr-none'; li.setAttribute('role', 'none'); li.textContent = t; return li; } // (in a listbox: no option)
 // said to a screen reader (the focus stays on the button: a result's count,
@@ -2066,6 +2068,7 @@ async function downloadSchema() {
   saveAs(text, 'application/schema+json', docBase() + '.schema.json'); // (named for its document, as a CSV export is; said, as the others are -- it was silent)
 }
 let validateSeq = 0;
+let validateEs = null; // (editSeq as the validation is asked -- after its flushEdits: a typed edit it applies is in what it checks)
 let editSeq = 0; // (edits applied: a validation answered after one is of the text before it)
 // (one at a time: a second click's validation waited in the worker behind
 // the first, and the page's 2-minute clock, started at the click, ran out
@@ -2088,9 +2091,9 @@ async function doValidate() {
 }
 async function validateOnce() {
   // (an edit while it ran -- apart, the queue no longer waits for it: its list came after the edit, unmarked -- marked as the edit marks one already there)
-  const es = editSeq, gen = loadGen; await validateRun();
+  const gen = loadGen; validateEs = null; await validateRun();
   const box = $('validateerrors');
-  if (editSeq !== es && gen === loadGen && box.children.length && !box.querySelector('.stale')) { const words = 'the document changed since — validate it again'; const li = fineLi(words); li.classList.add('stale'); box.prepend(li); announce(words); }
+  if (validateEs !== null && editSeq !== validateEs && gen === loadGen && box.children.length && !box.querySelector('.stale')) { const words = 'the document changed since — validate it again'; const li = fineLi(words); li.classList.add('stale'); box.prepend(li); announce(words); }
 }
 async function validateRun() {
   const box = $('validateerrors'); box.replaceChildren(); listRole(box);
@@ -2100,6 +2103,7 @@ async function validateRun() {
   if (!haveDoc()) return;
   const gen = loadGen;
   await flushEdits(); // the worker validates its copy: give it the last keystrokes
+  validateEs = editSeq; // (after it: the keystrokes it gave are in what is checked)
   // (a verdict on a document with syntax errors is on the tree recovered from
   // it -- a guess: "{"a": , "b": 1}" said "$.a must be integer", as Schema says)
   if (state.hasError && !yamlValuesOnly()) { const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = 'fix the syntax errors before validating — the tree is a guess at what was meant'; box.append(li); return; } // (in the list, where its verdict goes: a passing message went unseen)
@@ -2311,7 +2315,7 @@ async function runJsonPath() {
   if (r.badRegex != null) box.append(fineLi(`match() or search() was given ${jsonShown(JSON.stringify(r.badRegex).length > 40 ? cutText(JSON.stringify(r.badRegex), 39) + '…' : JSON.stringify(r.badRegex))}, not a regular expression JSONPath reads (I-Regexp, RFC 9485): it matches nothing`)); // ("0 matches" alone for match(@.a, '('))
   for (const m of r.matches.slice(0, 200)) {
     const li = document.createElement('li');
-    li.textContent = cutLabel(m.path, 1000) + ' = ' + jsonShown(m.preview); // (worker: jsonpath.js previewJSON, a big integer as its digits; a path of 1 MiB keys froze the list)
+    isoTokens(li, cutLabel(m.path, 1000) + ' = ' + jsonShown(m.preview)); li.dir = 'ltr'; /* (each string and word isolated: Hebrew keys and an Arabic value ran together, drawn right to left over the JSON's punctuation) */ // (worker: jsonpath.js previewJSON, a big integer as its digits; a path of 1 MiB keys froze the list)
     actionable(li, () => { if (box.querySelector('.stale')) { tell('the document changed since — run it again'); return; } tree.select(m.parts || parsePath(m.path)); }); // (its path another value since: [{..},{..}] with one put in front)
     box.append(li);
   }
@@ -3079,7 +3083,7 @@ window.addEventListener('keydown', (e) => {
     if (escMenu) return;
     // (the innermost first: Help over a panel closes alone, the focus back to
     // what opened it -- one Escape closed both, the focus to the tree)
-    if (!$('helpbox').hidden) { closePanel('helpbox'); return; }
+    if (!$('helpbox').hidden) { closePanel('helpbox'); { const d = [...document.querySelectorAll('.panel.dialog')].find((x) => !x.hidden); if (d && !d.contains(document.activeElement)) (d.querySelector('input:not([readonly]), textarea:not([readonly]), button:not(.x)') || d).focus(); } return; } // (a dialog under Help: the focus back in it, not on the toolbar outside it)
     const inPanel = Object.keys(PANEL_BUTTON).find((id) => $(id).contains(document.activeElement));
     if (loadStoppable && loadDone && !inPanel && !Object.keys(PANEL_BUTTON).some((id) => !$(id).hidden)) { /* (panels open: closed first, as before; the next Escape stops) */ worker.postMessage({ cmd: 'abortFetch', why: 'stopped' }); loadStoppable = false; return; } // (a link fetching over an open document: stopped, as the start page's Stop does)
     // (a repair stops from outside the panels -- after a menu, Help, the

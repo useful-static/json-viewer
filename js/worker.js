@@ -1044,6 +1044,10 @@ const handle = async (e) => {
       let about = {};
       if (ysrc !== null) { let comments = false; if (e.data.notes && /(?:^|[ \t])#/m.test(ysrc)) { const Y = await loadYaml(); let prev = ''; for (const t of new Y.Lexer().lex(ysrc)) { if (t[0] === '#' && prev !== '\x1f') { comments = true; break; } prev = t; } } /* (asked by Export only -- jq's reads did it too; a '#' after a space or at a line's start only -- a URL's lexed 10 MB, 3.3 s; a block scalar's line, after the scalar mark, no comment) */ about = { documents: ylast?.documents ?? 1, comments }; }
       send({ id, text: flat(), ...about });
+    } else if (cmd === 'yamlClean') {
+      // (the hint's "reads as YAML" proven: a first line alone hinted `items: [], other: {}` and JSON's tail, which as YAML had problems)
+      let ok = false; try { ok = !yamlDocument(await loadYaml(), e.data.text, MAX_TEXT).errors.some((x) => x.severity !== 'warning'); } catch { ok = false; }
+      send({ id, ok });
     } else if (cmd === 'yaml') {
       const text = compact ? (flat(), jsonToYamlC(compact)) : jsonToYaml(R());
       // (deep: read back as a file of it opens -- the page's "past 800 levels" guess said nothing for 790 objects

@@ -169,14 +169,16 @@ button.selpath:hover { text-decoration: underline; }
 @media (max-width: 600px) { .statusbar { flex-wrap: wrap; row-gap: 2px; } .selpath { flex: 1 1 100%; } .status { margin-left: 0; } }
 
 .lint { border-bottom: 1px solid var(--line); background: var(--pane); max-height: min(160px, 25vh); overflow: auto; } /* (at 400% zoom 160 px of 208 left the code 0 high) */
-.lint.editing { height: clamp(44px, 15vh, 76px); max-height: none; } /* (15vh: at 400% zoom 25vh left the code two lines; 44px: one problem's row whole) */ /* (editing: one height, three rows -- each problem's row moved the text as it was typed) */
+.lint.editing { height: clamp(min(44px, 12vh), 15vh, 76px); max-height: none; } /* (15vh: at 400% zoom 25vh left the code two lines; 44px: one problem's row whole) */ /* (editing: one height, three rows -- each problem's row moved the text as it was typed) */
 .lint ul { margin: 0; padding: 6px 12px; list-style: none; }
 .lint li { cursor: pointer; padding: 2px 0; font-size: 13px; }
 .lint-error { color: var(--err); } .lint-warning { color: var(--warn); }
 .lint-note { color: var(--muted, inherit); font-style: italic; }
 
 .panel { position: fixed; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); z-index: 20; }
-.panel:not(.dialog) { z-index: 19; } /* (under the toolbar, z 20: the Search panel, later in the page, covered More's items -- a click on Table hit a result) */
+.panel:not(.dialog) { z-index: 19; }
+#helpbox { z-index: 21; } /* (Help over Schema or Diff: it came first in the page, drawn under them while it held the focus) */
+.code, .tree, .statusbar, #selpath, .results { direction: ltr; } /* (code and paths left to right on a page set rtl -- a translator, an extension: the JSON read `} :"path"`, the markers <U+202E> turned) */ /* (under the toolbar, z 20: the Search panel, later in the page, covered More's items -- a click on Table hit a result) */
 .panelhead { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .x { border: none; background: none; font-size: 18px; line-height: 1; padding: 2px 6px; min-width: 24px; min-height: 24px; } /* (27x22: under the 24x24 of WCAG 2.5.8) */
 .search { top: 56px; right: 16px; width: 380px; max-width: calc(100vw - 32px); display: flex; flex-direction: column; max-height: 70vh;
