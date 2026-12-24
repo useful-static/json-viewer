@@ -511,7 +511,7 @@ export function atOffsetC(c, offset) {
   // (a YAML document: its YAML positions, c.src; the values an alias expands
   // to all have the alias's range, so the walk stops at the alias)
   const S = c.src ? c.src.start : c.start, E = c.src ? c.src.end : c.end, K = c.src ? c.src.key : c.keyStart;
-  if (offset < S[0] || offset >= E[0]) return null;
+  if (offset < S[0] || offset > E[0]) return null; // (its end too: a caret after a root scalar, or a YAML's last value, is at it)
   let id = 0;
   const parts = [];
   for (;;) {

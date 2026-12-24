@@ -96,7 +96,7 @@ export function locate(root, parts) {
 // atOffset: binary-search descent (children are in source order). Returns the
 // deepest node containing the offset, with its path.
 export function atOffset(root, offset) {
-  if (!root || offset < root.start || offset >= root.end) return null;
+  if (!root || offset < root.start || offset > root.end) return null; // (its end too, as a member's)
   let node = root;
   const parts = [];
   for (;;) {

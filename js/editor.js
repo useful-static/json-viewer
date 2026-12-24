@@ -223,7 +223,10 @@ export async function createEditor(container, opts = {}) {
       // (the caret moved by a click or a key: the page selects the node there)
       if (!u.docChanged && u.selectionSet && !suppress && opts.onCaret && u.transactions.some((tr) => tr.isUserEvent('select'))) opts.onCaret();
       if (!u.docChanged || suppress) return;
-      bigRedo = []; // (an edit after an Undo: no Redo, as the editor's own)
+      // (an edit after an Undo: no Redo, as the editor's own -- but not the editor's
+      // own undo or redo: undoing the typing in a state put back emptied it, the
+      // Minify and the Format after it no longer redone)
+      if (!u.transactions.some((tr) => tr.isUserEvent('undo') || tr.isUserEvent('redo'))) bigRedo = [];
       pending = pending ? pending.compose(u.changes) : u.changes;
       // (not mid-composition: an IME's uncommitted "にほ" was parsed; at its end, once)
       if (opts.onChange) { if (u.view.composing) composeWaiting = true; else opts.onChange(); }

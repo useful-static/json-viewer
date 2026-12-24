@@ -52,7 +52,7 @@ test('locate returns ancestors with indices and sizes', () => {
 
 // independent linear reference for the offset lookup
 function linearAt(root, offset) {
-  if (!root || offset < root.start || offset >= root.end) return null;
+  if (!root || offset < root.start || offset > root.end) return null;
   let node = root; const parts = [];
   for (;;) {
     if (node.type === 'object') {
@@ -72,7 +72,7 @@ function linearAt(root, offset) {
 }
 
 test('atOffset binary search matches the linear reference at every offset', () => {
-  for (let off = 0; off < doc.length; off++) {
+  for (let off = 0; off <= doc.length; off++) {
     const lin = linearAt(r.root, off);
     const bin = atOffset(r.root, off);
     if (lin === null) { assert.equal(bin, null, 'off ' + off); continue; }
@@ -81,7 +81,7 @@ test('atOffset binary search matches the linear reference at every offset', () =
     assert.equal(formatPath(bin.parts), formatPath(lin.parts), 'path off ' + off);
   }
   assert.equal(atOffset(r.root, -1), null);
-  assert.equal(atOffset(r.root, doc.length), null);
+  assert.equal(atOffset(r.root, doc.length + 1), null);
 });
 
 test('atOffset on a wide array is logarithmic and correct at the far end', () => {
