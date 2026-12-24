@@ -1113,7 +1113,7 @@ function openFile(file) {
   const csv = !yaml && (csvDelimiterOfName(nm) || /^text\/(csv|tab-separated-values)$/i.test(file.type));
   // (a name that says nothing of its kind -- no extension, .txt: its text tells, as a paste's)
   const sniff = !yaml && !csv && !/\.(json|jsonc|json5|geojson)$/i.test(nm);
-  loadBytes({ file, yaml, csv, sniff }, { name: file.name }, (err) => (/^(YAML|CSV|JSON Lines|not a text file)|too large|gzip|could not be loaded/.test(err.message) ? err.message : 'could not read the file'))
+  loadBytes({ file, yaml, csv, sniff }, { name: file.name }, (err) => (/^(YAML|CSV|TSV|JSON Lines|not a text file)|too large|gzip|could not be loaded/.test(err.message) ? err.message : 'could not read the file'))
     .then((ok) => { if (ok) pageUrl(null); });
 }
 // selectPath: ?path=, the node to select once it is open
@@ -1156,7 +1156,7 @@ function loadUrl(url, selectPath = null, fromLink = false) {
     scrubPassword(abs); // (refused, a password in it: kept in the address bar and history -- taken out)
     if (err.message === 'stopped') { hideTell(FETCHING); tell('stopped — nothing was opened'); return ''; } // (Stop pressed: no failure card)
     if (/^not a text file/.test(err.message) && !state.rootDesc) { $('empty').hidden = false; $('urlwarn').hidden = false; $('urlwarn').textContent = `could not open ${abs}: ${err.message}`; hideTell(FETCHING); return ''; } // (on the start page's card, as a 404 is: a 10 s toast over an empty page, then nothing)
-    if (/^(YAML|CSV|JSON Lines|not a text file)/.test(err.message)) return err.message;
+    if (/^(YAML|CSV|TSV|JSON Lines|not a text file)/.test(err.message)) return err.message; // (TSV: its own word for its limit -- "could not read the file" said in its place)
     // A blocked read stays on the empty card. The status line hides after 4 s.
     // (a document open: asked for over it, it stays, and the failure is said;
     // Back to this address, it was another entry's -- the card alone, as the

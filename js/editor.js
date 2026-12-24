@@ -183,6 +183,11 @@ export async function createEditor(container, opts = {}) {
   // first no more than 32M characters kept in all: three 18 MB texts held 426 MB)
   const BIG_KEEP = 3, BIG_KEEP_CHARS = 32 * 1048576;
   let bigUndo = [], bigRedo = [];
+  // (the editor's own redo steps counted -- undos less redos since its last edit --
+  // and, in a state put back, how many it held when kept: those are a branch
+  // the big step left behind, Z typed and undone before a Minify -- redone, the
+  // big redo after them would drop Z)
+  let redoN = 0, redoFloor = 0;
   const hasLongLine = (t) => { for (let i = 0; i < t.length;) { const j = t.indexOf('\n', i); const e = j < 0 ? t.length : j; if (e - i > LONG_LINE) return true; i = e + 1; } return false; };
   const langExt = () => (plain ? [] : language === 'yaml' ? [yaml(), yamlScalars] : json());
   const label = () => EditorView.contentAttributes.of({ 'aria-label': (language === 'yaml' ? 'YAML' : 'JSON') + ' source editor', spellcheck: 'false' });
@@ -226,7 +231,9 @@ export async function createEditor(container, opts = {}) {
       // (an edit after an Undo: no Redo, as the editor's own -- but not the editor's
       // own undo or redo: undoing the typing in a state put back emptied it, the
       // Minify and the Format after it no longer redone)
-      if (!u.transactions.some((tr) => tr.isUserEvent('undo') || tr.isUserEvent('redo'))) bigRedo = [];
+      if (u.transactions.some((tr) => tr.isUserEvent('redo'))) { if (redoN <= redoFloor) { bigRedo = []; redoFloor = 0; } redoN = Math.max(0, redoN - 1); }
+      else if (u.transactions.some((tr) => tr.isUserEvent('undo'))) redoN++;
+      else { bigRedo = []; redoN = 0; redoFloor = 0; }
       pending = pending ? pending.compose(u.changes) : u.changes;
       // (not mid-composition: an IME's uncommitted "にほ" was parsed; at its end, once)
       if (opts.onChange) { if (u.view.composing) composeWaiting = true; else opts.onChange(); }
@@ -298,7 +305,7 @@ export async function createEditor(container, opts = {}) {
     // (the state itself kept, its history with it: an Undo of the step goes
     // back to it, and on through what was typed before -- an 18 MB Minify
     // undone stopped there, the typing before it out of reach)
-    const was = { doc: st.doc, anchor: st.selection.main.anchor, head, offset, state: st };
+    const was = { doc: st.doc, anchor: st.selection.main.anchor, head, offset, state: st, redoN, floor: keep === null ? redoN : redoFloor }; // (floor: a big step leaves all of its redo branch behind; a swap keeps the floor it had)
     const panel = view.dom.querySelector('.cm-search');
     // (every field of the find box: the replace text and the case, regexp and
     // word toggles were lost, the query alone kept)
@@ -312,9 +319,9 @@ export async function createEditor(container, opts = {}) {
     const p = isPlain(doc.toString()); plain = p;
     if (keep && keep.state && keep.state.doc === doc) {
       // (its settings as they are now: it may have been kept read-only, mid-step)
-      view.setState(keep.state);
+      view.setState(keep.state); redoN = keep.redoN || 0; redoFloor = keep.floor || 0;
       view.dispatch({ effects: [lockC.reconfigure([]), lang.reconfigure(langExt()), labelC.reconfigure(label())] });
-    } else view.setState(EditorState.create({ doc, selection: sel, extensions: extensions() }));
+    } else { view.setState(EditorState.create({ doc, selection: sel, extensions: extensions() })); redoN = 0; redoFloor = 0; }
     const off = keep ? keep.offset : offset;
     const place = () => { view.scrollDOM.scrollTop = Math.max(0, view.lineBlockAt(sel.head).top - off); };
     place(); requestAnimationFrame(place); // (again once measured: the first is on estimated heights)
@@ -385,7 +392,7 @@ export async function createEditor(container, opts = {}) {
       try {
         if (undoable && (doc.length > BIG_STEP || view.state.doc.length > BIG_STEP)) bigStep(doc);
         else if (undoable) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc }, userEvent: 'format' });
-        else { bigUndo = []; bigRedo = []; view.setState(EditorState.create({ doc, extensions: extensions() })); }
+        else { bigUndo = []; bigRedo = []; redoN = 0; redoFloor = 0; view.setState(EditorState.create({ doc, extensions: extensions() })); }
       } finally { suppress = false; filling = false; pending = null; if (undoable) lock(false); }
       mark('jp:edit-fill-view');
       if (wantDiags) { applyDiags(wantDiags); wantDiags = null; }

@@ -146,7 +146,7 @@ export function csvToJson(text, delim, pipe = false, max = Infinity) {
       line += (i ? ', ' : '') + (keys[i] ?? extra(i)) + ': ' + cellJSON(row[i]);
     }
     out.push(line); size += line.length;
-    if (size > max) over = true;
+    if (size + 4 > max) over = true; // (with the closing "}\n]\n": 1-4 over was refused the old way)
   };
   eachRow(text, delim, (row) => {
     if (!keys) {
@@ -167,7 +167,7 @@ export function csvToJson(text, delim, pipe = false, max = Infinity) {
     emit(row);
     return !over;
   });
-  if (over) return { over: true, rows, size };
+  if (over) return { over: true, rows, size, delim };
   // (what was made of it, said: a header renamed, a column the header has
   // not, a cell of JSON text read as its value -- "2 rows, 4 columns" said none)
   const notes = { renamed, extraCols, jsonCells, shortRows, numHeader };
