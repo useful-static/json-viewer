@@ -87,9 +87,16 @@ test('jsonishFixes: unknown escapes kept, # comments out, JSON5 numbers, raw con
   // (# comments: only asked for -- the worker asks when nothing else repairs -- and never a cut holding a ")
   assert.equal(fx('# top\n{"a":1}'), '# top\n{"a":1}');
   assert.equal(jsonishFixes('# top\n{"a":1}', true).text, '\n{"a":1}');
-  assert.deepEqual(JSON.parse(jsonrepair(jsonishFixes('{"a":1, # c\n"b":2}', true).text)), { a: 1, b: 2 });
-  for (const s of ['{"a": "it"s", "b": "x # y"}', '{"a": "5" tall", "b": "x # y", "c": 3}', '["a # b"," [["a # b", 1e5]]]']) assert.equal(jsonishFixes(s, true).hash, 0, s);
+  assert.deepEqual(JSON.parse(jsonrepair(jsonishFixes('{"a":1, # c\n"b":2}', 2).text)), { a: 1, b: 2 });
+  for (const s of ['{"a": "it"s", "b": "x # y"}', '{"a": "5" tall", "b": "x # y", "c": 3}', '["a # b"," [["a # b", 1e5]]]']) assert.equal(jsonishFixes(s, 2).hash, 0, s);
   assert.equal(fx('["x", -.5"]'), '["x", -.5"]'); // (a stray quote's string: no whole token)
+  // (a line's first # its comment, a " in it too -- a line commented out; after a word, a value's)
+  assert.equal(jsonishFixes('{\n  "a": 1,\n  # "b": 2\n}', 1).text, '{\n  "a": 1,\n  \n}');
+  assert.equal(jsonishFixes('[\n  1, # one\n  2 # two\n]', 1).hash, 0);
+  assert.equal(jsonishFixes('[# -1.5e-3, -0.5]', 1).hash, 0);
+  assert.equal(jsonishFixes('[\n  1, # one\n  2 # two\n]', 2).text, '[\n  1, \n  2 \n]');
+  assert.equal(jsonishFixes('{note: see # below, n: 1}', 1).hash, 0);
+  assert.deepEqual(JSON.parse(jsonrepair(fx('[.5// c\n, 1]'))), [0.5, 1]);
   assert.equal(fx('{c: +Infinity, d: +1, e: .5, f: -.5}'), '{c: Infinity, d: 1, e: 0.5, f: -0.5}');
   assert.equal(fx('.5'), '0.5');
   assert.equal(fx('{"a":"a\u0001b"}'), '{"a":"a\\u0001b"}');

@@ -1110,7 +1110,9 @@ const handle = async (e) => {
         // (JSON Lines and CSV read as a load reads them: a file against
         // itself said "1 change ~ $: [2] → {1}")
         const oname = otherName; // (a .csv as CSV, as opening it reads it, whatever it holds)
-        const conv = await convertIn({ jsonl: true, csv: /\.(csv|tsv)$/i.test(oname) ? (/\.tsv$/i.test(oname) ? '\t' : true) : !startsAsJson(otherText) && looksLikeCsv(otherText) }, otherText);
+        // (a file named JSON read as JSON, and a .csv of JSON as JSON Lines, as opening it does: a .json of "a,b" lines was compared as CSV, one opened shows its problems)
+        const jsonName = /\.(json|geojson|jsonc|json5)$/i.test(oname), csvName = /\.(csv|tsv)$/i.test(oname) && !(startsAsJson(otherText) && jsonish(otherText));
+        const conv = await convertIn({ jsonl: !jsonName, csv: jsonName ? false : csvName ? (/\.tsv$/i.test(oname) ? '\t' : true) : !/\.(csv|tsv)$/i.test(oname) && !startsAsJson(otherText) && looksLikeCsv(otherText) }, otherText);
         const ot = conv ? conv.text : otherText; if (conv && conv.from) otherAs = conv.from.kind;
         try { const oc = parseFast(ot); otherPlain = plainC(oc, 0, true); if (oc.dups && oc.dups.length) otherDup = oc.dups[0][1]; }
         catch (err) {

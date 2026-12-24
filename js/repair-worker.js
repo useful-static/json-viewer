@@ -122,15 +122,20 @@ export function stripStrayBom(text) {
 //   \q, \x41 -- doubled: the repairer dropped it, "x\qy" became "xqy" unsaid;
 //   a raw control character (but tab and line ends, which it escapes) as
 //   \u00XX: "a\u0001b" written raw failed, "Invalid character";
-// - with hash, and only when the text will not repair otherwise: a # comment --
-//   # then a space or the line's end, after a line start, [ { , or a space,
-//   its line holding no " -- taken out: "{"a":1, # c" failed. Not first: a
-//   stray " turns this scan inside out, and "x # y" in a string was cut to
-//   the line's end, the rest of the document with it; "see # below" a value's;
+// - a # comment -- # then a space or the line's end -- taken out to its line's
+//   end: hashes 1, one first on its line ("  # \"b\": 2", a line commented
+//   out; "# top" above a document became ["# top", {...}], unsaid); hashes 2,
+//   when nothing else repairs or the text has comment lines, after [ { , or a
+//   space too ("{"a":1 # c"), holding no ". Not those first -- "see # below"
+//   is a value's, "[# -1.5e-3, -0.5]" lost the line -- and none holding a "
+//   but a line's own: a
+//   stray " turns this scan inside out, and "x # y" in a string was cut with
+//   the rest of the document (a line's first # is no string's: JSON's do not
+//   span lines);
 // - JSON5's numbers -- +1, .5, -.5, +Infinity -- as JSON's: each failed, or
 //   ".5" was kept as it is, still a problem -- a whole token only, its end a
 //   , ] } or space ("-.5\"" is a string's, cut by a stray quote).
-export function jsonishFixes(text, hashes = false) {
+export function jsonishFixes(text, hashes = 0) {
   let out = '', i = 0, last = 0, esc = 0, hash = 0, other = 0; const len = text.length;
   const put = (from, to, s) => { out += text.slice(last, from) + s; last = to; };
   let start = true; // (at a value's start: after [ { , : ( or a line start)
@@ -153,12 +158,14 @@ export function jsonishFixes(text, hashes = false) {
     if (CLOSE[c]) { const q = CLOSE[c]; let j = i + 1; for (; j < len && !q.includes(text[j]); j++) if (text[j] === '\\') j++; if (j < len || c === '`') { i = j + 1; start = false; continue; } }
     if (c === '/' && text[i + 1] === '/') { const e = text.indexOf('\n', i); i = e < 0 ? len : e; continue; }
     if (c === '/' && text[i + 1] === '*') { const e = text.indexOf('*/', i + 2); i = e < 0 ? len : e + 2; continue; }
-    if (hashes && c === '#' && (i === 0 || /[\s[{,]/.test(text[i - 1])) && (i + 1 >= len || /[ \t\r\n]/.test(text[i + 1]))) {
+    if (hashes && c === '#' && (i + 1 >= len || /[ \t\r\n]/.test(text[i + 1]))) {
+      let b = i - 1; while (b >= 0 && (text[b] === ' ' || text[b] === '\t')) b--;
+      const first = b < 0 || text[b] === '\n' || text[b] === '\r', lead = first || '[{,'.includes(text[b]);
       let e = text.indexOf('\n', i); if (e < 0) e = len; if (text[e - 1] === '\r') e--;
-      if (!text.slice(i, e).includes('"')) { put(i, e, ''); hash++; i = e; continue; }
+      if (first || (hashes > 1 && (lead || b < i - 1) && !text.slice(i, e).includes('"'))) { put(i, e, ''); hash++; i = e; continue; }
     }
     if (start && (c === '+' || c === '-' || c === '.')) {
-      const m = /^([-+]?)(\.\d|Infinity\b|\d)/.exec(text.slice(i, i + 10)), tok = /^[-+]?(?:Infinity|[\d.]+(?:[eE][-+]?\d+)?)(?=$|[\s,\]}])/.test(text.slice(i, i + 400));
+      const m = /^([-+]?)(\.\d|Infinity\b|\d)/.exec(text.slice(i, i + 10)), tok = /^[-+]?(?:Infinity|[\d.]+(?:[eE][-+]?\d+)?)(?=$|[\s,\]})/;])/.test(text.slice(i, i + 400)); // (a comment or a call's ) after it too: [.5// c, cb(+1))
       if (m && tok && (m[1] === '+' || m[2][0] === '.')) {
         const sign = m[1] === '-' ? '-' : '', at = i + m[1].length;
         put(i, at, sign + (text[at] === '.' ? '0' : '')); other++;
@@ -217,11 +224,14 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     // (a byte order mark inside the text, outside any string -- two files joined: "Object key expected" was all Repair said)
     // (tried only when the text as it is will not repair: a BOM in a single-quoted string is a value's -- taken out first, it changed -- and the failure said is the text's own, at its own columns)
     let bom = 0, hex = 0;
-    // (the fixes that keep every character's meaning first; # comments taken out only when nothing else repairs -- the failure said is the text's own)
+    // (the fixes first -- with a line's own # comments where a document is left, [ or {: "# Title" over text is markdown's, kept; then the text as it was; then every # comment, when nothing else repairs -- the failure said is the text's own)
     const run = (t0) => {
-      const f = jsonishFixes(t0); if (f.changed) { try { return [...run1(f.text), f]; } catch { /* the text as it was */ } }
+      let f = jsonishFixes(t0, 1); if (f.hash && !/[[{]/.test(f.text)) f = jsonishFixes(t0);
+      if (f.changed) { try { return [...run1(f.text), f]; } catch { /* the text as it was */ } }
+      // (a text with comment lines: a # after a value on its line one too -- [1, # one\n2 # two] became [1, 2, "# two"], unsaid)
+      if (f.hash) { const g = jsonishFixes(t0, 2); try { return [...run1(g.text), g]; } catch { /* the text as it was */ } }
       try { return [...run1(t0), null]; } catch (err) {
-        const g = jsonishFixes(t0, true); if (g.hash) { try { return [...run1(g.text), g]; } catch { /* its own failure, not this one's */ } }
+        const g = jsonishFixes(t0, 2); if (g.hash) { try { return [...run1(g.text), g]; } catch { /* its own failure, not this one's */ } }
         throw err;
       }
     };

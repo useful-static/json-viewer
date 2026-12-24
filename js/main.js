@@ -1891,7 +1891,7 @@ async function runSearch(q) {
     { const fp = jsonPath(m.parts); li.querySelector('.sr-path').textContent = (fp.length > 200 ? '…' + tail(fp, 199) : fp) + (nth ? /* (a 3000-character key: a 419 px row) */ ` (#${nth + 1} of this key)` : ''); if (fp.length > 200) li.title = fp; } /* (cut from the start, as the path bar is: a 1000-deep path hid its leaf) */ // (1 MiB keys: 1.2 s laying the list out)
     li.querySelector('.sr-kind').textContent = m.kind;
     li.querySelector('.sr-prev').textContent = m.kind === 'key' && /^[\s⇥⏎]|[\s⇥⏎]$/.test(m.preview) ? `"${m.preview}"` : m.preview; // (" lead" quoted, as the tree's and graph's keys) // (shown as the tree shows it, by matchPreview: a U+202E turned it around)
-    li.addEventListener('click', () => { if (box.dataset.stale) { tell('the document changed — searching again'); return; } tree.select(m.parts); }); // (a row of the text before an edit selected another node)
+    li.addEventListener('click', () => { if (box.dataset.stale) { tell('the document changed — searching again'); return; } showFrom('search', m.parts); }); /* (as Diff's and Validate's: at 320 px the node stayed under the panel) */ // (a row of the text before an edit selected another node)
     return li;
   }));
   if (!res.matches.length) {
@@ -2935,6 +2935,8 @@ $('tree').addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'c' && isNodeSelection(String(getSelection())) && copyNode()) e.preventDefault();
 });
 // ('search' too: Esc in a type=search box empties it with no input event -- its old rows stood under the empty box)
+// (Escape closes the panel, the query kept, as × does: the box's own Escape emptied it first, and its list with it)
+$('searchinput').addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing) e.preventDefault(); });
 for (const ev of ['input', 'search']) $('searchinput').addEventListener(ev, (e) => { clearTimeout(searchTimer); searchTimer = setTimeout(() => runSearch(e.target.value.trim()), 120); });
 listKeys($('searchinput'), $('searchresults'), {
   // Enter before the debounced search ran: search the box's text now, then pick
