@@ -188,14 +188,15 @@ function basic(p) {
     return (v, ctx) => !f(v, ctx);
   }
   if (p.s[p.i] === '(') return paren(p);
-  const a = operand(p);
+  // (a wrong operand said where it begins, as a function's argument is -- it was said after the right one)
+  const a0 = p.i, a = operand(p);
   ws(p);
   const op = OPS.find((o) => p.s.startsWith(o, p.i));
   if (!op && (p.s[p.i] === '=' || p.s.startsWith('=~', p.i))) fail(p, p.s[p.i + 1] === '~' ? 'match(@.x, \'regex\') or search(...) for a regular expression (no =~)' : '"==" to compare (a single "=" is no operator)');
-  if (!op) return asTest(p, a);
+  if (!op) { const e = p.i; p.i = a0; const f = asTest(p, a); p.i = e; return f; }
   p.i += op.length; ws(p);
-  const b = operand(p);
-  const fa = comparable(p, a), fb = comparable(p, b);
+  const b0 = p.i, b = operand(p), end = p.i;
+  p.i = a0; const fa = comparable(p, a); p.i = b0; const fb = comparable(p, b); p.i = end;
   return (v, ctx) => compare(fa(v, ctx), op, fb(v, ctx), ctx);
 }
 function paren(p) {

@@ -71,4 +71,8 @@ test('JSONPath query: a wrong function argument is said where it begins, not aft
   assert.throws(() => query({ a: [] }, '$.a[?length(@.*) > 1]'), /at character 13$/);
   assert.throws(() => query({ a: [] }, '$[?count(1) == 1]'), /count\(\) takes a query at character 10$/);
   assert.throws(() => query({ a: [] }, '$[?count(@.a, @.b) == 1]'), /takes 1 argument at character 4$/);
+  // (a comparison's operands too: at the wrong one's start, not after the right one)
+  assert.throws(() => query({ a: [] }, '$.a[?@.* > 1]'), /at character 6$/);
+  assert.throws(() => query({ a: [] }, '$.a[?length(@.a) > @.*]'), /at character 20$/);
+  assert.doesNotThrow(() => query({ a: [{ b: 2, c: 1 }] }, '$.a[?@.b > 1 && @.c]'));
 });

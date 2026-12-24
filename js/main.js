@@ -227,6 +227,7 @@ async function flushOnce() {
 // typing on its next DOM flush); a load that fails leaves the old text in
 // the editor, which then goes over whole.
 let loading = 0, loadGen = 0, droppedEdits = false;
+const WAIT_LOAD = 'wait for the document to load'; // (taken away when the load ends: it stood 10 s over the document loaded)
 // the worker's text the editor holds, by its version (worker.js send): an
 // edit is made against it
 let docVer = 0;
@@ -250,6 +251,7 @@ async function asLoad(fn) {
     if (!ok && pushFor === myGen) pushFor = 0; // (nothing replaced: no new entry)
     if (!ok) titleAfter = null; else setTimeout(titleNow, 0); // (a load no address follows: titled all the same)
     if (--loading === 0) {
+      hideTell(WAIT_LOAD);
       if (!ok) dropEdits();
       if (droppedEdits && !ok && code && code.isEditor && !code.isFilling()) {
         const t = code.getText();
@@ -304,7 +306,7 @@ async function toggleEdit(ev) {
     if (code && code.destroy) code.destroy(); // (the read-only view: its listeners on #code)
     $('code').replaceChildren();
     let ed;
-    try { ed = await createEditor($('code'), { language: state.kind, onChange: scheduleEdit, onCaret, onUndoPast: () => (preRepair ? (undoRepair(), true) : false), onMinify: () => doFormat(true) }); } finally { entering = false; }
+    try { ed = await createEditor($('code'), { language: state.kind, onChange: scheduleEdit, onCaret, onUndoPast: () => (preRepair ? (undoRepair(), true) : false), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } finally { entering = false; }
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); const keptEd = navigator.onLine === false && self.caches ? await caches.match(new URL('vendor/codemirror.mjs', location.href).href).catch(() => null) : null; /* (kept, and still failing: damaged -- "not kept" was untrue) */ tell(keptEd ? 'the editor\'s files kept for offline use did not run (damaged?) — online, a reload fetches them again; read-only here' : navigator.onLine === false ? 'the editor is not available offline — it was not kept from an online visit; read-only here' : 'the editor could not be loaded — try Edit again'); return; } // (fetch-deps.sh: the developer's words, not a visitor's)
     mark('jp:edit-created');
     // (a YAML past the limit opened while the editor loaded -- not asked for
@@ -1354,8 +1356,8 @@ async function formatOnce(minify) {
   await sendEdits(); // format the text as typed, and judge its errors, not the last pause's
   // (a load under way: hasError is still the old document's, and the worker
   // would format the new one -- a text with syntax errors, its values lost)
-  if (loading) { tell('wait for the document to load'); return; }
-  if (!state.rootDesc) return;
+  if (loading) { tell(WAIT_LOAD); return; }
+  if (!state.rootDesc) { if (state.hasError) tell(fixFirst()); return; } // (comments or white space only: no value, its problems listed -- said, not silence)
   if (state.hasError && !(!minify && yamlInfOnly())) { tell(fixFirst()); return; } // (a YAML .inf is valid YAML: formatted as YAML, kept -- it was refused, fixable only by changing the data)
   // (its parts, not its path: which of a repeated key is selected)
   const keepParts = state.selectedPath !== null ? state.selectedParts : null;
@@ -2791,7 +2793,7 @@ $('sharebtn').addEventListener('click', doShare);
 $('shareclose').addEventListener('click', () => closePanel('share'));
 $('csv').addEventListener('click', doCSV);
 $('yamlout').addEventListener('click', doExportYaml);
-const waitLoad = () => { if (!loading || state.rootDesc) return false; tell('wait for the document to load'); return true; }; // (a load running, nothing shown yet: not "no document open")
+const waitLoad = () => { if (state.rootDesc) return false; if (loading) { tell(WAIT_LOAD); return true; } if (state.len && state.hasError && !$('viewer').hidden) { tell('nothing to show — the document holds no value: see the problems listed'); return true; } return false; }; // (comments or white space only: an empty pane opened, unsaid) // (a load running, nothing shown yet: not "no document open")
 $('table').addEventListener('click', () => { if (state.tableView || (!waitLoad() && haveDoc())) toggleTable(); });
 $('insight').addEventListener('click', toggleInsight);
 $('insightclose').addEventListener('click', () => closePanel('insightpanel'));
