@@ -980,7 +980,7 @@ function caretNode(h, renamed = false) {
   // (the tree too, quietly -- the caret stays: the bar said $.bb, the tree had none selected and its keyboard row elsewhere)
   tree.select(np, { quiet: true }).catch(() => {});
   if (state.graphView && !graph.select(np)) refreshGraph(); // (not drawn: drawn again, with it -- as selectNode)
-  if (state.tableView) table.refresh(nearestArray(np)); // (the renamed array's: the old path read "Not an array")
+  if (state.tableView) { if (renamed) table.refresh(nearestArray(np)); tableTo(np); } // (the renamed array's: the old path read "Not an array") (its row marked, as a tree click marks it: the caret on item 2 left the last clicked row marked)
   if (!renamed && !$('insightpanel').hidden) updateInsight(np); // (a rename's: insightFollows reads it)
   saveView(); // (in the entry, as a tree click's: a reload went back to $)
 }
@@ -1046,7 +1046,7 @@ function renderLint() {
         tree.select(np, { quiet: true }).catch(() => {});
         if (state.graphView && !graph.select(np)) refreshGraph(); // (a problem far down the document: the graph stayed at the root, nothing marked)
         if (!$('insightpanel').hidden) updateInsight(np); // (Insight too: it kept the node before)
-        if (state.tableView) table.refresh(nearestArray(np));
+        if (state.tableView) tableTo(np);
       }, () => {});
       // (the editor focused, a caret at the problem: Enter on the item left the focus in the list; the
       // problem's character left selected, the next key typed replaced it -- [1,] became [1a])
