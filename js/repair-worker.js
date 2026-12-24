@@ -125,9 +125,9 @@ export function stripStrayBom(text) {
 // - with hashes, a # comment -- # then a space or the line's end -- taken out
 //   to its line's end: one first on its line, whatever it holds ("  # \"y\":
 //   \"2\"," a key commented out; a JSON string spans no line); one after [ { ,
-//   its cut not ending in a closer ("[# -1.5e-3, -0.5]"); one after a whole
-//   value (2, true, "x", ], }) and a space, its cut holding no JSON shape --
-//   a ", or ": or an odd number of " is a stray quote's string ("it"s 5 # y
+//   its cut not ending the text in a closer ("[# -1.5e-3, -0.5]"); one after
+//   a whole value (2, true, "x", ], }) and a space, its cut holding no JSON
+//   shape -- a ", ": or " and a closer is a stray quote's string ("it"s 5 # y
 //   z", "b": [1, 2]} lost "b"). Not after a word: "see # below" is a value's;
 // - JSON5's numbers -- +1, .5, -.5, +Infinity -- as JSON's: each failed, or
 //   ".5" was kept as it is, still a problem -- a whole token only, its end a
@@ -162,10 +162,11 @@ export function jsonishFixes(text, hashes = false) {
       let e = text.indexOf('\n', i); if (e < 0) e = len; if (text[e - 1] === '\r') e--;
       // (a line's own: always -- a key commented out, '# "y": "2",', is JSON's shape and a comment; a string spans no line.
       // After [ { , : no space needed but the cut not ending in a closer -- "[# -1.5e-3, -0.5]" lost the line. After a value
-      // and a space: not a cut holding JSON's shape -- a ", or ": or an odd number of " -- that is a stray quote's string,
+      // and a space: not a cut holding JSON's shape -- a ", or ": or a " and a closer -- that is a stray quote's string,
       // "it"s 5 # y z", "b": [1, 2]} lost "b"; a comment's own quotes, "# the \"a\" field", are words)
       const line = b < 0 || p === '\n' || p === '\r', cut = text.slice(i, e);
-      const ok = line || ('[{,'.includes(p) ? !/[\]}]\s*$/.test(cut) : b < i - 1 && !/"\s*[,:\]}]/.test(cut) && (cut.split('"').length - 1) % 2 === 0);
+      const ok = line || ('[{,'.includes(p) ? !(e === len && /[\]}]\s*$/.test(cut)) : b < i - 1 && (hashes === 2 || !/"\s*[,:\]}]/.test(cut))); // (hashes 2: when that will not repair, those too -- "# was \"a\", now \"b\"" is a comment's)
+      // (a closer at the text's end only: "# TODO: fix [3]" is a comment)
       if (after && ok) { put(i, e, ''); hash++; i = e; continue; }
     }
     if (start && (c === '+' || c === '-' || c === '.')) {
@@ -232,6 +233,7 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     const run = (t0) => {
       let f = jsonishFixes(t0, true); if (f.hash && !/^(?:\s|\/\/[^\n]*|\/\*[^]*?\*\/)*(?:[[{"\d-]|true\b|false\b|null\b)/.test(f.text.replace(/^\ufeff/, ''))) f = jsonishFixes(t0);
       if (f.changed) { try { return [...run1(f.text), f]; } catch { /* the text as it was */ } }
+      if (f.hash) { const g = jsonishFixes(t0, 2); if (g.hash > f.hash) { try { return [...run1(g.text), g]; } catch { /* the text as it was */ } } }
       return [...run1(t0), null];
     };
     const run1 = (t0) => { const hx = hexToDecimal(t0); if (hx.n) { try { const [o, d] = repairSideBySide(jsonrepair, hx.text); return [o, d, hx.n]; } catch { /* the text as it was */ } } const [o, d] = repairSideBySide(jsonrepair, t0); return [o, d, 0]; };

@@ -27,13 +27,15 @@ const INVIS = /(?! )(?!(?<=[^\s"])\p{Zs}(?=[^\s"]))(?!(?<=[\p{Extended_Pictograp
 // space but U+0020 escaped: three "a b" columns were shown)
 // (and alike but for a joiner or selector -- "ab" and "a\u200db", "東京" and "東\ufe01京":
 // every invisible character of theirs escaped)
-const INVIS_STRICT = /(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800\p{M}]/gu; // (\p{M} too: "é" composed and "e\u0301" were two é columns -- alike once composed)
+const INVIS_STRICT = /(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+// (a key not composed -- "e\u0301" beside "é" -- its marks too; a composed one's kept: a virama escaped broke "क्ष")
+const INVIS_STRICT_M = /(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800\p{M}]/gu;
 const clashes = (cols) => { const look = (c) => String(c).normalize('NFC').replace(/\r\n|[\r\n]/g, '\n').replace(/\p{Zs}/gu, ' ') /* (CR, LF, CRLF: each ⏎) */.replace(/[\u200c\u200d\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u180b-\u180f]/gu, ''), n = new Map(); for (const c of cols) n.set(look(c), (n.get(look(c)) || 0) + 1); return new Set(cols.filter((c) => n.get(look(c)) > 1)); };
 // (escaped where it is in the key, not in its JSON: "a\n\u00a0b" had its
 // space read beside the "n" of "\n", kept)
 const SHORT = { '\n': '\\n', '\t': '\\t', '\r': '\\r', '\b': '\\b', '\f': '\\f' }; // (as JSON writes them: "a\u0009b" for a tab)
 const quoted = (k, strict) => {
-  const re = strict ? INVIS_STRICT : INVIS;
+  const re = strict ? (k.normalize('NFC') !== k ? INVIS_STRICT_M : INVIS_STRICT) : INVIS;
   re.lastIndex = 0;
   if (!(k === '' || /^\s|\s$/.test(k) || re.test(k) || strict)) return k;
   // (a character the cells show their way -- a line break as ⏎, a hidden one as <U+…> -- left for
@@ -208,7 +210,11 @@ export function createTable(container, opts = {}) {
       const w = Math.round(Math.min(MAX_COL, cellMeasure(s) + PAD));
       if (w > colW[j]) { colW[j] = w; grew = true; }
     } }
-    if (grew) applyWidths();
+    if (!grew) return;
+    // (the cursor's cell in view stays so: PageDown into wider rows left it past the right edge)
+    const seen = cur.r >= 0 && colX && colX.length > cur.c + 1 && colX[cur.c] >= body.scrollLeft && colX[cur.c + 1] <= body.scrollLeft + body.clientWidth;
+    applyWidths();
+    if (seen) showCol(cur.c);
   }
   function applyWidths() {
     const widths = colW;
@@ -365,7 +371,7 @@ export function createTable(container, opts = {}) {
     // (setTarget starts it over at the top)
     refresh(p) {
       if (JSON.stringify(p) !== JSON.stringify(parts)) { this.setTarget(p); return; }
-      generation++; cache.clear();
+      generation++; cache.clear(); template = ''; colW = null; // (sized again: an edit's narrower values kept the old text's widths, 320 px for "b")
       fetchWindow(Math.floor(tall.top() / ROW_H / WINDOW) * WINDOW);
     },
     clear() { guess.hidden = true; cur = { r: -1, c: 0 }; generation++; parts = []; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; colW = null; note.hidden = true; container.setAttribute('role', 'grid'); head.replaceChildren(); layer.replaceChildren(); tall.size(0); },

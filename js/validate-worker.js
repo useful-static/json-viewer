@@ -106,6 +106,7 @@ function sameResource(base, id) {
 // subschema, capped. properties, items and the like move to other places:
 // a layered schema of 280 $defs was no fan-out, and was counted one.
 const FANOUT_CAP = 1e6;
+const MAX_ERRORS = 100000; // (the validator stops past it: memory, not a verdict -- one is enough to say invalid)
 export function refFanout(schema, cap = FANOUT_CAP) {
   const resOf = new Map(reachable(schema)), memo = new Map(), busy = new Set();
   const size = (o, res) => {
@@ -194,7 +195,11 @@ export async function runValidate(schemaText, doc, ready) {
   // double's remainder said it was not)
   // ("format" is an annotation in 2020-12, not checked -- the panel says so: validateFormats off,
   // as it was, without Ajv's "unknown format … ignored" in the console for each)
-  const ajv = new Ajv({ allErrors: true, strict: false, ownProperties: true, validateFormats: false });
+  // (errors capped where they are counted, in the validator's own code -- its code.process: a schema whose checks
+  // multiply -- allOf [$ref, $ref] down 30 levels, or down the document's own depth through properties -- kept every
+  // failing path's error, 2^30, and the tab died out of memory with the document; no count of the schema bounds it)
+  const capErrors = (src) => src.replace(/\berrors\+\+;/g, `errors++;if(errors>${MAX_ERRORS})throw {jpCap:vErrors};`).replace(/\berrors = vErrors\.length;/g, `errors = vErrors.length;if(errors>${MAX_ERRORS})throw {jpCap:vErrors};`);
+  const ajv = new Ajv({ allErrors: true, strict: false, ownProperties: true, validateFormats: false, code: { process: capErrors } });
   // (multipleOf exact, by the numbers' decimals: Ajv's multipleOfPrecision 12
   // let 3.0000000000001 be a multiple of 1, and 1e308 of 0.123456789; its own
   // remainder said 0.3 was no multiple of 0.1)
@@ -271,13 +276,13 @@ export async function runValidate(schemaText, doc, ready) {
   }
   if (ready) ready();
   // (no $ref in it: not a loop -- 50,000 properties on a flat document were said as one, or as the document's depth)
-  let valid; try { valid = validateFn(doc); } catch (err) { if (err instanceof RangeError && /call stack/i.test(err.message)) { const loop = refLoop(schema); if (loop) throw new Error(`the schema's "$ref" leads back to itself with nothing between (${loop}): it cannot be checked`); } if (err instanceof RangeError && /call stack/i.test(err.message) && !hasRef(schema)) throw new Error(depthOf(doc) < 1000 ? 'the schema is too large for the validator here (it ran out of stack checking it)' : 'the document nests too deeply for the validator here (it ran out of stack)'); if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the validator ran out of stack on this document — the schema refers to itself without end (a $ref to itself, with nothing to stop it), or the document nests too deeply for it' + recNote(schema)); throw err; } // ("Maximum call stack size exceeded" alone)
-  const all = validateFn.errors || [];
+  let valid, capped = null; try { valid = validateFn(doc); } catch (err) { if (!(err && Array.isArray(err.jpCap))) { if (err instanceof RangeError && /call stack/i.test(err.message)) { const loop = refLoop(schema); if (loop) throw new Error(`the schema's "$ref" leads back to itself with nothing between (${loop}): it cannot be checked`); } if (err instanceof RangeError && /call stack/i.test(err.message) && !hasRef(schema)) throw new Error(depthOf(doc) < 1000 ? 'the schema is too large for the validator here (it ran out of stack checking it)' : 'the document nests too deeply for the validator here (it ran out of stack)'); if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the validator ran out of stack on this document — the schema refers to itself without end (a $ref to itself, with nothing to stop it), or the document nests too deeply for it' + recNote(schema)); throw err; } valid = false; capped = err.jpCap; } // ("Maximum call stack size exceeded" alone)
+  const all = capped || validateFn.errors || [];
   const unknown = unknownKeywords(schema);
   // (what this validator reads wrong, said beside its verdict -- by the schema's keywords, not its text: a description reading "contains" flagged it)
   const dyn = subschemas(schema, false, (o) => typeof o.$dynamicRef === 'string');
   const unevC = subschemas(schema, false, (o) => Object.hasOwn(o, 'unevaluatedItems') && subschemas(o, false, (x) => Object.hasOwn(x, 'contains')));
-  return { dyn, unevC, valid, errors: shownErrors(all, doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
+  return { capped: !!capped, dyn, unevC, valid, errors: shownErrors(all, doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
 }
 
 // (a local $ref chain that comes back to where it began, nothing between: "#/$defs/a → #/$defs/a")
