@@ -1,5 +1,6 @@
 import { loadLib } from './lib-load.js';
 import { yamlScalarClass } from './code-view.js';
+let look = null; // (the editor's theme and highlighting: one for every editor -- the library is one)
 // (kept once by name, the last: main.js mark)
 const mark = (name) => { performance.clearMarks(name); performance.mark(name); };
 // json.place editor (M3): a CodeMirror 6 editor for the code pane, lazy-loaded
@@ -200,44 +201,9 @@ export async function createEditor(container, opts = {}) {
   // the typing after a Format would go elsewhere)
   const locked = [EditorState.readOnly.of(true)];
   const lock = (on) => view.dispatch({ effects: lockC.reconfigure(on ? locked : []) });
-  const extensions = () => [
-    // (Ctrl+Z past the editor's own history: the page's -- a document a jq
-    // Replace put in place of another comes back; the editor's binding took
-    // the key whether it undid anything or not)
-    ...(keymap ? [keymap.of([{ key: 'Mod-z', run: (v) => undo(v) || undoBig() || (opts.onUndoPast ? opts.onUndoPast() : false) }])] : []),
-    // (the page's keys, before basicSetup's: Ctrl+Shift+M opened its lint
-    // panel, not Minify; Ctrl+Shift+Z redid on Linux and Mac only -- Windows
-    // had Ctrl+Y alone, the help saying Ctrl+Shift+Z)
-    ...(keymap ? [keymap.of([{ key: 'Mod-Shift-z', run: (v) => redoAll(v) }, { key: 'Mod-y', run: (v) => redoAll(v) }, ...(opts.onMinify ? [{ key: 'Mod-Shift-m', run: () => (opts.onMinify(), true) }] : [])])] : []),
-    basicSetup,
-    lang.of(langExt()),
-    labelC.of(label()),
-    lockC.of([]),
-    lintGutter(),
-    bidiIso,
-    hidMarks,
-    EditorView.updateListener.of((u) => {
-      // (plain, and edited: the long line may be gone -- an undo of a Minify --
-      // asked again after a pause; it stayed plain until the next load)
-      // (and highlighted, grown past the cap -- a paste, an undo of a delete --
-      // made plain at once: 8 MB pasted into a 1.9 MB text stayed highlighted,
-      // 116 ms a key; a long line pasted, asked after the same pause)
-      const recheck = () => { const t = view.state.doc.toString(); const p = isPlain(t); if (p !== plain) { plain = p; view.dispatch({ effects: lang.reconfigure(langExt()) }); } };
-      if (u.docChanged && !plain && u.state.doc.length > HIGHLIGHT_MAX) { clearTimeout(plainTimer); plainTimer = setTimeout(recheck, 0); }
-      else if (u.docChanged && (plain || u.state.doc.length > LONG_LINE)) { clearTimeout(plainTimer); plainTimer = setTimeout(recheck, 500); }
-      // (the caret moved by a click or a key: the page selects the node there)
-      if (!u.docChanged && u.selectionSet && !suppress && opts.onCaret && u.transactions.some((tr) => tr.isUserEvent('select'))) opts.onCaret();
-      if (!u.docChanged || suppress) return;
-      // (an edit after an Undo: no Redo, as the editor's own -- but not the editor's
-      // own undo or redo: undoing the typing in a state put back emptied it, the
-      // Minify and the Format after it no longer redone)
-      if (u.transactions.some((tr) => tr.isUserEvent('redo'))) redoN = Math.max(0, redoN - 1);
-      else if (u.transactions.some((tr) => tr.isUserEvent('undo'))) redoN++;
-      else { bigRedo = []; redoN = 0; redoFloor = 0; }
-      pending = pending ? pending.compose(u.changes) : u.changes;
-      // (not mid-composition: an IME's uncommitted "にほ" was parsed; at its end, once)
-      if (opts.onChange) { if (u.view.composing) composeWaiting = true; else opts.onChange(); }
-    }),
+  // (made once for the page: each editor made its own -- a theme and a highlight
+  // style each a new set of CSS classes, never removed: 56 rules each Edit on)
+  look ??= [
     // the read-only view's look, from the page's CSS variables, so the editor
     // follows the theme (CodeMirror's defaults are light-only: a white gutter
     // and dark-on-light tokens on the dark page)
@@ -281,6 +247,46 @@ export async function createEditor(container, opts = {}) {
       '.cm-tooltip': { backgroundColor: 'var(--pane)', color: 'var(--fg)', border: '1px solid var(--line)' },
       '.cm-foldPlaceholder': { backgroundColor: 'var(--fill)', color: 'var(--muted)', border: '1px solid var(--line)' },
     }),
+  ];
+  const extensions = () => [
+    // (Ctrl+Z past the editor's own history: the page's -- a document a jq
+    // Replace put in place of another comes back; the editor's binding took
+    // the key whether it undid anything or not)
+    ...(keymap ? [keymap.of([{ key: 'Mod-z', run: (v) => undo(v) || undoBig() || (opts.onUndoPast ? opts.onUndoPast() : false) }])] : []),
+    // (the page's keys, before basicSetup's: Ctrl+Shift+M opened its lint
+    // panel, not Minify; Ctrl+Shift+Z redid on Linux and Mac only -- Windows
+    // had Ctrl+Y alone, the help saying Ctrl+Shift+Z)
+    ...(keymap ? [keymap.of([{ key: 'Mod-Shift-z', run: (v) => redoAll(v) }, { key: 'Mod-y', run: (v) => redoAll(v) }, ...(opts.onMinify ? [{ key: 'Mod-Shift-m', run: () => (opts.onMinify(), true) }] : [])])] : []),
+    basicSetup,
+    lang.of(langExt()),
+    labelC.of(label()),
+    lockC.of([]),
+    lintGutter(),
+    bidiIso,
+    hidMarks,
+    EditorView.updateListener.of((u) => {
+      // (plain, and edited: the long line may be gone -- an undo of a Minify --
+      // asked again after a pause; it stayed plain until the next load)
+      // (and highlighted, grown past the cap -- a paste, an undo of a delete --
+      // made plain at once: 8 MB pasted into a 1.9 MB text stayed highlighted,
+      // 116 ms a key; a long line pasted, asked after the same pause)
+      const recheck = () => { const t = view.state.doc.toString(); const p = isPlain(t); if (p !== plain) { plain = p; view.dispatch({ effects: lang.reconfigure(langExt()) }); } };
+      if (u.docChanged && !plain && u.state.doc.length > HIGHLIGHT_MAX) { clearTimeout(plainTimer); plainTimer = setTimeout(recheck, 0); }
+      else if (u.docChanged && (plain || u.state.doc.length > LONG_LINE)) { clearTimeout(plainTimer); plainTimer = setTimeout(recheck, 500); }
+      // (the caret moved by a click or a key: the page selects the node there)
+      if (!u.docChanged && u.selectionSet && !suppress && opts.onCaret && u.transactions.some((tr) => tr.isUserEvent('select'))) opts.onCaret();
+      if (!u.docChanged || suppress) return;
+      // (an edit after an Undo: no Redo, as the editor's own -- but not the editor's
+      // own undo or redo: undoing the typing in a state put back emptied it, the
+      // Minify and the Format after it no longer redone)
+      if (u.transactions.some((tr) => tr.isUserEvent('redo'))) redoN = Math.max(0, redoN - 1);
+      else if (u.transactions.some((tr) => tr.isUserEvent('undo'))) redoN++;
+      else { bigRedo = []; redoN = 0; redoFloor = 0; }
+      pending = pending ? pending.compose(u.changes) : u.changes;
+      // (not mid-composition: an IME's uncommitted "にほ" was parsed; at its end, once)
+      if (opts.onChange) { if (u.view.composing) composeWaiting = true; else opts.onChange(); }
+    }),
+    ...look,
   ];
   const view = new EditorView({ parent: container, state: EditorState.create({ doc: '', extensions: extensions() }) });
   // (its pane made shorter -- the Problems bar opened over it, a phone's keyboard --

@@ -423,10 +423,21 @@ test('yamlDocument: repeated keys are reported where the library reports them', 
   }
   assert.throws(() => formatYaml(Y, 'a: 1\na: 2\n'), /fix the problems/);
   // (a large map: no longer quadratic)
-  const big = Array.from({ length: 40000 }, (_, i) => `k${i}: ${i}`).join(', ');
-  const t0 = performance.now();
-  assert.equal(yamlDocument(Y, `{${big}, k7: 0}\n`, Infinity, { fast: false }).errors.length, 1);
-  assert.ok(performance.now() - t0 < 2000, `${Math.round(performance.now() - t0)} ms`);
+  // (by how its time grows -- 4x the keys, well under 16x the time -- not a
+  // fixed 2 s: a loaded test host took 2.2 s for the linear one; each the
+  // best of two, a pause in one run not read as growth)
+  const time = (n) => {
+    const big = Array.from({ length: n }, (_, i) => `k${i}: ${i}`).join(', ');
+    let best = Infinity;
+    for (let k = 0; k < 2; k++) {
+      const t0 = performance.now();
+      assert.equal(yamlDocument(Y, `{${big}, k7: 0}\n`, Infinity, { fast: false }).errors.length, 1);
+      best = Math.min(best, performance.now() - t0);
+    }
+    return best;
+  };
+  const small = time(10000), large = time(40000);
+  assert.ok(large < small * 9, `10,000 keys ${Math.round(small)} ms, 40,000 keys ${Math.round(large)} ms`);
 });
 
 test('yamlDocument: \\r\\n line ends on the fast path, as the library reads them', () => {

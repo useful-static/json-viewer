@@ -244,7 +244,7 @@ async function asLoad(fn) {
   hideOldTell();
   const nav = navLoad; navLoad = false;
   if (!nav) leaving();
-  dropEdits(); loading++; loadGen++;
+  dropEdits(); loading++; loadGen++; dropBigJq();
   const myGen = loadGen;
   let ok = false;
   try { ok = await fn(); } finally {
@@ -1833,7 +1833,7 @@ function newDoc() {
   worker.postMessage({ cmd: 'drop' });
   shownParts = null;
   if (loadDone) loadDone();
-  loadGen++; newGen++; transformSeq++; dropEdits(); if (jqStop) jqStop(); state.name = null; setPre(null); ranOn = null; state.orig = null; state.jsonlAs = null; // (a 20 MB text was held past New)
+  loadGen++; newGen++; transformSeq++; dropEdits(); if (jqStop) jqStop(); dropBigJq(); state.name = null; setPre(null); ranOn = null; state.orig = null; state.jsonlAs = null; // (a 20 MB text was held past New)
   searchSeq++; dropQueued(); clearTimeout(searchTimer); $('searchresults').replaceChildren(); $('searchresults').dataset.q = ''; $('searchinput').value = ''; $('search').hidden = true; // (the last document's matches -- its values -- were shown over New's empty page)
   $('schematext').value = ''; $('schematext').placeholder = SCHEMA_PH; $('validateerrors').replaceChildren(); $('transformresults').replaceChildren(); $('diffresults').replaceChildren(); diffBusy = 0; // (dropped with the panel: not said on a later load)
   setDiffOther(null); $('difftext').value = ''; // (the second document too: the next one was diffed against it, a pasted secret kept)
@@ -2392,6 +2392,10 @@ async function runJsonPath() {
 // the current run AND undoes its busy state at once, so a run replacing it
 // starts clean; the ended run then writes nothing.
 let jqWorker = null, jqSeq = 0, jqStop = null, transformSeq = 0;
+// (a jq worker that ran on a document over 1 MB ended when another opens: its
+// wasm memory never shrinks -- 86 MB held for the rest of the session, a 1 MB
+// document's runs after a 5 MB one's; idle, its next run starts it again)
+function dropBigJq() { if (jqWorker && jqWorker.big && !jqStop) { jqWorker.terminate(); jqWorker = null; } }
 // (a YAML document whose every error is of a value -- a repeated key, a .inf,
 // a map as a key, an alias JSON cannot hold -- read as the converter reads it;
 // a syntax error's guess ("c": null for "{c") refused, as JSON's is)
@@ -2472,6 +2476,7 @@ async function runJq(retried = null) {
   }
   else if (r.crashed) end();
   if (!r.stopped && (state.len > 8 << 20 || aborted || (r.out && r.out.length > 8 << 20))) end();
+  else if (state.len > 1 << 20) w.big = true;
   if (r.stopped) { if (!jqStop && lg0 === loadGen) { box.append(fineLi('jq: stopped')); announce('jq: stopped'); } return; }
   // (a JSONPath run since took the list: the later ask's -- the jq result,
   // or its error, dropped, not put under it)
