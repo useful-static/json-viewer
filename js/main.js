@@ -630,7 +630,7 @@ function applyParsed(res, text, opts = {}) {
     // be string" about a value fixed since, unmarked)
     for (const [id, words] of [['transformresults', 'the document changed since — run it again'], ['validateerrors', 'the document changed since — validate it again'], ['diffresults', 'the document changed since — compare it again']]) {
       const tb = $(id); if (!tb || !tb.children.length || tb.querySelector('.stale')) continue;
-      const li = fineLi(words); li.classList.add('stale'); tb.prepend(li); announce(li.textContent); // (each panel's, not only Transform's)
+      const li = fineLi(words); li.classList.add('stale'); tb.prepend(li); { const tl = $('tell'); if (tl.hidden || tl.textContent !== words) announce(words); } // (each panel's, not only Transform's; not again when Replace has just said it -- the edit's parse came after, said twice)
     }
   }
   // (Validate's list, the inferred schema and the Share link followed no
@@ -1956,7 +1956,7 @@ let announceTimer = null;
 const announcing = new Map();
 function announce(t, { key = null, ms = 60 } = {}) {
   const el = $('announce');
-  if (key == null && [...announcing.values()].includes(t)) return; // (one message said once: an edit's stale note and Replace's refusal joined as two)
+  if (key == null && [...announcing.values()].includes(t)) return; // (one message said once: an edit's stale note and Replace's refusal joined as two) // (one message said once: an edit's stale note and Replace's refusal joined as two)
   announcing.set(key ?? Symbol(), t);
   clearTimeout(announceTimer);
   announceTimer = setTimeout(() => { el.textContent = ''; const all = [...announcing.values()]; announcing.clear(); setTimeout(() => { el.textContent = all.join(' — '); }, 30); }, Math.max(ms, key ? ms : 60));
@@ -2118,7 +2118,7 @@ async function doCSV() {
   // (a BOM: Excel reads UTF-8 without one as its own code page -- Ünïcödé as
   // mojibake; and "ID" first read as SYLK. json.place drops it on import)
   const defusedNote = r.defused ? `saved as ${docBase()}.csv — ${r.defused.toLocaleString()} cell${r.defused === 1 ? '' : 's'} starting with = + - @, a tab or a carriage return ${r.defused === 1 ? 'has' : 'have'} a ' put first, so a spreadsheet does not run ${r.defused === 1 ? 'it' : 'them'} as a formula` : undefined;
-  const csvNote = state.hasError ? `${defusedNote || `saved as ${docBase()}.csv`} ${YAML_GUESS}` : defusedNote;
+  const csvNote = state.hasError ? `${defusedNote || `saved as ${docBase()}.csv`} (a value JSON cannot hold — .inf, .nan, an alias to no anchor — is an empty cell, a repeated key its last value)` : defusedNote; // ("null" said; the cell is empty)
   saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', docBase() + '.csv', csvNote, 8000); // (one message: two tells at once were said joined, "saved as x.csv — saved as x.csv — 6 cells…")
 }
 
@@ -2393,7 +2393,8 @@ async function runJq(retried = null) {
   // (the builtins only: strings and comments out, and not a key -- .env, {env: 1}, "env" were said)
   if (usesEnv(filter)) box.append(fineLi('env, $ENV and input_filename are stand-ins here: the page has no environment and no file name'));
   // (jq writes a number with an exponent its own way -- 1e5 as 1E+5 -- the same value, in the result and in a Replace, unsaid)
-  { const src = ranOn || '', ex = (text.slice(0, 1 << 20).match(/-?\b\d+(?:\.\d+)?E[+-]\d+\b/g) || []).slice(0, 200); if (ex.some((x) => !src.includes(x))) box.append(fineLi('numbers with an exponent are written as jq writes them (1e5 as 1E+5): the same values')); }
+  // (a number of the document's spelled another way -- not one jq computed, 1e300*10 --; numbers only, outside strings, and whole: "1E+5" in a string, raw text, and 1e5 beside a 21E+5 in the document were taken for it)
+  if (!raw) { const nums = (s) => new Set((s.slice(0, 1 << 20).replace(/"(?:[^"\\]|\\.)*"/g, '""').match(/-?(?<![\w.])\d+(?:\.\d+)?[eE][+-]?\d+/g) || []).slice(0, 2000)); const src = nums(ranOn || ''), out = nums(text), vals = new Set([...src].map(Number)); if ([...out].some((x) => !src.has(x) && vals.has(Number(x)))) box.append(fineLi('numbers with an exponent are written as jq writes them (1e5 as 1E+5): the same values')); }
   // (typed into while it ran: its result is of the text before -- said, as an
   // edit after it says)
   // (ranOn null: a Format meanwhile reset it)
