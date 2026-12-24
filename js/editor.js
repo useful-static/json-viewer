@@ -439,7 +439,8 @@ export async function createEditor(container, opts = {}) {
     scrollToOffset(off) { if (!filling) view.dispatch({ effects: EditorView.scrollIntoView(clamp(off), { y: 'center' }) }); },
     scrollTopTo(off) { if (!filling) view.dispatch({ effects: EditorView.scrollIntoView(clamp(off), { y: 'start' }) }); }, // (a line at the top, as it was)
     cursorOffset() { return view.state.selection.main.head; },
-    selectionFrom() { return view.state.selection.main.from; }, // (a node's selection starts at it; its end is past it)
+    selectionFrom() { return view.state.selection.main.from; },
+    selectionTo() { return view.state.selection.main.to; }, // (a node's selection starts at it; its end is past it)
     undo() { return undo(view) || undoBig(); }, // (false: nothing to undo)
     redo() { return redo(view) || redoBig(); },
     focus() { view.focus(); },

@@ -492,6 +492,18 @@ function showPath(parts) {
 }
 // (the last n characters, a surrogate pair not split)
 function tail(s, n) { let i = s.length - n; if (i > 0 && s.charCodeAt(i) >= 0xdc00 && s.charCodeAt(i) < 0xe000) i++; return s.slice(Math.max(0, i)); }
+// (the editor's caret, or its own selection, within the node selected --
+// kept across a Format, Minify or Repair: the node came back selected whole,
+// and the next key replaced it. A whole node selected -- a tree click -- is
+// left whole. Within a scalar, at the same place in it; in a container, at
+// its start, its text changed throughout)
+let pendingCaret = null;
+function caretInNode() {
+  if (!code || !code.isEditor || !code.selectionTo || !state.selectedDesc || !state.selectedParts.length) return null;
+  const d = state.selectedDesc, a = code.selectionFrom(), b = code.selectionTo();
+  if (a === d.start && b === d.end && a !== b) return null;
+  return { path: state.selectedPath, a: a - d.start, b: b - d.start, scalar: d.type !== 'object' && d.type !== 'array', until: Date.now() + 5000 };
+}
 function selectNode(parts, desc) {
   state.selectedPath = formatPath(parts);
   state.selectedParts = parts; state.selectedDesc = desc;
@@ -499,7 +511,9 @@ function selectNode(parts, desc) {
   // the root is the whole text: selected, it is a caret at its start, never
   // all of it (in the editor that was a whole-document selection after every
   // load, which the next keystroke replaced), and no highlight in the view
-  if (desc && parts.length) { if (code.selectAndScroll) code.selectAndScroll(desc.start, desc.end); else { code.selectRange(desc.start, desc.end); code.scrollToOffset(desc.start); } }
+  const pc = pendingCaret; pendingCaret = null;
+  if (desc && parts.length && pc && code.isEditor && pc.path === formatPath(parts) && Date.now() < pc.until) { const len = desc.end - desc.start, cl = (x) => (pc.scalar ? Math.max(0, Math.min(x, len)) : 0); code.selectRange(desc.start + cl(pc.a), desc.start + cl(pc.b)); code.scrollToOffset(desc.start + cl(pc.a)); }
+  else if (desc && parts.length) { if (code.selectAndScroll) code.selectAndScroll(desc.start, desc.end); else { code.selectRange(desc.start, desc.end); code.scrollToOffset(desc.start); } }
   else if (desc) { if (code.clearSelection) code.clearSelection(); else code.selectRange(desc.start, desc.start); }
   // (past the part of a long line shown: said where -- line 1 was marked, the node 19 MB along it, unsaid)
   // (once a line, not at each key: ten arrow moves were ten messages, each read out)
@@ -1361,6 +1375,7 @@ async function formatOnce(minify) {
   if (state.hasError && !(!minify && yamlInfOnly())) { tell(fixFirst()); return; } // (a YAML .inf is valid YAML: formatted as YAML, kept -- it was refused, fixable only by changing the data)
   // (its parts, not its path: which of a repeated key is selected)
   const keepParts = state.selectedPath !== null ? state.selectedParts : null;
+  pendingCaret = caretInNode();
   const what = minify ? 'minifying…' : 'formatting…';
   const gen = loadGen; // (a load since: the document is another -- not this Format's)
   // Typing while the worker formats is held in the editor (flushOnce): sent
@@ -2230,6 +2245,7 @@ async function doRepair() {
   const before = code.isEditor ? null : { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind, unsaved: docUnsaved() }; // (its line ends as it came)
   const sent0 = editsSent;
   if (state.kind === 'yaml') { tell('Repair is for JSON; YAML problems are listed in Problems'); return; }
+  pendingCaret = caretInNode();
   let res, rep;
   if (repairStop) { tell('a repair is running — Esc stops it'); return; }
   try { rep = await repairText(state.jsonlAs != null ? linesForRepair(orig0) : orig0, gen); } catch (err) {
