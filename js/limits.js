@@ -114,7 +114,14 @@ export function repairNote(before, after) {
   // (MongoDB's shell types -- ObjectId("…"), ISODate("…"), NumberLong(5) -- the repairer writes as their plain values: a type changed, unsaid)
   const MONGO = /\b(?:ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal|Timestamp|BinData|UUID|DBRef|MinKey|MaxKey)\s*\(/g, calls = (s) => (s.match(MONGO) || []).length;
   const mongo = calls(before) > calls(after); // (fewer after: some were read as values -- one in a string stays, "Timestamp(1) here" was said as converted)
-  return { mongo, nan: b.odd > a.odd, undef: a.undef && b.nulls > a.nulls, cut: e.openDq || closedMore(before.slice(0, e.end), after, e.closers), comments: e.comments }; // (a "…" string still open at the end: cut, whatever it ends in -- {"a":"x} read as closed)
+  // (from what Repair did, not only the scan of the text before: a stray " -- "it"s" -- turned the scan
+  // inside out, and every one-character slip was said as "ended early" and "comments taken out":
+  // comments when fewer // and /* are left; a cut string only when the text ends in no ] or })
+  // (no // or /* gone: the scan's comment was a misread -- "http://" in a string it thought closed -- and its end, there, no end: the text's own)
+  const marks = (s) => (s.match(/\/[/*]/g) || []).length, dropped = marks(before) > marks(after);
+  const tail = e.comments && !dropped ? before.trimEnd() : before.slice(0, e.end);
+  const closers = Math.max(e.closers, (/[\]}][\]}\s,;)]*$/.exec(tail) || [''])[0].replace(/[^\]}]/g, '').length);
+  return { mongo, nan: b.odd > a.odd, undef: a.undef && b.nulls > a.nulls, cut: (e.openDq && !/[\]}]\s*$/.test(tail)) || closedMore(tail, after, closers), comments: e.comments && dropped }; // (a "…" string still open at the end: cut, whatever it ends in -- {"a":"x} read as closed)
 }
 // (cut off: Repair's text ends in more ] and } than the text did (its
 // comments after the value left out) -- from what it did, not a scan of what

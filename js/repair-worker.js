@@ -116,6 +116,59 @@ export function stripStrayBom(text) {
   }
   return { text: n ? out + text.slice(last) : text, n, at };
 }
+// What the repairer reads wrongly, put right first (tried first; if that
+// text will not repair, the text as it was is):
+// - in a "…" string, a backslash before a character JSON does not escape --
+//   \q, \x41 -- doubled: the repairer dropped it, "x\qy" became "xqy" unsaid;
+//   a raw control character (but tab and line ends, which it escapes) as
+//   \u00XX: "a\u0001b" written raw failed, "Invalid character";
+// - a # comment -- # then a space or the line's end, after a line start or a
+//   space -- taken out: "# top" on its own line became a value, the document
+//   an array, and "{"a":1, # c" failed ("#fff", a value's, is kept);
+// - JSON5's numbers -- +1, .5, -.5, +Infinity -- as JSON's: each failed, or
+//   ".5" was kept as it is, still a problem.
+export function jsonishFixes(text) {
+  let out = '', i = 0, last = 0, esc = 0, hash = 0, other = 0; const len = text.length;
+  const put = (from, to, s) => { out += text.slice(last, from) + s; last = to; };
+  let start = true; // (at a value's start: after [ { , : ( or a line start)
+  while (i < len) {
+    const c = text[i];
+    if (c === '"') {
+      let j = i + 1;
+      for (; j < len && text[j] !== '"'; j++) {
+        const d = text[j], k = d.charCodeAt(0);
+        if (d === '\\') {
+          const e = text[j + 1];
+          if (e === 'u' ? /^[0-9a-fA-F]{4}$/.test(text.slice(j + 2, j + 6)) : e !== undefined && '"\\/bfnrt'.includes(e)) { j++; continue; }
+          if (e === undefined || e === '\n' || e === '\r') continue; // (a cut text, or a line continuation: the repairer's)
+          put(j, j + 1, '\\\\'); esc++; continue;
+        }
+        if (k < 32 && k !== 9 && k !== 10 && k !== 13) { put(j, j + 1, '\\u' + k.toString(16).padStart(4, '0')); other++; }
+      }
+      i = j + 1; start = false; continue;
+    }
+    if (CLOSE[c]) { const q = CLOSE[c]; let j = i + 1; for (; j < len && !q.includes(text[j]); j++) if (text[j] === '\\') j++; if (j < len || c === '`') { i = j + 1; start = false; continue; } }
+    if (c === '/' && text[i + 1] === '/') { const e = text.indexOf('\n', i); i = e < 0 ? len : e; continue; }
+    if (c === '/' && text[i + 1] === '*') { const e = text.indexOf('*/', i + 2); i = e < 0 ? len : e + 2; continue; }
+    if (c === '#' && (i === 0 || /\s/.test(text[i - 1])) && (i + 1 >= len || /[ \t\r\n]/.test(text[i + 1]))) {
+      let e = text.indexOf('\n', i); if (e < 0) e = len; if (text[e - 1] === '\r') e--;
+      put(i, e, ''); hash++; i = e; continue;
+    }
+    if (start && (c === '+' || c === '-' || c === '.')) {
+      const m = /^([-+]?)(\.\d|Infinity\b|\d)/.exec(text.slice(i, i + 10));
+      if (m && (m[1] === '+' || m[2][0] === '.')) {
+        const sign = m[1] === '-' ? '-' : '', at = i + m[1].length;
+        put(i, at, sign + (text[at] === '.' ? '0' : '')); other++;
+        i = at; start = false; continue;
+      }
+    }
+    if (c === '\n' || c === '\r' || '[{,:('.includes(c)) start = true;
+    else if (!/\s/.test(c)) start = false;
+    i++;
+  }
+  const changed = !!(esc || hash || other); // (not last: a .5 at 0 is put at 0)
+  return { text: changed ? out + text.slice(last) : text, esc, hash, changed };
+}
 export function hexToDecimal(text) {
   let out = '', i = 0, n = 0, last = 0, clean = true, tok = ''; const len = text.length;
   const endTok = () => { if (tok && !NUM_TOKEN.test(tok)) clean = false; tok = ''; };
@@ -161,17 +214,19 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     // (a byte order mark inside the text, outside any string -- two files joined: "Object key expected" was all Repair said)
     // (tried only when the text as it is will not repair: a BOM in a single-quoted string is a value's -- taken out first, it changed -- and the failure said is the text's own, at its own columns)
     let bom = 0, hex = 0;
-    const run = (t0) => { const hx = hexToDecimal(t0); if (hx.n) { try { const [o, d] = repairSideBySide(jsonrepair, hx.text); return [o, d, hx.n]; } catch { /* the text as it was */ } } const [o, d] = repairSideBySide(jsonrepair, t0); return [o, d, 0]; };
+    const run = (t0) => { const f = jsonishFixes(t0); if (f.changed) { try { return [...run1(f.text), f]; } catch { /* the text as it was */ } } return [...run1(t0), null]; };
+    const run1 = (t0) => { const hx = hexToDecimal(t0); if (hx.n) { try { const [o, d] = repairSideBySide(jsonrepair, hx.text); return [o, d, hx.n]; } catch { /* the text as it was */ } } const [o, d] = repairSideBySide(jsonrepair, t0); return [o, d, 0]; };
     // (taken out first, as before: tried as it was, the repairer kept each as a value's -- [1,\ufeff2] became [1,"\ufeff2"], two documents joined three -- and a failing text was repaired twice. Not when nothing else is left)
     const s0 = stripStrayBom(text), src = s0.n && s0.text.trim() ? s0.text : text; if (src !== text) bom = s0.n;
     // (a failure's place, in the text shown: one past each mark taken out before it)
     // (lines as the Problems list counts them: a lone \r, \r\n, \n -- a lone-CR text said line 1 where it said line 3)
     const lineCol = (q) => { const ls = q.split(/\r\n|\r|\n/); return `line ${ls.length}, column ${ls[ls.length - 1].length + 1}`; };
     const back = (p) => { if (src === text) return p; for (const r of s0.at) { if (r <= p) p++; else break; } return p; };
-    try { [out, docs, hex] = run(src); } catch (err) {
+    let fix = null;
+    try { [out, docs, hex, fix] = run(src); } catch (err) {
       // (nested past the stack: said as Format says it -- "Maximum call stack size exceeded" was the repairer's)
       if (err instanceof RangeError || (err && err.name === 'InternalError')) throw new Error('the document nests too deeply to repair here'); const msg0 = String(err && err.message || err), m = /position (\d+)/.exec(msg0), b = text.slice(0, at); const msg = m ? msg0.replace(/at position \d+/, () => { const p = back(+m[1]), q = text.slice(0, p); return `at ${lineCol(q)}`; }) : msg0; /* (a character count said as the Problems list says places) */ throw new Error(msg + (at >= 0 && (!m || back(+m[1]) >= at) ? ` — perhaps the empty element (,,) at ${lineCol(b)}: remove it, then Repair` : '')); }
-    self.postMessage({ id, text: out, ...(at >= 0 ? { emptyAt: at } : null), ...(docs > 1 ? { docs } : null), ...(hex ? { hex } : null), ...(bom ? { bom } : null) });
+    self.postMessage({ id, text: out, ...(at >= 0 ? { emptyAt: at } : null), ...(docs > 1 ? { docs } : null), ...(hex ? { hex } : null), ...(bom ? { bom } : null), ...(fix && fix.esc ? { escapes: fix.esc } : null), ...(fix && fix.hash ? { hashes: fix.hash } : null) });
   } catch (err) {
     self.postMessage({ id, error: String(err && err.message || err) });
   }

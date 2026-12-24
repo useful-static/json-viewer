@@ -2,7 +2,8 @@
 // as a new array
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { firstEmptyElement, repairSideBySide, hexToDecimal, stripStrayBom } from '../js/repair-worker.js';
+import { firstEmptyElement, repairSideBySide, hexToDecimal, stripStrayBom, jsonishFixes } from '../js/repair-worker.js';
+import { repairNote } from '../js/limits.js';
 import { jsonrepair } from '../vendor/jsonrepair.mjs';
 
 test('empty elements found', () => {
@@ -77,4 +78,26 @@ test('stripStrayBom: outside strings only', () => {
   assert.equal(stripStrayBom("{'a': '\ufeffx'}").n, 0);
   assert.equal(stripStrayBom('{"a": "l1\nl2\ufeff"}').n, 0);
   assert.deepEqual(stripStrayBom('/* say " */ \ufeff"b"'), { text: '/* say " */ "b"', n: 1, at: [12] });
+});
+
+test('jsonishFixes: unknown escapes kept, # comments out, JSON5 numbers, raw control characters', () => {
+  const fx = (s) => jsonishFixes(s).text;
+  assert.equal(fx('{"a":"x\\qy"}'), '{"a":"x\\\\qy"}');
+  assert.equal(JSON.parse(jsonrepair(fx('{"a":"\\x41"}'))).a, '\\x41');
+  assert.equal(fx('# top\n{"a":1}'), '\n{"a":1}');
+  assert.deepEqual(JSON.parse(jsonrepair(fx('{"a":1, # c\n"b":2}'))), { a: 1, b: 2 });
+  assert.equal(fx('{c: +Infinity, d: +1, e: .5, f: -.5}'), '{c: Infinity, d: 1, e: 0.5, f: -0.5}');
+  assert.equal(fx('.5'), '0.5');
+  assert.equal(fx('{"a":"a\u0001b"}'), '{"a":"a\\u0001b"}');
+  // (left alone: a value's #, good escapes, valid JSON)
+  for (const s of ['{color: #fff}', '{"u":"\\u00e9\\n\\"x"}', '{"a": 1.5, "b": -2}', '[-1, 0.5]']) assert.equal(jsonishFixes(s).changed, false, s);
+});
+test('repairNote: a stray quote is no cut and no comment', () => {
+  const t = '{"a": "it"s", "b": "http://h/p"}';
+  const n = repairNote(t, jsonrepair(t));
+  assert.equal(n.cut, false); assert.equal(n.comments, false);
+  const c = '{"a": "x", // c\n"b": 1}';
+  assert.equal(repairNote(c, jsonrepair(c)).comments, true);
+  const cut = '{"a": "abc';
+  assert.equal(repairNote(cut, jsonrepair(cut)).cut, true);
 });
