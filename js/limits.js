@@ -156,3 +156,31 @@ export function matchOutsideStrings(t, re) {
   }
   return null;
 }
+
+// jq's env, $ENV, input_filename used as builtins: the filter's code read --
+// comments out, a string's text out but its \( ) code kept ("\(env.HOME)"
+// printed the stand-in) -- and not a field (.env), a key ({env: 1}) or an
+// object's shorthand ({env})
+export function usesEnv(f) {
+  let i = 0; const n = f.length;
+  const code = (inner) => {
+    let out = '', depth = 0;
+    while (i < n) {
+      const c = f[i];
+      if (c === '#') { while (i < n && f[i] !== '\n') i++; out += ' '; continue; }
+      if (c === '"') { i++; out += ' '; while (i < n && f[i] !== '"') { if (f[i] === '\\' && f[i + 1] === '(') { i += 2; out += ' (' + code(true) + ') '; continue; } if (f[i] === '\\') i++; i++; } i++; out += ' '; continue; }
+      if (inner) { if (c === '(') depth++; else if (c === ')') { if (!depth) { i++; return out; } depth--; } }
+      out += c; i++;
+    }
+    return out;
+  };
+  const s = code(false), re = /(?:env|\$ENV|input_filename)(?![\w$])/g;
+  for (let m; (m = re.exec(s));) {
+    const before = s.slice(0, m.index).trimEnd(), prev = before.slice(-1), next = s.slice(m.index + m[0].length).trimStart()[0] || '';
+    if (/[\w$.]/.test(s[m.index - 1] || '')) continue; // (.env, $env, myenv)
+    if (next === ':') continue; // ({env: 1})
+    if ((prev === '{' || prev === ',') && (next === '}' || next === ',')) continue; // ({env}, {a, env}: .env)
+    return true;
+  }
+  return false;
+}

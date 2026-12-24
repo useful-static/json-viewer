@@ -51,7 +51,7 @@ export function topValues(text) {
   // “”, ‘’, // and /* */: an apostrophe in a comment, a } in one, were
   // counted; a closer closes up to its own opener, as the repairer reads
   // {"a":[1} -- and a value unclosed at the end is no split)
-  const CLOSE = { '"': '"', "'": "'", '`': '`', '“': '”', '‘': '’' };
+  // (CLOSE above, firstEmptyElement's: a curly quote closed by either of its kind, as the repairer reads “x“)
   const out = []; let i = 0; const n = text.length;
   const space = () => {
     for (;;) {
@@ -69,10 +69,11 @@ export function topValues(text) {
     for (; i < n; i++) {
       const c = text[i];
       if (CLOSE[c]) {
-        const q = CLOSE[c];
-        for (i++; i < n && text[i] !== q; i++) if (text[i] === '\\') i++;
-        if (i >= n) return null;
-        continue;
+        const q = CLOSE[c]; let j = i + 1;
+        for (; j < n && !q.includes(text[j]); j++) if (text[j] === '\\') j++;
+        if (j < n) { i = j; continue; }
+        if (c === '"' || c === '`') return null; // (unclosed: no split that is not a guess)
+        continue; // (a curly, single or acute quote never closed -- ‘x} -- is text, an apostrophe)
       }
       if (c === '/' && text[i + 1] === '/') { const e = text.indexOf('\n', i); if (e < 0) return null; i = e; continue; }
       if (c === '/' && text[i + 1] === '*') { const e = text.indexOf('*/', i + 2); if (e < 0) return null; i = e + 1; continue; }

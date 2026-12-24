@@ -65,3 +65,11 @@ test('repairNote: ordinary fixes are no cut-off; true cut-offs are', () => {
   for (const t of ['["a","b",]', '{"a":"b",}', '[NaN, Infinity]', '[a, b, c]', "{a: 1, b: 'x',}", '["a","b",...]', '[\u201ca\u201d]', '// c\n{"a": "x // y"}', '[1] /* c */ // d', 'cb({"a":1});', '{"a":1}\n{"b":2}', '{"a":{"b":1},}', '[[1],]', '[{"a":1},]', '{"a":[1]//c\n}', '[[1] /* c */]']) assert.equal(cut(t), false, t);
   for (const t of ['{"a":"x', '[1,2,', '"abc', '[1, // c', '{"a":["x']) assert.equal(cut(t), true, t);
 });
+
+test('usesEnv: the builtins, not a field, a key, a string or a comment', async () => {
+  const { usesEnv } = await import('../js/limits.js');
+  for (const f of ['env', '$ENV.PATH', '[env]', '[$ENV]', '"\\(env.HOME)"', '"x \\(env)"', '@base64 "\\($ENV.HOME)"', '{a:env}', '{a: $ENV}', 'def f:env; f', '[input_filename]', 'env.X // "y"', '(env)', 'try env'])
+    assert.equal(usesEnv(f), true, f);
+  for (const f of ['.env', '.env.HOME', '.config.env', '.["env"]', '"env"', '{env: 1}', '{env}', 'has("env")', '"input_filename"', '# env\n1', '.environment', '. as $env | 1', '$__loc__', 'select(.name == "env")'])
+    assert.equal(usesEnv(f), false, f);
+});

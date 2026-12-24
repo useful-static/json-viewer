@@ -197,12 +197,13 @@ export async function runValidate(schemaText, doc, ready) {
     const T = new Set(['string', 'number', 'integer', 'boolean', 'object', 'array', 'null']);
     const at = (ptr) => { let o = schema; for (const s of ptr.split('/').slice(1)) { const k = s.replace(/~1/g, '/').replace(/~0/g, '~'); if (o == null || typeof o !== 'object' || !Object.hasOwn(o, k)) return undefined; o = o[k]; } return o; };
     const named = new Map();
-    for (const p of parts) { const mm = /^data((?:\/[^ ]*)?)\/type must be equal to one of the allowed values/.exec(p); if (!mm) continue; const ty = at(mm[1] + '/type'); const bad = (typeof ty === 'string' ? [ty] : Array.isArray(ty) ? ty : []).find((v) => typeof v === 'string' && !T.has(v)); if (bad != null) named.set(mm[1], bad); }
+    for (const p of parts) { const mm = /^data((?:\/.*?)?)\/type must be equal to one of the allowed values/.exec(p); /* (lazy: a key with a space -- "my key" -- stopped [^ ]*) */ if (!mm) continue; const ty = at(mm[1] + '/type'); const bad = (typeof ty === 'string' ? [ty] : Array.isArray(ty) ? ty : []).find((v) => typeof v === 'string' && !T.has(v)); if (bad != null) named.set(mm[1], bad); }
     if (named.size) {
       const mine = (p) => [...named.keys()].some((k) => p.startsWith(`data${k}/type `) || new RegExp(`^data${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/type/\\d+ `).test(p));
-      const said = [...named].map(([k, v]) => `${k ? `at ${k.slice(1)}, ` : ''}"type": ${JSON.stringify(v)} is no type`);
+      const seg = (s) => { const k = s.replace(/~1/g, '/').replace(/~0/g, '~'); return /[/~]/.test(k) ? JSON.stringify(k) : k; }; // (the key as written: a~1b was "a/b")
+      const said = [...named].map(([k, v]) => `${k ? `at ${k.slice(1).split('/').map(seg).join('/')}, ` : ''}"type": ${JSON.stringify(v)} is no type`);
       const rest = parts.filter((p) => !mine(p));
-      throw new Error(`schema is invalid: ${said.join('; ')} — the types are string, number, integer, boolean, object, array and null${rest.length ? '; ' + rest.join('; ') : ''}${recNote(schema)}`);
+      throw new Error(`schema is invalid: ${said.join('; ')} — the types are string, number, integer, boolean, object, array and null${rest.length ? '; ' + rest.join('; ') : ''}${old ? ' — "items" as an array is draft-07\'s form: 2020-12 calls it "prefixItems"' : ''}${recNote(schema)}`);
     }
     throw new Error(`schema is invalid: ${parts.join('; ')}${old ? ' — "items" as an array is draft-07\'s form: 2020-12 calls it "prefixItems"' : ''}${recNote(schema)}`);
   }

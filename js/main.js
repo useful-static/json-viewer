@@ -5,7 +5,7 @@
 import { parsePath, formatPath, jsonPath, partsKey } from './path.js';
 import { shownText, jsonShown } from './fuzzy.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP } from './share.js';
-import { MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_VALUE_ERR, tooLarge, firstProblems, cutText, repairNote } from './limits.js';
+import { MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_VALUE_ERR, tooLarge, firstProblems, cutText, repairNote, usesEnv } from './limits.js';
 import { createTree, showHidden } from './tree-view.js';
 import { createCode, LINE_CAP as CODE_LINE_CAP } from './code-view.js';
 import { createTable } from './table-view.js';
@@ -570,7 +570,7 @@ function applyParsed(res, text, opts = {}) {
   else if (!code.isEditor && state.text != null) code.setSource(state.text, res.errors, { keep: true }); // (after Done: its problems, the read-only view's -- its scroll kept)
   if (code.setDiagnostics) code.setDiagnostics(res.errors);
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
-  repairUndone = false; // (typed, or another document: the undone Repair is no Redo's to speak of)
+  if (opts.fromEdit || !opts.keepTree) repairUndone = false; // (typed, or another document: the undone Repair is no Redo's to speak of -- a Format leaves it)
   if (!opts.fromEdit && !opts.keepTree) lintSaid = -1; // (a document opened, not typed: its count is the status's to say -- "4 problems" was announced on a load)
   renderLint();
   // (written only when it changes: a live region says each write -- ten edits
@@ -1643,14 +1643,13 @@ async function doExportYaml() {
   let res;
   if (state.kind === 'yaml') {
     try { res = await work('writing JSON…', 'json', { notes: true }); } catch (err) { tell(err.message); return; }
-    saveAs(res.text, 'application/json', docBase() + '.json');
     // (said as it is saved: three documents became one array, comments and the Problems' warnings -- an unresolved tag, a "<<" kept as a key -- silent before)
     const notes = [];
     if (res.documents > 1) notes.push(`its ${res.documents.toLocaleString()} documents are one array`);
     if (res.comments) notes.push('comments are left out (JSON has none)');
     const warns = (state.errors || []).filter((e) => e.severity === 'warning').length;
     if (warns) notes.push(warns === 1 ? 'a warning in Problems applies to it' : `${warns.toLocaleString()} warnings in Problems apply to it`);
-    if (notes.length) tell(`saved as ${docBase()}.json — ${notes.join('; ')}`, 8000);
+    saveAs(res.text, 'application/json', docBase() + '.json', notes.length ? `saved as ${docBase()}.json — ${notes.join('; ')}` : undefined, 8000); // (one message: "saved as x.json — saved as x.json — …")
     document.documentElement.dataset.jsonOut = res.text.length <= 1 << 16 ? res.text : ''; // for the tests (a 100 MB one stayed held on <html>)
     return;
   }
@@ -1827,6 +1826,9 @@ async function updateInsight(parts) {
   catch (err) { if (my === insightSeq) { body.textContent = err.message; body.removeAttribute('aria-busy'); } return; }
   if (my !== insightSeq) return; // (a later selection's sections are the ones shown: two quick moves stacked both)
   body.replaceChildren(); body.removeAttribute('aria-busy');
+  // (every section from the tree: a broken document's value and related values
+  // were a guess said only under Schema; a YAML .inf shown as null, unsaid)
+  if (state.hasError) { const g = document.createElement('p'); g.className = 'insight-sec fine'; g.textContent = yamlValuesOnly() ? 'read as the converter reads the YAML: .inf, -.inf and .nan as null, a repeated key its last value' : 'the document has syntax errors — these values are from a guess at what was meant'; body.append(g); }
   const pv = document.createElement('div'); pv.className = 'insight-sec';
   const h = document.createElement('h3'); h.textContent = 'Value'; pv.append(h);
   // (a plain value shown, not its type alone: "number" was all a number said)
@@ -2007,9 +2009,7 @@ async function downloadSchema() {
   let text = $('schematext').value;
   if (!text && state.rootDesc && !state.hasError) { const gen = loadGen; try { text = (await work('inferring the schema…', 'schema', { parts: [], whole: true })).text; } catch (err) { if (gen === loadGen) tell(err.message); return; } if (gen !== loadGen) return; } // (another document since: not its schema)
   if (!text) { tell(state.rootDesc && state.hasError && !yamlValuesOnly() ? 'fix the syntax errors before downloading a schema' : 'no schema to download'); return; } // (an edit that broke it: why said)
-  const blob = new Blob([text], { type: 'application/schema+json' });
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = docBase() + '.schema.json'; a.click(); // (named for its document, as a CSV export is)
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  saveAs(text, 'application/schema+json', docBase() + '.schema.json'); // (named for its document, as a CSV export is; said, as the others are -- it was silent)
 }
 let validateSeq = 0;
 // (one at a time: a second click's validation waited in the worker behind
@@ -2357,7 +2357,7 @@ async function runJq(retried = null) {
   if (!text.trim()) { box.append(fineLi('jq: no output')); announce('jq: no output'); return; } // (`empty`, `select(false)`)
   // (env, $ENV, input_filename: the engine's own stand-ins -- USER web_user, HOME /home/web_user -- read as real, unsaid)
   // (the builtins only: strings and comments out, and not a key -- .env, {env: 1}, "env" were said)
-  if (/(?:^|[\s|(,;=<>!+*\/-])(?:env|\$ENV|input_filename)(?![\w$]|\s*:)/.test(filter.replace(/"(?:[^"\\]|\\.)*"?|#[^\n]*/g, ' '))) box.append(fineLi('env, $ENV and input_filename are stand-ins here: the page has no environment and no file name'));
+  if (usesEnv(filter)) box.append(fineLi('env, $ENV and input_filename are stand-ins here: the page has no environment and no file name'));
   // (typed into while it ran: its result is of the text before -- said, as an
   // edit after it says)
   // (ranOn null: a Format meanwhile reset it)
@@ -2421,9 +2421,9 @@ function toggleDiff() { const p = $('diffpanel'); p.hidden = !p.hidden; if (!p.h
 // 28 s to set and read back)
 const BIG_PASTE = 1 << 20;
 let diffOther = null; // { file } | { text, size }
-function setDiffOther(o, label) {
+function setDiffOther(o, label, now = false) {
   diffOther = o;
-  if (o) markDiffStale(); // (a large paste is no input event: its list was left unmarked)
+  if (o && !now) markDiffStale(); // (now: diffed at once -- "changed since" was said before the fresh count) // (a large paste is no input event: its list was left unmarked)
   $('diffsource').hidden = !o;
   $('diffsource').textContent = o ? `Comparing against ${label} (not shown here). Type or paste in the box to compare against that instead.` : '';
   if (o) $('difftext').value = '';
@@ -2458,7 +2458,7 @@ async function runDiff() {
   box.append(fineLi(r.more ? `more than ${r.changes.length.toLocaleString()} changes (the first ${r.changes.length.toLocaleString()} found)` : `${r.changes.length.toLocaleString()} change${r.changes.length === 1 ? '' : 's'}`));
   announce(box.lastChild.textContent);
   if (state.hasError) box.append(fineLi(YAML_GUESS));
-  if (r.otherGuess) box.append(fineLi('the second document holds what JSON cannot (a .inf, a merge, a recursive alias): compared as the converter reads it — a .inf as null')); // ("the problems listed": the second document's are listed nowhere) // (a YAML .inf compared as its null, as jq reads it -- either document's)
+  if (r.otherGuess) box.append(fineLi('the second document holds what JSON cannot (a .inf, -.inf or .nan, a merge, a recursive alias): compared as the converter reads it — .inf, -.inf and .nan each as null, so they compare equal to one another')); // ("the problems listed": the second document's are listed nowhere) // (a YAML .inf compared as its null, as jq reads it -- either document's)
   // (a repeated key: its last value compared -- {"a":1,"a":2} against {"a":2} was "0 changes", unsaid)
   { const mine = (state.errors || []).find((e) => /^duplicate key "/.test(e.message)), dup = (w, k) => box.append(fineLi(`${w} repeats a key (${shownText(JSON.stringify(k))}): its last value is the one compared`));
     if (mine) dup('this document', mine.message.slice(15, -1)); if (r.otherDup != null) dup('the second document', r.otherDup); else if (r.otherDupUnnamed) box.append(fineLi('the second document repeats a key: its last value is the one compared')); }
@@ -2711,7 +2711,7 @@ $('diff').addEventListener('click', toggleDiff);
 $('diffclose').addEventListener('click', () => closePanel('diffpanel'));
 $('diffgo').addEventListener('click', runDiff);
 $('difffile').addEventListener('click', () => $('difffilein').click());
-$('difffilein').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) { setDiffOther({ file: f }, `${f.name} · ${fmtBytes(f.size)}`); runDiff(); } });
+$('difffilein').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) { setDiffOther({ file: f }, `${f.name} · ${fmtBytes(f.size)}`, true); runDiff(); } });
 $('difftext').addEventListener('paste', (e) => {
   const t = e.clipboardData.getData('text');
   if (t.length <= BIG_PASTE) return;
