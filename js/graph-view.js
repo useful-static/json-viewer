@@ -39,7 +39,7 @@ const shown = (s) => String(s).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '�
 // another type -- "10", "null"; it was its JSON, "line1\nline2" and
 // "a\u0001b<U+007F>", two notations in one label)
 const LOOKS_TYPED = /^(?:|null|true|false|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?(?:NaN|Infinity)|\{\d+\}|\[\d+\])$/;
-const shownStr = (s) => { const x = String(s); return LOOKS_TYPED.test((x.endsWith('…') ? x.slice(0, -1) : x).trim()) ? JSON.stringify(x) : shown(x); };
+const shownStr = (s) => { const x = String(s); return LOOKS_TYPED.test((x.endsWith('…') ? x.slice(0, -1) : x).trim()) ? shown(JSON.stringify(x)) : shown(x); }; // (quoted, its hidden characters marked too: "\ufeff" -- trim() takes a BOM -- drew as "")
 // (quoted, shown too: " \u202Eabc" was drawn reversed, "\t" as a tab; a no-break space as itself is " ")
 const shownKey = (k) => (/^\s*$/.test(k) || /^\s|\s$/.test(k) ? '"' + shown(k).replace(/\u00a0/g, '<U+00A0>') + '"' : shown(k));
 const TIP = 300; // (a tooltip and a node's name cut: a 1 MB key was both, whole, on each of 40 nodes)

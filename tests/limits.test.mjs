@@ -73,3 +73,9 @@ test('usesEnv: the builtins, not a field, a key, a string or a comment', async (
   for (const f of ['.env', '.env.HOME', '.config.env', '.["env"]', '"env"', '{env: 1}', '{env}', '{a: 1, env}', 'has("env")', '"input_filename"', '# env\n1', '.environment', '. as $env | 1', '$__loc__', 'select(.name == "env")'])
     assert.equal(usesEnv(f), false, f);
 });
+
+test('repairNote: members glued into a string by an unmatched quote', () => {
+  assert.equal(repairNote(`{"a": 'x", "b": "y'}`, '{"a": "x\\", \\"b\\": \\"y"}').glued, true);
+  assert.equal(repairNote(`{'a': 'say "hi"'}`, '{"a": "say \\"hi\\""}').glued, false);
+  assert.equal(repairNote('{"a": "x\\", \\"y"}', '{"a": "x\\", \\"y"}').glued, false);
+});

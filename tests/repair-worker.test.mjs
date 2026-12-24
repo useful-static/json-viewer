@@ -2,7 +2,7 @@
 // as a new array
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { firstEmptyElement, repairSideBySide, hexToDecimal } from '../js/repair-worker.js';
+import { firstEmptyElement, repairSideBySide, hexToDecimal, stripStrayBom } from '../js/repair-worker.js';
 import { jsonrepair } from '../vendor/jsonrepair.mjs';
 
 test('empty elements found', () => {
@@ -66,4 +66,11 @@ test('hex numbers written in decimal, outside strings and comments', () => {
   assert.equal(hexToDecimal('[0x1 0x2 0x3]').text, '[1 2 3]');
   const big = '1'.repeat(100);
   assert.equal(hexToDecimal(`[0x${big}, 1]`).text, `[${BigInt('0x' + big)}, 1]`);
+});
+
+test('stripStrayBom: outside strings only', () => {
+  assert.deepEqual(stripStrayBom('{"a":1,\ufeff"b":2}'), { text: '{"a":1,"b":2}', n: 1 });
+  assert.deepEqual(stripStrayBom('{"a":"\ufeff"}'), { text: '{"a":"\ufeff"}', n: 0 });
+  assert.deepEqual(stripStrayBom('{"a":"x\\"\ufeff"}'), { text: '{"a":"x\\"\ufeff"}', n: 0 });
+  assert.equal(stripStrayBom('[1]').n, 0);
 });

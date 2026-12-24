@@ -103,6 +103,17 @@ const HEX = /([-+]?)0[xX]([0-9a-fA-F]+)(?![\w.$])/y;
 // 0x10", a key 0x1. ["a" 0x10] and [1 2 0x3] are values the repairer splits: numbers.
 // The whole run of digits read: a 100-digit one was cut at 80 and written wrong)
 const NUM_TOKEN = /^(?:[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[-+]?0[xX][0-9a-fA-F]+)$/;
+// U+FEFF outside double-quoted strings taken out (in one, a character of its value, kept)
+export function stripStrayBom(text) {
+  if (!text.includes('\ufeff')) return { text, n: 0 };
+  let out = '', last = 0, n = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c === 34) { i++; while (i < text.length && text.charCodeAt(i) !== 34 && text[i] !== '\n') { if (text.charCodeAt(i) === 92) i++; i++; } }
+    else if (c === 0xfeff) { out += text.slice(last, i); last = i + 1; n++; }
+  }
+  return { text: n ? out + text.slice(last) : text, n };
+}
 export function hexToDecimal(text) {
   let out = '', i = 0, n = 0, last = 0, clean = true, tok = ''; const len = text.length;
   const endTok = () => { if (tok && !NUM_TOKEN.test(tok)) clean = false; tok = ''; };
@@ -135,7 +146,7 @@ export function repairSideBySide(jsonrepair, text) {
 
 if (typeof WorkerGlobalScope !== 'undefined') self.postMessage({ ready: true });
 if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
-  const { id, text } = e.data;
+  const { id } = e.data; let { text } = e.data; // (let: a stray BOM taken out of it)
   try {
     const { jsonrepair } = await loadLib(new URL('../vendor/jsonrepair.mjs', import.meta.url), 'Repair (jsonrepair)');
     const at = firstEmptyElement(text);
@@ -145,11 +156,13 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     // (only when the failure is at or past it: "{"x" ::: 1, "a": [1,,2]}" failed at 6, the ,, at 21)
     let docs = 0;
     // (hex written in decimal first; if that text will not repair, the text as it was -- its failure, at its own positions, is the one said)
+    // (a byte order mark inside the text, outside any string -- two files joined: "Object key expected" was all Repair said)
+    let bom = 0; { const s = stripStrayBom(text); if (s.n) { text = s.text; bom = s.n; } }
     const hx = hexToDecimal(text); let hex = 0;
     try { if (hx.n) { try { [out, docs] = repairSideBySide(jsonrepair, hx.text); hex = hx.n; } catch { [out, docs] = repairSideBySide(jsonrepair, text); } } else [out, docs] = repairSideBySide(jsonrepair, text); } catch (err) {
       // (nested past the stack: said as Format says it -- "Maximum call stack size exceeded" was the repairer's)
       if (err instanceof RangeError || (err && err.name === 'InternalError')) throw new Error('the document nests too deeply to repair here'); const msg0 = String(err && err.message || err), m = /position (\d+)/.exec(msg0), b = text.slice(0, at); const msg = m ? msg0.replace(/at position \d+/, () => { const q = text.slice(0, +m[1]); return `at line ${q.split('\n').length}, column ${+m[1] - q.lastIndexOf('\n')}`; }) : msg0; /* (a character count said as the Problems list says places) */ throw new Error(msg + (at >= 0 && (!m || +m[1] >= at) ? ` — perhaps the empty element (,,) at line ${b.split('\n').length}, column ${at - b.lastIndexOf('\n')}: remove it, then Repair` : '')); }
-    self.postMessage({ id, text: out, ...(at >= 0 ? { emptyAt: at } : null), ...(docs > 1 ? { docs } : null), ...(hex ? { hex } : null) });
+    self.postMessage({ id, text: out, ...(at >= 0 ? { emptyAt: at } : null), ...(docs > 1 ? { docs } : null), ...(hex ? { hex } : null), ...(bom ? { bom } : null) });
   } catch (err) {
     self.postMessage({ id, error: String(err && err.message || err) });
   }
