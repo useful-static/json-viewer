@@ -125,6 +125,8 @@ test('decodeShare: an older link (z, r) opens and is marked unchecked; damaged, 
   const x = await encodeShare(text); assert.match(x, /^[xw]/);
   await assert.rejects(decodeShare('r' + x.slice(1)), /the link is damaged/);
   await assert.rejects(decodeShare('z' + x.slice(1)), /the link is damaged/);
+  // (an r link whose first 4 bytes are by chance the check of the rest -- found by search -- opens: it is good UTF-8)
+  { const s = '{"hv":3227650}'; const info2 = {}; assert.equal(await decodeShare('r' + bytesToB64url(new TextEncoder().encode(s)), Infinity, info2), s); assert.equal(info2.unchecked, true); }
   const w = 'w' + x.slice(1); if (x[0] === 'w') await assert.rejects(decodeShare('r' + w.slice(1)), /the link is damaged/);
 });
 
