@@ -836,8 +836,9 @@ const handle = async (e) => {
       // signature: control characters throughout. Read as windows-1252 they
       // were "0 nodes", and Download offered to save them as UTF-8)
       // (read as UTF-8 with bad bytes too: 4 KB of random bytes opened as "875 bad bytes shown as �", 0 nodes)
+      // (not after a UTF-8 BOM: the writer said text -- a Latin-1 TSV behind one was refused)
       // (UTF-8 only when a tenth of its start is bad bytes: one bad byte in a Japanese JSON text sequence, a CSV with \v, form-feed JSON Lines would pass looksRandom)
-      if ((encoding === 'windows-1252' || (encoding === 'utf-8' && (t.slice(0, 4096).match(/\uFFFD/g) || []).length * 10 > Math.min(t.length, 4096))) && looksRandom(t)) { send({ id, error: 'not a text file — its bytes are not text in any encoding read here' }); return; }
+      if ((encoding === 'windows-1252' || (encoding === 'utf-8' && !bom && (t.slice(0, 4096).match(/\uFFFD/g) || []).length * 10 > Math.min(t.length, 4096))) && looksRandom(t)) { send({ id, error: 'not a text file — its bytes are not text in any encoding read here' }); return; }
       // (YAML by the type a server gave -- a path with no extension -- or, for
       // a name that says nothing, by its text, as a paste is)
       // (+yaml: application/vnd.foo+yaml, RFC 9512's suffix)

@@ -290,7 +290,7 @@ const limitText = (n) => `${fmtBytes(n)} (${n.toLocaleString()} bytes)`;
 const roNote = () => `a document past ${limitText(EDIT_DEFAULT_MAX)} opens read-only — Edit to edit it anyway`;
 const yamlSlowText = () => `a YAML document past ${limitText(YAML_EDIT_DEFAULT_MAX)} opens read-only: an edit that makes a parse error converts all of it again (seconds per key) — Edit to edit anyway`;
 async function toggleEdit(ev) {
-  if (ev && !state.editMode && $('viewer').hidden && !loading) { tell('open a document first'); return; } // (a load under way opens it) // (no document: the toolbar went to Done with no editor, "no problems in this document")
+  if (ev && !state.editMode && $('viewer').hidden) { if (!loading) tell('open a document first'); return; } // (a load under way: not said, nor on -- a load that failed left Done and Undo over the start page) // (no document: the toolbar went to Done with no editor, "no problems in this document")
   if (!state.editMode) hideTell(roNote()); // (Edit pressed: "opens read-only" stood over the editor)
   setPre(null); // (edits since: Ctrl+Z would drop them)
   if (!state.editMode) {
@@ -435,7 +435,7 @@ function focusPanel(id) {
   showSeq++;
   const p = $(id);
   // (one dialog at a time: Schema opened behind Diff, its field focused under it, Escape closing the one not seen)
-  if (p.classList.contains('dialog')) { for (const d of document.querySelectorAll('.panel.dialog')) if (d !== p && !d.hidden) d.hidden = true; syncPressed(); }
+  if (p.classList.contains('dialog') && id !== 'helpbox') { /* (Help over a dialog: on top, closing alone back to it) */ for (const d of document.querySelectorAll('.panel.dialog')) if (d !== p && !d.hidden) d.hidden = true; syncPressed(); }
   if (document.activeElement && document.activeElement !== document.body && !p.contains(document.activeElement)) opener.set(id, openerOf(document.activeElement));
   // (on touch the panel itself: a field focused raised the keyboard over it as it
   // opened, and its first button is x -- Enter from a keyboard closed it)
@@ -598,7 +598,7 @@ function applyParsed(res, text, opts = {}) {
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
   if (opts.fromEdit || !opts.keepTree) repairUndone = false; // (typed, or another document: the undone Repair is no Redo's to speak of -- a Format leaves it)
   if (!opts.fromEdit && !opts.keepTree) { lintSaid = -1; clearTimeout(taTimer); const t = $('tell'); if (!t.hidden && (ENC_NOTE.test(t.textContent) || t.textContent === FETCHING || t.textContent === YAML_HINT)) t.hidden = true; } // (a fetch this replaced: its toast stayed 4 s over the file) (another document: the last one's encoding note -- also after "YAML: 2 documents —" -- does not stand over it; a paste, New's next, a file) // (a document opened, not typed: its count is the status's to say -- "4 problems" was announced on a load)
-  if ((opts.fromEdit || !opts.keepTree) && state.kind === 'json' && state.hasError && yamlHinted !== loadGen && (opts.len ?? (text || '').length) < (1 << 20) && ((tx) => !/^\s*(?:\uFEFF)?\s*(?:(?:\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)\s*)*[{["]/.test(tx) && /^(?:["']?[\w$][^:{}[\]\n]*:(?:[ \t]+(?![{[]\s*["\]}])(?!.*,\s*$)|[ \t]*$)|- |---|%YAML)/m.test(tx.replace(/^(?:\s*#[^\n]*\n)*\s*/, '').split('\n', 1)[0]) && looksLikeYaml(tx))(typeof text === 'string' ? text : currentText())) { /* (edits pass no text: the editor's, under 1 MiB; a file named .json that is YAML too) */ yamlHinted = loadGen; tell(YAML_HINT, 10000); }
+  if ((opts.fromEdit || !opts.keepTree) && state.kind === 'json' && state.hasError && yamlHinted !== loadGen && (opts.len ?? (text || '').length) < (1 << 20) && ((tx) => !/^\s*(?:\uFEFF)?\s*(?:(?:\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)\s*)*[{["]/.test(tx) && /^(?:["']?[\w$][^:{}[\]\n]*:(?:[ \t]+(?![{[]\s*")(?!.*,\s*$)|[ \t]*$)|- |---|%YAML)/m.test(tx.replace(/^(?:\s*#[^\n]*\n)*\s*/, '').split('\n', 1)[0]) && looksLikeYaml(tx))(typeof text === 'string' ? text : currentText())) { /* (edits pass no text: the editor's, under 1 MiB; a file named .json that is YAML too) */ yamlHinted = loadGen; tell(YAML_HINT, 10000); }
   renderLint();
   // (written only when it changes: a live region says each write -- ten edits
   // said the same line ten times)
@@ -645,6 +645,7 @@ function applyParsed(res, text, opts = {}) {
   // (an edit: the list is the text before it, said -- shown as current, a
   // match clicked selected what was gone)
   else if (!opts.sameText) {
+    editSeq++;
     // (Validate's errors too: an edit left "$.a must
     // be string" about a value fixed since, unmarked)
     for (const [id, words] of [['transformresults', 'the document changed since — run it again'], ['validateerrors', 'the document changed since — validate it again'], ['diffresults', 'the document changed since — compare it again']]) {
@@ -1746,7 +1747,9 @@ async function doShare() {
   try { await navigator.clipboard.writeText(url); } catch { copied = false; }
   if (gen !== loadGen) return; // (the link of a document gone since: not shown over the new one)
   $('shareurl').value = url; $('share').hidden = false;
+  { const m = /#[a-z]+=/i.exec(url); if (m) $('sharemark').textContent = m[0]; } // (a YAML one's is #yaml=, not the #data= said)
   $('sharewarn').hidden = payload.length <= SHARE_SOFT_CAP;
+  $('sharenoquery').hidden = !($('jqinput').value.trim() || $('jpathinput').value.trim()); // (a query typed: left out of the link, unsaid)
   // (said, and the link focused and selected: a blocked clipboard was silent)
   // (a JSON Lines or CSV file goes as its JSON: said -- the one it reached was an array, unsaid; and the link's length)
   // (by what the load read -- a pasted CSV has no name -- and only as it came: edited into an object, it is no array of its lines)
@@ -2063,6 +2066,7 @@ async function downloadSchema() {
   saveAs(text, 'application/schema+json', docBase() + '.schema.json'); // (named for its document, as a CSV export is; said, as the others are -- it was silent)
 }
 let validateSeq = 0;
+let editSeq = 0; // (edits applied: a validation answered after one is of the text before it)
 // (one at a time: a second click's validation waited in the worker behind
 // the first, and the page's 2-minute clock, started at the click, ran out
 // first -- "worker timeout", not the validator's own words)
@@ -2083,6 +2087,12 @@ async function doValidate() {
   } finally { validateBusy = false; validateAgain = false; }
 }
 async function validateOnce() {
+  // (an edit while it ran -- apart, the queue no longer waits for it: its list came after the edit, unmarked -- marked as the edit marks one already there)
+  const es = editSeq, gen = loadGen; await validateRun();
+  const box = $('validateerrors');
+  if (editSeq !== es && gen === loadGen && box.children.length && !box.querySelector('.stale')) { const words = 'the document changed since — validate it again'; const li = fineLi(words); li.classList.add('stale'); box.prepend(li); announce(words); }
+}
+async function validateRun() {
   const box = $('validateerrors'); box.replaceChildren(); listRole(box);
   const seq = ++validateSeq; // (clicked twice: the list once, the last one's)
   const schemaText = $('validatetext').value.trim();

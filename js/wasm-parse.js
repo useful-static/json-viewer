@@ -145,7 +145,7 @@ export function utf8Text(bytes, charset = null) {
       const lossy = new TextDecoder('utf-8').decode(bytes);
       let bad = 0;
       for (let i = 0; i < lossy.length; i++) if (lossy.charCodeAt(i) === 0xfffd) bad++;
-      return { text: lossy, utf8: null, encoding: 'utf-8', badBytes: bad };
+      return { text: lossy, utf8: null, encoding: 'utf-8', badBytes: bad, bom }; // (its BOM said, as the valid one's: dropped, a Latin-1 TSV behind one was refused as random, and Download left it off)
     }
     return enc(named || 'windows-1252');
   }

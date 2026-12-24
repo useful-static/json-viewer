@@ -153,9 +153,10 @@
 
 <div id="share" class="panel dialog" hidden>
   <div class="panelhead"><strong>Share link</strong><button id="shareclose" class="x" title="Close (Esc)">×</button></div>
-  <p class="fine">The document is in the URL fragment (<code>#data=</code>), which browsers never send to a server. Anyone with the link can read it, and it stays in browser history and anywhere it is pasted (chats and mail keep it); nothing is stored here.</p>
+  <p class="fine">The document is in the URL fragment (<code id="sharemark">#data=</code>), which browsers never send to a server. Anyone with the link can read it, and it stays in browser history and anywhere it is pasted (chats and mail keep it); nothing is stored here.</p>
   <input id="shareurl" type="text" readonly spellcheck="false">
   <p id="sharewarn" class="warn" hidden>This link is long; some chat apps truncate it. For a large document, download the file and share that instead.</p>
+  <p id="sharenoquery" class="fine" hidden>The query in Transform is not in the link: only the document and the selected node are.</p>
 </div>
 
 <div id="helpbox" class="panel dialog" hidden>
