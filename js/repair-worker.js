@@ -165,10 +165,12 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     // (taken out first, as before: tried as it was, the repairer kept each as a value's -- [1,\ufeff2] became [1,"\ufeff2"], two documents joined three -- and a failing text was repaired twice. Not when nothing else is left)
     const s0 = stripStrayBom(text), src = s0.n && s0.text.trim() ? s0.text : text; if (src !== text) bom = s0.n;
     // (a failure's place, in the text shown: one past each mark taken out before it)
+    // (lines as the Problems list counts them: a lone \r, \r\n, \n -- a lone-CR text said line 1 where it said line 3)
+    const lineCol = (q) => { const ls = q.split(/\r\n|\r|\n/); return `line ${ls.length}, column ${ls[ls.length - 1].length + 1}`; };
     const back = (p) => { if (src === text) return p; for (const r of s0.at) { if (r <= p) p++; else break; } return p; };
     try { [out, docs, hex] = run(src); } catch (err) {
       // (nested past the stack: said as Format says it -- "Maximum call stack size exceeded" was the repairer's)
-      if (err instanceof RangeError || (err && err.name === 'InternalError')) throw new Error('the document nests too deeply to repair here'); const msg0 = String(err && err.message || err), m = /position (\d+)/.exec(msg0), b = text.slice(0, at); const msg = m ? msg0.replace(/at position \d+/, () => { const p = back(+m[1]), q = text.slice(0, p); return `at line ${q.split('\n').length}, column ${p - q.lastIndexOf('\n')}`; }) : msg0; /* (a character count said as the Problems list says places) */ throw new Error(msg + (at >= 0 && (!m || back(+m[1]) >= at) ? ` — perhaps the empty element (,,) at line ${b.split('\n').length}, column ${at - b.lastIndexOf('\n')}: remove it, then Repair` : '')); }
+      if (err instanceof RangeError || (err && err.name === 'InternalError')) throw new Error('the document nests too deeply to repair here'); const msg0 = String(err && err.message || err), m = /position (\d+)/.exec(msg0), b = text.slice(0, at); const msg = m ? msg0.replace(/at position \d+/, () => { const p = back(+m[1]), q = text.slice(0, p); return `at ${lineCol(q)}`; }) : msg0; /* (a character count said as the Problems list says places) */ throw new Error(msg + (at >= 0 && (!m || back(+m[1]) >= at) ? ` — perhaps the empty element (,,) at ${lineCol(b)}: remove it, then Repair` : '')); }
     self.postMessage({ id, text: out, ...(at >= 0 ? { emptyAt: at } : null), ...(docs > 1 ? { docs } : null), ...(hex ? { hex } : null), ...(bom ? { bom } : null) });
   } catch (err) {
     self.postMessage({ id, error: String(err && err.message || err) });

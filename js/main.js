@@ -829,7 +829,9 @@ function pushed() {
 const ENTRY_RUN = Math.random().toString(36).slice(2, 10);
 const nextEntry = () => `${ENTRY_RUN}:${++entrySeq}`;
 const ENTRY_KEEP = 8, ENTRY_MAX = 8 * 1048576, ENTRY_HELD_MAX = 200 * 1048576; // (characters held for Back, all entries: some 400 MB)
-function keepShown() {
+const heldDropped = new Set(); // (entries let go by the total: Back to one says so, not "the last 8")
+let droppedSay = null; // (said after a Back or Forward has loaded: the load's "fetching…" stood over it at once)
+function keepShown(keep = null) { // keep: the entry a Back or Forward goes to -- never the one let go
   flushView();
   if (!shownEntry || !state.rootDesc) return;
   const text = String(asLoaded(currentText() ?? '')); // (its line ends as it came: Back gave its \n copy)
@@ -842,7 +844,7 @@ function keepShown() {
   if (text && (dirty || text.length <= ENTRY_MAX)) entryDocs.set(shownEntry, { text, bom: state.bom, kind: state.kind, name: state.name, nameUrl: state.nameUrl, parts: state.selectedParts ? [...state.selectedParts] : [], dirty, orig, asShelf, pos: posOf.get(shownEntry) ?? shownPos, jsonlAs: state.jsonlAs, jsonlFrom: state.jsonlFrom }); // (and the node selected; a JSON Lines file's lines, for Download)
   while (entryDocs.size > ENTRY_KEEP) {
     let drop = null;
-    for (const [id, e] of entryDocs) if (!e.dirty) { drop = id; break; }
+    for (const [id, e] of entryDocs) if (!e.dirty && id !== keep) { drop = id; break; }
     if (drop == null) break;
     entryDocs.delete(drop);
   }
@@ -850,10 +852,16 @@ function keepShown() {
   // 288 MB and grew on -- the oldest let go first, and said, not the one
   // just left)
   const held = () => { let n = 0; for (const e of entryDocs.values()) n += e.text.length + (e.orig ? e.orig.length : 0); return n; };
-  while (held() > ENTRY_HELD_MAX && entryDocs.size > 1) {
-    const [id, e] = entryDocs.entries().next().value; if (id === shownEntry) break;
-    entryDocs.delete(id); if (e.dirty) tell(`the edits of ${plainName(e.name) || 'an earlier document'} are no longer kept for Back — too much held (Download or the shelf keeps a copy)`, 10000);
+  const lost = [];
+  while (held() > ENTRY_HELD_MAX) {
+    let drop = null;
+    for (const id of entryDocs.keys()) if (id !== shownEntry && id !== keep) { drop = id; break; }
+    if (drop == null) break;
+    const e = entryDocs.get(drop); entryDocs.delete(drop); heldDropped.add(drop);
+    if (e.dirty) lost.push(plainName(e.name) || 'an earlier document');
   }
+  // (one message for all: two let go at once showed only the second's)
+  if (lost.length) { const msg = `the edits of ${lost.join(', ')} are no longer kept for Back and Forward — too much held (Download keeps edits; a shelf entry has only what was saved)`; if (navigating) droppedSay = msg; else tell(msg, 10000); }
 }
 async function loadText1(text, opts) {
   let res;
@@ -1210,7 +1218,7 @@ addEventListener('hashchange', () => {
 });
 async function onNav() {
   navigating++;
-  try { await onNav1(); } finally { navigating--; }
+  try { await onNav1(); } finally { navigating--; if (droppedSay && !navigating) { tell(droppedSay, 10000); droppedSay = null; } }
 }
 async function onNav1() {
   hideTell(BAD_LINK_PATH); // (the last link's: it stood over the next link's document, found)
@@ -1221,7 +1229,7 @@ async function onNav1() {
   if (state.rootDesc && !(history.state && history.state.jp) && (location.hash || location.href.endsWith('#')) && !readShareFragment(location.hash)) {
     keepShown(); pushed(); history.replaceState(hstate(), ''); return; // (a link within the page: an entry of its own, after the one left)
   }
-  keepShown();
+  keepShown(history.state && history.state.jp);
   if (history.state && history.state.pos != null) shownPos = history.state.pos;
   else {
     // (a new entry the browser made: a share link typed or followed in the
@@ -1288,7 +1296,8 @@ function fragOnly(frag, params) {
 // the cap -- "the last 8 are kept" after a reload with 2 open was wrong)
 function notKept(id) {
   $('urlwarn').hidden = false;
-  $('urlwarn').textContent = String(id).startsWith(ENTRY_RUN + ':')
+  $('urlwarn').textContent = heldDropped.has(id) ? `that document is no longer kept — the documents held for Back and Forward passed some ${fmtBytes(ENTRY_HELD_MAX)} in all. Open it again to see it.`
+    : String(id).startsWith(ENTRY_RUN + ':')
     ? `that document is no longer kept — the last ${ENTRY_KEEP} opened are, up to ${fmtBytes(ENTRY_MAX)} each. Open it again to see it.`
     : 'that document was opened before the page was reloaded — documents are kept only until then. Open it again to see it.';
 }
