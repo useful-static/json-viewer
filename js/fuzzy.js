@@ -160,8 +160,8 @@ function walkTo(text, at) {
 // and line breaks as ⏎, as the tree shows them (a U+202E in a preview turned
 // "abc‮def" around)
 const HIDDEN = hiddenRe(); // (hidden.js: the one list)
-const PLAIN_NOT = new RegExp(`[\\n\\r${HIDDEN_CHARS}]`);
-export const shownText = (s) => s.replace(/\r\n|[\n\r]/g, '⏎').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
+const PLAIN_NOT = new RegExp(`[\\n\\r\\t${HIDDEN_CHARS}]`); // (a tab too: shown as ⇥, as the tree and graph show it)
+export const shownText = (s) => s.replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
 // (shown first, then cut: 200 NULs made a 961-character preview)
 export function matchPreview(text, at) {
   if (text.length <= 120 && !PLAIN_NOT.test(text)) return text; // (most: short, nothing to show differently -- 77% of a search's time was this)

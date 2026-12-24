@@ -1765,7 +1765,7 @@ async function runSearch(q) {
     const nth = m.parts.length && m.parts[m.parts.length - 1].nth;
     li.querySelector('.sr-path').textContent = cutLabel(jsonPath(m.parts), 200) + (nth ? /* (a 3000-character key: a 419 px row) */ ` (#${nth + 1} of this key)` : ''); // (1 MiB keys: 1.2 s laying the list out)
     li.querySelector('.sr-kind').textContent = m.kind;
-    li.querySelector('.sr-prev').textContent = m.preview; // (shown as the tree shows it, by matchPreview: a U+202E turned it around)
+    li.querySelector('.sr-prev').textContent = m.kind === 'key' && /^\s|\s$/.test(m.preview) ? `"${m.preview}"` : m.preview; // (" lead" quoted, as the tree's and graph's keys) // (shown as the tree shows it, by matchPreview: a U+202E turned it around)
     li.addEventListener('click', () => { if (box.dataset.stale) { tell('the document changed — searching again'); return; } tree.select(m.parts); }); // (a row of the text before an edit selected another node)
     return li;
   }));
@@ -2510,7 +2510,7 @@ async function refreshGraph(sel0) {
   graph.setModel({ ...r, sel, from: from.length, guess: state.hasError && !yamlValuesOnly() });
 }
 onShelfChange(() => { if (!$('shelfpanel').hidden) refreshShelf(); }); // (a save or delete in another tab: this list shown again)
-function toggleShelf() { const p = $('shelfpanel'); p.hidden = !p.hidden; if (!p.hidden) { refreshShelf(); focusPanel('shelfpanel'); } syncPressed(); }
+function toggleShelf() { const p = $('shelfpanel'); p.hidden = !p.hidden; if (!p.hidden) { if (matchMedia('(max-width: 700px)').matches && !$('search').hidden) closePanel('search'); /* (a phone: one panel -- the shelf stacked on the search's results) */ refreshShelf(); focusPanel('shelfpanel'); } syncPressed(); }
 // (one list at a time, built after it is read: three saves in another tab
 // at once listed 18 rows for 6; the row focused kept focused)
 let shelfGen = 0;
@@ -2553,7 +2553,7 @@ async function refreshShelf() {
     // (its size and date seen, not in a tooltip a touch never shows; the whole name its tooltip -- a long one was cut)
     const load = document.createElement('button'); load.dataset.id = it.id; load.className = 'shelf-open';
     const nm = document.createElement('span'); nm.className = 'shelf-name'; nm.textContent = plainName(it.name) || 'document';
-    const meta = document.createElement('span'); meta.className = 'shelf-meta'; meta.textContent = `${typeof it.size === 'number' ? fmtBytes(it.size) + ' · ' : ''}${new Date(it.savedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`;
+    const meta = document.createElement('span'); meta.className = 'shelf-meta'; meta.textContent = `${typeof it.size === 'number' ? fmtBytes(it.size) + ' · ' : ''}${new Date(it.savedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' })}`; // (seconds: two saves in a minute were two rows alike)
     load.append(nm, ' ', meta); load.title = plainName(it.name) || 'document';
     load.addEventListener('click', async () => {
       // (the one shown, unedited: no second entry -- Back showed it again)
@@ -2562,7 +2562,7 @@ async function refreshShelf() {
       if (await openShelfEntry(it.id)) { $('shelfpanel').hidden = true; syncPressed(); $('tree').focus(); }
     });
     const del = document.createElement('button'); del.dataset.id = it.id; del.textContent = '×'; del.className = 'x'; del.setAttribute('aria-label', 'Delete ' + (plainName(it.name) || 'document'));
-    del.addEventListener('click', async () => { try { const rec = await shelfLoad(it.id).catch(() => null); await shelfDelete(it.id); const ok = rec && typeof rec.text === 'string'; let dropped = 0, big = false; if (ok) { shelfUndos.push(rec); let held = 0; for (const r of shelfUndos) held += r.text.length; while (shelfUndos.length > 1 && (shelfUndos.length > 20 || held > UNDO_CHARS)) { big = big || shelfUndos.length <= 20; held -= shelfUndos.shift().text.length; dropped++; } } tell(`deleted ${plainName(it.name) || 'document'} from the shelf${ok ? ' — Undo at the top of the list' : ''}${dropped ? ` (the oldest ${dropped === 1 ? 'delete' : dropped + ' deletes'} can no longer be undone: ${big ? 'too much to hold' : 'the last 20 are kept'})` : ''}`); /* (an Undo dropped was not said: a large document lost with no word) */ } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); const box = $('shelflist'); if (box.querySelector('button')) { box.tabIndex = -1; box.focus(); } else $('shelfname').focus(); }); // (none left: the name field, not an empty list; the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
+    del.addEventListener('click', async () => { { const sib = (el) => el && el.querySelector('button.shelf-open') && el.querySelector('button.shelf-open').dataset.id; $('shelflist').dataset.next = sib(li.nextElementSibling) || ''; $('shelflist').dataset.prev = sib(li.previousElementSibling) || ''; } try { const rec = await shelfLoad(it.id).catch(() => null); await shelfDelete(it.id); const ok = rec && typeof rec.text === 'string'; let dropped = 0, big = false; if (ok) { shelfUndos.push(rec); let held = 0; for (const r of shelfUndos) held += r.text.length; while (shelfUndos.length > 1 && (shelfUndos.length > 20 || held > UNDO_CHARS)) { big = big || shelfUndos.length <= 20; held -= shelfUndos.shift().text.length; dropped++; } } tell(`deleted ${plainName(it.name) || 'document'} from the shelf${ok ? ' — Undo at the top of the list' : ''}${dropped ? ` (the oldest ${dropped === 1 ? 'delete' : dropped + ' deletes'} can no longer be undone: ${big ? 'too much to hold' : 'the last 20 are kept'})` : ''}`); /* (an Undo dropped was not said: a large document lost with no word) */ } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); const box = $('shelflist'); if (box.querySelector('button')) { box.tabIndex = -1; box.focus(); } else $('shelfname').focus(); }); // (none left: the name field, not an empty list; the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
     li.append(load, del); box.append(li);
   }
 }
@@ -2630,7 +2630,7 @@ async function doShelfSave() {
     // (saved again unchanged, under its name: the row dated now, not a second
     // one -- two identical rows; another text under the name is another row)
     const { replaced } = await shelfSaveReplacing(name, text, kind, { bom, same: (a, b) => plainName(a) === plainName(b) });
-    keptText = kept; tell(replaced ? 'saved to shelf (in place of the same document)' : 'saved to shelf'); refreshShelf();
+    keptText = kept; tell(replaced ? 'saved to shelf (in place of the same document)' : `saved to shelf as “${plainName(name)}”`); /* (a new name: a new entry, said by its name -- read as a rename) */ refreshShelf();
   } catch (err) { tell('shelf: ' + shelfError(err)); }
 }
 
@@ -2717,6 +2717,8 @@ $('shelfsave').addEventListener('click', doShelfSave);
 $('shelflist').addEventListener('keydown', (e) => {
   const opens = [...$('shelflist').querySelectorAll('button:not(.x)')], a = document.activeElement, row = a && a.closest && a.closest('li'), i = row ? opens.findIndex((b) => row.contains(b)) : -1; // (from a row's x: that row -- it went to the first)
   if (e.key === 'Delete' && i >= 0 && document.activeElement.dataset.id !== 'undo') { e.preventDefault(); const x = document.activeElement.parentElement.querySelector('button.x'); if (x) x.click(); return; }
+  // (the list focused after a delete: Down to the document after it, Up to the one before -- Down went to the Undo at the top)
+  if (i < 0 && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { const box = $('shelflist'), id = e.key === 'ArrowDown' ? box.dataset.next : box.dataset.prev, b = id && opens.find((x) => x.dataset.id === id); box.dataset.next = box.dataset.prev = ''; if (b) { e.preventDefault(); b.focus(); return; } }
   const to = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? opens.length - 1 : null;
   if (to === null || !opens.length) return;
   e.preventDefault(); opens[Math.max(0, Math.min(opens.length - 1, i < 0 ? 0 : to))].focus();

@@ -125,7 +125,7 @@ export function createTree(container, opts = {}) {
     // (a string that reads as another type -- "10", "true", "null", "" --
     // quoted, as in the table: "s 10" and "n 10" were the same row to a
     // reader, and apart only by colour on the screen)
-    if (desc.type === 'string') { const t = String(desc.preview); return LOOKS_TYPED.test((t.endsWith('…') ? t.slice(0, -1) : t).trim()) ? JSON.stringify(t) : t.replace(/\r\n|[\n\r]/g, '⏎'); }
+    if (desc.type === 'string') { const t = String(desc.preview); return LOOKS_TYPED.test((t.endsWith('…') ? t.slice(0, -1) : t).trim()) ? JSON.stringify(t) : t.replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥'); } // (a tab as the graph and table show it: whitespace that looked a space)
     return desc.preview;
   }
 
@@ -176,7 +176,7 @@ export function createTree(container, opts = {}) {
       toggle.setAttribute('aria-hidden', 'true'); // (aria-expanded says it; "▸" was read in every name)
       toggle.textContent = hasChildren ? (isOpen ? '▾' : '▸') : '';
       const key = document.createElement('span'); key.className = 'tree-key'; if (label === '') { key.classList.add('tree-empty'); label = '""'; } else if (label === '""') { key.classList.add('tree-empty'); label = '"\\"\\""'; } // (a key that is two quotes, told from the empty one) // (an empty key: nothing was shown before the value)
-      key.textContent = showHidden(capLabel(String(label)).replace(/\r\n|[\n\r\u2028\u2029]/g, '⏎')); // (one line, as a value's; cut as a value is -- 8 keys of 1 MiB froze the page 4 s)
+      { const k = showHidden(capLabel(String(label)).replace(/\r\n|[\n\r\u2028\u2029]/g, '⏎').replace(/\t/g, '⇥')); key.textContent = typeof label === 'string' && /^\s|\s$/.test(label) ? '"' + k + '"' : k; } // (" lead" quoted, as the graph's: a leading space unseen) // (one line, as a value's; cut as a value is -- 8 keys of 1 MiB froze the page 4 s)
       const val = document.createElement('span'); val.className = 'tree-val t-' + (desc ? desc.type : 'pending'); val.textContent = desc && desc.type === 'string' ? showHidden(summary(desc)) : summary(desc);
       el.append(toggle, key, val);
       // a collapsed object says which one it is (its name, id...: hint.js)

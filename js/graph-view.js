@@ -70,7 +70,15 @@ export function createGraph(container, opts = {}) {
   }, { passive: false });
   // (fit: all of it in the pane, width and height -- it fitted the width alone,
   // 23 of 200 nodes of a 1000-item array seen; then its top-left shown)
-  const fit = () => { if (!gw) return; const h = container.clientHeight - head.offsetHeight - 8; zoomTo(Math.min(1, (container.clientWidth - 8) / gw, h / gh)); container.scrollTop = 0; container.scrollLeft = 0; };
+  // (past the least zoom -- a chain 300 deep, 1902 x 4 px at 5%, wider than the pane still, nothing readable: the height
+  // fitted, the selected node shown, and said)
+  const fit = () => {
+    if (!gw) return; const h = container.clientHeight - head.offsetHeight - 8, z = Math.min(1, (container.clientWidth - 8) / gw, h / gh);
+    if (z >= 0.05) { zoomTo(z); container.scrollTop = 0; container.scrollLeft = 0; return; }
+    zoomTo(Math.min(1, h / gh)); container.scrollTop = 0; container.scrollLeft = 0;
+    const s = svg.querySelector('.selected'); if (s) reveal(s);
+    note.hidden = false; note.title = note.textContent = 'too wide to fit at a size that can be read — scroll sideways, or move with the arrow keys';
+  };
   container.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || !gw) return;
     if (e.key === 'Escape' && opts.onClose) { e.stopPropagation(); opts.onClose(); } // (the graph alone: on to the page, every open panel closed with it)
