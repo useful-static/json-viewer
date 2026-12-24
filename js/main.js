@@ -2190,6 +2190,7 @@ async function validateRun() {
   finally { clearTimeout(stopT); onStoppable = null; const had = document.activeElement === stop; stopLi.remove(); if (had) $('validatebtn').focus(); } // (its focus not dropped to the page)
   // (what the validator does not check, said beside its verdict)
   const notes = () => {
+    if (r.firstOnly) box.append(fineLi('the schema\'s "$ref"s check each place over a million times: the first error only is listed — all of them would not fit in memory'));
     if (r.inexact) box.append(fineLi('numbers of 16 digits or more are compared as doubles here: maximum, minimum, const, enum and uniqueItems on them may be wrong'));
     if (r.formats) box.append(fineLi('"format" is not checked — draft 2020-12 makes it an annotation'));
     if (r.unknown && r.unknown.length) box.append(fineLi(`not keywords of draft 2020-12, so not checked: ${r.unknown.map((k) => JSON.stringify(k)).join(', ')}${r.unknownMore ? ` and ${r.unknownMore.toLocaleString()} more` : ''} — a misspelling?`));
@@ -2200,7 +2201,7 @@ async function validateRun() {
   };
   // (keyed: two runs close together said as one -- "1 error — valid"; the verdict scrolled into sight -- on a phone it was under the panel's edge)
   if (r.valid) { box.append(fineLi('✓ valid against the schema')); notes(); announce('valid against the schema', { key: 'validate' }); box.firstElementChild.scrollIntoView({ block: 'nearest' }); return; }
-  box.append(fineLi(`${r.total.toLocaleString()} error${r.total === 1 ? '' : 's'}${r.total > r.errors.length ? ` (the first ${r.errors.length} shown)` : ''}`)); announce(box.lastChild.textContent, { key: 'validate' }); box.lastChild.scrollIntoView({ block: 'nearest' });
+  box.append(fineLi(`${r.total.toLocaleString()} error${r.total === 1 ? '' : 's'}${r.total > r.errors.length ? (r.errors.length < 200 ? ` (${r.errors.length.toLocaleString()} listed — the others repeat a place and message)` : ` (the first ${r.errors.length} shown)`) : ''}`)); announce(box.lastChild.textContent, { key: 'validate' }); /* (a repeat not listed again: "65,536 errors (the first 1 shown)" read as one of many found) */ box.lastChild.scrollIntoView({ block: 'nearest' });
   for (const e of r.errors) {
     const li = document.createElement('li'); li.className = 'lint-error';
     li.textContent = `${jsonPath(e.parts)} ${shownText(e.message)}`;

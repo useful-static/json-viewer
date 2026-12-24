@@ -99,7 +99,37 @@ function sameResource(base, id) {
   if (!/^[a-z][a-z0-9+.-]*:|^\//i.test(id) && base.startsWith('/')) return false;
   try { const root = new URL(strip(id), 'x-json-place:/'); return new URL(base, root).href === root.href; } catch { return strip(base) === strip(id || ''); }
 }
-function shownErrors(all, doc) { const out = []; for (const e of all) { if (out.length >= SHOWN_ERRORS) break; const p = placed(e, doc); if (p) out.push(p); } return out; }
+// How many subschemas a check of one place goes through, a local "$ref" counted as its
+// target's (each target counted once on a path: one back to itself is the
+// document's to end), capped. Values -- enum, const, default, examples -- are no subschemas.
+const FANOUT_CAP = 1e6;
+export function refFanout(schema, cap = FANOUT_CAP) {
+  const memo = new Map(), busy = new Set();
+  const target = (ref) => {
+    if (ref === '#') return schema;
+    if (!ref.startsWith('#/')) return undefined;
+    let o = schema;
+    for (const seg of ref.slice(2).split('/')) { let k; try { k = decodeURIComponent(seg); } catch { return undefined; } k = k.replace(/~1/g, '/').replace(/~0/g, '~'); if (o === null || typeof o !== 'object' || !Object.hasOwn(o, k)) return undefined; o = o[k]; }
+    return o;
+  };
+  const size = (o) => {
+    if (o === null || typeof o !== 'object') return 0;
+    if (memo.has(o)) return memo.get(o);
+    if (busy.has(o)) return 1;
+    busy.add(o); let n = 1;
+    for (const k of Object.keys(o)) {
+      if (n > cap) break;
+      const v = o[k];
+      if (!Array.isArray(o) && (k === 'enum' || k === 'const' || k === 'default' || k === 'examples')) continue;
+      if (k === '$ref' && typeof v === 'string' && !Array.isArray(o)) { const t = target(v); if (t !== undefined) n += size(t); }
+      else n += size(v);
+    }
+    busy.delete(o); n = Math.min(n, cap + 1); memo.set(o, n); return n;
+  };
+  return size(schema);
+}
+// (one row a place and message: a schema reaching a place by two routes listed 200 rows of "$ must be integer")
+function shownErrors(all, doc) { const out = [], seen = new Set(); for (const e of all) { if (out.length >= SHOWN_ERRORS) break; const p = placed(e, doc); if (!p) continue; const k = p.path + '\u0000' + p.message; if (seen.has(k)) continue; seen.add(k); out.push(p); } return out; }
 function placed(e, doc) {
   const p = e.params || {};
   // (an item checked against "contains" and not matching is no error of its
@@ -186,7 +216,7 @@ export async function runValidate(schemaText, doc, ready) {
   for (const k of ['dependencies', '$recursiveRef', '$recursiveAnchor']) { try { ajv.removeKeyword(k); } catch { /* (not one of this build's) */ } }
   let schema;
   // (comments, as a .jsonc or a schema.json headed "// see …" has them: read past -- dropped, it was refused as "not JSON")
-  try { schema = JSON.parse(schemaText); } catch (err) { const s2 = noComments(schemaText); try { if (s2 === schemaText) throw err; schema = JSON.parse(s2); } catch { throw new Error('the schema is not JSON: ' + err.message); } } // (said as the schema's: it read as the document's)
+  try { schema = JSON.parse(schemaText); } catch (err) { const s2 = noComments(schemaText); try { if (s2 === schemaText) throw err; schema = JSON.parse(s2); } catch { throw new Error('the schema is not JSON: ' + err.message + (!/^\s*[[{]/.test(schemaText) && /^[ \t]*[\w"'-][^:\n]*:(\s|$)/m.test(schemaText) ? ' — it looks like YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first' : '')); } } /* (a pasted YAML schema said as one, as a dropped .yaml file is) */ // (said as the schema's: it read as the document's)
   if (schema === null || (typeof schema !== 'object' && typeof schema !== 'boolean') || Array.isArray(schema)) throw new Error('the schema must be an object (or true / false)'); // ("Cannot read properties of null")
   // (another draft said in the validator's words: no schema with key or ref
   // "http://json-schema.org/draft-07/schema#")
@@ -199,6 +229,9 @@ export async function runValidate(schemaText, doc, ready) {
     throw new Error(`this schema is ${name}: the validator here reads JSON Schema draft 2020-12 only — change its "$schema", and what differs${schemaHas(schema, (o) => Array.isArray(o.items)) ? ' (items as an array is prefixItems now)' : ''}`);
   }
   let validateFn;
+  // (a schema whose $refs fan out -- 30 levels of allOf [$ref next, $ref next], 1.3 KB -- checks a place 2^30 times, and
+  // every failing path keeps its error: the tab ran out of memory and died with the document. Past a million checks: the first error only, said)
+  const firstOnly = refFanout(schema) > FANOUT_CAP; if (firstOnly) ajv.opts.allErrors = false;
   try { validateFn = ajv.compile(schema); } catch (err) {
     // (100,000 properties: said as a loop or nesting, which it had not)
     if (err instanceof RangeError && /call stack/i.test(err.message)) { const loop = refLoop(schema); throw new Error(loop ? `the schema's "$ref" leads back to itself with nothing between (${loop}): it cannot be compiled` : 'the schema is too large or nests too deeply for the validator here to compile (it ran out of stack)' + recNote(schema)); }
@@ -210,6 +243,7 @@ export async function runValidate(schemaText, doc, ready) {
     // (an "$anchor" in this schema -- on its root -- that this validator does not find: said as such, not as a file not fetched)
     const anc = ref && /#([A-Za-z_][-A-Za-z0-9._]*)$/.exec(ref[1]), refBase = ref ? ref[1].split('#')[0] : '';
     if (anc && sameResource(refBase, schema.$id) && subschemas(schema, false, (o, res) => res === schema && o.$anchor === anc[1], true)) throw new Error(`the validator here cannot resolve "$ref": ${JSON.stringify(ref[1])} to the "$anchor" ${JSON.stringify(anc[1])} where it is — move that subschema under "$defs" and refer to it there ("#/$defs/…")`);
+    if (ref && ref[1].startsWith('#')) throw new Error(`"$ref": ${JSON.stringify(ref[1])} is not in the schema — no ${ref[1].startsWith('#/') ? 'such place' : '"$anchor" by that name'}`); // (Ajv's own words were "can't resolve reference #/$defs/x from id #")
     if (ref && !ref[1].startsWith('#')) throw new Error(`${err.message} — references to other files or URLs are not fetched here: put the referenced schema in "$defs"`);
     // (each failing place said once -- "data/items must be object,boolean" came
     // eight times -- and an items array named as the older drafts' form)
@@ -244,7 +278,7 @@ export async function runValidate(schemaText, doc, ready) {
   // (what this validator reads wrong, said beside its verdict -- by the schema's keywords, not its text: a description reading "contains" flagged it)
   const dyn = subschemas(schema, false, (o) => typeof o.$dynamicRef === 'string');
   const unevC = subschemas(schema, false, (o) => Object.hasOwn(o, 'unevaluatedItems') && subschemas(o, false, (x) => Object.hasOwn(x, 'contains')));
-  return { dyn, unevC, valid, errors: shownErrors(all, doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
+  return { firstOnly, dyn, unevC, valid, errors: shownErrors(all, doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
 }
 
 // (a local $ref chain that comes back to where it began, nothing between: "#/$defs/a → #/$defs/a")
@@ -313,8 +347,9 @@ function refLoop(schema) {
   for (const [o, res] of reachable(schema)) {
     if (typeof o.$ref !== 'string') continue;
     // (by the places reached, not the refs' text: "#B" in two resources is two places)
-    const seen = [o.$ref], at = []; let cur = refAt(schema, o.$ref, res);
-    while (cur && cur[0] && typeof cur[0] === 'object' && typeof cur[0].$ref === 'string' && seen.length < 50) { if (at.includes(cur[0])) return seen.join(' → '); at.push(cur[0]); seen.push(cur[0].$ref); cur = refAt(schema, cur[0].$ref, cur[1]); }
+    // (any length: a loop of 49 or more was "too large or nests too deeply"; a long one said by its ends and its length)
+    const seen = [o.$ref], at = new Set(); let cur = refAt(schema, o.$ref, res);
+    while (cur && cur[0] && typeof cur[0] === 'object' && typeof cur[0].$ref === 'string' && seen.length < 1e5) { if (at.has(cur[0])) return seen.length > 8 ? [...seen.slice(0, 3), `… ${(seen.length - 5).toLocaleString('en-US')} more …`, ...seen.slice(-2)].join(' → ') : seen.join(' → '); at.add(cur[0]); seen.push(cur[0].$ref); cur = refAt(schema, cur[0].$ref, cur[1]); }
   }
   return null;
 }
