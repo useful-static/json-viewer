@@ -271,9 +271,10 @@ export function createTree(container, opts = {}) {
   // the ARIA tree keys: Up/Down a row, PageUp/PageDown a screen, Home/End the
   // ends; Right opens a closed node, else steps into its first child; Left
   // closes an open node, else steps out to its parent
-  let typed = '', typedAt = 0, typedIn = null;
-  function typeAhead(ch) {
+  let typed = '', typedAt = 0, typedIn = null, noSaid = '', noSaidAt = 0, burst = '';
+  function typeAhead(ch, word = null) {
     const now = Date.now();
+    if (word == null) burst = now - typedAt > 700 ? ch : burst + ch; // (all the keys of this burst, past a word's restart: "k99" then "99" were said apart)
     typed = now - typedAt > 700 ? ch : typed + ch; typedAt = now;
     const want = typed.toLocaleLowerCase(), n = model.totalRows;
     // (an array's children are their indexes, fetched or not: digits go to that
@@ -303,11 +304,16 @@ export function createTree(container, opts = {}) {
       if (!r) unseen = true;
       if (!r || !r.parts || !r.parts.length) continue;
       const last = r.parts[r.parts.length - 1];
-      if (String(last.key !== undefined ? last.key : last.index).toLocaleLowerCase().startsWith(want)) { goTo(row); return; }
+      if (String(last.key !== undefined ? last.key : last.index).toLocaleLowerCase().startsWith(want)) { noSaid = ''; onNoMatch(null); goTo(row); return; }
     }
     // (no row for the word: the last letter alone, from the next row -- "g" then "z" found nothing)
-    if (typed.length > 1) { typed = ''; typedAt = 0; typeAhead(ch); return; }
-    onNoMatch(want, unseen);
+    // (a space ending a word that found nothing is no new word: " " alone went to a key " lead")
+    if (ch === ' ') { typed = typed.slice(0, -1); return; }
+    if (typed.length > 1) { const w = word ?? typed; typed = ''; typedAt = 0; typeAhead(ch, w); return; }
+    // (said once for a word -- "zzz" was said three times -- naming what was typed, not its last key)
+    const say = burst.trimEnd() || (word ?? typed);
+    if (!(noSaid && say.startsWith(noSaid) && now - noSaidAt < 2000)) { noSaid = say; onNoMatch(say, unseen); }
+    noSaidAt = now;
   }
   container.addEventListener('keydown', (e) => {
     const page = Math.max(1, Math.floor(container.clientHeight / ROW_H) - 1);

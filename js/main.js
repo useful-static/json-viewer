@@ -103,7 +103,7 @@ let code = null;
 // (a timing mark kept once by name, the last: each load added its own, and
 // a long session held thousands)
 const mark = (name) => { performance.clearMarks(name); performance.mark(name); };
-const tree = createTree($('tree'), { query, onSelect: (parts, desc) => selectNode(parts, desc), onNoMatch: (w, unseen) => announce(`no key starting with “${w}”${unseen ? ' among the rows looked at — Search (Ctrl+F) finds any' : ''}`, { key: 'typeahead' }) });
+const tree = createTree($('tree'), { query, onSelect: (parts, desc) => selectNode(parts, desc), onNoMatch: (w, unseen) => { if (w == null) { announcing.delete('typeahead'); return; } announce(`no key starting with “${w}”${unseen ? ' among the rows looked at — Search (Ctrl+F) finds any' : ''}`, { key: 'typeahead' }); } }); // (null: a row found after -- the queued "no key" dropped, not said over the match)
 // (a cell picked: the member, or its row when it holds a container or is none
 // -- the table kept on this array while the tree selects it)
 let tablePick = null;
@@ -530,6 +530,8 @@ const toLF = (t) => t.replace(/\r\n?/g, '\n');
 // (a document open: no Stop beside the fetch -- Escape stops it, said in the toast; only New cancelled it, closing the document)
 const FETCHING = 'fetching… (Esc stops it)';
 let loadStoppable = false;
+// (the encoding note as the load writes it, alone or after "— ": "2 items dropped: not UTF-8: n.json opened" was hidden)
+const ENC_NOTE = /(?:^|— )not (?:UTF-8: read as \S+ — Download saves it as UTF-8|valid UTF-8: [\d,.\s]+ bad bytes? shown as �)/;
 let repairUndone = false; // (a Repair or Replace undone: its text is not in the editor's history -- Redo said so, not "undone" left standing)
 function applyParsed(res, text, opts = {}) {
   // (the text as it came, its line ends -- CRLF, mixed, a lone CR -- and a
@@ -574,7 +576,7 @@ function applyParsed(res, text, opts = {}) {
   if (code.setDiagnostics) code.setDiagnostics(res.errors);
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
   if (opts.fromEdit || !opts.keepTree) repairUndone = false; // (typed, or another document: the undone Repair is no Redo's to speak of -- a Format leaves it)
-  if (!opts.fromEdit && !opts.keepTree) { lintSaid = -1; const t = $('tell'); if (!t.hidden && (/\bnot (valid )?UTF-8: /.test(t.textContent) || t.textContent === FETCHING)) t.hidden = true; } // (a fetch this replaced: its toast stayed 4 s over the file) (another document: the last one's encoding note -- also after "YAML: 2 documents —" -- does not stand over it; a paste, New's next, a file) // (a document opened, not typed: its count is the status's to say -- "4 problems" was announced on a load)
+  if (!opts.fromEdit && !opts.keepTree) { lintSaid = -1; const t = $('tell'); if (!t.hidden && (ENC_NOTE.test(t.textContent) || t.textContent === FETCHING)) t.hidden = true; } // (a fetch this replaced: its toast stayed 4 s over the file) (another document: the last one's encoding note -- also after "YAML: 2 documents —" -- does not stand over it; a paste, New's next, a file) // (a document opened, not typed: its count is the status's to say -- "4 problems" was announced on a load)
   renderLint();
   // (written only when it changes: a live region says each write -- ten edits
   // said the same line ten times)
@@ -1730,7 +1732,7 @@ async function doShare() {
 function newDoc() {
   pasteTyped = false;
   hideTell(FETCHING); // (a fetch New cancelled: its toast stayed over the start page)
-  { const tl = $('tell'); if (!tl.hidden && /\bnot (valid )?UTF-8: /.test(tl.textContent)) tl.hidden = true; } // (nor the closed document's encoding note)
+  { const tl = $('tell'); if (!tl.hidden && ENC_NOTE.test(tl.textContent)) tl.hidden = true; } // (nor the closed document's encoding note)
   $('urlwarn').hidden = true; // (a bad link's card stayed on New's start page; a card wanted after -- not kept, ask first -- is set after this)
   // (a Format or Repair still running is of the document cleared: it must not
   // put that document back; nor may Share/Schema/Validate read it)
