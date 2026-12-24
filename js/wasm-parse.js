@@ -178,7 +178,8 @@ export function utf8Text(bytes, charset = null) {
       // "x—y—z"; any other, all its bytes: "テスト" is 83 65 83 58 83 67, three
       // high bytes, and three-letter katakana words lost the note)
       const p = i > 0 ? head[i - 1] : 0, afterWord = (p >= 0x30 && p <= 0x39) || (p >= 0x41 && p <= 0x5a) || (p >= 0x61 && p <= 0x7a);
-      const w = afterWord ? h : k; hiAll += w; if (w >= 4) hiLong += w; i = j;
+      // (and a run of two pairs alone, its ASCII trail none: cp1250 "Žďár" is 8E EF E1 'r', a Shift_JIS shape -- the note on a Czech town; "日本" with it)
+      const w = afterWord || k < 6 ? h : k; hiAll += w; if (w >= 4) hiLong += w; i = j;
     }
     if (!named && !lone && w1252 && hiAll >= 4 && hiLong * 2 >= hiAll) {
       const maybe = ['shift_jis', 'gbk', 'big5', 'euc-kr'].filter((l) => { try { new TextDecoder(l, { fatal: true }).decode(head, { stream: head.length < n }); return true; } catch { return false; } });

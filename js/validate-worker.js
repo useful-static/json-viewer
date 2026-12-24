@@ -93,7 +93,9 @@ function shownValue(v) {
 function sameResource(base, id) {
   if (!base) return true;
   const strip = (u) => String(u).replace(/#$/, '');
-  try { const root = new URL(strip(id || 'x:/'), 'x:/'); return new URL(base, root).href === root.href; } catch { return strip(base) === strip(id || ''); }
+  // (no $id: a base no ref names -- "/#top" under "x:/" was this schema)
+  const B = 'x-json-place:/a/b/~root~';
+  try { const root = new URL(strip(id || B), B); return new URL(base, root).href === root.href; } catch { return strip(base) === strip(id || ''); }
 }
 function shownErrors(all, doc) { const out = []; for (const e of all) { if (out.length >= SHOWN_ERRORS) break; const p = placed(e, doc); if (p) out.push(p); } return out; }
 function placed(e, doc) {
@@ -205,7 +207,7 @@ export async function runValidate(schemaText, doc, ready) {
     const ref = /can't resolve reference (\S+)/.exec(String(err && err.message));
     // (an "$anchor" in this schema -- on its root -- that this validator does not find: said as such, not as a file not fetched)
     const anc = ref && /#([A-Za-z_][-A-Za-z0-9._]*)$/.exec(ref[1]), refBase = ref ? ref[1].split('#')[0] : '';
-    if (anc && sameResource(refBase, schema.$id) && schemaHas(schema, (o) => o.$anchor === anc[1])) throw new Error(`the validator here cannot resolve "$ref": ${JSON.stringify(ref[1])} to the "$anchor" ${JSON.stringify(anc[1])} where it is — move that subschema under "$defs" and refer to it there ("#/$defs/…")`);
+    if (anc && sameResource(refBase, schema.$id) && subschemas(schema, false, (o, res) => res === schema && o.$anchor === anc[1], true)) throw new Error(`the validator here cannot resolve "$ref": ${JSON.stringify(ref[1])} to the "$anchor" ${JSON.stringify(anc[1])} where it is — move that subschema under "$defs" and refer to it there ("#/$defs/…")`);
     if (ref && !ref[1].startsWith('#')) throw new Error(`${err.message} — references to other files or URLs are not fetched here: put the referenced schema in "$defs"`);
     // (each failing place said once -- "data/items must be object,boolean" came
     // eight times -- and an items array named as the older drafts' form)
