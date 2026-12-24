@@ -1198,7 +1198,9 @@ function openShare(frag, path) {
       const res = await work('opening the shared document…', 'parseShare', frag);
       if (gen !== loadGen) return false; // (New since)
       applyParsed(res, res.text, { path });
-      if (res.badBytes) tell(`not valid UTF-8: ${res.badBytes.toLocaleString()} bad byte${res.badBytes === 1 ? '' : 's'} shown as �`, 8000); // (as a file's: a link's bad bytes opened unsaid)
+      // (an older link has no check: one changed in transit opened as another document, "valid", unsaid)
+      const notes = [res.badBytes && `not valid UTF-8: ${res.badBytes.toLocaleString()} bad byte${res.badBytes === 1 ? '' : 's'} shown as �`, res.unchecked && 'an older share link — it has no check for damage: if this is not the document meant, ask for the link again'].filter(Boolean);
+      if (notes.length) tell(notes.join('; '), 10000); // (as a file's: a link's bad bytes opened unsaid)
       return true;
     } catch (err) { shareFail('bad share link: ' + err.message); return false; }
   });

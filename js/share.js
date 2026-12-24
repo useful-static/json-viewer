@@ -181,11 +181,21 @@ export async function decodeShare(payload, maxLen = Infinity, info = null) {
     try { out = await unpipe(bytes, 'deflate-raw', maxBytes, maxLen); } catch (err) { if (/too large/.test(err.message)) throw err; throw new Error(DAMAGED); }
   } else if (marker === 'w' || marker === 'W') {
     out = bytes;
-  } else if (marker === 'z' || marker === 'Z') {
-    if (typeof DecompressionStream !== 'function') throw new Error('this browser cannot decompress the share link');
-    out = await unpipe(bytes, 'deflate-raw', maxBytes, maxLen);
-  } else if (marker === 'r' || marker === 'R') {
-    out = bytes;
+  } else if ('zZrR'.includes(marker)) {
+    // (an older link, no check of its own: one whose marker alone was changed
+    // -- x read as r -- carries a check that fits the rest: damaged, said so;
+    // it opened as the check's 4 bytes and the deflated text, "2 problems")
+    if (bytes.length >= 4) {
+      const c = ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>> 0, rest = bytes.subarray(4);
+      if (crc32(rest) === c) throw new Error(DAMAGED);
+      if (typeof DecompressionStream === 'function') { let inf = null; try { inf = await unpipe(rest, 'deflate-raw', maxBytes, maxLen); } catch {} if (inf && crc32(inf) === c) throw new Error(DAMAGED); }
+    }
+    if (marker === 'z' || marker === 'Z') {
+      if (typeof DecompressionStream !== 'function') throw new Error('this browser cannot decompress the share link');
+      // (said as a damaged link, as x's: the browser's "invalid distance too far back" was shown)
+      try { out = await unpipe(bytes, 'deflate-raw', maxBytes, maxLen); } catch (err) { if (/too large/.test(err.message)) throw err; throw new Error(DAMAGED); }
+    } else out = bytes;
+    if (info) info.unchecked = true;
   } else {
     throw new Error('this link is not one this version reads — it may be from a newer version: reload the page online'); // (said as the app's, not the link's fault)
   }

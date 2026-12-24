@@ -112,3 +112,19 @@ test('a share link with letters percent-encoded reads as the same link', async (
   assert.equal(await decodeShare(enc), text);
   await assert.rejects(() => decodeShare(payload.slice(0, 5) + '%2F' + payload.slice(5)), /damaged/);
 });
+
+test('decodeShare: an older link (z, r) opens and is marked unchecked; damaged, or a new link with its marker changed, is said damaged', async () => {
+  const { deflateRawSync } = await import('node:zlib');
+  const text = '{"invoice": 1042, "to": "ACME"}';
+  const z = 'z' + bytesToB64url(new Uint8Array(deflateRawSync(Buffer.from(text)))), r = 'r' + bytesToB64url(new TextEncoder().encode(text));
+  for (const l of [z, r]) { const info = {}; assert.equal(await decodeShare(l, Infinity, info), text); assert.equal(info.unchecked, true); }
+  const info = {}; await decodeShare(await encodeShare(text), Infinity, info); assert.equal(info.unchecked, undefined);
+  // (a z link cut in its middle: the damaged message, not the browser's inflate error)
+  await assert.rejects(decodeShare(z.slice(0, 9)), /the link is damaged/);
+  // (a current link, its marker alone changed)
+  const x = await encodeShare(text); assert.match(x, /^[xw]/);
+  await assert.rejects(decodeShare('r' + x.slice(1)), /the link is damaged/);
+  await assert.rejects(decodeShare('z' + x.slice(1)), /the link is damaged/);
+  const w = 'w' + x.slice(1); if (x[0] === 'w') await assert.rejects(decodeShare('r' + w.slice(1)), /the link is damaged/);
+});
+
