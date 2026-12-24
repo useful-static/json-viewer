@@ -2581,7 +2581,8 @@ async function runDiff() {
   // (its tree a guess, as this document's is refused: "~ $.b: 2 → null" was in neither)
   if (!r.otherOk) { box.append(errLi(`the second document has a problem${r.otherWhy ? ' — ' + cutText(r.otherWhy, 200) : ''}; fix it before diffing (its tree is a guess at what was meant)`)); announce(box.lastChild.textContent); return; }
   box.append(fineLi(r.more ? `more than ${r.changes.length.toLocaleString()} changes (the first ${r.changes.length.toLocaleString()} found)` : `${r.changes.length.toLocaleString()} change${r.changes.length === 1 ? '' : 's'}`));
-  announce(box.lastChild.textContent);
+  // (its caveats with it: "0 changes" was heard for null against .inf, the note that made it so only shown)
+  announce([box.lastChild.textContent, state.hasError ? YAML_GUESS : '', r.otherGuess ? 'the second document\'s .inf, -.inf and .nan compared as null' : ''].filter(Boolean).join(' — '));
   if (state.hasError) box.append(fineLi(YAML_GUESS));
   if (r.otherGuess) box.append(fineLi('the second document holds what JSON cannot (a .inf, -.inf or .nan, a merge, a recursive alias): compared as the converter reads it — .inf, -.inf and .nan each as null, so they compare equal to one another')); // ("the problems listed": the second document's are listed nowhere) // (a YAML .inf compared as its null, as jq reads it -- either document's)
   // (a repeated key: its last value compared -- {"a":1,"a":2} against {"a":2} was "0 changes", unsaid)
