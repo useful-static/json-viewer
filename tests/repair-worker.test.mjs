@@ -2,7 +2,7 @@
 // as a new array
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { firstEmptyElement, repairSideBySide } from '../js/repair-worker.js';
+import { firstEmptyElement, repairSideBySide, hexToDecimal } from '../js/repair-worker.js';
 import { jsonrepair } from '../vendor/jsonrepair.mjs';
 
 test('empty elements found', () => {
@@ -48,4 +48,9 @@ test('comments, other quotes and a mismatched closer do not stop the split', () 
     ['{"a":[1}{"b":2}', [{ a: [1] }, { b: 2 }]],
     ['{“a”: “}”}{"b":1}', [{ a: '}' }, { b: 1 }]],
   ]) assert.deepEqual(JSON.parse(repairSideBySide(jsonrepair, s)[0]), want, s);
+});
+test('hex numbers written in decimal, outside strings and comments', () => {
+  assert.deepEqual(hexToDecimal('{"a": 0x1F, "b": -0xff, "c": "0x10", d: +0X0A}'), { text: '{"a": 31, "b": -255, "c": "0x10", d: 10}', n: 3 });
+  assert.deepEqual(hexToDecimal('[0x10, // 0x20\n 0xFFFFFFFFFFFFFFFFFF]'), { text: '[16, // 0x20\n 4722366482869645213695]', n: 2 });
+  assert.equal(hexToDecimal('{"x0x1":1, "y": 10x1}').n, 0);
 });

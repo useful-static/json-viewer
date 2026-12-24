@@ -1083,7 +1083,8 @@ export function formatYaml(Y, text, indent = 2) { return formatYamlConverted(Y, 
 // when the caller holds it)
 export function formatYamlConverted(Y, text, indent = 2, before = null, maxLen = Infinity) {
   const docs = quiet(() => [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: false, keepSourceTokens: true, customTags: [RAW_NUMBER], prettyErrors: false })]);
-  if (docs.some((d) => d.errors.length || duplicateKeys(Y, d)?.length !== 0)) throw new Error('YAML: fix the problems before formatting');
+  // (the library's own first error named: one the page's reading does not list -- 700 levels of maps -- left "fix the problems" over "no problems")
+  { const bad = docs.find((d) => d.errors.length || duplicateKeys(Y, d)?.length !== 0); if (bad) { const m = bad.errors.length ? String(bad.errors[0].message).split('\n')[0] : ''; if (/call stack/i.test(m)) throw new Error('the YAML nests too deeply for the YAML writer to format it — Export JSON still works'); throw new Error('YAML: fix the problems before formatting' + (m ? ` — the YAML writer reads: ${m.length > 160 ? m.slice(0, 159) + '…' : m}` : '')); } }
   for (const d of docs) {
     Y.visit(d, { Scalar: (_, n) => {
       // (a plain scalar's own text; one with a tag, the tag's to write)

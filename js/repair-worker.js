@@ -90,6 +90,25 @@ export function topValues(text) {
   }
   return out;
 }
+// JSON5's hex numbers -- 0x1F, -0xff -- as their decimal value: the
+// repairer made them strings ("0x1F"), a type changed, said only "repaired".
+// Outside strings and comments only (the CLOSE table's quotes); a big one
+// exactly (BigInt). n: how many were written.
+export function hexToDecimal(text) {
+  let out = '', i = 0, n = 0, last = 0; const len = text.length;
+  while (i < len) {
+    const c = text[i];
+    if (CLOSE[c]) { const q = CLOSE[c]; let j = i + 1; for (; j < len && !q.includes(text[j]); j++) if (text[j] === '\\') j++; if (j < len || c === '"' || c === '`') { i = j + 1; continue; } i++; continue; }
+    if (c === '/' && text[i + 1] === '/') { const e = text.indexOf('\n', i); i = e < 0 ? len : e; continue; }
+    if (c === '/' && text[i + 1] === '*') { const e = text.indexOf('*/', i + 2); i = e < 0 ? len : e + 2; continue; }
+    if ((c === '0' || ((c === '-' || c === '+') && text[i + 1] === '0')) && !/[\w.$]/.test(text[i - 1] || '')) {
+      const m = /^([-+]?)0[xX]([0-9a-fA-F]+)(?![\w.])/.exec(text.slice(i, i + 80));
+      if (m) { const v = BigInt('0x' + m[2]); out += text.slice(last, i) + (m[1] === '-' && v !== 0n ? '-' : '') + v.toString(); i += m[0].length; last = i; n++; continue; }
+    }
+    i++;
+  }
+  return { text: n ? out + text.slice(last) : text, n };
+}
 export function repairSideBySide(jsonrepair, text) {
   try { return [jsonrepair(text), 1]; } catch (err) {
     if (!/^Unexpected character "([{[])" at position (\d+)/.test(String(err && err.message || err))) throw err;
@@ -112,10 +131,12 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     // position 11" was all of {"a":1,,"b":2})
     // (only when the failure is at or past it: "{"x" ::: 1, "a": [1,,2]}" failed at 6, the ,, at 21)
     let docs = 0;
-    try { [out, docs] = repairSideBySide(jsonrepair, text); } catch (err) {
+    // (hex written in decimal first; if that text will not repair, the text as it was -- its failure, at its own positions, is the one said)
+    const hx = hexToDecimal(text); let hex = 0;
+    try { if (hx.n) { try { [out, docs] = repairSideBySide(jsonrepair, hx.text); hex = hx.n; } catch { [out, docs] = repairSideBySide(jsonrepair, text); } } else [out, docs] = repairSideBySide(jsonrepair, text); } catch (err) {
       // (nested past the stack: said as Format says it -- "Maximum call stack size exceeded" was the repairer's)
       if (err instanceof RangeError || (err && err.name === 'InternalError')) throw new Error('the document nests too deeply to repair here'); const msg0 = String(err && err.message || err), m = /position (\d+)/.exec(msg0), b = text.slice(0, at); const msg = m ? msg0.replace(/at position \d+/, () => { const q = text.slice(0, +m[1]); return `at line ${q.split('\n').length}, column ${+m[1] - q.lastIndexOf('\n')}`; }) : msg0; /* (a character count said as the Problems list says places) */ throw new Error(msg + (at >= 0 && (!m || +m[1] >= at) ? ` — perhaps the empty element (,,) at line ${b.split('\n').length}, column ${at - b.lastIndexOf('\n')}: remove it, then Repair` : '')); }
-    self.postMessage({ id, text: out, ...(at >= 0 ? { emptyAt: at } : null), ...(docs > 1 ? { docs } : null) });
+    self.postMessage({ id, text: out, ...(at >= 0 ? { emptyAt: at } : null), ...(docs > 1 ? { docs } : null), ...(hex ? { hex } : null) });
   } catch (err) {
     self.postMessage({ id, error: String(err && err.message || err) });
   }

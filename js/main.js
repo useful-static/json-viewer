@@ -153,7 +153,7 @@ const graph = createGraph($('graphpane'), { onSelect: (parts) => tree.select(par
 const reparse = (text, kind = state.kind) => ask('parse', { text, yaml: kind === 'yaml' });
 let editTimer = null, formatHold = 0;
 function scheduleEdit() {
-  { const t = $('tell'); if (!t.hidden && /^(formatted|minified|repaired)\b/.test(t.textContent)) t.hidden = true; } // (the text changed since -- typed, undone, redone: "formatted" no longer says what it is)
+  { const t = $('tell'); if (!t.hidden && /^(?:already )?(formatted|minified|repaired)\b/.test(t.textContent)) t.hidden = true; } /* ("already minified" stood over re-formatted text) */ // (the text changed since -- typed, undone, redone: "formatted" no longer says what it is)
   searchEdit++; { const box = $('searchresults'); if (box.children.length && box.dataset.q) box.dataset.stale = '1'; } // (stale from the key: a row clicked before the re-parse selected the text where its node was)
   clearTimeout(editTimer);
   editTimer = setTimeout(sendEdits, 300);
@@ -683,7 +683,7 @@ function applyParsed(res, text, opts = {}) {
   // (once a document: Format and Ctrl+Z said it again over their own words)
   else if (!opts.fromEdit && !state.editMode && state.kind === 'yaml' && docBytes() > YAML_EDIT_DEFAULT_MAX && docBytes() <= EDIT_DEFAULT_MAX && editByDefault() && yamlNoted !== loadGen) { yamlNoted = loadGen; tell(yamlSlowText(), 8000); }
   // (JSON past the editor's size: read-only, said as YAML's is -- only the Edit button's tooltip said it; not over a load's own note)
-  else if (!opts.fromEdit && !state.editMode && state.kind !== 'yaml' && docBytes() > EDIT_DEFAULT_MAX && editByDefault() && yamlNoted !== loadGen && $('tell').hidden) { yamlNoted = loadGen; tell(roNote(), 6000); }
+  else if (!opts.fromEdit && !state.editMode && docBytes() > EDIT_DEFAULT_MAX && editByDefault() && yamlNoted !== loadGen && $('tell').hidden) /* (YAML past it too: a 20 MB YAML opened read-only, unsaid) */ { yamlNoted = loadGen; tell(roNote(), 6000); }
 }
 
 // a load's busy line: the status bar's, and the empty card's while it shows --
@@ -1308,7 +1308,7 @@ async function formatOnce(minify) {
   // would format the new one -- a text with syntax errors, its values lost)
   if (loading) { tell('wait for the document to load'); return; }
   if (!state.rootDesc) return;
-  if (state.hasError) { tell(fixFirst()); return; }
+  if (state.hasError && !(state.kind === 'yaml' && !minify && yamlValuesOnly())) { tell(fixFirst()); return; } // (a YAML .inf is valid YAML: formatted as YAML, kept -- it was refused, fixable only by changing the data)
   // (its parts, not its path: which of a repeated key is selected)
   const keepParts = state.selectedPath !== null ? state.selectedParts : null;
   const what = minify ? 'minifying…' : 'formatting…';
@@ -1660,7 +1660,7 @@ async function doExportYaml() {
   if (!haveDoc()) return;
   await flushEdits(); // export the text as typed
   if (!state.rootDesc) return;
-  if (state.hasError) { tell('fix the problems listed before exporting'); return; }
+  if (state.hasError && !(state.kind === 'yaml' && yamlValuesOnly())) { tell('fix the problems listed before exporting'); return; } // (a YAML .inf: exported as null, said with the notes)
   let res;
   if (state.kind === 'yaml') {
     try { res = await work('writing JSON…', 'json', { notes: true }); } catch (err) { tell(err.message); return; }
@@ -1668,6 +1668,7 @@ async function doExportYaml() {
     const notes = [];
     if (res.documents > 1) notes.push(`its ${res.documents.toLocaleString()} documents are one array`);
     if (res.comments) notes.push('comments are left out (JSON has none)');
+    if (state.hasError) notes.push('the problems listed are written as the converter reads them (.inf and .nan as null, a repeated key its last value)'); // (exported now, not refused: said)
     const warns = (state.errors || []).filter((e) => e.severity === 'warning').length;
     if (warns) notes.push(warns === 1 ? 'a warning in Problems applies to it' : `${warns.toLocaleString()} warnings in Problems apply to it`);
     saveAs(res.text, 'application/json', docBase() + '.json', notes.length ? `saved as ${docBase()}.json — ${notes.join('; ')}` : undefined, 8000); // (one message: "saved as x.json — saved as x.json — …")
@@ -2194,8 +2195,10 @@ async function doRepair() {
   // (an empty element: said where, after -- the repairer may have read it as a new array, [1,2,3,,4] as [[1,2,3],4])
   let emptyNote = '';
   if (rep.emptyAt != null) { const b0 = orig0.slice(0, rep.emptyAt); emptyNote = `; check the empty element (,,) that was at line ${b0.split('\n').length}, column ${rep.emptyAt - b0.lastIndexOf('\n')}: the repairer may read it as a new array`; }
-  const made = [bare.cut && 'the text ended early: what was open is closed — check the end', bare.comments && 'comments taken out', rep.docs > 1 && `${rep.docs.toLocaleString()} documents side by side became one array`, bare.mongo && 'MongoDB types (ObjectId(…), ISODate(…), NumberLong(…)) became plain strings and numbers', bare.nan && 'NaN and Infinity became strings', bare.undef && 'undefined became null'].filter(Boolean).join(', ');
-  tell((before ? 'repaired — Ctrl+Z puts the original back' : 'repaired') + (made ? ` (${made})` : '') + emptyNote, emptyNote ? 12000 : undefined);
+  const made = [bare.cut && 'the text ended early: what was open is closed — check the end', bare.comments && 'comments taken out', rep.docs > 1 && `${rep.docs.toLocaleString()} documents side by side became one array`, rep.hex && `${rep.hex === 1 ? 'a hex number' : `${rep.hex.toLocaleString()} hex numbers`} (0x…) written in decimal`, bare.mongo && 'MongoDB types (ObjectId(…), ISODate(…), NumberLong(…)) became plain strings and numbers', bare.nan && 'NaN and Infinity became strings', bare.undef && 'undefined became null'].filter(Boolean).join(', ');
+  // (a result that still has problems -- a JSON5 line continuation became a raw line break -- is no "repaired")
+  const left = state.hasError && !yamlValuesOnly();
+  tell((left ? 'repaired in part — problems remain, listed in Problems' : 'repaired') + (before ? ' — Ctrl+Z puts the original back' : '') + (made ? ` (${made})` : '') + emptyNote, emptyNote || left ? 12000 : undefined);
 }
 // Repair runs in its own worker (js/repair-worker.js), ended on Esc, after
 // 2 minutes, or by another document: the document's worker stays free
