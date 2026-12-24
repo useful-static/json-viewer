@@ -129,7 +129,7 @@ function charClass(p) {
     } else items.push([lo, lo]);
   }
   const has = (x) => items.some((it) => (typeof it === 'function' ? it(x) : x >= it[0] && x <= it[1]));
-  return { t: 'set', test: neg ? (x) => !has(x) : has, cost: (items.filter((it) => typeof it === 'function').length >> 2) + (items.length >> 4) }; /* (a \p{..} item a RegExp test, a quarter step; a range a comparison, a sixteenth -- [a-zA-Z0-9_-] on 100k words was stopped at one each; a class of 20,000 characters ran 51 s at none) */
+  return { t: 'set', test: neg ? (x) => !has(x) : has, cost: (items.filter((it) => typeof it === 'function').length >> 3) + (items.length >> 6) }; /* (a \p{..} item a RegExp test, an eighth of a step -- at a quarter a 5-category class on 250k messages, 2 s, was stopped; a range a comparison, a 64th (a 22-item class was 1.48x the steps for no more time at a 16th) -- [a-zA-Z0-9_-] on 100k words was stopped at one each; a class of 20,000 characters ran 51 s at none) */
 }
 // a character in a class: any but - [ \ ] (CCchar), or an escape
 function classChar(p) {
@@ -195,7 +195,7 @@ function run(start, s, whole, tick) {
     gen = Symbol();
     const next = [];
     let tests = 0;
-    for (const x of cur) if (x.test) { if (x.cost) tests += x.cost; /* (a character's state has none: undefined made the count NaN, no limit ever reached) */ if (x.test(c.codePointAt(0))) add(next, x.next); } /* (a \p{..} test about a quarter of a step's time: 1000 of them 250 steps; [\p{L}\p{N}]+ on 100k words, a 2 s query, not stopped) */
+    for (const x of cur) if (x.test) { if (x.cost) tests += x.cost; /* (a character's state has none: undefined made the count NaN, no limit ever reached) */ if (x.test(c.codePointAt(0))) add(next, x.next); } /* (cost: set by the class -- an eighth of a step a \p{..} item, a 64th a range) */
     if (!whole) add(next, start);
     // (the states this step reached, live ones included; and the edges
     // followed, at a sixteenth -- reaching a state again is cheap, not free)

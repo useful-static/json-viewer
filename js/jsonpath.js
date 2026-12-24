@@ -28,7 +28,7 @@ const LIMIT = 20e6;
 // linear and was stopped at 20M; $..a..a..a still is, its work the square --
 // and TIME at most, looked at each CHUNK steps: a class of 9 \p{..} searched
 // on each of 52M items took 99 s at 8 a node, past the page's 2 minutes)
-const TIME = 30000, CHUNK = 1e6;
+const TIME = 30000, CHUNK = 1e5; // (the clock each 100k steps: a step that took 10 us -- a 1000-digit BigInt against a Decimal, its digits made again each time -- ran 39.7 s at 1M)
 // (the time looked at from the first CHUNK: two 10M-digit numbers compared on
 // each of 100k items ran 70 s under 20M steps, the clock never read)
 function over(ctx) {
@@ -367,25 +367,28 @@ function tick(ctx, n) {
   if ((ctx.steps += n) > ctx.limit && over(ctx)) throw stopped(ctx);
 }
 // a Decimal's digits: compared one by one (a Number, a BigInt: a step)
-const digitsOf = (v) => (v instanceof Decimal ? v.digits.length : 0); // (counted at a 64th: a memory compare -- 18-digit numbers compared 6M times were stopped at a 16th; 10M digits still 312k steps)
+const digitsOf = (v) => (v instanceof Decimal ? v.digits.length : 0); // (counted at a 512th: a memory compare, 9 ns a step at a 64th -- 18-digit numbers compared 6M times were stopped at a 16th)
+// an object's keys listed: a short list a quarter step a key, a long one (past
+// 4096, dictionary objects) two -- 40-key templates on 1M items were stopped at two
+const keysCost = (n) => (n > 4096 ? n * 2 : n >> 2);
 function equal(a, b, ctx) {
   tick(ctx, 1);
   if (a === NOTHING || b === NOTHING) return a === b;
-  if (isNum(a) && isNum(b)) { tick(ctx, (digitsOf(a) + digitsOf(b)) >> 6); return numCompare(a, b) === 0; } // (Number, BigInt, Decimal: by value)
+  if (isNum(a) && isNum(b)) { tick(ctx, (digitsOf(a) + digitsOf(b)) >> 9); return numCompare(a, b) === 0; } // (Number, BigInt, Decimal: by value)
   if (isNum(a) || isNum(b)) return false;
-  if (typeof a === 'string') { if (typeof b === 'string') tick(ctx, Math.min(a.length, b.length) >> 4); return a === b; }
+  if (typeof a === 'string') { if (typeof b === 'string' && a.length === b.length && a !== b) tick(ctx, a.length >> 4); return a === b; } /* (=== compares lengths first: unequal ones are a step) */
   if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => equal(x, b[i], ctx));
   if (isObj(a)) {
     if (!isObj(b)) return false;
     const ka = Object.keys(a), kb = Object.keys(b);
-    tick(ctx, (ka.length + kb.length) * 2); // (two objects of 1M keys on each of 100 items: 75 s, uncounted; a key listed some 350 ns, two steps' time -- at a 16th 1M steps took 4 s, the 30 s said at 34.6)
+    tick(ctx, keysCost(ka.length + kb.length)); // (two objects of 1M keys on each of 100 items: 75 s, uncounted)
     return ka.length === kb.length && ka.every((k) => own(b, k) && equal(a[k], b[k], ctx));
   }
   return a === b;
 }
 function less(a, b, ctx) {
   tick(ctx, 1);
-  if (isNum(a) && isNum(b)) { tick(ctx, (digitsOf(a) + digitsOf(b)) >> 6); return numCompare(a, b) < 0; }
+  if (isNum(a) && isNum(b)) { tick(ctx, (digitsOf(a) + digitsOf(b)) >> 9); return numCompare(a, b) < 0; }
   if (typeof a === 'string' && typeof b === 'string') return codePointLess(a, b, ctx);
   return false;
 }
@@ -434,7 +437,7 @@ const regexTest = (s, r, whole, ctx) => {
 };
 const IMPL = {
   // (a string's characters counted as a comparison's are: length($.s) of 10M characters on each item ran uncounted)
-  length: (v, ctx) => { if (typeof v === 'string') { tick(ctx, v.length >> 4); return [...v].length; } if (Array.isArray(v)) return v.length; if (isObj(v)) { const k = Object.keys(v); tick(ctx, k.length >> 4); return k.length; } return NOTHING; },
+  length: (v, ctx) => { if (typeof v === 'string') { tick(ctx, v.length >> 4); return [...v].length; } if (Array.isArray(v)) return v.length; if (isObj(v)) { const k = Object.keys(v); tick(ctx, keysCost(k.length)); return k.length; } return NOTHING; },
   count: (nodes) => nodes.length,
   value: (nodes) => (nodes.length === 1 ? nodes[0] : NOTHING),
   match: (s, r, ctx) => regexTest(s, r, true, ctx),
