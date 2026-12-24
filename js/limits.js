@@ -174,12 +174,15 @@ export function usesEnv(f) {
     }
     return out;
   };
-  const s = code(false), re = /(?:env|\$ENV|input_filename)(?![\w$])/g;
+  let s; try { s = code(false); } catch (err) { if (!(err instanceof RangeError)) throw err; return /(?:^|[^\w$.])(?:env|\$ENV|input_filename)(?![\w$])/.test(f); } // (12,000 nested interpolations: past the stack -- the plain test)
+  const re = /(?:env|\$ENV|input_filename)(?![\w$])/g;
+  // the innermost bracket open before i: '{' makes "{env}" and "{a, env}" shorthand
+  const opener = (i) => { let d = 0; for (let k = i - 1; k >= 0; k--) { const c = s[k]; if (c === '}' || c === ']' || c === ')') d++; else if (c === '{' || c === '[' || c === '(') { if (!d) return c; d--; } } return ''; };
   for (let m; (m = re.exec(s));) {
     const before = s.slice(0, m.index).trimEnd(), prev = before.slice(-1), next = s.slice(m.index + m[0].length).trimStart()[0] || '';
     if (/[\w$.]/.test(s[m.index - 1] || '')) continue; // (.env, $env, myenv)
     if (next === ':') continue; // ({env: 1})
-    if ((prev === '{' || prev === ',') && (next === '}' || next === ',')) continue; // ({env}, {a, env}: .env)
+    if (m[0] !== '$ENV' && (prev === '{' || prev === ',') && (next === '}' || next === ',') && opener(m.index) === '{') continue; // ({env}, {a, env}: .env -- not [1, env, 2], and {$ENV} reads $ENV)
     return true;
   }
   return false;

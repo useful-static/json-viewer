@@ -1104,7 +1104,7 @@ const handle = async (e) => {
       // overflowed the diff, said as "one of the documents" -- this one is
       // capped at 1000 by its parse, so the second is named, as the slow path names it)
       const tooDeep = (v) => { const st = [[v, 1]]; while (st.length) { const [x, d] = st.pop(); if (d > 1000) return true; if (x && typeof x === 'object') for (const y of Array.isArray(x) ? x : Object.values(x)) if (y && typeof y === 'object') st.push([y, d + 1]); } return false; };
-      if (tooDeep(otherPlain)) { send({ id, changes: [], more: false, positional: false, otherOk: false, otherWhy: 'nesting deeper than 1000 levels', otherDup: null, otherDupUnnamed: false, otherGuess: false }); return; }
+      if (otherOk && tooDeep(otherPlain)) { /* (one that failed already: its parser's message, with its line, stands) */ send({ id, changes: [], more: false, positional: false, otherOk: false, otherWhy: 'nesting deeper than 1000 levels', otherDup: null, otherDupUnnamed: false, otherGuess: false }); return; }
       const all = diff(plainDoc(true), otherPlain);
       const changes = all.map((c) => ({
         kind: c.kind, path: c.path, parts: c.kind === 'added' ? [...lastOfDoc(c.parts.slice(0, -1)), ...c.parts.slice(-1)] : lastOfDoc(c.parts), // (this document's node, or an added one's parent: a repeated key's last)
@@ -1119,7 +1119,7 @@ const handle = async (e) => {
   } catch (err) {
     // (a document nested past what a step can recurse -- Validate's, Diff's:
     // said as that, not as the engine's "Maximum call stack size exceeded")
-    if (err instanceof RangeError && /call stack/i.test(err.message)) { send({ id, error: cmd === 'jsonpath' ? 'the query nests too deeply — fewer parentheses or nested filters' : cmd === 'validate' ? 'validation ran out of stack — the schema refers to itself in a loop or nests too deeply, or the document nests too deeply' : (cmd === 'diff' ? 'the second document has a problem — nesting deeper than 1000 levels; fix it before diffing' /* (this one is capped at 1000 by its parse: the overflow is the second's, read by the fast path -- "one of the documents" named neither) */ : 'the document nests too deeply for this') }); return; }
+    if (err instanceof RangeError && /call stack/i.test(err.message)) { send({ id, error: cmd === 'jsonpath' ? 'the query nests too deeply — fewer parentheses or nested filters' : cmd === 'validate' ? 'validation ran out of stack — the schema refers to itself in a loop or nests too deeply, or the document nests too deeply' : (cmd === 'diff' ? 'the second document has a problem — nesting deeper than 1000 levels; fix it before diffing (its tree is a guess at what was meant)' /* (this one is capped at 1000 by its parse: the overflow is the second's, read by the fast path -- "one of the documents" named neither) */ : 'the document nests too deeply for this') }); return; }
     send({ id, error: String(err && err.message || err) });
   }
 };

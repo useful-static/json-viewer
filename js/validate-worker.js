@@ -200,7 +200,7 @@ export async function runValidate(schemaText, doc, ready) {
     for (const p of parts) { const mm = /^data((?:\/.*?)?)\/type must be equal to one of the allowed values/.exec(p); /* (lazy: a key with a space -- "my key" -- stopped [^ ]*) */ if (!mm) continue; const ty = at(mm[1] + '/type'); const bad = (typeof ty === 'string' ? [ty] : Array.isArray(ty) ? ty : []).find((v) => typeof v === 'string' && !T.has(v)); if (bad != null) named.set(mm[1], bad); }
     if (named.size) {
       const mine = (p) => [...named.keys()].some((k) => p.startsWith(`data${k}/type `) || new RegExp(`^data${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/type/\\d+ `).test(p));
-      const seg = (s) => { const k = s.replace(/~1/g, '/').replace(/~0/g, '~'); return /[/~]/.test(k) ? JSON.stringify(k) : k; }; // (the key as written: a~1b was "a/b")
+      const seg = (s) => { const k = s.replace(/~1/g, '/').replace(/~0/g, '~'); return /[/~,]|^\s|\s$|^$/.test(k) ? JSON.stringify(k) : k; }; // (the key as written: a~1b was "a/b"; "a, b" read as two)
       const said = [...named].map(([k, v]) => `${k ? `at ${k.slice(1).split('/').map(seg).join('/')}, ` : ''}"type": ${JSON.stringify(v)} is no type`);
       const rest = parts.filter((p) => !mine(p));
       throw new Error(`schema is invalid: ${said.join('; ')} — the types are string, number, integer, boolean, object, array and null${rest.length ? '; ' + rest.join('; ') : ''}${old ? ' — "items" as an array is draft-07\'s form: 2020-12 calls it "prefixItems"' : ''}${recNote(schema)}`);

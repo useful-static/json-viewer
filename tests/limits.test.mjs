@@ -68,8 +68,8 @@ test('repairNote: ordinary fixes are no cut-off; true cut-offs are', () => {
 
 test('usesEnv: the builtins, not a field, a key, a string or a comment', async () => {
   const { usesEnv } = await import('../js/limits.js');
-  for (const f of ['env', '$ENV.PATH', '[env]', '[$ENV]', '"\\(env.HOME)"', '"x \\(env)"', '@base64 "\\($ENV.HOME)"', '{a:env}', '{a: $ENV}', 'def f:env; f', '[input_filename]', 'env.X // "y"', '(env)', 'try env'])
+  for (const f of ['env', '$ENV.PATH', '[env]', '[$ENV]', '"\\(env.HOME)"', '"x \\(env)"', '@base64 "\\($ENV.HOME)"', '{a:env}', '{a: $ENV}', 'def f:env; f', '[input_filename]', 'env.X // "y"', '(env)', 'try env', '[1, env, 2] | length', '.a, env, .b', '(1, env, 2)', '[.a, $ENV, .b]', '{a: 1, $ENV} | keys', '{$ENV}'])
     assert.equal(usesEnv(f), true, f);
-  for (const f of ['.env', '.env.HOME', '.config.env', '.["env"]', '"env"', '{env: 1}', '{env}', 'has("env")', '"input_filename"', '# env\n1', '.environment', '. as $env | 1', '$__loc__', 'select(.name == "env")'])
+  for (const f of ['.env', '.env.HOME', '.config.env', '.["env"]', '"env"', '{env: 1}', '{env}', '{a: 1, env}', 'has("env")', '"input_filename"', '# env\n1', '.environment', '. as $env | 1', '$__loc__', 'select(.name == "env")'])
     assert.equal(usesEnv(f), false, f);
 });

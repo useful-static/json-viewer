@@ -2007,7 +2007,7 @@ async function downloadSchema() {
   // (the box empty -- the schema too large to show: the whole of it, from the
   // worker, not an empty file)
   let text = $('schematext').value;
-  if (!text && state.rootDesc && !state.hasError) { const gen = loadGen; try { text = (await work('inferring the schema…', 'schema', { parts: [], whole: true })).text; } catch (err) { if (gen === loadGen) tell(err.message); return; } if (gen !== loadGen) return; } // (another document since: not its schema)
+  if (!text && state.rootDesc && (!state.hasError || yamlValuesOnly())) { const gen = loadGen; /* (a YAML .inf: a schema shown, "no schema to download") */ try { text = (await work('inferring the schema…', 'schema', { parts: [], whole: true })).text; } catch (err) { if (gen === loadGen) tell(err.message); return; } if (gen !== loadGen) return; } // (another document since: not its schema)
   if (!text) { tell(state.rootDesc && state.hasError && !yamlValuesOnly() ? 'fix the syntax errors before downloading a schema' : 'no schema to download'); return; } // (an edit that broke it: why said)
   saveAs(text, 'application/schema+json', docBase() + '.schema.json'); // (named for its document, as a CSV export is; said, as the others are -- it was silent)
 }
@@ -2873,7 +2873,7 @@ window.addEventListener('drop', (e) => {
   const db = $('difftext');
   if (db && !db.closest('[hidden]') && document.elementsFromPoint(e.clientX, e.clientY).includes(db)) {
     const f = e.dataTransfer.files[0], dropped = e.dataTransfer.getData('text/plain');
-    if (f) { const more = e.dataTransfer.files.length - 1; setDiffOther({ file: f }, `${f.name} · ${fmtBytes(f.size)}`); if (more) tell(`compared with ${f.name} — the first of ${more + 1} files dropped`); runDiff(); return; }
+    if (f) { const more = e.dataTransfer.files.length - 1; setDiffOther({ file: f }, `${f.name} · ${fmtBytes(f.size)}`, true); if (more) tell(`compared with ${f.name} — the first of ${more + 1} files dropped`); runDiff(); return; }
     if (dropped) { db.value = dropped; db.dispatchEvent(new Event('input', { bubbles: true })); db.focus(); return; }
     tell('drop a file or text on the box to compare against it'); return;
   }
