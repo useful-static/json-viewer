@@ -268,6 +268,7 @@ async function asLoad(fn) {
     if (!ok) titleAfter = null; else setTimeout(titleNow, 0); // (a load no address follows: titled all the same)
     if (--loading === 0) {
       hideTell(WAIT_LOAD);
+      if (!ok && !state.rootDesc && !state.len && !$('search').hidden) closePanel('search'); // (opened during a load that failed or was stopped: nothing to search, the panel left open over the start page)
       if (!ok) dropEdits();
       if (droppedEdits && !ok && code && code.isEditor && !code.isFilling()) {
         const t = code.getText();
@@ -369,7 +370,7 @@ async function toggleEdit(ev) {
       else if (roTop > 0 && code.scrollToOffset) { const o = hadCR ? toLF(text0.slice(0, roTop)).length : roTop; code.selectRange(o, o); code.scrollToOffset(o); } // (the caret there too: the first arrow took it to line 1's next)
       // (not on a touch screen when a document opens: each raised its keyboard
       // over half of it; Edit pressed is asked for, and focused)
-      if (!acted && (ev || !matchMedia('(pointer: coarse)').matches)) code.focus();
+      if (!acted && !(document.activeElement && document.activeElement.closest('.panel:not([hidden])')) && (ev || !matchMedia('(pointer: coarse)').matches)) code.focus(); // (not from an open panel: Search opened during the load, its next keys went into the document)
       mark('jp:edit-filled');
     }
   } else {
@@ -1001,7 +1002,7 @@ const loadPasted = (text) => {
   const yaml = !(/^\u001e/.test(text) && startsAsJson(text.replace(/^\u001e+/, ''))) && !(looksLikeCsv(text) && /* (a record mark before JSON: a JSON text sequence; before YAML, YAML -- the mark dropped below) */ !/:|^\s*(?:-\s|#|---|%|[?!&*|>])/.test(text.slice(0, text.indexOf('\n') >>> 0))) && looksLikeYaml(text); // (the box's own text: a document pasted on the page is the clipboard's)
   // (by the load's own number: a CSV's original is the JSON it became, and
   // "the original is the typed text" missed it)
-  if (yaml) text = text.replace(/^\u001e+/, ''); // (a record mark before YAML: dropped, as before JSON -- the YAML reader kept it in the first key)
+  if (yaml) text = text.replace(/^\u001e+\ufeff?/, ''); // (a record mark before YAML: dropped, as before JSON -- the YAML reader kept it in the first key)
   const p = loadText(text, { yaml, csv: !yaml && looksLikeCsv(text), jsonl: !yaml }), g = loadGen;
   return Promise.resolve(p).then((r) => { if (typed && r && loadGen === g) typedDoc = true; if (un && r && loadGen === g && unwrapNote) tell(`opened what was inside — ${unwrapNote}`, 8000); unwrapNote = null; return r; });
 };
@@ -1189,7 +1190,7 @@ function loadUrl(url, selectPath = null, fromLink = false) {
     // (none of the link's words: a sentence after the address, quoted and cut
     // to 80, still read as this page telling you something -- a quote in it
     // closed ours)
-    tell('that is not a web address — nothing was fetched'); return;
+    shareFail(`could not fetch ${url}: that is not a web address — nothing was fetched`); return; // (the start page's card, as every other failed link: a toast at boot went unseen -- ?src=example.com:99999 said nothing)
   }
   // (a data: link is the document itself, in the address: ?src=data:... sent it to the page's server on every open -- refused, as a share link keeps it in the fragment)
   if (/^data:/i.test(abs)) { navLoad = false; if (nav && state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); } shareFail('a data: link is not opened here — it puts the document in the address, which goes to the server; Share makes a link that keeps it in the #fragment'); return; }
@@ -3071,7 +3072,7 @@ $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sampl
 // (a local server -- localhost:8080/x.json, 127.0.0.1:5000 -- by http://: read
 // as a scheme "localhost:", it failed as no address)
 // (an address as typed -- a bare host, an IP address, a domain with no scheme -- its scheme added; a bare file name stays this site's)
-function withScheme(v0, domains = true) { const v = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(v0) ? 'http://' + v0 : /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}(?::\d+)?(?:[/?#]|$)/.test(v0) ? 'https://' + v0 : v0; /* (a bare IP address: a host, not a path on this site) */ return (!domains && !/^[^/\s:?#]+\.[a-z]{2,}:\d+(?:[/?#]|$)/i.test(v)) /* (a link's example.com:8080/x: a host and port, as before -- "example.com:" was read as a scheme) */ || /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) || /^[./]/.test(v) || !/^[^/\s:?#]+\.[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(v) || /^[^/\s:?#]+\.(?:json[c5l]?|geojson|ndjson|ya?ml|csv|tsv|txt|webmanifest|xml|html?|m?js|toml|png|gz)(?:[?#]|$)/i.test(v) ? v : 'https://' + v; }
+function withScheme(v0, domains = true) { const v = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(v0) ? 'http://' + v0 : /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}(?::\d+)?(?:[/?#]|$)/.test(v0) ? 'https://' + v0 : v0; /* (a bare IP address: a host, not a path on this site) */ return (!domains && (!/^[^/\s:?#]+\.[a-z]{2,}:\d+(?:[/?#]|$)/i.test(v) || /^[^/\s:?#]+\.(?:json[c5l]?|geojson|ndjson|ya?ml|csv|tsv|txt|xml|html?|m?js|toml|gz):/i.test(v))) /* (a link's example.com:8080/x: a host and port, as before -- "example.com:" was read as a scheme) */ || /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) || /^[./]/.test(v) || !/^[^/\s:?#]+\.[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(v) || /^[^/\s:?#]+\.(?:json[c5l]?|geojson|ndjson|ya?ml|csv|tsv|txt|webmanifest|xml|html?|m?js|toml|png|gz)(?:[?#]|$)/i.test(v) ? v : 'https://' + v; }
 $('emptyurlgo').addEventListener('click', () => { const v0 = $('emptyurl').value.trim(); if (!v0) { tell('type the address of a JSON or YAML file first'); $('emptyurl').focus(); return; } if (/\s/.test(v0) && !/[./:]/.test(v0)) { tell('not a web address — a document goes in the box above'); return; } /* ("hello world" was fetched as this site's /hello%20world: HTTP 404) */ loadUrl(withScheme(v0)); }); // (a bare file name -- robots.txt, data.json -- stays this site's file; example.com is a site)
 $('paste').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); loadPasted($('paste').value); } });
 $('pastego').addEventListener('click', () => loadPasted($('paste').value));
