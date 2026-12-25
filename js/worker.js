@@ -559,6 +559,7 @@ function jsonlToJson(t) {
   const out = t.split('\n'); let n = 0, last = -1, lastOpen = false, broken = 0;
   for (let i = 0; i < out.length; i++) {
     if (!out[i].trim()) continue;
+    if (out[i].charCodeAt(0) === 0xfeff) out[i] = ' ' + out[i].slice(1); // (a BOM on each line -- files joined with cat: "unexpected character U+FEFF"; a space, its columns the file's)
     const cr = /\r$/.test(out[i]), body = cr ? out[i].slice(0, -1) : out[i];
     // (a comment alone on its line: kept as its text, as a broken line -- read raw,
     // "unexpected /" and a false "expected , or ]" after each; this parser takes no comments)

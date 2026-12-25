@@ -879,6 +879,9 @@ function keepShown(keep = null) { // keep: the entry a Back or Forward goes to -
   // (one message for all: two let go at once showed only the second's)
   if (lost.length) { const msg = `the edits of ${lost.join(', ')} are no longer kept for Back and Forward — too much held (Download keeps edits; a shelf entry has only what was saved)`; if (navigating) droppedSay = msg; else tell(msg, 10000); }
 }
+// (a web page pasted or opened -- an error page saved as .json -- said as one, as a fetched one is: it opened as "0 nodes · 2 problems", unsaid)
+const WEB_PAGE = /^\s*<(!doctype html|html[\s>])/i;
+const webPageSaid = (text, res) => { if (state.hasError && typeof text === 'string' && WEB_PAGE.test(text.slice(0, 1024))) { tell('this is a web page (HTML), not JSON — an error or sign-in page saved in its place?', 8000); return true; } return false; };
 async function loadText1(text, opts) {
   let res;
   mark('jp:load-asked');
@@ -892,7 +895,7 @@ async function loadText1(text, opts) {
   Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps) });
   applyParsed(res, res.from ? res.text : text, opts);
   focusLoaded(text); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ // (Download writes it back as lines while unedited)
-  if (res.from) toldFrom(res.from);
+  if (webPageSaid(text, res)) { /* said */ } else if (res.from) toldFrom(res.from);
   // (with a fence's note, as toldFrom joins it -- the fence's alone was said over it; not again on Back, as JSON Lines)
   else if (res.documents > 1 && !opts.noNote) { const also = unwrapNote ? ` — ${unwrapNote}` : ''; unwrapNote = null; tell(`YAML: ${res.documents.toLocaleString()} documents read as an array${also}`, also ? 8000 : undefined); }
   mark('jp:load-applied');
@@ -1096,7 +1099,7 @@ async function loadBytes1(src, opts, failed) {
   }
   applyParsed(res, res.text, opts);
   focusLoaded(); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ const encNote = res.encoding === 'utf-8' ? `not valid UTF-8: ${res.badBytes.toLocaleString()} bad byte${res.badBytes === 1 ? '' : 's'} shown as � (Download writes � in their place)` : res.encoding ? `not UTF-8: read as ${res.encoding}${res.maybe ? ` (if its letters look wrong: it reads as ${res.maybe.join(' or ')} too — open it from an address whose server names that charset)` : ''} — Download saves it as UTF-8` : '';
-  if (res.from) toldFrom(res.from, encNote);
+  if (webPageSaid(res.text, res)) { /* said */ } else if (res.from) toldFrom(res.from, encNote);
   else if (res.documents > 1) tell(`YAML: ${res.documents.toLocaleString()} documents read as an array${encNote ? ` — ${encNote}` : ''}`, encNote ? 8000 : undefined); // (as JSON Lines says it: three documents became an array, unsaid)
   else if (encNote) tell(encNote, 8000);
   mark('jp:load-applied');
@@ -1351,7 +1354,7 @@ async function boot() {
   };
   if (frag) { const ok = await openShare(frag, kept ? null : frag.path ?? own.get('path')); if (ok) { shownEntry = nextEntry(); history.replaceState(hstate(), '', fragOnly(frag, own)); } viewBack(ok); return; }
   // src is the name, as on cad.place. url still opens a link already shared.
-  const url = params.get('src') || params.get('url');
+  const url = (params.get('src') || params.get('url') || '').trim(); // (spaces alone: no address -- "   " resolved to this page, "the server sent a web page")
   if (url) { Promise.resolve(openSrc(url, kept ? null : params.get('path'))).then(viewBack, () => {}); return; }
   $('empty').hidden = false;
   if (history.state && history.state.jp) notKeptOrShelf(history.state.jp, history.state, viewBack); // (reloaded on a document's entry: said, as Back to one says -- an empty page, no word)

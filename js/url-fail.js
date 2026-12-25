@@ -45,7 +45,7 @@ export async function urlFailText(url, err, env = globalThis) {
   url = short(String(url).replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#@:]*):[^/?#@]*@/i, '$1:…@'));
   // (fetched, then not opened -- its gzip damaged, its size past the limit:
   // "could not fetch" said the server failed)
-  if (/^(not a gzip|the gzip file|document is too large|not a text file)/.test(msg)) return `fetched ${url}, but could not open it: ${short(msg, 300)}`;
+  if (/^(not a gzip|the gzip file|document is too large|not a text file|the server sent a web page)/.test(msg)) return `fetched ${url}, but could not open it: ${short(msg, 300)}`;
   if (!net) return `could not fetch ${url}: ${short(msg.split(full).join('the address'), 300)}`;
   const loc = env.location;
   let host = null;
