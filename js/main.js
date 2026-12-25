@@ -411,6 +411,28 @@ function syncPressed() {
     if (b && p) b.setAttribute('aria-pressed', String(!p.hidden));
   }
 }
+// (a dialog open: what is behind it inert -- aria-modal alone left the tree, File and the editor in a screen reader's
+// reach; pointers were already kept out by the stylesheet. The same ones it keeps out, and a dialog under Help; the
+// live regions, the file input and the drop overlay left as they were. Watched on each dialog: every way one opens or
+// closes)
+function syncInert() {
+  const open = [...document.querySelectorAll('body > .panel.dialog:not([hidden])')];
+  const top = open.find((d) => d.id === 'helpbox') || open[0] || null;
+  for (const el of document.body.children) {
+    if (!el.matches('header, main, .panel')) continue;
+    el.inert = !!top && el !== top;
+  }
+}
+// (at once as .hidden is set, too: closing gives focus back to its opener in the same turn -- an observer's turn after,
+// the opener still inert, took none)
+{
+  const hid = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'hidden');
+  for (const d of document.querySelectorAll('body > .panel.dialog')) {
+    Object.defineProperty(d, 'hidden', { configurable: true, get() { return hid.get.call(this); }, set(v) { hid.set.call(this, v); syncInert(); } });
+    new MutationObserver(syncInert).observe(d, { attributes: true, attributeFilter: ['hidden'] });
+  }
+}
+syncInert();
 function initA11y() {
   for (const p of document.querySelectorAll('.panel')) {
     p.setAttribute('role', 'dialog');
@@ -465,7 +487,8 @@ function focusPanel(id) {
   showSeq++;
   const p = $(id);
   // (one dialog at a time: Schema opened behind Diff, its field focused under it, Escape closing the one not seen)
-  if (p.classList.contains('dialog') && id !== 'helpbox') { /* (Help over a dialog: on top, closing alone back to it) */ for (const d of document.querySelectorAll('.panel.dialog')) if (d !== p && !d.hidden) d.hidden = true; syncPressed(); }
+  // (a panel too -- Ctrl+F, the shelf -- over a dialog: what is behind a dialog is inert, it opened where no key reached it)
+  if (id !== 'helpbox') { /* (Help over a dialog: on top, closing alone back to it) */ for (const d of document.querySelectorAll('.panel.dialog')) if (d !== p && !d.hidden) d.hidden = true; syncPressed(); }
   if (document.activeElement && document.activeElement !== document.body && !p.contains(document.activeElement)) opener.set(id, openerOf(document.activeElement));
   // (on touch the panel itself: a field focused raised the keyboard over it as it
   // opened, and its first button is x -- Enter from a keyboard closed it)
@@ -780,9 +803,12 @@ function applyParsed(res, text, opts = {}) {
 let loadDone = null;
 // (a load from the start page, read-only: the focus was on its card, hidden
 // now -- to the body, Tab starting over at the top; the document's view takes it)
+// (a file picked: the toolbar's button that opened the chooser left as the others are -- View and the sample focused the
+// document, File -> Open left focus on File)
+let picked = false;
 function focusLoaded(text = null) {
-  const a = document.activeElement;
-  if (a && a !== document.body && !$('empty').contains(a)) return;
+  const a = document.activeElement, fromPick = picked; picked = false;
+  if (a && a !== document.body && !$('empty').contains(a) && !(fromPick && a.closest('header'))) return;
   // (the paste box typed into while another document loaded -- a ?src= link: left there; keys went to the tree)
   if (a && a.id === 'paste' && a.value.trim() && (text == null || a.value.trim() !== text.trim())) return;
   for (const id of ['tree', 'code']) { const el = $(id); if (el && el.getClientRects().length && !el.closest('[hidden]')) { el.focus(); return; } }
@@ -3010,7 +3036,7 @@ function fmtBytes(n) { return n < 1024 ? n.toLocaleString('en-US') + ' B' : n < 
 // (a modal dialog open: a press beside it keeps the focus in it -- the page behind takes no pointer, the focus went to the page, and Tab to the toolbar behind)
 document.addEventListener('mousedown', (e) => { const dlg = [...document.querySelectorAll('body > .dialog')].find((d) => !d.hidden); if (dlg && !dlg.contains(e.target) && !(e.target.closest && e.target.closest('.dialog'))) e.preventDefault(); }, true);
 $('open').addEventListener('click', () => $('file').click());
-$('file').addEventListener('change', (e) => { openFile(e.target.files[0]); e.target.value = ''; });
+$('file').addEventListener('change', (e) => { picked = true; openFile(e.target.files[0]); e.target.value = ''; });
 $('new').addEventListener('click', () => { newDoc(); if (!$('empty').hidden) { $('emptyopen').focus(); announce('new document — open, paste or drop one'); } }); // (said: focus on Open alone did not say the document was gone) // (focus on the start page, not the body -- its Open button: in the paste box, a Ctrl+V went into the box, not opened)
 $('format').addEventListener('click', () => { if (loading || haveDoc()) doFormat(false); }); // (loading: doFormat says to wait) // (no document: said, as Download says it -- it did nothing)
 $('minify').addEventListener('click', () => { if (loading || haveDoc()) doFormat(true); });
