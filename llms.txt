@@ -18,7 +18,7 @@ Example: `https://json.place/?src=https://example.com/data.json&path=items[0]["w
 
 ## Share a document: `#data=`
 
-Share copies a link that carries the whole document in the URL fragment (`#data=…`), base64url of the UTF-8 bytes, deflate-raw compressed when the browser supports it. Browsers never send the fragment to a server, so the document is shared without being uploaded or stored. Anyone with the link can read it. Long links may be truncated by chat apps; for a large document, share the file instead.
+Share copies a link that carries the whole document in the URL fragment (`#data=…`): a payload made by Share — a format mark, then base64url of the UTF-8 bytes (deflate-raw compressed when the browser supports it) with a check that says a cut or changed link. It is not plain base64url: build links with Share, not by hand. Browsers never send the fragment to a server, so the document is shared without being uploaded or stored. Anyone with the link can read it. Long links may be truncated by chat apps; for a large document, share the file instead.
 
 Example shape: `https://json.place/#data=<copied from Share>`. A YAML document's link is `#yaml=…`, and opens as YAML. With a node selected, the link starts `#path=<that node>&` and opens there.
 

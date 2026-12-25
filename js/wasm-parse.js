@@ -93,8 +93,22 @@ export function utf8Text(bytes, charset = null) {
   if (n >= 4 && bytes[0] !== 0 && bytes[1] === 0 && bytes[2] !== 0 && bytes[3] === 0) return enc('utf-16le');
   if (n >= 4 && bytes[0] === 0 && bytes[1] !== 0 && bytes[2] === 0 && bytes[3] !== 0) return enc('utf-16be');
   const bom = n >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+  // (no BOM: UTF-16 the server named, or one whose NUL bytes all fall on one side of each pair -- "名前: 値" as
+  // UTF-16LE is ASCII and NULs, valid UTF-8 too: read so, "TMR:\0 \0$P", unsaid. Checked as UTF-16 strictly)
+  let named16 = null;
+  if (charset && !bom) { try { const l = new TextDecoder(charset).encoding; if (l === 'utf-16le' || l === 'utf-16be') named16 = l; } catch { /* (unknown label) */ } }
+  if (!bom) {
+    let ev = 0, od = 0; const m = Math.min(n, 1024) & ~1;
+    for (let i = 0; i < m; i++) if (bytes[i] === 0) { if (i & 1) od++; else ev++; }
+    const guess = named16 ?? (od >= 2 && ev === 0 && od * 20 >= m ? 'utf-16le' : ev >= 2 && od === 0 && ev * 20 >= m ? 'utf-16be' : null) /* (a tenth of the pairs at least: two stray NULs in a text are no UTF-16) */;
+    if (guess && n % 2 === 0) { try { new TextDecoder(guess, { fatal: true }).decode(bytes); return enc(guess); } catch { /* (not UTF-16 throughout: as before) */ } }
+  }
   try {
-    return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), utf8: bom ? bytes.subarray(3) : bytes, encoding: null, bom }; // (the decoder drops it: said, so Download writes it back)
+    // (valid UTF-8 where the server named another charset -- \xc3\xa9 as é, "iso-8859-1" said: read as UTF-8, said so)
+    let other = null;
+    if (charset && !bom) { try { const l = new TextDecoder(charset).encoding; if (l !== 'utf-8') other = l; } catch { /* (unknown label) */ } }
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return { text, utf8: bom ? bytes.subarray(3) : bytes, encoding: null, bom, ...(other && /[^\x00-\x7f]/.test(text.slice(0, 1 << 20)) ? { notNamed: other } : null) }; // (the decoder drops it: said, so Download writes it back)
   } catch {
     // UTF-8 with a few bad bytes -- it has a UTF-8 BOM, the server said
     // UTF-8, or it spells any char past ASCII as UTF-8 -- stays UTF-8, each

@@ -13,6 +13,7 @@
 const JSON_NUM = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/;
 
 import { loadLib } from './lib-load.js';
+import { looksLikeCsv, startsAsJson } from './csv-import.js';
 import { YAML_NEST } from './limits.js';
 import { fastYaml, decimalJson, numberKey, differs11, msg11 } from './yaml-fast.js';
 
@@ -38,6 +39,8 @@ export async function loadYaml(ms) {
 export function looksLikeYaml(text) {
   const s = text.replace(/^﻿/, '').trimStart();
   if (!s || '{['.includes(s[0])) return false;
+  // (JSON after comments -- "// config: prod" then {"a": 1}, a .jsonc's head -- is JSON: it was a YAML key "// config")
+  if (s[0] === '/' && /^(?:\/\/[^\n]*(?:\n|$)\s*|\/\*[^]*?\*\/\s*)+[{[]/.test(s.slice(0, 65536))) return false;
   // (a quoted key -- the app's own YAML export of {"n": 1} is '"n": 1', n
   // being "no" in YAML 1.1 -- is YAML, pasted back; a JSON fragment -- its
   // members end in commas -- stays the repairer's)
@@ -55,6 +58,15 @@ export function looksLikeYaml(text) {
   }
   // ("? key" then ": value": an explicit-key map, taken for broken JSON)
   return /^---(\s|$)/.test(s) || /^[^\s#{[\]},][^\n]*?:(\s|$)/m.test(s) || /^[ \t]*- \S/m.test(s) /* ([ \t], not \s: the same lines -- ^ is tried at each -- and not quadratic: 160 KB of " \n" took 14 s) */ || /^(?:(?:#[^\n]*|%[^\n]*|---[ \t]*)?\r?\n)*(?:---[ \t]+)?\?[ \t][^\n]*\r?\n[ \t]*:(\s|$)/.test(s); // (at the start only -- after comments, directives, "---": a JS ternary, a "? " line of prose was YAML)
+}
+
+// Is a text whose name says nothing YAML -- for a paste, a file, a drop and a
+// fetch alike? Not a JSON text sequence, not a table whose header has no ":"
+// (a cell "disk: low", "- todo" made a log CSV YAML -- on a file, not a paste)
+export function sniffYaml(text) {
+  if (/^\ufeff?\u001e/.test(text) && startsAsJson(text.replace(/^\ufeff?\u001e+/, ''))) return false;
+  if (looksLikeCsv(text) && !/:|^\s*(?:-\s|#|---|%|[?!&*|>])/.test(text.slice(0, text.indexOf('\n') >>> 0))) return false;
+  return looksLikeYaml(text);
 }
 
 export const isYamlName = (name) => /\.ya?ml$/i.test(String(name || '').replace(/[?#].*$/, ''));

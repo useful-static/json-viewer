@@ -20,7 +20,7 @@ import { view, descC, resolveC, childrenWindowC, locateC, heroWalkC, atOffsetC, 
 import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
-import { loadYaml, yamlDocument, yamlEdit, yamlSplit, yamlLocate, pieceJob, runPieceJob, yamlJoin, formatYamlConverted, jsonToYaml, isYamlName, looksLikeYaml } from './yaml.js';
+import { loadYaml, yamlDocument, yamlEdit, yamlSplit, yamlLocate, pieceJob, runPieceJob, yamlJoin, formatYamlConverted, jsonToYaml, isYamlName, looksLikeYaml, sniffYaml } from './yaml.js';
 import { csvToJson, looksLikeCsv, startsAsJson } from './csv-import.js';
 import { PIECES_MIN } from './yaml-helpers.js';
 import { loadLib } from './lib-load.js';
@@ -837,7 +837,7 @@ const handle = async (e) => {
         if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) { send({ id, error: 'not a text file — it is a gzip file inside a gzip file; unpack it once first' }); return; }
         const kind = binaryKind(bytes); if (kind) { send({ id, error: `not a text file — unpacked, it looks like ${kind}, not JSON` }); return; }
       }
-      let { text: t, utf8, encoding, badBytes, bom, maybe } = utf8Text(bytes, fetchCharset);
+      let { text: t, utf8, encoding, badBytes, bom, maybe, notNamed } = utf8Text(bytes, fetchCharset);
       if (t.length > MAX_TEXT) { send({ id, error: tooLarge(t.length) }); return; }
       // (a web page -- a login, an error page served 200 -- said as one: it opened as "0 nodes · 2 problems")
       if (!e.data.file && (/^(text\/html|application\/xhtml\+xml)$/.test(fetchType) ? /^\s*</.test(t.slice(0, 1024)) : !e.data.yaml && !/yaml/i.test(fetchType) && /^\s*<(!doctype html|html[\s>])/i.test(t.slice(0, 1024)))) /* (an error page served as application/json too: by its own first tag) */ { send({ id, error: `the server sent a web page (${fetchType}), not JSON — the address may need a sign-in, or lead to a page about the file rather than the file` }); return; }
@@ -851,9 +851,9 @@ const handle = async (e) => {
       // (YAML by the type a server gave -- a path with no extension -- or, for
       // a name that says nothing, by its text, as a paste is)
       // (+yaml: application/vnd.foo+yaml, RFC 9512's suffix)
-      const yaml = e.data.yaml || (!e.data.csv && (/^(application|text)\/((x-)?yaml|[\w.-]+\+yaml)$/.test(fetchType) || (e.data.sniff && !(/^\ufeff?\u001e/.test(t) && startsAsJson(t.replace(/^\ufeff?\u001e+/, ''))) && looksLikeYaml(t))));  /* (a JSON text sequence's record mark first: JSON, not YAML) */
+      const yaml = e.data.yaml || (!e.data.csv && (/^(application|text)\/((x-)?yaml|[\w.-]+\+yaml)$/.test(fetchType) || (e.data.sniff && sniffYaml(t))));  /* (a JSON text sequence's record mark first: JSON, not YAML) */
       if (yaml) t = t.replace(/^(\ufeff?)\u001e+\ufeff?/, '$1'); // (a record mark before YAML: dropped, as before JSON -- the reader kept it in the first key, "<U+001E>a")
-      if (yaml) { send({ id, text: t, encoding, badBytes, bom, ...(maybe ? { maybe } : null), ...(await yamlResult(t)), readMs: Math.round(performance.now() - t0) }); return; }
+      if (yaml) { send({ id, text: t, encoding, badBytes, bom, ...(maybe ? { maybe } : null), ...(notNamed ? { notNamed } : null), ...(await yamlResult(t)), readMs: Math.round(performance.now() - t0) }); return; }
       // a CSV file: its JSON text is the document (no bytes of it to hand the parser)
       // (and a table, by its text, as a paste's)
       // (only for a path that says nothing of its kind: a .json served as text/csv is JSON)
@@ -863,7 +863,7 @@ const handle = async (e) => {
       const runs = wasmParse.runs, t1 = performance.now();
       const res = parseResult(t, { utf8 });
       const wasm = wasmParse.runs > runs;
-      send({ id, text: t, encoding, badBytes, bom, ...(maybe ? { maybe } : null), ...(y ? { from: y.from } : null), ...(fetchFinal ? { finalUrl: fetchFinal } : null), ...res, parser: wasm ? 'wasm' : 'js', readMs: Math.round(t1 - t0), parseMs: Math.round(performance.now() - t1), parseSteps: wasm ? wasmParse.steps : null });
+      send({ id, text: t, encoding, badBytes, bom, ...(maybe ? { maybe } : null), ...(notNamed ? { notNamed } : null), ...(y ? { from: y.from } : null), ...(fetchFinal ? { finalUrl: fetchFinal } : null), ...res, parser: wasm ? 'wasm' : 'js', readMs: Math.round(t1 - t0), parseMs: Math.round(performance.now() - t1), parseSteps: wasm ? wasmParse.steps : null });
     } else if (cmd === 'edit') {
       // the editor's changes against the text held here: applied back to front
       // (positions are in the base text), then parsed. A base or result length

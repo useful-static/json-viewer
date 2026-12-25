@@ -16,7 +16,7 @@ import { previewLabel } from './preview.js';
 import { shelfSave, shelfSaveReplacing, shelfList, shelfLoad, shelfDelete, shelfDropOrphan, onShelfChange, textBytes } from './shelf.js';
 import { createFold } from './fold.js';
 import { createMenus } from './menus.js';
-import { looksLikeYaml, isYamlName } from './yaml.js';
+import { looksLikeYaml, sniffYaml, isYamlName } from './yaml.js';
 import { maybeStartYamlHelpers } from './yaml-helpers.js';
 import { looksLikeCsv, csvDelimiterOfName, startsAsJson } from './csv-import.js';
 import { busyAfter } from './busy.js';
@@ -1004,7 +1004,7 @@ const loadPasted = (text) => {
   if (un) text = un.text;
   unwrapNote = un ? `${un.what} left out` : null;
   // (a table whose header has no ":" is a table, whatever its cells say: a cell "disk: low" made a log CSV YAML)
-  const yaml = !(/^\u001e/.test(text) && startsAsJson(text.replace(/^\u001e+/, ''))) && !(looksLikeCsv(text) && /* (a record mark before JSON: a JSON text sequence; before YAML, YAML -- the mark dropped below) */ !/:|^\s*(?:-\s|#|---|%|[?!&*|>])/.test(text.slice(0, text.indexOf('\n') >>> 0))) && looksLikeYaml(text); // (the box's own text: a document pasted on the page is the clipboard's)
+  const yaml = sniffYaml(text); // (the box's own text: a document pasted on the page is the clipboard's)
   // (by the load's own number: a CSV's original is the JSON it became, and
   // "the original is the typed text" missed it)
   if (yaml) text = text.replace(/^\u001e+\ufeff?/, ''); // (a record mark before YAML: dropped, as before JSON -- the YAML reader kept it in the first key)
@@ -1146,7 +1146,7 @@ async function loadBytes1(src, opts, failed) {
     if (host) { hideTell(FETCHING); askLocal(host, res.finalUrl, opts.path, true); return false; }
   }
   applyParsed(res, res.text, opts);
-  focusLoaded(); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ const encNote = res.encoding === 'utf-8' ? `not valid UTF-8: ${res.badBytes.toLocaleString('en-US')} bad byte${res.badBytes === 1 ? '' : 's'} shown as � (Download writes � in their place)` : res.encoding ? `not UTF-8: read as ${res.encoding}${res.maybe ? ` (if its letters look wrong: it reads as ${res.maybe.join(' or ')} too — open it from an address whose server names that charset)` : ''} — Download saves it as UTF-8` : '';
+  focusLoaded(); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ const encNote = res.encoding === 'utf-8' ? `not valid UTF-8: ${res.badBytes.toLocaleString('en-US')} bad byte${res.badBytes === 1 ? '' : 's'} shown as � (Download writes � in their place)` : res.encoding ? `not UTF-8: read as ${res.encoding}${res.maybe ? ` (if its letters look wrong: it reads as ${res.maybe.join(' or ')} too — open it from an address whose server names that charset)` : ''} — Download saves it as UTF-8` : res.notNamed ? `read as UTF-8, though the server named ${res.notNamed}: its bytes are valid UTF-8` : '';
   if (webPageSaid(res.text, res)) { /* said */ } else if (res.from) toldFrom(res.from, encNote);
   else if (res.documents > 1) tell(`YAML: ${res.documents.toLocaleString('en-US')} documents read as an array${encNote ? ` — ${encNote}` : ''}`, encNote ? 8000 : undefined); // (as JSON Lines says it: three documents became an array, unsaid)
   else if (encNote) tell(encNote, 8000);
