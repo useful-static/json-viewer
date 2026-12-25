@@ -849,6 +849,7 @@ const handle = async (e) => {
       // a name that says nothing, by its text, as a paste is)
       // (+yaml: application/vnd.foo+yaml, RFC 9512's suffix)
       const yaml = e.data.yaml || (!e.data.csv && (/^(application|text)\/((x-)?yaml|[\w.-]+\+yaml)$/.test(fetchType) || (e.data.sniff && !(/^\ufeff?\u001e/.test(t) && startsAsJson(t.replace(/^\ufeff?\u001e+/, ''))) && looksLikeYaml(t))));  /* (a JSON text sequence's record mark first: JSON, not YAML) */
+      if (yaml) t = t.replace(/^(\ufeff?)\u001e+/, '$1'); // (a record mark before YAML: dropped, as before JSON -- the reader kept it in the first key, "<U+001E>a")
       if (yaml) { send({ id, text: t, encoding, badBytes, bom, ...(maybe ? { maybe } : null), ...(await yamlResult(t)), readMs: Math.round(performance.now() - t0) }); return; }
       // a CSV file: its JSON text is the document (no bytes of it to hand the parser)
       // (and a table, by its text, as a paste's)
