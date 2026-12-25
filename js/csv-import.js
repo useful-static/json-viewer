@@ -51,16 +51,21 @@ export function sniffDelimiter(text, pipe = false) {
 // x;1,5 was read {"name;price":"x;1","eur":5}, unsaid)
 export let sniffTie = false;
 function tieBreak(text) {
-  const fit = (d) => { let rows; try { rows = readRows(text, d, 51); } catch { return -1; } const w = rows.length ? rows[0].length : 0; let k = 0; for (let i = 1; i < rows.length; i++) if (rows[i].length === w) k++; return k; };
-  const c = fit(','), s = fit(';');
+  // (each reading once: read four times, a 50 MB line took twice as long)
+  const read = (d) => { try { return readRows(text, d, 51); } catch { return null; } };
+  const cr = read(','), sr = read(';');
+  const fit = (rows) => { if (!rows) return -1; const w = rows.length ? rows[0].length : 0; let k = 0; for (let i = 1; i < rows.length; i++) if (rows[i].length === w) k++; return k; };
+  const c = fit(cr), s = fit(sr);
   if (c !== s) return s > c ? ';' : ',';
-  // (then the one that splits the rows: "id;name,amount\n1,1,000" -- by ;, one field a row; then ; only where its fields
-  // hold a decimal comma and the , reading's no ; between digits: "id,codes;v\n1,2;3" is as much a , file)
-  let sr, cr; try { sr = readRows(text, ';', 51); cr = readRows(text, ',', 51); } catch { return ','; }
+  // (then the one that splits the rows: "id;name,amount\n1,1,000" -- by ;, one field a row; then ; where a field read
+  // by it is a decimal comma whole, 12,50 or 1.234,56. "id;price,eur\n1;2,5" and "id,codes;v\n1,2;3" mirror each
+  // other: no reading tells them apart, the first the more common -- said a guess. Digits about a ; anywhere in a , field
+  // ruled out ;, and a date's last digit -- 2024-01-05;12,50 -- made Europe's files ,)
+  if (!sr || !cr) return ',';
   const split = (rows) => rows.slice(1).filter((r) => r.length > 1).length, ks = split(sr), kc = split(cr);
   if (ks !== kc) return ks > kc ? ';' : ',';
   const has = (rows, re) => rows.slice(1).some((r) => r.some((f) => re.test(f.v)));
-  return has(sr, /\d,\d/) && !has(cr, /\d;\d/) ? ';' : ',';
+  return has(sr, /^\s*[-+]?(?:\d{1,3}(?:\.\d{3})+|\d+),\d+\s*$/) ? ';' : ',';
 }
 
 // the rows of a table: arrays of { v, q } (q: the field was quoted). Throws
