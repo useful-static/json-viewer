@@ -14,7 +14,7 @@ import { toCSV, defusedCount, dupCount } from './csv.js';
 import { detectKind } from './preview.js';
 import { jsonPath, previewJSON } from './jsonpath.js';
 import { diff, diffPreview, diffPreviewPair } from './diff.js';
-import { MAX_TEXT, SHARE_HARD_CAP, SCHEMA_MAX, YAML_VALUE_ERR, tooLarge, firstProblems, cutText, matchOutsideStrings } from './limits.js';
+import { MAX_TEXT, SHARE_HARD_CAP, SCHEMA_MAX, YAML_VALUE_ERR, YAML_FORMAT_MAX, tooLarge, firstProblems, cutText, matchOutsideStrings } from './limits.js';
 import { parseCompact, parseLoose, editCompact, lineCol, settle, BAIL, INVALID, startC, endC } from './json-compact.js';
 import { view, descC, resolveC, childrenWindowC, locateC, heroWalkC, atOffsetC, tableWindowC, searchC, csvC, jsonToYamlC, plainC, lastPartsC, graphModelC, dropCaches } from './compact-query.js';
 import { commonEnds } from './common-ends.js';
@@ -954,6 +954,7 @@ const handle = async (e) => {
       // YAML: written again by the yaml library -- its comments kept -- and
       // held as the new YAML text (Minify is JSON's)
       if (e.data.minify) { send({ id, error: 'Minify is for JSON: export the document as JSON to minify it' }); return; }
+      if (ysrc.length > YAML_FORMAT_MAX) { send({ id, error: `Format of YAML is for documents up to ${YAML_FORMAT_MAX / 1048576} MB — this one would take about ${Math.round(ysrc.length / 1048576 * 1.7)} s and more memory than a tab may have; export it as JSON to format it` }); return; }
       // (checked against the document's own conversion, held; its own the new document's)
       const f = formatYamlConverted(await loadYaml(), ysrc, e.data.indent ?? 2, ylast, MAX_TEXT);
       send({ id, text: f.text, ...(await yamlResult(f.text, f.converted)) });

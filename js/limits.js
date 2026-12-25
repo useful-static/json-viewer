@@ -18,6 +18,8 @@ export const EDIT_DEFAULT_MAX = 10 * 1048576; // a document up to this opens in 
 // parse error converts the whole YAML again (the yaml library: ~1 MB/s --
 // 28 s a key at 10 MiB); a larger one opens read-only, and Edit warns
 export const YAML_EDIT_DEFAULT_MAX = 1048576;
+// YAML Format: the library's whole document model, ~1.7 s and ~170 MB a MB -- 50 MB took 50 s and 3 GB, with no Stop
+export const YAML_FORMAT_MAX = 4 * 1048576;
 // (the deepest YAML read: the library nests recursively, and past it V8 aborted.
 // 700, under where its stack runs out: at 800 a file 750-800 deep opened or
 // failed from one try to the next -- all of 720 and 740 opened, twice)

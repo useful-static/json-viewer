@@ -613,6 +613,13 @@ function applyParsed(res, text, opts = {}) {
   if (!opts.fromEdit) state.selectedPath = null;
   $('empty').hidden = true; $('viewer').hidden = false;
   $('urlwarn').hidden = true;
+  // (a document past the editor's size opened while the editor was on, from an earlier one: read-only before its text
+  // goes in -- filled into the editor, a 50 MB line held the page 858 ms in its bracket matching, then left it anyway)
+  if (!opts.fromEdit && !opts.undoable && code.isEditor && text != null && text.length > (res.kind === 'yaml' ? YAML_EDIT_DEFAULT_MAX : EDIT_DEFAULT_MAX)) {
+    if (code.destroy) code.destroy();
+    $('code').replaceChildren(); code = makeReadOnly(); state.editMode = false; $('edit').setAttribute('aria-pressed', 'false'); setEditLabel();
+    yamlNoted = loadGen; const yamlRo = res.kind === 'yaml'; setTimeout(() => tell(yamlRo ? yamlSlowText() : roNote(), 8000), 0);
+  }
   if (!opts.fromEdit) { if (code.isEditor) code.setText(text, { undoable: !!opts.undoable }); else code.setSource(text, res.errors); }
   else if (!code.isEditor && state.text != null) code.setSource(state.text, res.errors, { keep: true }); // (after Done: its problems, the read-only view's -- its scroll kept)
   if (code.setDiagnostics) code.setDiagnostics(res.errors);
