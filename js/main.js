@@ -1214,7 +1214,7 @@ function loadUrl(url, selectPath = null, fromLink = false) {
   // (a path that says nothing of its kind: the server's type, else the text)
   return loadBytes({ url: abs, yaml, csv, sniff: !yaml && !csv && !/\.(json|jsonc|json5|geojson)$/i.test(path) }, { name: url, nameUrl: true, path: selectPath, fromLink }, async (err) => {
     if (/^cancelled:/.test(err.message)) { hideTell(FETCHING); return null; } // (another document opened: no failure card for this one -- nor its toast, 4 s over the file)
-    scrubPassword(abs); // (refused, a password in it: kept in the address bar and history -- taken out)
+    scrubPassword(abs); scrubMasked(); /* (and one the card masks that no URL holds as a password -- "user:pw d@[x", a user: link) */ // (refused, a password in it: kept in the address bar and history -- taken out)
     if (err.message === 'stopped') { hideTell(FETCHING); tell('stopped — nothing was opened'); return ''; } // (Stop pressed: no failure card)
     if (/^not a text file/.test(err.message) && !state.rootDesc) { $('empty').hidden = false; $('urlwarn').hidden = false; $('urlwarn').textContent = `could not open ${abs}: ${err.message}`; hideTell(FETCHING); return ''; } // (on the start page's card, as a 404 is: a 10 s toast over an empty page, then nothing)
     if (/^(YAML|CSV|TSV|JSON Lines|not a text file)/.test(err.message)) return err.message; // (TSV: its own word for its limit -- "could not read the file" said in its place)
@@ -1556,7 +1556,8 @@ function copyNode() {
   const copyText = (s) => {
     if (state.kind !== 'yaml') { copyText0(le(s), 'value'); return; }
     const gen = loadGen;
-    ask('nodeJson', { parts: state.selectedParts, check: s }).then((r) => { if (gen === loadGen) copyText0(le(r && !r.same && r.text != null ? r.text : s), 'value'); }, () => copyText0(le(s), 'value'));
+    const parts = state.selectedParts; /* (the edits typed so far sent first: the worker read the value before them, "1.0" copied over the 7.5 shown) */
+    flushEdits().catch(() => {}).then(() => ask('nodeJson', { parts, check: s })).then((r) => { if (gen === loadGen) copyText0(le(r && !r.same && r.text != null ? r.text : s), 'value'); }, () => copyText0(le(s), 'value'));
   };
   // (a YAML block value of several lines: each out-dented by its first
   // line's column -- "x: 1\n  y: [1, 2]" kept the others' indent, and
@@ -3375,7 +3376,7 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').then((reg) => {
     const w = reg.installing;
     if (w && !reg.active) w.addEventListener('statechange', () => { if (w.state === 'redundant' && !reg.active && !reg.installing && !reg.waiting) noOffline('no room, or the files did not load — tried again next visit'); });
-  }).catch(() => noOffline('it could not be set up — tried again next visit'));
+  }).catch((err) => noOffline(err && err.name === 'SecurityError' ? 'this browser blocks site storage here — allow it for json.place to keep a copy' : 'it could not be set up — tried again next visit')); // (storage blocked: "tried again" could not help)
   // (another version's worker took this tab over -- a tab opened since, the
   // device offline: the files this page loads later come from that version's
   // copy -- jq's from v2 under a v1 page, nothing said. Said now)

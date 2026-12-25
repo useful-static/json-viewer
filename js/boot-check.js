@@ -19,11 +19,34 @@
     // (JavaScript modules, which the app is made of: a browser without them was told its files did not load, and offered a Reload)
     if (!(window.HTMLScriptElement && 'noModule' in HTMLScriptElement.prototype)) lacks.unshift('JavaScript modules');
     if (lacks.length) { p.textContent = 'json.place cannot run in this browser: it lacks ' + lacks.join(', ') + ' — open it in a current browser.'; (document.body || document.documentElement).appendChild(p); return; }
-    p.textContent = 'json.place could not start: some of its files did not load, or are from another version (an update may be arriving). ';
+    // (offline: the copy kept on this device is what failed -- "an update may be arriving" sent them to Reload, which read it again)
+    var off = navigator.onLine === false, kept = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+    p.textContent = off && kept
+      ? 'json.place could not start: the copy kept on this device for offline use is damaged or incomplete — connect to the internet and reload. '
+      : 'json.place could not start: some of its files did not load, or are from another version (an update may be arriving). ';
     var b = document.createElement('button');
     b.type = 'button'; b.textContent = 'Reload';
     b.addEventListener('click', function () { location.reload(); });
     p.appendChild(b);
+    // (a way out of a damaged offline copy: served from it on a slow network,
+    // Reload read the same files again, for good. The app's offline copy
+    // dropped -- its caches, its service worker -- and the page from the
+    // network; the shelf, in IndexedDB, kept. Kept again on the next visit)
+    if (kept && !off && window.caches) {
+      var f = document.createElement('button');
+      f.type = 'button'; f.textContent = 'Reload from the network';
+      f.title = 'drops this device\'s offline copy of json.place (not your shelf) and loads it again';
+      f.addEventListener('click', function () {
+        f.disabled = true;
+        var done = function () { location.reload(); };
+        Promise.all([
+          navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }),
+          caches.keys().then(function (ks) { return Promise.all(ks.filter(function (k) { return k.indexOf('jp-app-') === 0; }).map(function (k) { return caches.delete(k); })); })
+        ]).then(done, done);
+      });
+      p.appendChild(document.createTextNode(' '));
+      p.appendChild(f);
+    }
     (document.body || document.documentElement).appendChild(p);
   }
   // (still loading -- a slow first visit, 20 s on a slow line: the page

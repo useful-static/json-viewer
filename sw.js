@@ -36,7 +36,12 @@ self.addEventListener('install', (e) => {
     try {
     // (the page kept as index.html, from './': a host may answer index.html
     // with a redirect to '/', and a redirect is no page offline)
-    await c.addAll(APP.filter((f) => f !== './' && f !== 'index.html'));
+    // (each checked as kept: addAll took a web page answered for a script)
+    await Promise.all(APP.filter((f) => f !== './' && f !== 'index.html').map(async (f) => {
+      const res = await fetch(f);
+      if (!keepable(res)) throw new Error(`${f} did not load`);
+      await c.put(new URL(f, self.location.href).href, await plain(res));
+    }));
     const page = await fetch('./', { cache: 'no-cache' });
     if (!keepable(page)) throw new Error('the page did not load');
     await c.put(PAGE, await plain(page));
@@ -75,7 +80,10 @@ const PAGE = new URL('index.html', self.location.href).href;
 // (an error answer is not kept; a redirected one is kept as the page it
 // ended at -- a redirect itself is no page offline: a host may answer
 // index.html with '/', or help/x.html with help/x)
-const keepable = (res) => res.ok && res.status !== 206 && res.type === 'basic'; // (a part -- a Range request's 206 -- no file: Cache.put threw on it, uncaught)
+// (a web page answered for a script, a style, a library -- a host's "not found" page with 200, a captive
+// portal: no copy of that file. Kept, it replaced the good copy, and jq "did not load" for good offline)
+const wrongType = (res) => { try { return /text\/html/i.test(res.headers.get('content-type') || '') && /\.(?:m?js|css|wasm|json|svg|txt|webmanifest)$/i.test(new URL(res.url).pathname); } catch { return false; } };
+const keepable = (res) => res.ok && res.status !== 206 && res.type === 'basic' && !wrongType(res); // (a part -- a Range request's 206 -- no file: Cache.put threw on it, uncaught)
 const plain = async (res) => (res.redirected ? new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers: res.headers }) : res);
 // (a file is kept once, by its path: a query -- ?v=2 -- made a copy each)
 const keyOf = (url) => { let p = url.pathname.slice(scope.length);
@@ -187,7 +195,7 @@ self.addEventListener('fetch', (e) => {
       // (an error answer -- a 5xx, a captive portal, a deploy missing a
       // module: the kept copy, as with no network; the server's "down" was
       // the page, and one module's 404 left the app dead online)
-      else if (res.status >= 500 || res.status === 404) { const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); /* (the live copy only, never an install's staging) */ if (hit) return hit; }
+      else if (res.status >= 500 || res.status === 404 || wrongType(res)) { const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); /* (the live copy only, never an install's staging) */ if (hit) return hit; }
       return res;
     } catch (err) {
       const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); /* (the live copy only, never an install's staging) */

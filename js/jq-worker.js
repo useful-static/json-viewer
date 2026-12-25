@@ -11,7 +11,8 @@ let jq = null;
 // (jq.wasm failing to compile rejects inside the library, caught by no one:
 // said as the run's failure, not left uncaught)
 let running = null;
-if (typeof WorkerGlobalScope !== 'undefined') self.onunhandledrejection = (e) => { e.preventDefault(); if (running != null) { self.postMessage({ id: running, error: 'could not be loaded — try again (' + String((e.reason && e.reason.message) || e.reason).split('\n')[0] + ')', loadFailed: true }); running = null; } };
+const ENGINE_FAIL = 'could not be loaded — its engine file (jq.wasm) came back as something else, an error page from the server; try again later';
+if (typeof WorkerGlobalScope !== 'undefined') self.onunhandledrejection = (e) => { e.preventDefault(); if (running != null) { const why = String((e.reason && e.reason.message) || e.reason).split('\n')[0]; /* (its engine file answered with no engine -- an error page, a 500: said so, not "expected magic word 00 61 73 6d") */ self.postMessage({ id: running, error: /magic word|CompileError/.test(why) ? ENGINE_FAIL : 'could not be loaded — try again (' + why + ')', loadFailed: true }); running = null; } };
 // (said once it runs: the page knows its file came)
 if (typeof WorkerGlobalScope !== 'undefined') self.postMessage({ hello: true });
 if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { // (imported elsewhere, for the tests: jqMessage)
@@ -21,7 +22,7 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { //
   try {
     if (!jq) {
       // (loadLib: offline, said as offline -- "try again" never helps there)
-      try { jq = await (await loadLib(new URL('../vendor/jq.mjs', import.meta.url), 'jq', Infinity)).default; } catch (err) { self.postMessage({ id, error: String((err && err.message) || err).split('\n')[0].replace(/^jq /, '') }); return; }
+      try { jq = await (await loadLib(new URL('../vendor/jq.mjs', import.meta.url), 'jq', Infinity)).default; } catch (err) { const m = String((err && err.message) || err).split('\n')[0].replace(/^jq /, ''); self.postMessage({ id, error: /expected magic word|CompileError/.test(m) ? ENGINE_FAIL : m }); return; }
       self.postMessage({ loaded: true }); // (the page's 2-minute limit then says the filter, not a slow network)
     }
     // (a filter jq would read as its option -- "-n", "--version" -- read as
@@ -39,6 +40,8 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { //
     if ((typeof WebAssembly !== 'undefined' && err instanceof WebAssembly.RuntimeError) || /^(?:RuntimeError: )?(?:null function|function signature mismatch|memory access out of bounds|unreachable|table index is out of bounds|indirect call|call stack exhausted|Maximum call stack size exceeded)/i.test(msg)) {
       self.postMessage({ id, error: msg, crashed: true }); return;
     }
+    // (its engine never compiled -- jq.wasm answered with an error page: "Aborted(CompileError … expected magic word" shown as jq's own message)
+    if (/expected magic word|CompileError/.test(msg)) { self.postMessage({ id, error: ENGINE_FAIL, loadFailed: true }); return; }
     // (an unpaired surrogate in a string, which JSON allows: jq refuses the document, said why)
     const why = /surrogate pair escape/i.test(msg) && /(?:^|[^\\])(?:\\\\)*\\u[dD][89abAB][0-9a-fA-F]{2}(?!\\u[dD][c-fC-F])/.test(text) ? ' — jq refuses a string holding an unpaired surrogate (\\ud800 alone), which this document has' : '';
     // (`input` with no input left: the library said "break")

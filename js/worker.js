@@ -1052,9 +1052,12 @@ const handle = async (e) => {
       if (t != null && typeof e.data.check === 'string' && e.data.check.length <= 1048576) {
         try {
           const y = yamlDocument(await loadYaml(), e.data.check, MAX_TEXT, { minSpan: 0 });
-          same = !y.errors.some((x) => x.severity !== 'warning') && y.documents === 1 && JSON.stringify(JSON.parse(y.text)) === JSON.stringify(JSON.parse(t));
+          // (a repeated key, a .inf: the same YAML read alone, the same JSON --
+          // not a reason for JSON; an alias out of it, a merge, a syntax error is)
+          const fine = (x) => x.severity === 'warning' || /^(?:Map keys must be unique|\.(?:inf|nan)\b|[-+]?\.(?:inf|nan)\b.* has no JSON form)/i.test(x.message);
+          same = y.errors.every(fine) && y.documents === 1 && JSON.stringify(JSON.parse(y.text)) === JSON.stringify(JSON.parse(t));
         } catch { same = false; }
-      } else if (typeof e.data.check === 'string') same = true;
+      } else if (typeof e.data.check === 'string') same = !/[*!]|<</.test(e.data.check); // (past 1 MB not read again: as it is only with no alias, tag or merge in it -- "same" let a 1.2 MB value's "*a" through)
       send({ id, text: t, same });
     } else if (cmd === 'json') {
       // the document as JSON text (a YAML document: what it converts to)
