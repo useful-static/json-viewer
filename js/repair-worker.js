@@ -280,7 +280,9 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     // (and after: an array the repairer made that the text did not open -- its strings read otherwise than our scan reads
     // them, "#don't" one ended at its line's end, "#it's" -- is an empty element's; documents side by side open one more)
     const nb = (s) => { let c = 0; for (let i = s.indexOf('['); i >= 0; i = s.indexOf('[', i + 1)) c++; return c; };
-    const made = (o, d, t1) => { if (nb(o) > nb(t1) + (d > 1 || ((topValues(t1) || []).length > 1) ? 1 : 0)) { /* (values a line each: the repairer's own array round them) */ emptySeen ??= { t: t1, at: firstEmptyElement(t1) }; throw new Error('an empty element in an array'); } };
+    // (one more: the repairer's own array round values side by side or a line each -- "1\n2\n3", "[1], 2", a cut-off last
+    // one -- unless the text has a ,, or a [, at all, white space aside: then it may be an empty element's)
+    const made = (o, d, t1) => { const extra = nb(o) - nb(t1) - (d > 1 ? 1 : 0); if (extra > 1 || (extra === 1 && /,,|\[,/.test(t1.replace(/\s+/g, '')))) { emptySeen ??= { t: t1, at: firstEmptyElement(t1) }; throw new Error('an empty element in an array'); } };
     const run1 = (t0) => { const ei = emptyInArray(t0); if (ei >= 0) { emptySeen ??= { t: t0, at: ei }; throw new Error('an empty element in an array'); } const hx = hexToDecimal(t0); if (hx.n) { let r = null; try { const [o, d] = repairSideBySide(jsonrepair, hx.text); r = [o, d, hx.n]; } catch { /* the text as it was */ } if (r) { made(r[0], r[1], t0); return r; } } const [o, d] = repairSideBySide(jsonrepair, t0); made(o, d, t0); return [o, d, 0]; };
     // (taken out first, as before: tried as it was, the repairer kept each as a value's -- [1,\ufeff2] became [1,"\ufeff2"], two documents joined three -- and a failing text was repaired twice. Not when nothing else is left)
     const s0 = stripStrayBom(text); let src = s0.n && s0.text.trim() ? s0.text : text; if (src !== text) bom = s0.n;
@@ -293,7 +295,9 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     // (lines as the Problems list counts them: a lone \r, \r\n, \n -- a lone-CR text said line 1 where it said line 3)
     const lineCol = (q) => { const ls = q.split(/\r\n|\r|\n/); return `line ${ls.length}, column ${ls[ls.length - 1].length + 1}`; };
     const back = (p) => { if (src === text) return p; for (const r of s0.at) { if (r <= p) p++; else break; } return p; };
-    const emptyRefusal = () => `an empty element (,,) in an array${emptySeen.t === src && emptySeen.at >= 0 ? ` at ${lineCol(text.slice(0, back(emptySeen.at)))}` : emptySeen.t === src ? '' : ' (with its comments taken out)'}: Repair would put the items before it in an array of their own — write null there, or take the comma out, then Repair`;
+    // (its place in the document: found there by either scan -- the text tried may be one with fixes made, \q or .5, whose
+    // places are not the document's; "with its comments taken out" was said where none were)
+    const emptyRefusal = () => { const at = emptySeen.t === src && emptySeen.at >= 0 ? emptySeen.at : (() => { const a1 = emptyInArray(src); return a1 >= 0 ? a1 : firstEmptyElement(src); })(); return `an empty element (,,) in an array${at >= 0 ? ` at ${lineCol(text.slice(0, back(at)))}` : ''}: Repair would put the items before it in an array of their own — write null there, or take the comma out, then Repair`; };
     let fix = null;
     try { [out, docs, hex, fix] = run(src); if (emptySeen) { self.postMessage({ id, error: emptyRefusal() }); return; } if (fence) out = out.replace(/^[ \t]*\r?\n/, '').replace(/(?:\r?\n[ \t]*)+$/, ''); /* (the blanked fence lines only: trimmed whole, the first line lost its indent) */ } catch (err) {
       if (emptySeen) { self.postMessage({ id, error: emptyRefusal() }); return; } // (every try failed, one for an array's ,,: that said)

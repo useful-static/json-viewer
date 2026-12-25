@@ -104,6 +104,10 @@ export function diffPreviewPair(a, b) {
 
 // (one pass: a container is walked, not first compared whole -- that was
 // once per level, depth x size; the path is one stack, copied into a change)
+// (a pair's cost: its arrays by position, not aligned -- aligned inside, every level weighed its own pairs again:
+// nested arrays 10 deep took 60 s where 0.15)
+let flat = 0;
+const byPosition = (n, m) => { const r = []; for (let k = 0; k < Math.max(n, m); k++) r.push(k < n && k < m ? [k, k] : k < n ? [k, -1] : [-1, k]); return r; };
 function walk(a, b, parts, out, cap) {
   if (out.length >= cap) return;
   const ta = kind(a), tb = kind(b);
@@ -127,7 +131,7 @@ function walk(a, b, parts, out, cap) {
     // changes, every item after it "changed". Between two matched items the
     // rest pair up by position -- a changed item walked into, its own change
     // said -- and the extra ones are added or removed)
-    for (const [i, j] of align(a, b, out)) {
+    for (const [i, j] of flat ? byPosition(a.length, b.length) : align(a, b, out)) {
       if (j < 0) { parts.push({ index: i }); push(out, { parts: parts.slice(), kind: 'removed', old: a[i] }, cap); }
       else if (i < 0) { parts.push({ index: j }); push(out, { parts: parts.slice(), kind: 'added', new: b[j] }, cap); }
       else { parts.push({ index: i }); walk(a[i], b[j], parts, out, cap); }
@@ -252,9 +256,10 @@ function patience(n, m, A, B) {
 // changes by position won over 27,000 aligned, objects of 10 members each one changed)
 // (tie: by position for Myers' own, as before; a fallback's kept -- the same count, and "too unalike" was untrue)
 function fewerByPosition(script, n, m, A, B, a, b, s, tie = true) {
-  // (a pair: as many changes as the list will say for it -- the walk itself, to a few hundred: counted by
-  // member, a nested one was 1 where the list said its 6 leaves)
-  const cost = (i, j) => { const o = []; walk(a[s + i], b[s + j], [], o, 256); return Math.max(1, o.length); };
+  // (a pair: as many changes as the list says for it, by the walk itself -- counted by member, a nested one
+  // was 1 where the list said its 6 leaves)
+  // (to 100,000 a pair: capped at 256 both ways, the dearer pairing won -- 2,001 where 1,002)
+  const cost = (i, j) => { const o = []; flat++; try { walk(a[s + i], b[s + j], [], o, 1e5); } finally { flat--; } return Math.max(1, o.length); };
   let al = 0, x0 = 0, y0 = 0;
   for (const [x1, y1] of [...script, [n, m]]) { const gx = x1 - x0, gy = y1 - y0; for (let q = 0; q < Math.min(gx, gy); q++) if (A(x0 + q) !== B(y0 + q)) al += cost(x0 + q, y0 + q); al += Math.abs(gx - gy); x0 = x1 + 1; y0 = y1 + 1; }
   // (by position counted only until it loses: 300,000 objects of 50 members, every pair walked, took 13 s)
@@ -262,7 +267,7 @@ function fewerByPosition(script, n, m, A, B, a, b, s, tie = true) {
   for (let k = 0; k < Math.min(n, m) && pos <= al; k++) if (A(k) !== B(k)) pos += cost(k, k);
   return tie ? pos <= al : pos < al;
 }
-const PATIENCE_CHARS = 6e7;
+const PATIENCE_CHARS = 1e8; // (100,000 objects of 50 members, aligned in 5 s, went by position at 6e7)
 const FAR_MAX = 1e6; // (300,000 against 304,500 aligned: 4,502 changes in 1.1 s, by position 71,167)
 // Myers' O((N+M)D) shortest edit: the matched index pairs, or null past
 // ALIGN_WORK steps or MAX_D edits (its trace is D^2 numbers)
