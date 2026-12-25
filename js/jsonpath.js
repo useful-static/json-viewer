@@ -80,6 +80,9 @@ function parse(expr) {
   // (positions said in the query as typed: "a[" was "at character 5", counted
   // past the "$." put before it and the spaces trimmed)
   let off = raw.length - raw.trimStart().length;
+  // ("@.id", "'a'", "1" whole: "a name after . at character 1" named a "." not typed)
+  if (s[0] === '@') throw new Syntax('JSONPath: a query starts with $ — @ is the current node, inside a filter [?…] only');
+  if (s[0] !== '$' && s[0] !== '.' && s[0] !== '[' && !nameFirst(s[0])) throw new Syntax(`JSONPath: a query starts with $ (or a name, as $.name) — not ${JSON.stringify(s[0])}`);
   if (s[0] !== '$') { const pre = '$' + (s[0] === '.' || s[0] === '[' ? '' : '.'); off -= pre.length; s = pre + s; } // (lenient: "a.b", ".a")
   const p = { s, i: 1, off };
   const segs = segments(p);
@@ -209,6 +212,8 @@ function basic(p) {
     p.i++; ws(p);
     if (p.s[p.i] === '(') { const f = paren(p); return (v, ctx) => !f(v, ctx); }
     const t = operand(p);
+    // ("!@ == 1": ! takes a test, the comparison in parentheses -- "a , or ] instead of =" did not say it)
+    { const q = p.i; ws(p); if (OPS.some((o) => p.s.startsWith(o, p.i))) fail(p, 'a comparison after ! needs parentheses: !(… == …)'); p.i = q; }
     const f = asTest(p, t);
     return (v, ctx) => !f(v, ctx);
   }
@@ -251,6 +256,8 @@ function operand(p) {
   }
   const fn = /^[a-z][a-z0-9_]*(?=\()/.exec(s.slice(p.i, p.i + 40));
   if (fn) return call(p, fn[0]);
+  // ("length (@)": the space said, not "a value instead of l")
+  { const sp = /^([a-z][a-z0-9_]*)\s+\(/.exec(s.slice(p.i, p.i + 40)); if (sp && Object.hasOwn(FNS, sp[1])) fail(p, `no space between ${sp[1]} and its "("`); }
   fail(p, p.i >= s.length ? 'a value or a query' : 'a value or a query instead of ' + JSON.stringify(c));
 }
 // the standard functions: [argument types, result type]

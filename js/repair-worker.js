@@ -122,7 +122,8 @@ function strayBefore(text, i) {
   let s = i; while (s > 0 && text[s - 1] !== '\n' && text[s - 1] !== '\r') s--;
   const q = text.lastIndexOf('"', i - 1);
   if (q < s) return false;
-  return !/^\s*[,:\]}]/.test(text.slice(q + 1, i));
+  // (a value after it -- "a" 1 # 5" screen, a colon missing -- a key's close: only a word, "say "hi 1, is a string's)
+  return !/^\s*(?:[,:\]}[{"]|-?\d|(?:true|false|null)\b)/.test(text.slice(q + 1, i));
 }
 // What the repairer reads wrongly, put right first (tried first; if that
 // text will not repair, the text as it was is):

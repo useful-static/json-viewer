@@ -104,7 +104,8 @@ export function jqMessage(s) {
     if (m && l.startsWith('jq:')) said.push((m[1] ? 'error with a value that is not a string: ' : '') + m[2].replace(' (Unix shell quoting issues?)', '').replace(/ at <top-level>, (line \d+):$/, ' at $1').replace(/ at <top-level>, (line \d+)$/, ' at $1'));
     else if (quoted === null) quoted = l; // (the filter's line, quoted under an error)
   }
-  if (!said.length) return lines.join(' ') || s;
+  // (halt_error of a non-string, nothing printed: "Non-zero exit code: 5" was the message)
+  if (!said.length) { const x = /Non-zero exit code: (\d+)/.exec(s); return lines.join(' ') || (x ? `halt_error stopped the filter with exit code ${x[1]}` : s); }
   // (one place said once: "…INVALID_CHARACTER at line 1; try .[\"field\"] … at line 1")
   for (let k = 0; k < said.length - 1; k++) { const at = / at line \d+$/.exec(said[k]); if (at && said[said.length - 1].endsWith(at[0])) said[k] = said[k].slice(0, -at[0].length); }
   return said.join('; ') + (quoted !== null ? ` (${quoted.length > 60 ? quoted.slice(0, 59) + '…' : quoted})` : '');

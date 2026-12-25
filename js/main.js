@@ -144,7 +144,7 @@ const table = createTable($('tablepane'), { query, onClose: () => { if (state.ta
   tablePick = { arr: cell.parts, row: cell.row };
   want.then((p) => tree.select(p)).then((d) => (d || at === item ? d : tree.select(item))).then((d) => { if (!d) tablePick = null; }, () => { tablePick = null; }); // (nothing selected: not left for the next selection to take)
 } });
-const graph = createGraph($('graphpane'), { onSelect: (parts) => tree.select(parts), onClose: () => { if (state.graphView) toggleGraph(); } });
+const graph = createGraph($('graphpane'), { announce: (s) => announce(s), onSelect: (parts) => tree.select(parts), onClose: () => { if (state.graphView) toggleGraph(); } });
 
 // A document up to EDIT_DEFAULT_MAX opens in the CodeMirror editor; a larger
 // one opens in the fast read-only virtualized view, and editing it is opt-in
@@ -1842,7 +1842,7 @@ function newDoc() {
   loadGen++; newGen++; transformSeq++; dropEdits(); if (jqStop) jqStop(); dropBigJq(); state.name = null; setPre(null); ranOn = null; state.orig = null; state.jsonlAs = null; // (a 20 MB text was held past New)
   searchSeq++; dropQueued(); clearTimeout(searchTimer); $('searchresults').replaceChildren(); $('searchresults').dataset.q = ''; $('searchinput').value = ''; $('search').hidden = true; // (the last document's matches -- its values -- were shown over New's empty page)
   $('schematext').value = ''; $('schematext').placeholder = SCHEMA_PH; $('validateerrors').replaceChildren(); $('transformresults').replaceChildren(); $('diffresults').replaceChildren(); diffBusy = 0; // (dropped with the panel: not said on a later load)
-  setDiffOther(null); $('difftext').value = ''; // (the second document too: the next one was diffed against it, a pasted secret kept)
+  setDiffOther(null); $('difftext').value = ''; $('jpathinput').value = ''; $('jqinput').value = ''; // (the queries too: a select(.secret=="…") stayed past New) // (the second document too: the next one was diffed against it, a pasted secret kept)
   if (state.editMode) { if (code.destroy) code.destroy(); $('code').replaceChildren(); code = makeReadOnly(); state.editMode = false; $('edit').setAttribute('aria-pressed', 'false'); setEditLabel(); }
   syncEditButtons();
   setKind('json');
@@ -2209,7 +2209,7 @@ async function validateRun() {
   if (r.valid) { box.append(fineLi('✓ valid against the schema')); notes(); announce('valid against the schema', { key: 'validate' }); box.firstElementChild.scrollIntoView({ block: 'nearest' }); return; }
   // (no verdict: even its first error past the cap -- said as such, not as invalid)
   if (r.unchecked) { const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = 'not checked: the validator counted over 2,000,000 errors — some may be of branches it tried, which a match drops — and stopped there, with no verdict'; box.append(li); announce(li.textContent); return; }
-  box.append(fineLi(`${r.total.toLocaleString()} error${r.total === 1 ? '' : 's'}${r.total > r.errors.length ? (r.capped ? ` (${r.errors.length.toLocaleString()} listed: past 100,000 only the first at each place is kept)` : r.errors.length < 200 ? ` (${r.errors.length.toLocaleString()} listed — the others repeat a place and message)` : ` (the first ${r.errors.length} shown)`) : ''}`)); announce(box.lastChild.textContent, { key: 'validate' }); /* (a repeat not listed again: "65,536 errors (the first 1 shown)" read as one of many found) */ box.lastChild.scrollIntoView({ block: 'nearest' });
+  box.append(fineLi(`${r.total.toLocaleString()} error${r.total === 1 ? '' : 's'}${r.total > r.errors.length ? (r.capped ? ` (${r.errors.length.toLocaleString()} listed: past 100,000 only the first of each kind at each place is kept)` : r.errors.length < 200 ? ` (${r.errors.length.toLocaleString()} listed — the others repeat a place and message)` : ` (the first ${r.errors.length} shown)`) : ''}`)); announce(box.lastChild.textContent, { key: 'validate' }); /* (a repeat not listed again: "65,536 errors (the first 1 shown)" read as one of many found) */ box.lastChild.scrollIntoView({ block: 'nearest' });
   for (const e of r.errors) {
     const li = document.createElement('li'); li.className = 'lint-error';
     li.textContent = `${jsonPath(e.parts)} ${shownText(e.message)}`;
@@ -2234,7 +2234,7 @@ async function doCSV() {
   // mojibake; and "ID" first read as SYLK. json.place drops it on import)
   const defusedNote = r.defused ? `saved as ${docBase()}.csv — ${r.defused.toLocaleString()} cell${r.defused === 1 ? '' : 's'} starting with = + - @, a tab or a carriage return ${r.defused === 1 ? 'has' : 'have'} a ' put first, so a spreadsheet does not run ${r.defused === 1 ? 'it' : 'them'} as a formula` : undefined;
   // (a repeated key -- a warning, no error -- said as YAML's export says it: {"a":1,"a":2} wrote a=2, unsaid)
-  const dupNote = !state.hasError && r.dups ? `${defusedNote || `saved as ${docBase()}.csv`} — ${r.dups === 1 ? 'a row repeats a key' : `rows repeat keys (${r.dups.toLocaleString()})`}: its column has the key’s last member, as JSON reads it; the earlier ones are left out` : null;
+  const dupNote = !state.hasError && r.dups ? `${defusedNote || `saved as ${docBase()}.csv`} — ${r.dups === 1 ? 'a row repeats a key' : `${r.dups.toLocaleString()} rows repeat keys`}: its column has the key’s last member, as JSON reads it; the earlier ones are left out` : null;
   const csvNote = state.hasError ? `${defusedNote || `saved as ${docBase()}.csv`} (a value JSON cannot hold — .inf, .nan, an alias to no anchor — is an empty cell, a repeated key its last value)` : dupNote || defusedNote; // ("null" said; the cell is empty)
   saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', docBase() + '.csv', csvNote, 8000); // (one message: two tells at once were said joined, "saved as x.csv — saved as x.csv — 6 cells…")
 }
@@ -2504,9 +2504,10 @@ async function runJq(retried = null) {
   if (r.error != null) {
     // (the outputs before a runtime error, as jq prints them -- no Replace:
     // the run did not finish)
-    if (r.out) { const pre = jqPre(); pre.textContent = r.out.length > JQ_SHOWN ? cutText(r.out, JQ_SHOWN) + '\n…' : r.out; box.append(pre.parentNode); }
+    if (r.out) { const pre = jqPre(); pre.textContent = jsonShown(r.out.length > JQ_SHOWN ? cutText(r.out, JQ_SHOWN) + '\n…' : r.out); box.append(pre.parentNode); } // (escaped as a full result is: a raw U+202E turned them around)
     jqStderr(box, r); // (the run's debug output up to its error too)
     box.append(errLi('jq: ' + r.error));
+    if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { const li = fineLi('the document changed since — run it again'); li.classList.add('stale'); box.append(li); } // (an error of the text before too)
     // (said: the last run's "jq result" stood for a screen reader)
     announce(''); // (the alert says it -- said twice, with this; the last result's words cleared)
     if (r.partialSkipped) box.append(fineLi('(outputs before the error are not shown for a document this large)'));
@@ -2527,6 +2528,11 @@ async function runJq(retried = null) {
   { const strip = (s) => s.slice(0, 1 << 20).replace(/"(?:[^"\\]|\\.)*"/g, '""'), NUM = /-?(?<![\w.])\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
     const outEx = raw ? (text.slice(0, 1 << 20).match(/^-?\d+(?:\.\d+)?E[+-]\d+$/gm) || []) : (strip(text).match(/-?(?<![\w.])\d+(?:\.\d+)?[eE][+-]?\d+/g) || []);
     if (outEx.length) { const srcNums = strip(ranOn || '').match(NUM) || [], spelt = new Set(srcNums), vals = new Set(srcNums.map(Number)); if (outEx.slice(0, 2000).some((x) => !spelt.has(x) && vals.has(Number(x)))) box.append(fineLi('numbers with an exponent are written as jq writes them (1e5 as 1E+5): the same values')); } }
+  // (jq computes in doubles: .big+1 on 9007199254740993 gave 9007199254740992, unsaid -- an integer of 16 digits or
+  // more in the output that the document does not have)
+  { const strip = (s) => s.slice(0, 1 << 20).replace(/"(?:[^"\\]|\\.)*"/g, '""'), LONG = /-?(?<![\w.])\d{16,}(?![\d.eE])/g;
+    const outL = raw ? (text.slice(0, 1 << 20).match(/^-?\d{16,}$/gm) || []) : (strip(text).match(LONG) || []);
+    if (outL.length) { const src = new Set(strip(ranOn || '').match(LONG) || []); if (outL.slice(0, 2000).some((x) => !src.has(x) && Math.abs(Number(x)) >= 2 ** 53)) box.append(fineLi('jq computes in doubles: an integer from 9,007,199,254,740,992 up that it worked out may be rounded')); } }
   // (typed into while it ran: its result is of the text before -- said, as an
   // edit after it says)
   // (ranOn null: a Format meanwhile reset it)
@@ -2539,7 +2545,8 @@ async function runJq(retried = null) {
   for (let i = 0, n = 0; (i = shown.indexOf('\n', i) + 1) > 0;) if (++n === JQ_LINES) { shown = shown.slice(0, i - 1); break; }
   pre.textContent = jsonShown(shown.length < text.length ? shown + '\n…' : text); box.append(pre.parentNode); // (its hidden characters as JSON escapes, as JSONPath's results: keys of U+202E drawn raw turned them around)
   // (said, as JSONPath's count is: a short result itself, a long one by its size)
-  { const one = text.trim(); announce(one.length <= 120 && !one.includes('\n') ? `jq result: ${jsonShown(one)}` : (() => { const n = (text.replace(/\n+$/, '').match(/\n/g) || []).length + 1; return `jq result: ${n.toLocaleString('en-US')} line${n === 1 ? '' : 's'}`; })()); }
+  // (outputs counted, not lines: .arr[] and one pretty object both read "3 lines")
+  { const one = text.trim(); announce(one.length <= 120 && !one.includes('\n') ? `jq result: ${jsonShown(one)}` : (() => { const k = !raw && text.length <= 1 << 20 ? collectTexts(text).length : 0; if (k > 1) return `jq result: ${k.toLocaleString('en-US')} outputs`; if (k === 1) return `jq result: one value, ${fmtBytes(text.length)}`; const n = (text.replace(/\n+$/, '').match(/\n/g) || []).length + 1; return `jq result: ${n.toLocaleString('en-US')} line${n === 1 ? '' : 's'}`; })()); }
   if (shown.length < text.length) box.append(fineLi(`the first ${shown.length.toLocaleString()} of ${text.length.toLocaleString()} characters shown — Replace document opens all of it`));
   const apply = document.createElement('button'); apply.textContent = 'Replace document with result';
   apply.addEventListener('click', () => {

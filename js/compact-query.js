@@ -136,8 +136,8 @@ export function csvC(c, id) {
   for (let i = 0; i < items.length; i++) {
     if (c.type[items[i]] !== OBJ) { scalars++; continue; } // (an array among objects: "value", as its JSON)
     objectItems++;
-    own.clear();
-    for (let k = c.first[items[i]]; k >= 0; k = c.next[k]) { const key = keyOf(c, k) ?? ''; if (own.has(key)) dupCount.n++; else own.add(key); if (!col.has(key)) { col.set(key, cols.length); cols.push(key); } }
+    own.clear(); own.dup = false; // (rows counted, not keys)
+    for (let k = c.first[items[i]]; k >= 0; k = c.next[k]) { const key = keyOf(c, k) ?? ''; if (own.has(key)) { if (!own.dup) { own.dup = true; dupCount.n++; } } else own.add(key); if (!col.has(key)) { col.set(key, cols.length); cols.push(key); } }
   }
   if (objectItems && scalars && !col.has('value')) { col.set('value', cols.length); cols.push('value'); } // (csv.js: items no object, among objects)
   const columns = objectItems ? cols : ['value'];

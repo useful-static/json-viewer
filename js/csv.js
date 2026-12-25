@@ -53,7 +53,7 @@ function discoverColumns(items) {
       const own = new Set();
       for (const c of el.children) {
         const k = c.key ?? '';
-        if (own.has(k)) dupCount.n++; else own.add(k); // (a row's own repeated key: its last member the cell -- said; one deeper is in a cell's JSON, whole)
+        if (own.has(k)) { if (!own.dup) { own.dup = true; dupCount.n++; } } else own.add(k); // (rows counted, not keys) // (a row's own repeated key: its last member the cell -- said; one deeper is in a cell's JSON, whole)
         if (!seen.has(k)) { seen.add(k); cols.push(k); }
       }
     }
