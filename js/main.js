@@ -554,7 +554,9 @@ function tableTo(parts) { if (tablePick) { const p = tablePick; tablePick = null
 function nearestArray(parts, desc = state.selectedDesc) {
   if (desc && desc.type === 'array') return parts;
   for (let i = parts.length; i >= 1; i--) {
-    if (parts[i - 1].index !== undefined) return parts.slice(0, i - 1);
+    // (a cell of a row that is an array -- $[1][1] -- is the outer table's, column 2, as $[1].b is column b:
+    // the inner array's table came at a toggle, a Search pick, a Back)
+    if (parts[i - 1].index !== undefined) return i === parts.length && i >= 2 && parts[i - 2].index !== undefined ? parts.slice(0, i - 2) : parts.slice(0, i - 1);
   }
   return [];
 }

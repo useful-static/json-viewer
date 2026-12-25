@@ -37,7 +37,7 @@ const SHORT = { '\n': '\\n', '\t': '\\t', '\r': '\\r', '\b': '\\b', '\f': '\\f' 
 const quoted = (k, strict) => {
   const re = strict ? (k.normalize('NFC') !== k ? INVIS_STRICT_M : INVIS_STRICT) : INVIS;
   re.lastIndex = 0;
-  if (!(k === '' || /^\s|\s$/.test(k) || re.test(k) || strict)) return k;
+  if (!(k === '' || /^\s|\s$/.test(k) || /^".*"$/s.test(k) || re.test(k) || strict)) return k; // (a key in quotes itself: "\"\"" read as "")
   // (a character the cells show their way -- a line break as ⏎, a hidden one as <U+…> -- left for
   // shownKey to show the same way: the header said "a\u202eb" over a cell's a<U+202E>b)
   const one = new RegExp(re.source, re.flags.replace('g', '')), hid = new RegExp(HIDDEN.source, HIDDEN.flags.replace('g', ''));
@@ -86,6 +86,8 @@ export function createTable(container, opts = {}) {
   // a guess showed as its data, columns "" and "]", a row short)
   const guess = document.createElement('p');
   guess.className = 'table-guess'; guess.hidden = true;
+  // (no child of the grid to a screen reader -- a paragraph among its rows -- it describes the grid instead)
+  guess.id = (container.id || 'table') + '-guess'; guess.setAttribute('aria-hidden', 'true');
   guess.textContent = 'The document has syntax errors — this table shows a guess at what was meant.';
   container.append(guess, head, note, body); // (above the body, which takes the pane's height)
   // (a table to a screen reader: its header a row of column headers, each row
@@ -363,6 +365,7 @@ export function createTable(container, opts = {}) {
     forget() { parts = null; },
     setGuess(on) {
       guess.hidden = !on;
+      if (on) container.setAttribute('aria-describedby', guess.id); else container.removeAttribute('aria-describedby');
       guess.textContent = on === 'values' ? 'The YAML has values JSON cannot hold — this table shows them as converted (a value JSON has no form for is null, a repeated key its last).' : 'The document has syntax errors — this table shows a guess at what was meant.';
     },
     // (col: the selected member's column -- a cell picked, Graph, then Table put the cursor on the first)
@@ -382,6 +385,6 @@ export function createTable(container, opts = {}) {
       // (sized again: an edit's narrower values kept the old text's widths, 320 px for "b")
       fetchWindow(Math.floor(tall.top() / ROW_H / WINDOW) * WINDOW);
     },
-    clear() { guess.hidden = true; cur = { r: -1, c: 0 }; generation++; parts = []; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; colW = null; note.hidden = true; container.setAttribute('role', 'grid'); head.replaceChildren(); layer.replaceChildren(); tall.size(0); },
+    clear() { guess.hidden = true; container.removeAttribute('aria-describedby'); cur = { r: -1, c: 0 }; generation++; parts = []; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; colW = null; note.hidden = true; container.setAttribute('role', 'grid'); head.replaceChildren(); layer.replaceChildren(); tall.size(0); },
   };
 }
