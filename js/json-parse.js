@@ -288,10 +288,10 @@ class Parser {
       if (this.eof()) { this.error('unterminated string', start); break; }
       const ch = this.peek();
       if (ch === '"') { this.advance(); break; }
-      if (ch === '\n') { this.error('unterminated string: a raw newline is not allowed inside a JSON string', start); break; }
+      if (ch === '\n') { this.error('unterminated string: a raw newline is not allowed inside a JSON string', this.here()); break; }
       if (ch === '\\') {
         this.advance();
-        const esc = this.peek();
+        const esc = this.peek(), escAt = this.here(); // (its letter's place, as json-compact says it)
         if (this.eof()) { this.error('unterminated escape sequence', start); break; }
         this.advance();
         switch (esc) {
@@ -310,7 +310,7 @@ class Parser {
             else out += String.fromCharCode(parseInt(hex, 16));
             break;
           }
-          default: this.error(`invalid escape sequence "\\${esc}"`); out += esc;
+          default: this.error(`invalid escape sequence "\\${esc}"`, escAt); out += esc;
         }
         continue;
       }

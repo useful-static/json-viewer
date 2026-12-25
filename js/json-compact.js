@@ -808,10 +808,11 @@ export function parseLoose(text, range = null) {
       if (pos >= n) { error('unterminated string', s); clean = false; break; }
       const ch = text.charCodeAt(pos);
       if (ch === 34) { pos++; break; }
-      if (ch === 10) { error('unterminated string: a raw newline is not allowed inside a JSON string', s); clean = false; break; }
+      if (ch === 10) { error('unterminated string: a raw newline is not allowed inside a JSON string', pos); clean = false; break; } // (at the newline: at the quote, the caret went to the string's start)
       if (ch === 92) {
         pos++;
         if (pos >= n) { error('unterminated escape sequence', s); clean = false; break; }
+        const escAt = pos; // (its letter's place: said one past it, the caret went to the next)
         const esc = text[pos++];
         switch (esc) {
           case '"': out += '"'; break;
@@ -829,7 +830,7 @@ export function parseLoose(text, range = null) {
             else out += String.fromCharCode(parseInt(hex, 16));
             break;
           }
-          default: error(`invalid escape sequence "\\${esc}"`); out += esc; clean = false;
+          default: error(`invalid escape sequence "\\${esc}"`, escAt); out += esc; clean = false;
         }
         continue;
       }
