@@ -99,7 +99,9 @@ const CORE_NUM = /^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+|[-+]?(?:\.[0-9]+|[0-9]
 const NULLS = new Set(['~', 'null', 'Null', 'NULL']);
 const TRUES = new Set(['true', 'True', 'TRUE']), FALSES = new Set(['false', 'False', 'FALSE']);
 // (a text this path does not read at all)
-const NOT_HERE = /[\t\r\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\ufeff]|^%/m;
+// (U+FFFE, U+FFFF and a lone surrogate too: YAML has no place for them, and
+// the library path says so -- read here, the document was called valid)
+const NOT_HERE = /[\t\r\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\ufeff\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]|^%/m;
 
 // (a document marker)
 const MARK = /^---(?=[ \n]|$)/gm;

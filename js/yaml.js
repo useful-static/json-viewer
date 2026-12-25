@@ -11,6 +11,9 @@
 
 // a JSON number, which is also a YAML 1.2 core-schema number spelled the same
 const JSON_NUM = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/;
+// (YAML's c-printable is tab, LF, CR, U+0085 and the rest past the C0/C1
+// controls, but U+FFFE, U+FFFF and a lone surrogate; U+FEFF, checked where it is)
+const NOT_PRINTABLE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u0084\u0086-\u009f\ufeff\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 
 import { loadLib } from './lib-load.js';
 import { looksLikeCsv, startsAsJson } from './csv-import.js';
@@ -255,11 +258,42 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
   // take; a piece's are taken when they are all inside it: checkPiece)
   let parseErrors = 0, parseStart = Infinity, parseEnd = 0;
   for (const [x, d] of docs.entries()) {
-    const at = [...d.errors.map((e) => [e.pos[0], said(e.message)]), ...dups[x].map((o) => [o, 'Map keys must be unique'])];
+    // (an unclosed quote: the library says it where the text ends -- line 201 for
+    // a quote opened on line 5, the lines between swallowed; said at the quote)
+    const opened = new Map();
+    if (d.errors.some((e) => e.code === 'MISSING_CHAR' && /quote/.test(e.message))) {
+      Y.visit(d, { Scalar(k, s) { if ((s.type === 'QUOTE_DOUBLE' || s.type === 'QUOTE_SINGLE') && s.range) opened.set(s.range[1], s.range[0]); } });
+    }
+    // (a text ending in \" -- the library takes that quote as the string's
+    // close, with no problem: "x\" was valid; its escape counted here)
+    if (!d.errors.length && text.endsWith('\\"')) {
+      Y.visit(d, { Scalar(k, s) {
+        if (s.type !== 'QUOTE_DOUBLE' || !s.range || s.range[1] !== text.length) return;
+        let b = 0;
+        for (let i = text.length - 2; i > s.range[0] && text.charCodeAt(i) === 92; i--) b++;
+        if (b % 2) d.errors.push({ code: 'MISSING_CHAR', message: 'Missing closing "quote', pos: [text.length, text.length] }), opened.set(text.length, s.range[0]);
+      } });
+    }
+    const at = [...d.errors.map((e) => {
+      const o = e.code === 'MISSING_CHAR' && /quote/.test(e.message) ? opened.get(e.pos[0]) : undefined;
+      return o === undefined ? [e.pos[0], said(e.message)] : [o, `${said(e.message)}: this string runs on to line ${linePos(e.pos[0]).line}`, e.pos[0]];
+    }), ...dups[x].map((o) => [o, 'Map keys must be unique'])];
     parseErrors += at.length;
-    for (const [o, msg] of at) { report(msg, o); parseStart = Math.min(parseStart, o); parseEnd = Math.max(parseEnd, o + 1); }
+    for (const [o, msg, o2 = o] of at) { report(msg, o); parseStart = Math.min(parseStart, o); parseEnd = Math.max(parseEnd, o2 + 1); }
     for (const w of d.warnings) report(said(w.message), w.pos[0], 'warning');
   }
+  // Characters YAML has no place for (it reads printable text only), and a
+  // byte-order mark past a document's start: the library takes them in, and
+  // the document was called valid -- a BEL in a key, a BOM inside one
+  for (let m, n = 0; n < 1000 && (m = NOT_PRINTABLE.exec(text)); n++) {
+    const i = m.index, c = text.charCodeAt(i), u = 'U+' + c.toString(16).toUpperCase().padStart(4, '0');
+    if (c === 0xfeff) {
+      if (i === 0 || (text[i - 1] === '\n' && /^(?:---|\.\.\.)(?=[ \t\r\n]|$)|^%/.test(text.slice(i + 1, i + 5)))) continue;
+      report(`a byte-order mark (${u}) is allowed only before a document — inside one, write it as "\\uFEFF" in a double-quoted string`, i);
+    } else if (c >= 0xd800 && c <= 0xdfff) report(`a lone surrogate (${u}) is not allowed in YAML`, i);
+    else report(`the character ${u} is not allowed in YAML — in a double-quoted string, write it as "\\${c < 0x100 ? 'x' + c.toString(16).padStart(2, '0') : 'u' + c.toString(16).toUpperCase()}"`, i);
+  }
+  NOT_PRINTABLE.lastIndex = 0;
   const out = [];
   let len = 0;
   const put = (s) => {
@@ -880,6 +914,7 @@ function editAt(Y, prev, prevText, text, loc, maxLen) {
 // text). Lines that look like entries, by indent and a "- " or "key:" start:
 const ENTRY_LINE = /(?:(-)(?=[ \t\r\n]|$)|[^\s#'"[\]{},&*!|>%@`?:-][^\n]*?:(?=[ \t\r\n]|$))/y;
 const SPLIT_COLS = [0, 2, 4, 6];
+const ANCHOR_TOKEN = /(?:^|[ \t[{,])[&*][^ \t\r\n[\]{},]/gm;
 export function yamlSplit(text, parts, { minPiece = 65536 } = {}) {
   if (parts < 2 || /^(?:---|\.\.\.)(?:[ \t\r\n]|$)|^%/m.test(text)) return null;
   // one pass over the lines: at each of SPLIT_COLS, the runs of lines at least
@@ -917,6 +952,13 @@ export function yamlSplit(text, parts, { minPiece = 65536 } = {}) {
   for (const c of st) close(c, N);
   if (!best.span || best.span < minPiece * 2) return null;
   const { col, kind, r0, r1, cands } = best;
+  // (an anchor or alias in the region: every piece holding one is refused
+  // (checkPiece) after its conversion, and the text converted whole again --
+  // 10 MB of anchored entries 32 s, then 34 s. A plain "*x" taken for one
+  // converts whole, as before; the same values)
+  ANCHOR_TOKEN.lastIndex = r0;
+  const an = ANCHOR_TOKEN.exec(text);
+  if (an && an.index < r1) return null;
   const n = Math.min(parts, Math.floor(best.span / minPiece));
   const cuts = [r0];
   for (let q = 1; q < n; q++) {

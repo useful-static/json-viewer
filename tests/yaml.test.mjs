@@ -417,11 +417,23 @@ test('yamlDocument: repeated keys are reported where the library reports them', 
     'a: 1\n#c\na: 2\n', 'a: 1\na: 2\na: 3\n', '%YAML 1.1\n---\nyes: 1\ntrue: 2\n', '?k:\n?k:  # e\n', 'k:\n? x\n01:\n? y\n01:\n  - z\n',
     ': 1\n: 2\n', '{a, a}\n', 'a: 1\na: 2\nb: [\n', 'a: "x\na: 2\n'];
   for (const t of texts) {
-    const ref = [...Y.parseAllDocuments(t, { intAsBigInt: true, uniqueKeys: true })].flatMap((d) => d.errors.map((e) => e.pos[0]));
+    // (an unclosed quote: said at the quote, not where the text ends)
+    const ref = [...Y.parseAllDocuments(t, { intAsBigInt: true, uniqueKeys: true })].flatMap((d) => d.errors.map((e) => e.code === 'MISSING_CHAR' && /quote/.test(e.message) ? t.lastIndexOf('"', e.pos[0] - 1) : e.pos[0]));
     const got = yamlDocument(Y, t, Infinity, { fast: false }).errors.filter((e) => e.severity === 'error').map((e) => e.offset);
     assert.deepEqual(got, ref, JSON.stringify(t));
   }
   assert.throws(() => formatYaml(Y, 'a: 1\na: 2\n'), /fix the problems/);
+  // (characters YAML has no place for, a BOM inside a document, and a text
+  // ending in \" -- the library took all three in, said valid)
+  const first = (t, fast) => yamlDocument(Y, t, Infinity, { fast }).errors.map((e) => [e.line, e.col, e.message.slice(0, 24)])[0];
+  for (const fast of [true, false]) {
+    assert.deepEqual(first('a: x\u0007y\n', fast), [1, 5, 'the character U+0007 is ']);
+    assert.deepEqual(first('a: x\ufffey\n', fast), [1, 5, 'the character U+FFFE is ']);
+    assert.deepEqual(first('a: x\ud800y\n', fast), [1, 5, 'a lone surrogate (U+D800']);
+    assert.deepEqual(first('a: 1\n\ufeffb: 2\n', fast), [2, 1, 'a byte-order mark (U+FEF']);
+    assert.deepEqual(first('a: "x\\"', fast), [1, 4, 'Missing closing "quote: ']);
+    for (const ok of ['\ufeffa: 1\n', 'a: 1\n...\n\ufeff---\nb: 2\n', 'a: "x\ty\\x07"\nb: x\u0085y\n', 'a: "x\\\\"']) assert.equal(first(ok, fast), undefined, JSON.stringify(ok));
+  }
   // (a large map: no longer quadratic)
   // (by how its time grows -- 4x the keys, well under 16x the time -- not a
   // fixed 2 s: a loaded test host took 2.2 s for the linear one; each the
