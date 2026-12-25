@@ -8,7 +8,7 @@
 import { OBJ, ARR, STR, NUM, TRUE, FALSE, NUL, ERR, lineCol, settle, startC, endC, keyStartC } from './json-compact.js';
 import { partsKey, placeIn } from './path.js';
 import { fuzzyScorer, topMatches, fold, isMark, matchPreview } from './fuzzy.js';
-import { csvCell, csvString, csvHeader } from './csv.js';
+import { csvCell, csvString, csvHeader, dupCount } from './csv.js';
 import { yamlString, yamlNumber, LONG_KEY } from './yaml.js';
 import { setMember, numberOf, graphWalk, descOf } from './tree-query.js';
 import { pickHint, HINT_SCAN } from './hint.js';
@@ -131,12 +131,13 @@ export function csvC(c, id) {
   const items = c.type[id] === ARR ? childIds(c, id) : [id];
   // (csv.js: an array of arrays, no object among them -- rows of elements)
   if (items.length && !items.some((x) => c.type[x] === OBJ) && items.some((x) => c.type[x] === ARR && c.count[x])) return arrayRowsC(c, items);
-  const cols = [], col = new Map();
+  const cols = [], col = new Map(), own = new Set(); // (own: a row's keys -- a repeated one counted, as csv.js counts it)
   let objectItems = 0, scalars = 0;
   for (let i = 0; i < items.length; i++) {
     if (c.type[items[i]] !== OBJ) { scalars++; continue; } // (an array among objects: "value", as its JSON)
     objectItems++;
-    for (let k = c.first[items[i]]; k >= 0; k = c.next[k]) { const key = keyOf(c, k) ?? ''; if (!col.has(key)) { col.set(key, cols.length); cols.push(key); } }
+    own.clear();
+    for (let k = c.first[items[i]]; k >= 0; k = c.next[k]) { const key = keyOf(c, k) ?? ''; if (own.has(key)) dupCount.n++; else own.add(key); if (!col.has(key)) { col.set(key, cols.length); cols.push(key); } }
   }
   if (objectItems && scalars && !col.has('value')) { col.set('value', cols.length); cols.push('value'); } // (csv.js: items no object, among objects)
   const columns = objectItems ? cols : ['value'];

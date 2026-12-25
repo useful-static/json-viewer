@@ -404,7 +404,10 @@ function initA11y() {
         const f = [...p.querySelectorAll('button, input, textarea, select, a[href], [tabindex]:not([tabindex="-1"])')].filter((el) => !el.disabled && el.getClientRects().length > 0);
         if (!f.length) return;
         const first = f[0], last = f[f.length - 1];
-        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        // (from the dialog itself -- focused on open, tabindex -1 -- Shift+Tab left it for the page behind: as from the first)
+        const self = document.activeElement === p || !p.contains(document.activeElement);
+        if (e.shiftKey && (document.activeElement === first || self)) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && self) { e.preventDefault(); first.focus(); }
         else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
       });
     }
@@ -2205,8 +2208,8 @@ async function validateRun() {
   // (keyed: two runs close together said as one -- "1 error — valid"; the verdict scrolled into sight -- on a phone it was under the panel's edge)
   if (r.valid) { box.append(fineLi('✓ valid against the schema')); notes(); announce('valid against the schema', { key: 'validate' }); box.firstElementChild.scrollIntoView({ block: 'nearest' }); return; }
   // (no verdict: even its first error past the cap -- said as such, not as invalid)
-  if (r.unchecked) { const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = 'not checked: the validator counted over 2,000,000 errors, with the branches it tried — it stopped there, and gives no verdict'; box.append(li); announce(li.textContent); return; }
-  box.append(fineLi(`${r.total.toLocaleString()} error${r.total === 1 ? '' : 's'}${r.total > r.errors.length ? (r.errors.length < 200 ? ` (${r.errors.length.toLocaleString()} listed — the others repeat a place and message)` : ` (the first ${r.errors.length} shown)`) : ''}`)); announce(box.lastChild.textContent, { key: 'validate' }); /* (a repeat not listed again: "65,536 errors (the first 1 shown)" read as one of many found) */ box.lastChild.scrollIntoView({ block: 'nearest' });
+  if (r.unchecked) { const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = 'not checked: the validator counted over 2,000,000 errors — some may be of branches it tried, which a match drops — and stopped there, with no verdict'; box.append(li); announce(li.textContent); return; }
+  box.append(fineLi(`${r.total.toLocaleString()} error${r.total === 1 ? '' : 's'}${r.total > r.errors.length ? (r.capped ? ` (${r.errors.length.toLocaleString()} listed: past 100,000 only the first at each place is kept)` : r.errors.length < 200 ? ` (${r.errors.length.toLocaleString()} listed — the others repeat a place and message)` : ` (the first ${r.errors.length} shown)`) : ''}`)); announce(box.lastChild.textContent, { key: 'validate' }); /* (a repeat not listed again: "65,536 errors (the first 1 shown)" read as one of many found) */ box.lastChild.scrollIntoView({ block: 'nearest' });
   for (const e of r.errors) {
     const li = document.createElement('li'); li.className = 'lint-error';
     li.textContent = `${jsonPath(e.parts)} ${shownText(e.message)}`;
@@ -2231,7 +2234,7 @@ async function doCSV() {
   // mojibake; and "ID" first read as SYLK. json.place drops it on import)
   const defusedNote = r.defused ? `saved as ${docBase()}.csv — ${r.defused.toLocaleString()} cell${r.defused === 1 ? '' : 's'} starting with = + - @, a tab or a carriage return ${r.defused === 1 ? 'has' : 'have'} a ' put first, so a spreadsheet does not run ${r.defused === 1 ? 'it' : 'them'} as a formula` : undefined;
   // (a repeated key -- a warning, no error -- said as YAML's export says it: {"a":1,"a":2} wrote a=2, unsaid)
-  const dupNote = !state.hasError && (state.errors || []).some((e) => /^duplicate key/.test(e.message)) ? `${defusedNote || `saved as ${docBase()}.csv`} — the document repeats keys: each column has a key’s last member, as JSON reads it; the earlier ones are left out` : null;
+  const dupNote = !state.hasError && r.dups ? `${defusedNote || `saved as ${docBase()}.csv`} — ${r.dups === 1 ? 'a row repeats a key' : `rows repeat keys (${r.dups.toLocaleString()})`}: its column has the key’s last member, as JSON reads it; the earlier ones are left out` : null;
   const csvNote = state.hasError ? `${defusedNote || `saved as ${docBase()}.csv`} (a value JSON cannot hold — .inf, .nan, an alias to no anchor — is an empty cell, a repeated key its last value)` : dupNote || defusedNote; // ("null" said; the cell is empty)
   saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', docBase() + '.csv', csvNote, 8000); // (one message: two tells at once were said joined, "saved as x.csv — saved as x.csv — 6 cells…")
 }
@@ -2855,7 +2858,7 @@ function fmtBytes(n) { return n < 1024 ? n.toLocaleString() + ' B' : n < 1048525
 // -- wiring ----------------------------------------------------------------
 $('open').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', (e) => { openFile(e.target.files[0]); e.target.value = ''; });
-$('new').addEventListener('click', () => { newDoc(); if (!$('empty').hidden) $('emptyopen').focus(); }); // (focus on the start page, not the body -- its Open button: in the paste box, a Ctrl+V went into the box, not opened)
+$('new').addEventListener('click', () => { newDoc(); if (!$('empty').hidden) { $('emptyopen').focus(); announce('new document — open, paste or drop one'); } }); // (said: focus on Open alone did not say the document was gone) // (focus on the start page, not the body -- its Open button: in the paste box, a Ctrl+V went into the box, not opened)
 $('format').addEventListener('click', () => { if (loading || haveDoc()) doFormat(false); }); // (loading: doFormat says to wait) // (no document: said, as Download says it -- it did nothing)
 $('minify').addEventListener('click', () => { if (loading || haveDoc()) doFormat(true); });
 $('copy').addEventListener('click', doCopy);

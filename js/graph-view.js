@@ -91,9 +91,9 @@ export function createGraph(container, opts = {}) {
     if (e.ctrlKey || e.metaKey || e.altKey || !gw) return;
     if (e.key === 'Escape' && opts.onClose) { e.stopPropagation(); opts.onClose(); } // (the graph alone: on to the page, every open panel closed with it)
     else if (e.target.closest && e.target.closest('.graph-head')) return; // (its buttons' own keys)
-    else if (e.key === '+' || e.key === '=') zoomTo(zoom * 1.25);
-    else if (e.key === '-') zoomTo(zoom / 1.25);
-    else if (e.key === '0') fit();
+    else if (e.key === '+' || e.key === '=') { zoomTo(zoom * 1.25); zoomSaid(); }
+    else if (e.key === '-') { zoomTo(zoom / 1.25); zoomSaid(); }
+    else if (e.key === '0') { fit(); said(`fitted to the pane — zoom ${Math.round(zoom * 100)}%`); }
     else return;
     e.preventDefault();
   });
@@ -112,7 +112,10 @@ export function createGraph(container, opts = {}) {
   const head = document.createElement('div'); head.className = 'graph-head';
   const zb = (label, text, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.setAttribute('aria-label', label); b.title = label; b.addEventListener('click', f); return b; };
   const ctrls = document.createElement('div'); ctrls.className = 'graph-ctrls';
-  ctrls.append(zb('Zoom out', '−', () => zoomTo(zoom / 1.25)), zb('Zoom in', '+', () => zoomTo(zoom * 1.25)), zb('Fit the graph to the pane', 'Fit', fit));
+  // (each said: a screen reader heard nothing of a zoom or a Fit)
+  const said = (s) => { const a = document.getElementById('announce'); if (a) { a.textContent = ''; requestAnimationFrame(() => { a.textContent = s; }); } };
+  const zoomSaid = () => said(`zoom ${Math.round(zoom * 100)}%`);
+  ctrls.append(zb('Zoom out', '−', () => { zoomTo(zoom / 1.25); zoomSaid(); }), zb('Zoom in', '+', () => { zoomTo(zoom * 1.25); zoomSaid(); }), zb('Fit the graph to the pane', 'Fit', () => { fit(); said(`fitted to the pane — zoom ${Math.round(zoom * 100)}%`); }));
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('class', 'graph-svg');
   svg.setAttribute('role', 'tree'); svg.setAttribute('aria-label', 'Nodes of the document'); // (unnamed, to a reader)

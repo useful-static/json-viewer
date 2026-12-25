@@ -116,6 +116,14 @@ export function stripStrayBom(text) {
   }
   return { text: n ? out + text.slice(last) : text, n, at };
 }
+// (the line's last " before i not a string's close: nothing after it -- "a" # b" -- or a word, not , : ] } --
+// ["say "hi 1 # there" -- a stray quote's string runs on to the " in the cut; "a": 1 # 5" screen is a comment's)
+function strayBefore(text, i) {
+  let s = i; while (s > 0 && text[s - 1] !== '\n' && text[s - 1] !== '\r') s--;
+  const q = text.lastIndexOf('"', i - 1);
+  if (q < s) return false;
+  return !/^\s*[,:\]}]/.test(text.slice(q + 1, i));
+}
 // What the repairer reads wrongly, put right first (tried first; if that
 // text will not repair, the text as it was is):
 // - in a "…" string, a backslash before a character JSON does not escape --
@@ -165,7 +173,7 @@ export function jsonishFixes(text, hashes = false) {
       // and a space: not a cut holding JSON's shape -- a ", or ": or a " and a closer -- that is a stray quote's string,
       // "it"s 5 # y z", "b": [1, 2]} lost "b"; a comment's own quotes, "# the \"a\" field", are words)
       const line = b < 0 || p === '\n' || p === '\r', cut = text.slice(i, e);
-      const ok = line || ('[{,'.includes(p) ? !(e === len && /[\]}]\s*$/.test(cut)) : b < i - 1 && (hashes === 2 ? !/"\s*:/.test(cut) : !/"\s*[,:\]}]/.test(cut) && (p !== '"' || (cut.split('"').length - 1) % 2 === 0))); // (an odd number of " after a string -- "a" # b": a stray quote's string; after 1 or true, '# 5" screen' is a comment's, its closer on the next line -- "a" # b"\n}; hashes 2, when that will not repair: those too but a ": -- "# was \"a\", now \"b\"" is a comment's, "# inch\", \"w\": 60" a key lost)
+      const ok = line || ('[{,'.includes(p) ? !(e === len && /[\]}]\s*$/.test(cut)) : b < i - 1 && (hashes === 2 ? !/"\s*:/.test(cut) : !/"\s*[,:\]}]/.test(cut) && (!strayBefore(text, i) || (cut.split('"').length - 1) % 2 === 0))); // (an odd number of " after a string -- "a" # b": a stray quote's string; after 1 or true, '# 5" screen' is a comment's, its closer on the next line -- "a" # b"\n}; hashes 2, when that will not repair: those too but a ": -- "# was \"a\", now \"b\"" is a comment's, "# inch\", \"w\": 60" a key lost)
       // (a closer at the text's end only: "# TODO: fix [3]" is a comment)
       if (after && ok) { put(i, e, ''); hash++; i = e; continue; }
     }

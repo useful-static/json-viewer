@@ -50,8 +50,10 @@ function discoverColumns(items) {
     if (el.type !== 'object') scalars++; // (an array among objects: "value", as its JSON)
     if (el.type === 'object') {
       objectItems++;
+      const own = new Set();
       for (const c of el.children) {
         const k = c.key ?? '';
+        if (own.has(k)) dupCount.n++; else own.add(k); // (a row's own repeated key: its last member the cell -- said; one deeper is in a cell's JSON, whole)
         if (!seen.has(k)) { seen.add(k); cols.push(k); }
       }
     }
@@ -101,7 +103,7 @@ export function csvString(s) {
 // written)
 const FORMULA = /^[=+\-@\t\r]/;
 // (counted: the export says how many -- they came back with the ', unsaid)
-export const defusedCount = { n: 0 };
+export const defusedCount = { n: 0 }, dupCount = { n: 0 };
 const defused = (s) => (FORMULA.test(s) ? (defusedCount.n++, "'" + s) : s);
 
 function nestedJSON(n) {

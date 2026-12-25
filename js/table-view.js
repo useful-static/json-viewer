@@ -42,10 +42,11 @@ const quoted = (k, strict) => {
   // shownKey to show the same way: the header said "a\u202eb" over a cell's a<U+202E>b)
   const one = new RegExp(re.source, re.flags.replace('g', '')), hid = new RegExp(HIDDEN.source, HIDDEN.flags.replace('g', ''));
   // (look-alikes told apart -- strict -- a line break as its escape: "a\rb" and "a\nb" were both a⏎b)
+  // (its first too when NFC changes it: "\u212b\u0301" beside "\u00c5\u0301")
   // (and a character composing otherwise -- "\u0958" is "\u0915\u093c" composed: alike, unmarked; by the cluster, not the
   // character: "\u1100\u1161" composes to "\uac00" though neither jamo alone changes -- all but its first escaped)
   const esc = new Set();
-  if (strict && k.normalize('NFC') !== k) { let at = 0; for (const { segment: g } of new Intl.Segmenter().segment(k)) { const cs = [...g]; if (g.normalize('NFC') !== g) for (let j = cs.length > 1 ? 1 : 0; j < cs.length; j++) esc.add(at + j); at += cs.length; } }
+  if (strict && k.normalize('NFC') !== k) { let at = 0; for (const { segment: g } of new Intl.Segmenter().segment(k)) { const cs = [...g]; if (g.normalize('NFC') !== g) for (let j = 0; j < cs.length; j++) if (j > 0 || cs.length === 1 || cs[0].normalize('NFC') !== cs[0]) esc.add(at + j); at += cs.length; } }
   return '"' + [...k].map((ch, ci) => (/[\n\r\t]/.test(ch) ? (strict ? null : ch) : hid.test(ch) ? ch : null) ?? ( ch === '"' || ch === '\\' ? '\\' + ch : one.test(ch) || esc.has(ci) ? ch.split('').map((u) => SHORT[u] || '\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join('') : ch)).join('') + '"';
 };
 const shownKey = (k0, strict) => ((k) => (k.length > 200 ? cutText(String(k), 200) + '…' : String(k)).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>'))(quoted(String(k0), strict));

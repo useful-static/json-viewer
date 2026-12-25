@@ -10,7 +10,7 @@ import { descOf, childrenWindow, locate, heroWalk, atOffset, toPlain, tableWindo
 import { resolvePath, pointerParts, parsePath } from './path.js';
 import { inferSchema, inferDocumentSchema, refFanOut, REF_FANOUT } from './schema.js';
 import { relatedValues } from './census.js';
-import { toCSV, defusedCount } from './csv.js';
+import { toCSV, defusedCount, dupCount } from './csv.js';
 import { detectKind } from './preview.js';
 import { jsonPath, previewJSON } from './jsonpath.js';
 import { diff, diffPreview, diffPreviewPair } from './diff.js';
@@ -1062,9 +1062,9 @@ const handle = async (e) => {
       if ((e.data.depth || 0) > 500) { try { yamlDocument(await loadYaml(), text, MAX_TEXT); } catch { reopens = false; } }
       send({ id, text, reopens });
     } else if (cmd === 'csv') {
-      defusedCount.n = 0;
+      defusedCount.n = 0; dupCount.n = 0;
       const text = compact ? (flat(), csvC(compact, resolveC(compact, e.data.parts))) : toCSV(resolve(e.data.parts, { all: true }));
-      send({ id, text, defused: defusedCount.n });
+      send({ id, text, defused: defusedCount.n, dups: dupCount.n });
     } else if (cmd === 'table') {
       const { parts, from, count } = e.data;
       send({ id, ...(compact ? tableWindowC(compact, parts, from, count) : tableWindow(root, parts, from, count)) });

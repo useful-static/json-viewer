@@ -125,8 +125,13 @@ function outsideStrings(src, f) {
 const MAX_ERRORS = 100000, HARD_ERRORS = 2000000, HOLE = Object.freeze({ jpHole: true }), HIDDEN = Object.freeze({ jpHole: false });
 // (past MAX_ERRORS: a mark, HIDDEN for one the panel does not count -- an item's under "contains", a propertyNames one --
 // so the count stays exact; "contains"' own error kept, a thousand of them: the list had none, only items' marks)
-let keepMore = 0;
-globalThis.jpPast = (e) => (e.keyword === 'contains' && keepMore-- > 0 ? e : e.keyword === 'propertyNames' || underContains(e.schemaPath) ? HIDDEN : HOLE);
+let keepMore = 0, placesKept = new Set();
+// (and the first at each place past it, 10,000 of them: /b, /c after 131,072 at /a were marks, "the others repeat a place")
+const jpPast = (e) => (e.keyword === 'contains' && keepMore-- > 0 ? e : e.keyword === 'propertyNames' || underContains(e.schemaPath) ? HIDDEN : placesKept.size < 10000 && !placesKept.has(e.instancePath) ? (placesKept.add(e.instancePath), e) : HOLE);
+// (a function's errors joined to its caller's: each counts from 0, so 20 functions' 99,000 were all kept -- marked
+// past MAX_ERRORS once joined; from where the last mark ended, its .jpTo)
+const jpTrim = (a) => { for (let i = Math.max(MAX_ERRORS, a.jpTo || 0); i < a.length; i++) { const x = a[i]; if (x !== HOLE && x !== HIDDEN) a[i] = jpPast(x); } a.jpTo = a.length; };
+globalThis.jpPast = jpPast; globalThis.jpTrim = jpTrim;
 export function refFanout(schema, cap = FANOUT_CAP) {
   const resOf = new Map(reachable(schema)), memo = new Map(), busy = new Set();
   const size = (o, res) => {
@@ -221,7 +226,7 @@ export async function runValidate(schemaText, doc, ready) {
   // (the generated statements only -- outside its string literals: a key "errors++;" was rewritten with them, its verdict changed)
   // (each error past MAX_ERRORS pushed as HOLE: a contains over a million items, an anyOf whose first branch failed 100,001
   // times, kept their verdict -- a cap that stopped them said a valid document invalid)
-  const capErrors = (src) => outsideStrings(src, (code) => code.replace(/\bvErrors\.push\((err\d+)\);/g, `vErrors.push(errors < ${MAX_ERRORS} ? $1 : globalThis.jpPast($1));`).replace(/\berrors\+\+;/g, `errors++;if(errors>${HARD_ERRORS})throw {jpCap:vErrors};`).replace(/\berrors = vErrors\.length;/g, `errors = vErrors.length;if(errors>${HARD_ERRORS})throw {jpCap:vErrors};`));
+  const capErrors = (src) => outsideStrings(src, (code) => code.replace(/\bvErrors\.push\((err\d+)\);/g, `vErrors.push(errors < ${MAX_ERRORS} ? $1 : globalThis.jpPast($1));`).replace(/\berrors\+\+;/g, `errors++;if(errors>${HARD_ERRORS})throw {jpCap:vErrors};`).replace(/\berrors = vErrors\.length;/g, `errors = vErrors.length;if(errors>${MAX_ERRORS})globalThis.jpTrim(vErrors);if(errors>${HARD_ERRORS})throw {jpCap:vErrors};`));
   const makeAjv = () => {
     const ajv = new Ajv({ allErrors: true, strict: false, ownProperties: true, validateFormats: false, code: { process: capErrors } });
     // (multipleOf exact, by the numbers' decimals: Ajv's multipleOfPrecision 12
@@ -305,7 +310,7 @@ export async function runValidate(schemaText, doc, ready) {
   }
   if (ready) ready();
   // (no $ref in it: not a loop -- 50,000 properties on a flat document were said as one, or as the document's depth)
-  let valid, capped = null; keepMore = 1000; try { valid = validateFn(doc); } catch (err) { if (!(err && Array.isArray(err.jpCap))) { if (err instanceof RangeError && /call stack/i.test(err.message)) { const loop = refLoop(schema); if (loop) throw new Error(`the schema's "$ref" leads back to itself with nothing between (${loop}): it cannot be checked`); } if (err instanceof RangeError && /call stack/i.test(err.message) && !hasRef(schema)) throw new Error(depthOf(doc) < 1000 ? 'the schema is too large for the validator here (it ran out of stack checking it)' : 'the document nests too deeply for the validator here (it ran out of stack)'); if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the validator ran out of stack on this document — the schema refers to itself without end (a $ref to itself, with nothing to stop it), or the document nests too deeply for it' + recNote(schema)); throw err; } capped = err.jpCap; } // ("Maximum call stack size exceeded" alone)
+  let valid, capped = null; keepMore = 1000; placesKept = new Set(); globalThis.jpPast = jpPast; globalThis.jpTrim = jpTrim; try { valid = validateFn(doc); } catch (err) { if (!(err && Array.isArray(err.jpCap))) { if (err instanceof RangeError && /call stack/i.test(err.message)) { const loop = refLoop(schema); if (loop) throw new Error(`the schema's "$ref" leads back to itself with nothing between (${loop}): it cannot be checked`); } if (err instanceof RangeError && /call stack/i.test(err.message) && !hasRef(schema)) throw new Error(depthOf(doc) < 1000 ? 'the schema is too large for the validator here (it ran out of stack checking it)' : 'the document nests too deeply for the validator here (it ran out of stack)'); if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the validator ran out of stack on this document — the schema refers to itself without end (a $ref to itself, with nothing to stop it), or the document nests too deeply for it' + recNote(schema)); throw err; } capped = err.jpCap; } // ("Maximum call stack size exceeded" alone)
   // (past HARD_ERRORS: no verdict -- the count held branches' errors that a match would drop)
   const unchecked = !!capped;
   const raw = unchecked ? [] : validateFn.errors || [], all = raw.filter((x) => x !== HOLE && x !== HIDDEN), holes = raw.filter((x) => x === HOLE).length;
