@@ -59,13 +59,15 @@ function tieBreak(text) {
   if (c !== s) return s > c ? ';' : ',';
   // (then the one that splits the rows: "id;name,amount\n1,1,000" -- by ;, one field a row; then ; where a field read
   // by it is a decimal comma whole, 12,50 or 1.234,56. "id;price,eur\n1;2,5" and "id,codes;v\n1,2;3" mirror each
-  // other: no reading tells them apart, the first the more common -- said a guess. Digits about a ; anywhere in a , field
-  // ruled out ;, and a date's last digit -- 2024-01-05;12,50 -- made Europe's files ,)
+  // other: no reading tells them apart, the first the more common -- said a guess. Its sign or unit about it too: €12,50,
+  // 12,5 %, 12,50 EUR. Digits about a ; anywhere in a , field ruled out ;, and a date's last digit -- 2024-01-05;12,50
+  // -- made Europe's files ,; a ; field digits;digits whole, the mirror's. Of 102 cases 84 so; 85 with that, but the
+  // European mirrors then read , -- the more common kind of file given up for the rarer)
   if (!sr || !cr) return ',';
   const split = (rows) => rows.slice(1).filter((r) => r.length > 1).length, ks = split(sr), kc = split(cr);
   if (ks !== kc) return ks > kc ? ';' : ',';
   const has = (rows, re) => rows.slice(1).some((r) => r.some((f) => re.test(f.v)));
-  return has(sr, /^\s*[-+]?(?:\d{1,3}(?:\.\d{3})+|\d+),\d+\s*$/) ? ';' : ',';
+  return has(sr, /^\s*[-+]?\s*(?:[€$£¥]|[A-Z]{3})?\s*[-+]?(?:\d{1,3}(?:\.\d{3})+|\d+),\d+\s*(?:%|‰|[€$£¥]|[A-Za-z]{1,4}\.?)?\s*$/u) ? ';' : ',';
 }
 
 // the rows of a table: arrays of { v, q } (q: the field was quoted). Throws
