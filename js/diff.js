@@ -217,8 +217,10 @@ function canon(v) {
 // edit, but aligned. null: no anchor -- repeated values only)
 function patience(n, m, A, B) {
   const ca = new Map(), cb = new Map();
-  for (let i = 0; i < n; i++) { const f = A(i), e = ca.get(f); ca.set(f, e === undefined ? i : -1); }
-  for (let j = 0; j < m; j++) { const f = B(j), e = cb.get(f); cb.set(f, e === undefined ? j : -1); }
+  // (bounded by the forms' size: 300,000 objects of 50 members each made 1 GB of forms and took 20 s -- by position then, said)
+  let size = 0;
+  for (let i = 0; i < n; i++) { const f = A(i), e = ca.get(f); ca.set(f, e === undefined ? i : -1); if ((size += f.length) > PATIENCE_CHARS) return null; }
+  for (let j = 0; j < m; j++) { const f = B(j), e = cb.get(f); cb.set(f, e === undefined ? j : -1); if ((size += f.length) > PATIENCE_CHARS) return null; }
   const an = [];
   for (let i = 0; i < n; i++) { const ia = ca.get(A(i)); if (ia !== i) continue; const j = cb.get(A(i)); if (j !== undefined && j >= 0) an.push([i, j]); }
   if (!an.length) return null;
@@ -250,12 +252,17 @@ function patience(n, m, A, B) {
 // changes by position won over 27,000 aligned, objects of 10 members each one changed)
 // (tie: by position for Myers' own, as before; a fallback's kept -- the same count, and "too unalike" was untrue)
 function fewerByPosition(script, n, m, A, B, a, b, s, tie = true) {
-  const cost = (i, j) => { const x = a[s + i], y = b[s + j]; if (!x || !y || typeof x !== 'object' || typeof y !== 'object' || Array.isArray(x) || Array.isArray(y) || kind(x) !== 'object' || kind(y) !== 'object') return 1; let c = 0; for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) if (!(k in x) || !(k in y) || canon(x[k]) !== canon(y[k])) c++; return Math.max(1, c); };
-  let pos = Math.abs(n - m), al = 0, x0 = 0, y0 = 0;
-  for (let k = 0; k < Math.min(n, m); k++) if (A(k) !== B(k)) pos += cost(k, k);
-  for (const [x1, y1] of [...script, [n, m]]) { const gx = x1 - x0, gy = y1 - y0; for (let q = 0; q < Math.min(gx, gy); q++) al += cost(x0 + q, y0 + q); al += Math.abs(gx - gy); x0 = x1 + 1; y0 = y1 + 1; }
+  // (a pair: as many changes as the list will say for it -- the walk itself, to a few hundred: counted by
+  // member, a nested one was 1 where the list said its 6 leaves)
+  const cost = (i, j) => { const o = []; walk(a[s + i], b[s + j], [], o, 256); return Math.max(1, o.length); };
+  let al = 0, x0 = 0, y0 = 0;
+  for (const [x1, y1] of [...script, [n, m]]) { const gx = x1 - x0, gy = y1 - y0; for (let q = 0; q < Math.min(gx, gy); q++) if (A(x0 + q) !== B(y0 + q)) al += cost(x0 + q, y0 + q); al += Math.abs(gx - gy); x0 = x1 + 1; y0 = y1 + 1; }
+  // (by position counted only until it loses: 300,000 objects of 50 members, every pair walked, took 13 s)
+  let pos = Math.abs(n - m);
+  for (let k = 0; k < Math.min(n, m) && pos <= al; k++) if (A(k) !== B(k)) pos += cost(k, k);
   return tie ? pos <= al : pos < al;
 }
+const PATIENCE_CHARS = 6e7;
 const FAR_MAX = 1e6; // (300,000 against 304,500 aligned: 4,502 changes in 1.1 s, by position 71,167)
 // Myers' O((N+M)D) shortest edit: the matched index pairs, or null past
 // ALIGN_WORK steps or MAX_D edits (its trace is D^2 numbers)
