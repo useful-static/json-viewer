@@ -136,8 +136,13 @@ export function createTable(container, opts = {}) {
     else if (colX && colX.length > cur.c + 1) { const L = colX[cur.c], R = colX[cur.c + 1]; if (L < body.scrollLeft) body.scrollLeft = L; else if (R > body.scrollLeft + body.clientWidth) body.scrollLeft = R - body.clientWidth; }
     render();
   });
-  // (Copy with no text selected in it: the cursor's cell)
-  container.addEventListener('copy', (e) => {
+  // (Copy with no text selected in it: the cursor's cell -- heard on the
+  // document while the grid has focus: a copy goes where the page's text
+  // selection is, and one left in the editor took it -- Ctrl+C on a cell
+  // copied the editor's "first")
+  const onDoc = typeof document !== 'undefined' && typeof document.addEventListener === 'function';
+  (onDoc ? document : container).addEventListener('copy', (e) => {
+    if (onDoc && !(document.activeElement === container || container.contains(document.activeElement))) return;
     const sel = getSelection(); if (sel && !sel.isCollapsed && container.contains(sel.anchorNode)) return;
     const t = cur.r >= 0 ? cellText(cur.r, cur.c) : '';
     // (a missing member's cell: said -- nothing was, the clipboard keeping what it had)
@@ -148,7 +153,7 @@ export function createTable(container, opts = {}) {
     // (the text shown first, now -- a clipboard that refuses a later write kept nothing)
     e.clipboardData.setData('text/plain', t); e.preventDefault();
     if (opts.onCopy && parts) opts.onCopy({ parts, row: cur.r, col: cur.c < shownCols ? columns[cur.c] : null, index: cur.c, text: t, rowsMode });
-  });
+  }, true);
   // (focused by a press: the click that follows sets the cursor -- drawn again
   // here, its rows replaced between press and release, the click never came)
   let pressed = false;

@@ -278,6 +278,7 @@ export function createCode(container, opts = {}) {
     return lineStarts[i] + len;
   };
   container.addEventListener('copy', (e) => {
+    if (e.defaultPrevented) return; // (taken already: the table's cell, its grid focused)
     const sel = document.getSelection();
     let text = null;
     // (all, while the selection is still Ctrl+A's -- the layer's whole contents --
