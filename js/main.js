@@ -171,7 +171,7 @@ function scheduleEdit() {
 // A caller awaiting this has every change so far applied -- after a Format
 // under way, as typing during one is held until it ends (an export, Share
 // or Repair then reads the text with that typing in it).
-let flushing = null, formatRun = null, editsSent = 0, newGen = 0;
+let flushing = null, formatRun = null, editsSent = 0, newGen = 0, followP = null;
 async function flushEdits() {
   while (formatRun) await formatRun;
   return sendEdits();
@@ -189,6 +189,7 @@ async function flushOnce() {
   if (formatHold) return; // (held in the editor while the worker formats: doFormat sends them)
   // (a composition under way: its text is not typed yet -- sent, the worker read "にほ" before the commit; its end sends, as onChange waits for it)
   if (code.composing) { clearTimeout(editTimer); editTimer = setTimeout(sendEdits, 300); return; }
+  if (followP) await followP; // (the selection followed first: the next edit's own follow reads where it now is)
   const delta = code.takeChanges();
   if (!delta) return;
   editsSent++;
@@ -227,10 +228,11 @@ async function flushOnce() {
     for (const [from, to, ins] of delta.changes) { if (to <= selD.start) shift += ins.length - (to - from); else if (from < selD.end) touched = true; }
     if (!touched && shift) {
       const want = selD.start + shift, at = selP;
-      ask('atOffset', { offset: want }).then((h) => {
-        if (gen !== newGen || partsKey(state.selectedParts || []) !== partsKey(at) || !code.isEditor || code.hasChanges() || !h || !h.hit || !h.hit.desc || h.hit.desc.start !== want) return;
+      // (asked before any later edit, so of this edit's text: typing queued meanwhile goes after it, waiting on it)
+      followP = ask('atOffset', { offset: want }).then((h) => {
+        if (gen !== newGen || partsKey(state.selectedParts || []) !== partsKey(at) || !code.isEditor || !h || !h.hit || !h.hit.desc || h.hit.desc.start !== want) return;
         if (partsKey(h.hit.parts) !== partsKey(at)) caretNode(h);
-      }, () => {});
+      }, () => {}).finally(() => { followP = null; });
     }
   }
 }
