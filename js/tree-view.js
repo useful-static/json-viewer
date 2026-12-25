@@ -16,6 +16,11 @@ const LOOKS_TYPED = /^(?:|null|true|false|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d
 const HIDDEN = hiddenRe(); // (hidden.js: the one list)
 export const showHidden = (t) => (HIDDEN.test(t) ? (HIDDEN.lastIndex = 0, t.replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>')) : t);
 
+// (a text all right-to-left -- Arabic, Hebrew, no left-to-right letter -- laid out as one: cut at its own end, its
+// first words kept. A mixed one stays in the row's direction: "שלום https://…" so cut lost the address's start)
+const RTL_L = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u, LTR_L = /(?![\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}])\p{L}/u;
+const rtlOnly = (el) => { const s = el.textContent.slice(0, 2000); if (RTL_L.test(s) && !LTR_L.test(s)) el.dir = 'rtl'; };
+
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 const ROW_H = COARSE ? 44 : 24;
 const WINDOW = 64;
@@ -64,8 +69,7 @@ export function createTree(container, opts = {}) {
   layer.className = 'tree-layer';
   container.append(spacer, layer);
   container.tabIndex = 0;
-  // a row's room past its indent: 240 px, less on a narrow pane (60% of it, at least 120)
-  const room = () => Math.min(240, Math.max(120, Math.round((container.clientWidth || 400) * 0.6)));
+  // (a narrow pane -- a phone's -- scrolled across when a row's 240 px past its indent pass its edge: 9 levels in, its value was off a 320 px pane)
   container.setAttribute('role', 'tree');
   const idBase = 'jp-tree-row-';
   container.addEventListener('scroll', () => requestAnimationFrame(render));
@@ -169,7 +173,7 @@ export function createTree(container, opts = {}) {
       el.style.paddingLeft = 8 + depth * 14 + 'px';
       // (room past its indent: 100 levels in, the row's box was the pane's
       // width, its highlight left of its content, the key cut to "l…")
-      el.style.minWidth = 8 + depth * 14 + room() + 'px'; // (on a phone less: 240 past a 9-level indent put the value off a 320 px pane)
+      el.style.minWidth = 8 + depth * 14 + 240 + 'px';
       el.setAttribute('role', 'treeitem');
       el.id = idBase + row;
       el.setAttribute('aria-level', String(depth + 1));
@@ -184,13 +188,14 @@ export function createTree(container, opts = {}) {
       toggle.textContent = hasChildren ? (isOpen ? '▾' : '▸') : '';
       const key = document.createElement('span'); key.className = 'tree-key'; if (label === '') { key.classList.add('tree-empty'); label = '""'; } else if (label === '""') { key.classList.add('tree-empty'); label = '"\\"\\""'; } // (a key that is two quotes, told from the empty one) // (an empty key: nothing was shown before the value)
       { const k = showHidden(capLabel(String(label)).replace(/\r\n|[\n\r\u2028\u2029]/g, '⏎').replace(/\t/g, '⇥')); key.textContent = typeof label === 'string' && /^\s|\s$/.test(label) ? '"' + k + '"' : k; } // (" lead" quoted, as the graph's: a leading space unseen) // (one line, as a value's; cut as a value is -- 8 keys of 1 MiB froze the page 4 s)
-      const val = document.createElement('span'); val.className = 'tree-val t-' + (desc ? desc.type : 'pending'); val.textContent = desc && desc.type === 'string' ? showHidden(summary(desc)) : summary(desc);
+      if (typeof label === 'string') rtlOnly(key);
+      const val = document.createElement('span'); val.className = 'tree-val t-' + (desc ? desc.type : 'pending'); val.textContent = desc && desc.type === 'string' ? showHidden(summary(desc)) : summary(desc); if (desc && desc.type === 'string') rtlOnly(val);
       el.append(toggle, key, val);
       // (a container's count in words to a reader: "beta {2}" was read "beta left brace 2 right brace")
       if (desc && (desc.type === 'object' || desc.type === 'array')) { val.setAttribute('aria-hidden', 'true'); const w = document.createElement('span'); w.className = 'sr-only'; const n = desc.size; w.textContent = desc.type === 'object' ? `, object, ${n.toLocaleString('en-US')} ${n === 1 ? 'key' : 'keys'}` : `, array, ${n.toLocaleString('en-US')} ${n === 1 ? 'item' : 'items'}`; el.append(w); }
       // a collapsed object says which one it is (its name, id...: hint.js)
       // (shown as keys and values are: a U+202E drew "gnp.exe" as "exe.png")
-      if (desc && desc.hint && !isOpen) { const h = document.createElement('span'); h.className = 'tree-hint'; h.textContent = showHidden(String(desc.hint).replace(/\r\n|[\n\r\u2028\u2029]/g, '⏎')); el.append(h); }
+      if (desc && desc.hint && !isOpen) { const h = document.createElement('span'); h.className = 'tree-hint'; h.textContent = showHidden(String(desc.hint).replace(/\r\n|[\n\r\u2028\u2029]/g, '⏎')); rtlOnly(h); el.append(h); }
       if (hasChildren) toggle.addEventListener('click', (ev) => { ev.stopPropagation(); toggleRow(parts, desc, childIndex, seg); });
       el.addEventListener('click', () => { if (parts && desc) { moves++; pendingRow = null; cursorRow = row; selectedPath = partsKey(parts); const r = rowInfo(row); selAt = r ? placeOf(r) : null; onSelect(parts, desc); render(); } });
       // (not on the toggle -- its two clicks toggled it already: two quick taps
@@ -241,7 +246,7 @@ export function createTree(container, opts = {}) {
     requestAnimationFrame(() => {
       const el = document.getElementById(idBase + row); if (!el) return;
       const x = parseFloat(el.style.paddingLeft) || 0, w = container.clientWidth;
-      if (x < container.scrollLeft || x + Math.min(room(), w - 40) > container.scrollLeft + w) container.scrollLeft = Math.max(0, x - Math.min(40, w / 4));
+      if (x < container.scrollLeft || x + (w < 480 ? Math.min(240, w - 40) : 80) > container.scrollLeft + w) container.scrollLeft = Math.max(0, x - Math.min(40, w / 4));
     });
   }
 
