@@ -4,6 +4,7 @@
 // gutter marks lint errors; clicking a line reports its source offset.
 import { tallScroll } from './tall-scroll.js';
 import { hiddenRe } from './hidden.js';
+import { NUM11, DIRECTIVE } from './yaml-fast.js'; // (the reader's: a "%YAML 1.1" text's numbers -- 1_000, 0x1_F)
 
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 const ROW_H = COARSE ? 44 : 20;
@@ -18,10 +19,10 @@ const HL_CAP = 1500;
 
 const TOKEN = /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|\b(true|false|null)\b|([{}\[\],:])|(\/\/.*|\/\*.*?(?:\*\/|$))/g; // (6: a JSONC comment on its line -- its words were keys and numbers)
 // (the colouring's end not inside a string: a string cut there went plain, the numbers in it coloured)
-function capAt(line) { let q = -1; for (let i = 0; i < HL_CAP; i++) { const c = line.charCodeAt(i); if (q >= 0) { if (c === 92) i++; else if (c === 34) q = -1; } else if (c === 34) q = i; } return q > 0 ? q : HL_CAP; }
+function capAt(line) { let q = -1; for (let i = 0; i < HL_CAP; i++) { const c = line.charCodeAt(i); if (q >= 0) { if (c === 92) i++; else if (c === 34) q = -1; } else if (c === 34) q = i; } return q >= 0 ? q : HL_CAP; } /* (a string from col 0 too) */
 // (past the colouring: plain, its strings each isolated where the line has right-to-left text -- an Hebrew key drawn after its value)
 const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
-function plainTail(s) { if (!RTL.test(s)) return esc(s); let out = '', last = 0; for (const m of s.matchAll(/"(?:[^"\\]|\\.)*"/g)) { out += esc(s.slice(last, m.index)) + `<span>${esc(m[0])}</span>`; last = m.index + m[0].length; } return out + esc(s.slice(last)); }
+function plainTail(s) { if (!RTL.test(s)) return esc(s); let out = '', last = 0, left = 64; for (const m of s.matchAll(/"(?:[^"\\]|\\.)*"/g)) { if (!RTL.test(m[0])) continue; out += esc(s.slice(last, m.index)) + `<span>${esc(m[0])}</span>`; last = m.index + m[0].length; if (--left === 0) break; } return out + esc(s.slice(last)); } /* (only the strings with RTL text, the first 64: 778 a row drew a frame in 2.7 s) */
 
 // (a direction control or an invisible character marked, as the tree and the
 // editor mark them: "abc\u202Edef" drew as "abc"fed, a closed string and a
@@ -114,7 +115,8 @@ export function highlightLine(line, top = true) {
 // comments, anchors/aliases/tags and indicators. Flow collections ({ } [ ])
 // split plain scalars at commas.
 // a plain YAML scalar's token class (the editor's YAML highlighting uses it too)
-export const yamlScalarClass = (word) => (YNUM.test(word) ? 'tk-num' : YLIT.test(word) ? 'tk-lit' : 'tk-str');
+let yaml11 = false; // (the view drawing now: its text's "%YAML 1.1")
+export const yamlScalarClass = (word, v11 = false) => ((v11 ? NUM11 : YNUM).test(word) ? 'tk-num' : YLIT.test(word) ? 'tk-lit' : 'tk-str');
 // (the reader's own numbers, yaml-fast.js CORE_NUM: 012 a number, 1_000 and 0x1_F strings -- coloured the other way round)
 const YNUM = /^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+|[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
 const YLIT = /^(?:true|True|TRUE|false|False|FALSE|null|Null|NULL|~)$/;
@@ -159,7 +161,7 @@ export function highlightYamlLine(line, top = true) {
     }
     let e = j; while (e > i && (line[e - 1] === ' ' || line[e - 1] === '\t')) e--;
     const word = line.slice(i, e);
-    const cls = keyAfter(e) ? 'tk-key' : yamlScalarClass(word);
+    const cls = keyAfter(e) ? 'tk-key' : yamlScalarClass(word, yaml11);
     out += span(cls, word) + line.slice(e, j); i = j;
   }
   return out;
@@ -196,7 +198,7 @@ export function lineStartsOf(text) {
 
 export function createCode(container, opts = {}) {
   const onOffset = opts.onOffset || (() => {});
-  let highlight = opts.language === 'yaml' ? highlightYamlLine : highlightLine;
+  let highlight = opts.language === 'yaml' ? highlightYamlLine : highlightLine, isY11 = false;
   // the text and where each line starts: a visible line is sliced out when it
   // is drawn (one string per line of a formatted 50 MB text held ~170 MB)
   let src = '';
@@ -227,7 +229,7 @@ export function createCode(container, opts = {}) {
   container.addEventListener('scroll', () => requestAnimationFrame(render), live);
   // (a taller pane, unscrolled -- the window made larger: its new space drawn; 404 px stayed blank)
   const resized = typeof ResizeObserver === 'function' ? new ResizeObserver(() => requestAnimationFrame(render)) : null;
-  if (resized) { resized.observe(container); ac.signal.addEventListener('abort', () => resized.disconnect()); }
+  if (resized) { resized.observe(container, { box: 'border-box' }); /* (its border box: a scrollbar shown or hidden by the rows drawn changed the content box -- 42 redraws in 700 ms, idle) */ ac.signal.addEventListener('abort', () => resized.disconnect()); }
   // (more lines than a browser lets an element be tall: tall-scroll.js)
   const tall = tallScroll(container, spacer);
   const sizeSpacer = () => tall.size(lineCount * ROW_H);
@@ -240,14 +242,21 @@ export function createCode(container, opts = {}) {
   let selectAll = false;
   // (the selection's start kept by its place in the text: Shift+click after a scroll -- its row out of view, hidden --
   // and the browser took the first row drawn as the start: 401 characters copied of 12,243)
-  let anchorOff = null, extendFrom = null;
+  // (extendFrom: while the browser's anchor stays where that Shift+click left it -- another selection, a drag
+  // elsewhere, a new text: not -- Format, a set selection, a tree drag copied a start not shown)
+  let anchorOff = null, extendFrom = null, extAt = null;
   document.addEventListener('selectionchange', () => {
-    if (extendFrom != null) return;
-    const sel = document.getSelection(); if (!sel || !sel.rangeCount || !layer.contains(sel.anchorNode)) return;
+    const sel = document.getSelection();
+    if (extendFrom != null) {
+      if (!extAt && sel) { extAt = [sel.anchorNode, sel.anchorOffset]; return; }
+      if (sel && extAt && sel.anchorNode === extAt[0] && sel.anchorOffset === extAt[1]) return;
+      extendFrom = null; extAt = null;
+    }
+    if (!sel || !sel.rangeCount || !layer.contains(sel.anchorNode)) { anchorOff = null; return; }
     const el = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement, row = el && el.closest && el.closest('.code-row');
     if (row && row.style.visibility !== 'hidden') anchorOff = offsetAt(sel.anchorNode, sel.anchorOffset);
   }, live);
-  container.addEventListener('pointerdown', (e) => { extendFrom = e.shiftKey && e.button === 0 && anchorOff != null ? anchorOff : null; }, { capture: true, signal: ac.signal });
+  container.addEventListener('pointerdown', (e) => { extendFrom = e.shiftKey && e.button === 0 && anchorOff != null ? anchorOff : null; extAt = null; }, { capture: true, signal: ac.signal });
   const offsetAt = (node, off) => {
     const el = node && (node.nodeType === 1 ? node : node.parentElement);
     const row = el && el.closest && el.closest('.code-row');
@@ -274,7 +283,7 @@ export function createCode(container, opts = {}) {
     if (selectAll && r0 && r0.startContainer === layer && r0.endContainer === layer) text = src;
     else if (selectAll) selectAll = false;
     if (text == null && sel && sel.rangeCount && !sel.isCollapsed) {
-      const a = extendFrom ?? offsetAt(sel.anchorNode, sel.anchorOffset), b = offsetAt(sel.focusNode, sel.focusOffset);
+      const a = (layer.contains(sel.anchorNode) ? extendFrom : null) ?? offsetAt(sel.anchorNode, sel.anchorOffset), b = offsetAt(sel.focusNode, sel.focusOffset);
       if (a != null && b != null) text = src.slice(Math.min(a, b), Math.max(a, b));
     }
     if (text == null || !e.clipboardData) return;
@@ -322,6 +331,8 @@ export function createCode(container, opts = {}) {
   // the scroll and the selection stay)
   function setSource(text, errors, { keep = false } = {}) {
     if (!keep) selectAll = false; // (Ctrl+A was the text before: a Copy took the new one whole)
+    isY11 = (DIRECTIVE.exec(text.slice(0, 4096).replace(/\r\n?/g, '\n')) || [])[2] === '1';
+    if (!keep || text !== src) { anchorOff = null; extendFrom = null; extAt = null; } // (offsets into the text before)
     const same = keep && text === src;
     src = text;
     if (!same) { lineStarts = lineStartsOf(text); lineCount = lineStarts.length; }
@@ -374,6 +385,7 @@ export function createCode(container, opts = {}) {
   }
 
   function render() {
+    yaml11 = isY11;
     if (tall.k !== 1) sizeSpacer(); // (the view's height is in k)
     const top = viewTop(), shift = container.scrollTop - top;
     const h = container.clientHeight;

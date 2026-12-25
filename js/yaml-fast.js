@@ -159,7 +159,7 @@ function plain11(s, key) {
   return key ? s : JSON.stringify(s);
 }
 // (the yaml-1.1 schema's numbers and timestamps, as the library tests them)
-const NUM11 = new RegExp([
+export const NUM11 = new RegExp([
   '[-+]?0[0-7_]+', '[-+]?[0-9][0-9_]*', '[-+]?0b[0-1_]+', '[-+]?0x[0-9a-fA-F_]+', '[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+',
   '[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+\\.[0-9_]*', '[-+]?(?:[0-9][0-9_]*)?\\.[0-9_]*', '[-+]?(?:[0-9][0-9_]*)?(?:\\.[0-9_]*)?[eE][-+]?[0-9]+',
   '[-+]?\\.(?:inf|Inf|INF)', '\\.nan|\\.NaN|\\.NAN',
@@ -167,7 +167,7 @@ const NUM11 = new RegExp([
 ].map((r) => `^(?:${r})$`).join('|'));
 // (a "%YAML 1.1" or "1.2" directive before the text's first "---", after
 // comments only; 1: its minor version)
-const DIRECTIVE = /^((?:[ ]*(?:#[^\n]*)?\n)*)%YAML 1\.([12])(?:[ ]+#[^\n]*|[ ]*)\n/;
+export const DIRECTIVE = /^((?:[ ]*(?:#[^\n]*)?\n)*)%YAML 1\.([12])(?:[ ]+#[^\n]*|[ ]*)\n/;
 
 const sep = (p) => p >= N || T.charCodeAt(p) === 32 || T.charCodeAt(p) === 10;
 const eol = (p) => { const nl = T.indexOf('\n', p); return nl < 0 ? N : nl; };
