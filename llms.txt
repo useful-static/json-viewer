@@ -36,12 +36,12 @@ A document opened from the device, from a URL, or from a share fragment is read 
 - Transform: a JSONPath query (RFC 9535: filters, unions, slices, descendants, and the length, count, match, search and value functions) or a jq filter (jq 1.7: an integer or decimal it passes through stays exactly as written, an exponent may be re-spelled -- 1E5 as 1E+5; arithmetic on one is in doubles).
 - Diff against a second document.
 - Repair malformed JSON. Pretty-print and minify.
-- YAML: open, edit, format and share YAML as YAML; its tree, table, search, JSONPath, jq, schema and diff work as for JSON. Export converts YAML to JSON and JSON to YAML. Numbers, including big integers, are kept exactly.
+- YAML: open, edit, format and share YAML as YAML; its tree, table, search, JSONPath, jq, schema and diff work as for JSON. Export converts YAML to JSON and JSON to YAML. Numbers, including big integers, are kept exactly. YAML is read as YAML 1.2 (`yes` and `no` are strings, `012` is 12); a text that begins with `%YAML 1.1` and `---` is read as 1.1.
 - Edit, with undo and redo. Search. A problems list of every syntax error at once (the count is all of them; the list, the first 200).
 - A shelf of documents saved in this browser only.
 - Numbers stay lossless, including big integers. The app works offline after one online visit; installed, it opens .json, .geojson, .jsonl, .ndjson, .jsonc, .json5 (read as JSON, comments and extensions listed as problems), .yaml, .yml, .csv, .tsv and gzip-compressed (.gz) files.
 - Opens .gz files (gzip, several members too), and a file or URL whose name says nothing of its kind by its text or its served type (YAML, CSV).
-- Limits (sizes in UTF-8 bytes, as the status bar shows them, 1 MB = 1,048,576; a paste's 100 MB counts its characters): a file up to 100 MB of bytes, a paste up to 100 MB; a share link up to 2 MB of link (long links may be cut by chat apps past 32 KB); up to 10 MB opens in the editor (a YAML one, 1 MB; no highlighting past 2 MB), larger read-only; the table shows the first 1,000 columns.
+- Limits (sizes in UTF-8 bytes, as the status bar shows them, 1 MB = 1,048,576; a paste's 100 MB counts its characters): a file up to 100 MB of bytes, a paste up to 100 MB; a share link up to 2 MB of link (long links may be cut by chat apps past 32 KB); up to 10 MB opens in the editor (a YAML one, 1 MB; no highlighting past 2 MB; on a touch screen, read-only until Edit), larger read-only; the table shows the first 1,000 columns.
 - Back and Forward return to the earlier documents of the visit, with their edits.
 
 ## Help pages

@@ -81,7 +81,7 @@
       </div>
     </div>
     <span class="sep"></span>
-    <button id="edit" title="Toggle editing (CodeMirror): documents up to 10 MB open in the editor (a YAML one, 1 MB), larger ones open read-only (Edit still edits them)" aria-pressed="false" aria-label="Edit"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg><span class="lbl">Edit</span></button>
+    <button id="edit" title="Toggle editing (CodeMirror): documents up to 10 MB open in the editor (a YAML one, 1 MB), larger ones open read-only (Edit still edits them); on a touch screen, documents open read-only until Edit" aria-pressed="false" aria-label="Edit"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg><span class="lbl">Edit</span></button>
     <button id="undo" title="Undo (Ctrl/Cmd+Z)" aria-label="Undo" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg><span class="lbl">Undo</span></button>
     <button id="redo" title="Redo (Ctrl/Cmd+Shift+Z)" aria-label="Redo" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg><span class="lbl">Redo</span></button>
     <span class="sep"></span>
@@ -180,8 +180,8 @@
     <tr><td>Tree Home End PgUp PgDn</td><td>First / last / a screen up / down</td></tr>
     <tr><td>Tree Enter, a–z 0–9</td><td>Open or close an object or array / go to the next key that starts with what you type</td></tr>
     <tr><td>Tree Ctrl/Cmd + C</td><td>Copy the selected value</td></tr>
-    <tr><td>Table ↑ ↓ ← → Home End PgUp PgDn</td><td>Move between cells (Ctrl/Cmd + Home / End: first / last cell); Enter or Space: select its node; Ctrl/Cmd + C: copy the cell; Esc closes the table</td></tr>
-    <tr><td>Graph ↑ ↓ ← → Home End, + − 0</td><td>Move between nodes, Enter or Space selects, Ctrl/Cmd + C copies the selected value; zoom in (+ or =) / out / fit, or Ctrl + wheel or pinch; Esc closes the graph</td></tr>
+    <tr><td>Table ↑ ↓ ← → Home End PgUp PgDn</td><td>Move between cells (Ctrl/Cmd + Home / End: first / last cell); Enter or Space: select its node; Ctrl/Cmd + C: copy the cell; Esc, or Table again, closes the table</td></tr>
+    <tr><td>Graph ↑ ↓ ← → Home End, + − 0</td><td>Move between nodes, Enter or Space selects, Ctrl/Cmd + C copies the selected value; zoom in (+ or =) / out / fit, or Ctrl + wheel or pinch; Esc, or Graph again, closes the graph</td></tr>
     <tr><td>Shelf Delete</td><td>Delete the focused saved document (Undo brings it back)</td></tr>
     <tr><td>Click the path (bottom left)</td><td>Copy the path</td></tr>
     <tr><td>Search ↑ ↓ Enter</td><td>Pick a result</td></tr>

@@ -50,7 +50,7 @@ const quoted = (k, strict) => {
   return '"' + [...k].map((ch, ci) => (/[\n\r\t]/.test(ch) ? (strict ? null : ch) : hid.test(ch) ? ch : null) ?? ( ch === '"' || ch === '\\' ? '\\' + ch : one.test(ch) || esc.has(ci) ? ch.split('').map((u) => SHORT[u] || '\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join('') : ch)).join('') + '"';
 };
 const shownKey = (k0, strict) => ((k) => (k.length > 200 ? cutText(String(k), 200) + '…' : String(k)).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>'))(quoted(String(k0), strict));
-const NOT_ARRAY = 'Not an array. Select an array (in the tree or the code) to see it as a table.';
+const NOT_ARRAY = 'Not an array. Close the table, select an array in the tree or the code, then open the table again.'; // (the table covers the tree: "select one in the tree" pointed at what it hid)
 let tableSeq = 0;
 
 export const headerQuote = { quoted, clashes }; // (for the tests)
