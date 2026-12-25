@@ -550,13 +550,16 @@ function selectNode(parts, desc) {
 // array (or the root). An index part means its container (the path BEFORE the
 // index) is the array.
 // (the table at the selected item's array, that item's row marked)
-function tableTo(parts) { if (tablePick) { const p = tablePick; tablePick = null; table.setTarget(p.arr, p.row); return; } const arr = nearestArray(parts), at = parts.length > arr.length ? parts[arr.length].index : undefined, m = parts[arr.length + 1]; table.setTarget(arr, at !== undefined ? at : -1, m ? (m.key ?? `column ${m.index + 1}`) : null); }
-function nearestArray(parts, desc = state.selectedDesc) {
+function tableTo(parts) { if (tablePick) { const p = tablePick; tablePick = null; table.setTarget(p.arr, p.row); return; } const arr = nearestArray(parts, undefined, true), at = parts.length > arr.length ? parts[arr.length].index : undefined, m = parts[arr.length + 1]; const inner = arr.length < parts.length - 1 ? nearestArray(parts) : null, ia = inner && parts[inner.length] ? parts[inner.length].index : undefined; table.setTarget(arr, at !== undefined ? at : -1, m ? (m.key ?? `column ${m.index + 1}`) : null, inner && inner.length !== arr.length ? { arr: inner, row: ia !== undefined ? ia : -1, col: null } : null); }
+// (the table's array for these parts: the one it shows when that is either reading of them -- the outer for a
+// cell of an array row, or the row's own -- else the outer: a refresh to the other one started it over)
+function tableArr(parts) { const o = nearestArray(parts, undefined, true), i = nearestArray(parts), k = JSON.stringify(table.target); return k === JSON.stringify(i) ? i : o; }
+function nearestArray(parts, desc = state.selectedDesc, outer = false) {
   if (desc && desc.type === 'array') return parts;
   for (let i = parts.length; i >= 1; i--) {
     // (a cell of a row that is an array -- $[1][1] -- is the outer table's, column 2, as $[1].b is column b:
     // the inner array's table came at a toggle, a Search pick, a Back)
-    if (parts[i - 1].index !== undefined) return i === parts.length && i >= 2 && parts[i - 2].index !== undefined ? parts.slice(0, i - 2) : parts.slice(0, i - 1);
+    if (parts[i - 1].index !== undefined) return outer && i === parts.length && i >= 2 && parts[i - 2].index !== undefined && !(desc && (desc.type === 'object' || desc.type === 'array')) ? parts.slice(0, i - 2) : parts.slice(0, i - 1); // (a value only -- an object in a row had its own table, its members another)
   }
   return [];
 }
@@ -725,7 +728,7 @@ function applyParsed(res, text, opts = {}) {
   // document, or an edit while it was hidden, and they are read again --
   // the last one's rows stayed, its row 1 marked)
   // (Format, Minify, Repair -- the same document's tree kept: its rows read again where the view is)
-  if (opts.keepTree && !opts.fromEdit && state.tableView) table.refresh(nearestArray(state.selectedParts || []));
+  if (opts.keepTree && !opts.fromEdit && state.tableView) table.refresh(tableArr(state.selectedParts || []));
   else if (!opts.fromEdit || !state.tableView) table.forget();
   if (!opts.keepTree && !opts.fromEdit) graph.resetZoom();
   if (opts.fromEdit) {
@@ -742,7 +745,7 @@ function applyParsed(res, text, opts = {}) {
           caretNode(h, true);
         }, () => {});
       }
-      else if (state.tableView) table.refresh(nearestArray(parts));
+      else if (state.tableView) table.refresh(tableArr(parts));
     }, () => {});
   }
   // (past 1 MiB a YAML one read-only, whatever it did on opening: an edit
@@ -1017,7 +1020,7 @@ function caretNode(h, renamed = false) {
   // (the tree too, quietly -- the caret stays: the bar said $.bb, the tree had none selected and its keyboard row elsewhere)
   tree.select(np, { quiet: true }).catch(() => {});
   if (state.graphView && !graph.select(np)) refreshGraph(); // (not drawn: drawn again, with it -- as selectNode)
-  if (state.tableView) { if (renamed) table.refresh(nearestArray(np)); tableTo(np); } // (the renamed array's: the old path read "Not an array") (its row marked, as a tree click marks it: the caret on item 2 left the last clicked row marked)
+  if (state.tableView) { if (renamed) table.refresh(tableArr(np)); tableTo(np); } // (the renamed array's: the old path read "Not an array") (its row marked, as a tree click marks it: the caret on item 2 left the last clicked row marked)
   if (!renamed && !$('insightpanel').hidden) updateInsight(np); // (a rename's: insightFollows reads it)
   saveView(); // (in the entry, as a tree click's: a reload went back to $)
 }
@@ -2259,7 +2262,7 @@ async function doCSV() {
   if (!state.rootDesc) return;
   if (state.hasError && !yamlValuesOnly()) { tell('fix the problems listed before exporting'); return; } // (a recovered tree: keys made up, members lost; a YAML .inf read as the table and jq read it: said)
   let r;
-  try { r = await work('writing CSV…', 'csv', { parts: nearestArray(state.selectedParts) }); } catch (err) { tell(err.message); return; }
+  try { r = await work('writing CSV…', 'csv', { parts: state.tableView ? tableArr(state.selectedParts || []) : nearestArray(state.selectedParts) }); } catch (err) { tell(err.message); return; }
   // ([{}, {}]: no column -- blank lines, read back as no rows)
   if (/^\n*$/.test(r.text)) { tell('nothing to export as CSV: the rows have no members'); return; }
   if (/^[^\n]*\n?$/.test(r.text)) { tell('nothing to export as CSV: the array is empty'); return; } // (a header alone: [] gave a file of "value")

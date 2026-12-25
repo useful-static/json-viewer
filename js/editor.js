@@ -1,5 +1,5 @@
 import { loadLib } from './lib-load.js';
-import { yamlScalarClass } from './code-view.js';
+import { yamlScalarClass, yamlIs11 } from './code-view.js';
 let look = null; // (the editor's theme and highlighting: one for every editor -- the library is one)
 // (kept once by name, the last: main.js mark)
 const mark = (name) => { performance.clearMarks(name); performance.mark(name); };
@@ -153,13 +153,13 @@ export async function createEditor(container, opts = {}) {
     constructor(view) { this.decorations = this.build(view); }
     update(u) { if (u.docChanged || u.viewportChanged || syntaxTree(u.startState) !== syntaxTree(u.state)) this.decorations = this.build(u.view); }
     build(view) {
-      const marks = [];
+      const marks = [], v11 = yamlIs11(view.state.doc.sliceString(0, 4096)); // (as the read-only view colours a 1.1 text)
       for (const { from, to } of view.visibleRanges) {
         syntaxTree(view.state).iterate({ from, to, enter: (n) => {
           // (a block scalar's lines are text; a key is the grammar's own)
           if (n.name === 'BlockLiteralContent') { if (n.to > n.from) marks.push(Decoration.mark({ class: 'tk-str' }).range(n.from, n.to)); return; }
           if (n.name !== 'Literal' || (n.node.parent && n.node.parent.name === 'Key')) return;
-          marks.push(Decoration.mark({ class: yamlScalarClass(view.state.doc.sliceString(n.from, n.to)) }).range(n.from, n.to));
+          marks.push(Decoration.mark({ class: yamlScalarClass(view.state.doc.sliceString(n.from, n.to), v11) }).range(n.from, n.to));
         } });
       }
       return Decoration.set(marks, true);

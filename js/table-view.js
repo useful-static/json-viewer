@@ -280,6 +280,9 @@ export function createTable(container, opts = {}) {
       if (cache.size > 6 * WINDOW) for (const k of cache.keys()) if (k < from - 2 * WINDOW || k > from + 3 * WINDOW) cache.delete(k);
       tall.size(total * ROW_H); // (first: the header's padding reads the body's scrollbar)
       if (fresh) rebuildHead();
+      // (the outer table taken for a cell of an array row, but its rows not read by position -- objects among them: the row's own array instead, its cell not in a column here)
+      if (pendingCol != null && fallback && columns.indexOf(pendingCol) < 0) { const f = fallback; fallback = null; pendingCol = null; this_.setTarget(f.arr, f.row, f.col); return; }
+      fallback = null;
       if (pendingCol != null) { const i = columns.indexOf(pendingCol); if (i >= 0 && cur.r >= 0) { cur.c = i; showCol(i); } pendingCol = null; }
       if (pendingRow >= 0 && note.hidden) { const r = pendingRow; pendingRow = -1; showRow(r); }
       if (note.hidden) { container.setAttribute('aria-rowcount', String(total + 1)); container.setAttribute('aria-colcount', String(shownCols)); /* (the columns in it: 1500 said, 1000 reachable -- the rest are the grid's description) */ } else { container.removeAttribute('aria-rowcount'); container.removeAttribute('aria-colcount'); }
@@ -298,7 +301,7 @@ export function createTable(container, opts = {}) {
     while (c1 < n && colX[c1] < R) c1++;
     return [Math.max(0, lo - COL_PAD), Math.min(n, c1 + COL_PAD)];
   }
-  let selRow = -1, pendingRow = -1, pendingCol = null; // (pendingCol: the member's column, once the columns are read)
+  let selRow = -1, pendingRow = -1, pendingCol = null, fallback = null, this_ = null; // (pendingCol: the member's column, once the columns are read)
   // (the cursor's column scrolled into view: column 41 set, the table left at column 1, no cursor cell drawn)
   function showCol(c) {
     if (!colX || colX.length <= c + 1) return;
@@ -359,19 +362,21 @@ export function createTable(container, opts = {}) {
     if (needFrom >= 0) fetchWindow(needFrom);
   }
 
-  return {
+  return (this_ = {
     // (row: the item selected -- scrolled to and marked: a search result's
     // row 350 put the table back at row 0, no row marked)
     forget() { parts = null; },
+    get target() { return parts; }, // (the array shown: an edit's refresh and the CSV keep to it)
     setGuess(on) {
       guess.hidden = !on;
       if (on) container.setAttribute('aria-describedby', guess.id); else container.removeAttribute('aria-describedby');
       guess.textContent = on === 'values' ? 'The YAML has values JSON cannot hold — this table shows them as converted (a value JSON has no form for is null, a repeated key its last).' : 'The document has syntax errors — this table shows a guess at what was meant.';
     },
     // (col: the selected member's column -- a cell picked, Graph, then Table put the cursor on the first)
-    setTarget(p, row = -1, col = null) {
+    setTarget(p, row = -1, col = null, alt = null) {
+      if (alt && col != null && total > 0 && JSON.stringify(p) === JSON.stringify(parts) && columns.length && columns.indexOf(col) < 0) { this.setTarget(alt.arr, alt.row, alt.col); return; } // (shown already, its rows not by position: the row's own array)
       if (total > 0 && JSON.stringify(p) === JSON.stringify(parts)) { selRow = row; if (row >= 0) { showRow(row); const i = col != null ? columns.indexOf(col) : -1; if (cur.r !== row || i >= 0) cur = { r: row, c: i >= 0 ? i : Math.max(0, cur.c) }; if (i >= 0) showCol(i); } render(); return; }
-      selRow = row; pendingRow = row; pendingCol = col; cur = { r: row, c: 0 };
+      selRow = row; pendingRow = row; pendingCol = col; fallback = alt; cur = { r: row, c: 0 };
       generation++; parts = p; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; colW = null; note.hidden = true; container.setAttribute('role', 'grid');
       head.replaceChildren(); layer.replaceChildren(); tall.size(0); spacer.style.width = '1px'; layer.style.minWidth = '';
       tall.reset(); body.scrollLeft = 0; head.scrollLeft = 0;
@@ -386,5 +391,5 @@ export function createTable(container, opts = {}) {
       fetchWindow(Math.floor(tall.top() / ROW_H / WINDOW) * WINDOW);
     },
     clear() { guess.hidden = true; container.removeAttribute('aria-describedby'); cur = { r: -1, c: 0 }; generation++; parts = []; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; colW = null; note.hidden = true; container.setAttribute('role', 'grid'); head.replaceChildren(); layer.replaceChildren(); tall.size(0); },
-  };
+  });
 }

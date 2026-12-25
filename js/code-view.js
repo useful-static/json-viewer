@@ -115,6 +115,8 @@ export function highlightLine(line, top = true) {
 // comments, anchors/aliases/tags and indicators. Flow collections ({ } [ ])
 // split plain scalars at commas.
 // a plain YAML scalar's token class (the editor's YAML highlighting uses it too)
+// (a "%YAML 1.1" directive at the text's start -- past a BOM and comment lines, tab-indented too: the library reads it there)
+export const yamlIs11 = (text) => (DIRECTIVE.exec(text.slice(0, 4096).replace(/\r\n?/g, '\n').replace(/^\ufeff?(?:[ \t]*(?:#[^\n]*)?\n)*/, '')) || [])[2] === '1';
 let yaml11 = false; // (the view drawing now: its text's "%YAML 1.1")
 // (1.1: its yes/no/on/off words and "." as the reader reads them -- literals; a date a string, not a number)
 export const yamlScalarClass = (word, v11 = false) => (v11 && (TRUE11.has(word) || FALSE11.has(word) || word === '.') ? 'tk-lit' : (v11 ? NUM11.test(word) && !/^\d{4}-/.test(word) : YNUM.test(word)) ? 'tk-num' : YLIT.test(word) ? 'tk-lit' : 'tk-str');
@@ -332,7 +334,7 @@ export function createCode(container, opts = {}) {
   // the scroll and the selection stay)
   function setSource(text, errors, { keep = false } = {}) {
     if (!keep) selectAll = false; // (Ctrl+A was the text before: a Copy took the new one whole)
-    isY11 = (DIRECTIVE.exec(text.slice(0, 4096).replace(/\r\n?/g, '\n').replace(/^\ufeff?(?:[ \t]*(?:#[^\n]*)?\n)*/, '')) || [])[2] === '1'; // (comment lines before it, tab-indented too: the library reads it there)
+    isY11 = yamlIs11(text);
     if (!keep || text !== src) { anchorOff = null; extendFrom = null; extAt = null; } // (offsets into the text before)
     const same = keep && text === src;
     src = text;

@@ -272,12 +272,12 @@ function tableCell(el, col) {
 // Cut first: a 1 MB "1000…" quoted whole took 12 s to draw; the cut part
 // tested, so 200 digits are quoted as the tree quotes them)
 // (and "{3}", "[2]": a nested object's and array's own marks)
-const LOOKS_TYPED = /^(?:|".*"|null|true|false|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?(?:NaN|Infinity)|\{\d+\}|\[\d+\])$/;
+const LOOKS_TYPED = /^(?:|"[^]*"|null|true|false|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?(?:NaN|Infinity)|\{\d+\}|\[\d+\])$/;
 const HIDDEN = hiddenRe(); // (hidden.js: the one list)
 const cellString = (v) => {
   const long = v.length > 120, t = long ? cutText(v, 120) : v;
   // (quoted as it is: a string in quotes itself -- "\"\"" beside "" -- and its hidden characters by code point, a BOM alone was "")
-  if (LOOKS_TYPED.test(t.trim()) || LOOKS_TYPED.test(t.replace(HIDDEN, '').trim())) { const q = JSON.stringify(t).replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>'); return long ? q.slice(0, -1) + '…' : q; }
+  if (LOOKS_TYPED.test(t.trim()) || LOOKS_TYPED.test(t.replace(HIDDEN, '').trim())) { /* (its breaks and tabs as the other cells and the headers show them: "\"\t\"" was an escape beside ⇥) */ const q = '"' + t.replace(/[\\"]/g, '\\$&').replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>') + '"'; return long ? q.slice(0, -1) + '…' : q; }
   // (the code points counted in the cut: 120 NULs drew 961 characters)
   // (line breaks and tabs shown, as the tree shows them: "a\nb", "a\tb" and "a b" were one)
   const r = t.replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
