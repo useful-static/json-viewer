@@ -104,8 +104,9 @@ export function diffPreviewPair(a, b) {
 
 // (one pass: a container is walked, not first compared whole -- that was
 // once per level, depth x size; the path is one stack, copied into a change)
-// (a pair's cost: its arrays by position, not aligned -- aligned inside, every level weighed its own pairs again:
-// nested arrays 10 deep took 60 s where 0.15)
+// (a pair's cost: its arrays aligned, and theirs by position -- aligned all the way, every level weighed its own pairs
+// again: nested arrays 10 deep took 60 s where 0.15; by position from the first, an inner array with one item put in
+// at its start cost all of its items, and ['U',A] against ['V','U',[0,...A]] said 304 changes for 3)
 let flat = 0;
 const byPosition = (n, m) => { const r = []; for (let k = 0; k < Math.max(n, m); k++) r.push(k < n && k < m ? [k, k] : k < n ? [k, -1] : [-1, k]); return r; };
 function walk(a, b, parts, out, cap) {
@@ -114,7 +115,7 @@ function walk(a, b, parts, out, cap) {
   if (ta === 'object' && tb === 'object') {
     for (const k of Object.keys(a)) {
       parts.push({ key: k });
-      if (!Object.hasOwn(b, k)) push(out, { parts: parts.slice(), kind: 'removed', old: a[k] }, cap);
+      if (!Object.hasOwn(b, k)) push(out, flat ? 0 : { parts: parts.slice(), kind: 'removed', old: a[k] }, cap);
       else walk(a[k], b[k], parts, out, cap);
       parts.pop();
       if (out.length >= cap) return;
@@ -122,7 +123,7 @@ function walk(a, b, parts, out, cap) {
     for (const k of Object.keys(b)) {
       if (Object.hasOwn(a, k)) continue;
       parts.push({ key: k });
-      push(out, { parts: parts.slice(), kind: 'added', new: b[k] }, cap);
+      push(out, flat ? 0 : { parts: parts.slice(), kind: 'added', new: b[k] }, cap);
       parts.pop();
       if (out.length >= cap) return;
     }
@@ -131,15 +132,15 @@ function walk(a, b, parts, out, cap) {
     // changes, every item after it "changed". Between two matched items the
     // rest pair up by position -- a changed item walked into, its own change
     // said -- and the extra ones are added or removed)
-    for (const [i, j] of flat ? byPosition(a.length, b.length) : align(a, b, out)) {
-      if (j < 0) { parts.push({ index: i }); push(out, { parts: parts.slice(), kind: 'removed', old: a[i] }, cap); }
-      else if (i < 0) { parts.push({ index: j }); push(out, { parts: parts.slice(), kind: 'added', new: b[j] }, cap); }
+    for (const [i, j] of flat > 1 ? byPosition(a.length, b.length) : align(a, b, out)) {
+      if (j < 0) { parts.push({ index: i }); push(out, flat ? 0 : { parts: parts.slice(), kind: 'removed', old: a[i] }, cap); }
+      else if (i < 0) { parts.push({ index: j }); push(out, flat ? 0 : { parts: parts.slice(), kind: 'added', new: b[j] }, cap); }
       else { parts.push({ index: i }); walk(a[i], b[j], parts, out, cap); }
       parts.pop();
       if (out.length >= cap) return;
     }
   } else if (!deepEqual(a, b)) {
-    push(out, { parts: parts.slice(), kind: 'changed', old: a, new: b }, cap);
+    push(out, flat ? 0 : { parts: parts.slice(), kind: 'changed', old: a, new: b }, cap);
   }
 }
 
@@ -259,11 +260,14 @@ function fewerByPosition(script, n, m, A, B, a, b, s, tie = true) {
   // (a pair: as many changes as the list says for it, by the walk itself -- counted by member, a nested one
   // was 1 where the list said its 6 leaves)
   // (to 100,000 a pair: capped at 256 both ways, the dearer pairing won -- 2,001 where 1,002)
-  const cost = (i, j) => { const o = []; flat++; try { walk(a[s + i], b[s + j], [], o, 1e5); } finally { flat--; } return Math.max(1, o.length); };
+  // (its arrays aligned for the first 4,000,000 characters of forms, then by position: 300 arrays of 20,000 numbers, each
+  // aligned in every pair weighed, took 157 s)
+  let budget = 4e6;
+  const cost = (i, j) => { const sz = A(i).length + B(j).length, d = budget >= sz ? 1 : 2; if (d === 1) budget -= sz; const o = []; flat += d; try { walk(a[s + i], b[s + j], [], o, 1e5); } finally { flat -= d; } return Math.max(1, o.length); };
   let al = 0, x0 = 0, y0 = 0;
   for (const [x1, y1] of [...script, [n, m]]) { const gx = x1 - x0, gy = y1 - y0; for (let q = 0; q < Math.min(gx, gy); q++) if (A(x0 + q) !== B(y0 + q)) al += cost(x0 + q, y0 + q); al += Math.abs(gx - gy); x0 = x1 + 1; y0 = y1 + 1; }
   // (by position counted only until it loses: 300,000 objects of 50 members, every pair walked, took 13 s)
-  let pos = Math.abs(n - m);
+  let pos = Math.abs(n - m); budget = 4e6; // (each count its own: the aligned one's spent, by position went unaligned)
   for (let k = 0; k < Math.min(n, m) && pos <= al; k++) if (A(k) !== B(k)) pos += cost(k, k);
   return tie ? pos <= al : pos < al;
 }
@@ -278,7 +282,7 @@ function myers(N, M, eq) {
   const trace = [];
   let work = 0;
   for (let d = 0; d <= MAX; d++) {
-    if (d > MAX_D || work > ALIGN_WORK) return null;
+    if (d > MAX_D || work > (flat ? ALIGN_WORK / 30 : ALIGN_WORK)) return null; // (in a pair's cost, a thirtieth: arrays of 20,000 shared nothing, each weighed pair ran to the whole)
     trace.push(v.slice(off - d - 1, off + d + 2)); // (v before round d, k = -d-1 .. d+1)
     for (let k = -d; k <= d; k += 2) {
       let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1;
@@ -307,7 +311,8 @@ function back(trace, D, N, M) {
   return pairs.reverse();
 }
 
-function push(out, change, cap) { if (out.length < cap) { change.path = jsonPath(change.parts); out.push(change); } }
+// (in a pair's cost only counted: each change made, its path copied and written, was most of 18 s)
+function push(out, change, cap) { if (out.length < cap) { if (change) change.path = jsonPath(change.parts); out.push(change); } }
 
 function kind(v) {
   if (v === null) return 'null';

@@ -196,6 +196,9 @@ function placed(e, doc) {
   if (extra != null) return { message: `${e.message}: ${shownName(extra)}`, path: `${e.instancePath}/${escPtr(extra)}` }; // (as a propertyNames key is: a joiner between Latin letters escaped)
   // (an item past what "items": false or "unevaluatedItems": false allows: placed at that item -- at the array, Show selected the whole of it)
   if ((e.keyword === 'items' || e.keyword === 'unevaluatedItems') && Number.isInteger(p.limit) && Array.isArray(valueAt(doc, e.instancePath))) return { message: e.message, path: `${e.instancePath}/${p.limit}` };
+  // (a limit past every double -- the schema's 1e400 -- "must be >= Infinity" said a word the schema never wrote)
+  if (typeof p.limit === 'number' && !Number.isFinite(p.limit) && !Number.isNaN(p.limit)) return { message: e.message.replace(/-?Infinity\b/, (w) => `the schema's ${w[0] === '-' ? 'negative ' : ''}limit (beyond the largest double)`), path: e.instancePath };
+  if (e.keyword === 'multipleOf' && p.multipleOf === Infinity) return { message: e.message.replace(/Infinity\b/, "the schema's number (beyond the largest double)"), path: e.instancePath };
   return { message: e.message, path: e.instancePath };
 }
 
@@ -477,6 +480,8 @@ function reachable(schema) { const out = []; subschemas(schema, true, (o, res) =
 // (0.1 is 1e-1, not the double just above it), both scaled to whole numbers
 function decOf(x) { const m = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(String(x)); if (!m) return null; const f = m[3] || ''; return { n: BigInt(m[1] + m[2] + f), e: (+m[4] || 0) - f.length }; }
 export function multipleOfExact(x, m) {
+  // (a multiple past every double, 1e400: of the finite numbers, only 0 -- 7 was said valid)
+  if (m === Infinity && Number.isFinite(x)) return x === 0;
   if (!Number.isFinite(x) || !Number.isFinite(m) || m <= 0) return true; // (not a number this can say: the type and the meta-schema speak of it)
   const a = decOf(x), b = decOf(m); if (!a || !b) return true;
   const e = Math.min(a.e, b.e), A = a.n * 10n ** BigInt(a.e - e), B = b.n * 10n ** BigInt(b.e - e);
