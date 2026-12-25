@@ -1194,7 +1194,7 @@ function loadUrl(url, selectPath = null, fromLink = false) {
     // (none of the link's words: a sentence after the address, quoted and cut
     // to 80, still read as this page telling you something -- a quote in it
     // closed ours)
-    { const s = shownUrl(url, 80), w = s.split(/[\s\u2800\u3164\u115F\u1160\uFFA0]/)[0]; /* (and the blanks that are no space: braille, Hangul fillers) */ shareFail(`could not fetch ${w}${w.length < s.length && !w.endsWith('…') ? '…' : ''}: that is not a web address — nothing was fetched`); } /* (to its first space: the words after it a sentence of the link's, read as the page's) */ /* (its password masked, cut to 80: a link's words, a whole sentence, read as the page's) */ return; // (the start page's card, as every other failed link: a toast at boot went unseen -- ?src=example.com:99999 said nothing)
+    { const raw = String(url), w0 = raw.split(/[\s\p{Cf}\u2800\u3164\u115F\u1160\uFFA0]/u)[0], w = shownUrl(w0, 80); /* (cut before shown: at a space, or a blank that is none -- braille, Hangul fillers, zero-width; "http://[x\u200Byour\u200Bsession" read as one run) */ shareFail(`could not fetch ${w}${w0.length < raw.length && !w.endsWith('…') ? '…' : ''}: that is not a web address — nothing was fetched`); } /* (to its first space: the words after it a sentence of the link's, read as the page's) */ /* (its password masked, cut to 80: a link's words, a whole sentence, read as the page's) */ return; // (the start page's card, as every other failed link: a toast at boot went unseen -- ?src=example.com:99999 said nothing)
   }
   // (a data: link is the document itself, in the address: ?src=data:... sent it to the page's server on every open -- refused, as a share link keeps it in the fragment)
   if (/^data:/i.test(abs)) { navLoad = false; if (nav && state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); } shareFail('a data: link is not opened here — it puts the document in the address, which goes to the server; Share makes a link that keeps it in the #fragment'); return; }
@@ -1224,9 +1224,18 @@ function loadUrl(url, selectPath = null, fromLink = false) {
 // A link's ?src= at this device or its local network: asked first, on the
 // empty page's card. (Opened unasked, a link made the visitor's browser send a
 // GET to their own router or intranet; the Load URL box, typed here, is not a link.)
-function openSrc(url, selectPath = null) {
-  if (!String(url).trim()) { navLoad = false; shareFail('the link’s address (?src=) is empty — nothing was fetched'); return Promise.resolve(false); } // (?src=%20%20%20: the start page, nothing said)
-  url = withScheme(String(url).trim(), false); // (?src=127.0.0.1:8080/x.json: a host, as the box reads it -- it was this site's path, HTTP 404; a bare domain stays a path here: a link's my.data/x.json was this site's)
+// (blanks that are no space -- zero-width, braille, Hangul fillers -- around a link's address: trimmed as spaces are; ?src=%E2%80%8B was this site's path, HTTP 404)
+const BLANKS = /^[\s\p{Cf}\u2800\u3164\u115F\u1160\uFFA0]+|[\s\p{Cf}\u2800\u3164\u115F\u1160\uFFA0]+$/gu;
+const trimLink = (v) => String(v ?? '').replace(BLANKS, '');
+// a link's address parameter: ?src=, or ?url= (a link already shared) -- the one holding an address, src first; both blank, the one there
+function srcParam(params) {
+  for (const name of ['src', 'url']) if (trimLink(params.get(name))) return { name, value: params.get(name) };
+  for (const name of ['src', 'url']) if (params.has(name)) return { name, value: '' };
+  return null;
+}
+function openSrc(url, selectPath = null, pname = 'src') {
+  if (!trimLink(url)) { navLoad = false; shareFail(`the link’s address (?${pname}=) is empty — nothing was fetched`); return Promise.resolve(false); } // (?src=%20%20%20: the start page, nothing said)
+  url = withScheme(trimLink(url), false); // (?src=127.0.0.1:8080/x.json: a host, as the box reads it -- it was this site's path, HTTP 404; a bare domain stays a path here: a link's my.data/x.json was this site's)
   const host = localTarget(url, location.href);
   if (!host) return loadUrl(url, selectPath, true);
   // (a load still going is cancelled: landing after, it replaced the card,
@@ -1342,7 +1351,7 @@ async function onNav1() {
     // made its -- left as "#data=", the Back from the next document landed on
     // it, that document still shown and the link refused again; A a Back later)
     else if (state.rootDesc && shownEntry && entryDocs.has(shownEntry)) history.replaceState({ ...hstate(), dup: true }, '', location.pathname + location.search);
-  } else if (params.get('src') || params.get('url')) { navLoad = true; const keptSel = hs0 && Array.isArray(hs0.sel) && hs0.sel.length ? hs0.sel : null; if (await openSrc(params.get('src') || params.get('url'), keptSel ? null : params.get('path'))) entryViewBack(hs0, keptSel); }
+  } else if (srcParam(params)) { const sp = srcParam(params); navLoad = true; const keptSel = hs0 && Array.isArray(hs0.sel) && hs0.sel.length ? hs0.sel : null; if (await openSrc(sp.value, keptSel ? null : params.get('path'), sp.name)) entryViewBack(hs0, keptSel); }
   else if (state.rootDesc || loading) {
     newDoc(); shownEntry = 0;
     { const a = document.activeElement; if (!$('empty').hidden && (!a || a === document.body || !a.isConnected || a.closest('[hidden]'))) $('emptyopen').focus(); } /* (not offsetParent: a fixed dialog's -- Help open -- has none, and the focus left it) */ // (Forward to the start page: the focus was left on the page, as New puts it on Open)
@@ -1403,8 +1412,8 @@ async function boot() {
   };
   if (frag) { const ok = await openShare(frag, kept ? null : frag.path ?? own.get('path')); if (ok) { shownEntry = nextEntry(); history.replaceState(hstate(), '', fragOnly(frag, own)); } viewBack(ok); return; }
   // src is the name, as on cad.place. url still opens a link already shared.
-  const url = params.get('src') || params.get('url') || ''; // (spaces alone: openSrc says the address is empty -- trimmed here, the start page said nothing)
-  if (url) { Promise.resolve(openSrc(url, kept ? null : params.get('path'))).then(viewBack, () => {}); return; }
+  const sp = srcParam(params); // (blank -- ?src=, spaces alone -- openSrc says the address is empty: trimmed here, the start page said nothing)
+  if (sp) { Promise.resolve(openSrc(sp.value, kept ? null : params.get('path'), sp.name)).then(viewBack, () => {}); return; }
   $('empty').hidden = false;
   if (history.state && history.state.jp) notKeptOrShelf(history.state.jp, history.state, viewBack); // (reloaded on a document's entry: said, as Back to one says -- an empty page, no word)
 }
