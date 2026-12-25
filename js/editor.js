@@ -363,8 +363,10 @@ export async function createEditor(container, opts = {}) {
   // step's is: Z typed, undone, Minify, Undo, Redo brought Z back, the Minify
   // never redone)
   function redoAll(v) { if (redoN > redoFloor) return redo(v) || redoBig(); return redoBig(); }
-  function undoBig() { if (!bigUndo.length) return false; const s0 = bigUndo.pop(); bigRedo.push(swapBig(s0)); return true; }
-  function redoBig() { if (!bigRedo.length) return false; const s0 = bigRedo.pop(); bigUndo.push(swapBig(s0)); return true; }
+  // (not while a big step's text is still going in: the swap landed under it --
+  // its span written at the other text's places, the page holding a third, valid)
+  function undoBig() { if (filling) return true; if (!bigUndo.length) return false; const s0 = bigUndo.pop(); bigRedo.push(swapBig(s0)); return true; }
+  function redoBig() { if (filling) return true; if (!bigRedo.length) return false; const s0 = bigRedo.pop(); bigUndo.push(swapBig(s0)); return true; }
   const clamp = (n) => Math.max(0, Math.min(n, view.state.doc.length));
   const applyDiags = (errors) => {
     // (a warning too -- a repeated key -- as the read-only view and Problems mark it)
