@@ -18,6 +18,7 @@ const MARK = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f
 // (lower case, and one letter as one form: final sigma as σ -- toLowerCase
 // makes a word-final Σ "ς", a query's lone Σ "σ"; é composed or as e + its
 // accent; ß as ss -- 'é' did not find "e\u0301", 'strasse' "Straße")
+const LIG = ['ff', 'fi', 'fl', 'ffi', 'ffl', 'st', 'st'], LIG_RE = /[\ufb00-\ufb06]/, LIG_G = /[\ufb00-\ufb06]/g; // (the Latin ligatures U+FB00-FB06)
 const WIDE = /[\uff01-\uff5e]/, WIDE_G = /[\uff01-\uff5e]/g; // (full-width ASCII as ASCII: "json" did not find "ＪＳＯＮ")
 export function fold(x) {
   if (WIDE.test(x)) x = x.replace(WIDE_G, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
@@ -25,6 +26,7 @@ export function fold(x) {
   x = x.toLowerCase();
   if (x.indexOf('ς') >= 0) x = x.replace(/ς/g, 'σ');
   if (x.indexOf('ß') >= 0) x = x.replace(/ß/g, 'ss');
+  if (LIG_RE.test(x)) x = x.replace(LIG_G, (c) => LIG[c.charCodeAt(0) - 0xfb00]); // (ﬁ as fi, as ß as ss: "file" did not find "ﬁle")
   if (x.indexOf('ı') >= 0) x = x.replace(/ı/g, 'i'); // (dotless ı as i: ILIK, lower case "ilik", did not find "ılık")
   if (MARK.test(x)) { x = x.normalize('NFC'); if (x.indexOf('i\u0307') >= 0) x = x.replace(/i\u0307/g, 'i'); } // (İ typed as I + its dot: no one character, it did not find İstanbul)
   // (a letter with an accent as the letter, one for one -- "cafe" did not find
@@ -149,7 +151,7 @@ function walkTo(text, at) {
     let e = k + 1;
     while (e < text.length && isMark(text.charCodeAt(e))) e++;
     const c = text.charCodeAt(k);
-    const w = e === k + 1 ? (c === 0xdf || c === 0x1e9e ? 2 : 1) : fold(text.slice(k, e)).length; // (ẞ lower is ß)
+    const w = e === k + 1 ? (c === 0xdf || c === 0x1e9e ? 2 : c >= 0xfb00 && c <= 0xfb06 ? LIG[c - 0xfb00].length : 1) : fold(text.slice(k, e)).length; // (ẞ lower is ß; ﬃ is 3)
     if (f + w > at) {
       // (part of it may still fit: x + a mark that does not compose)
       for (let j = e - 1; j > k; j--) if (f + fold(text.slice(k, j)).length <= at) return j;
@@ -192,11 +194,13 @@ export function searchTree(root, query, opts = {}) {
   const cap = Math.max(1, opts.cap ?? 500);
   const top = topMatches(cap), score = fuzzyScorer(query);
   const parts = [];
+  let total = 0; // (every match counted, not the cap kept: "of 500 or more" for 2 million)
   walk(root);
-  return top.result();
+  return Object.assign(top.result(), { total });
 
   function consider(node, text, kind) {
     const s = score(text);
+    if (s !== null) total++;
     if (s === null || !top.wants(s)) return;
     top.add({ node, path: parts.slice(), kind, score: s, preview: matchPreview(text, score.at || 0) });
   }

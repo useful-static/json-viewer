@@ -2018,7 +2018,7 @@ async function runSearch(q) {
   }
   // (a document with syntax errors: its results are of the tree recovered -- said, as Insight says it)
   // (cut, said -- as JSONPath's list says it)
-  else if (res.matches.length > 200) box.append(fineLi(`the best 200 matches shown${res.matches.length >= 500 ? ' (of 500 or more)' : ` of ${res.matches.length}`} — a longer query narrows them`));
+  else if (res.matches.length > 200) { const n = res.total ?? res.matches.length; box.append(fineLi(`the best 200 matches shown of ${n.toLocaleString('en-US')}${n === 500 && res.total == null ? ' or more' : ''} — a longer query narrows them`)); }
   // (after the list's own note: prepended, the note above was taken by its else)
   if (state.hasError && !yamlValuesOnly()) box.prepend(fineLi('the document has syntax errors — these results are from a guess at what was meant')); // (a YAML .inf, a repeated key: read as the library read it -- "syntax errors" said of valid YAML)
   if (!$('search').hidden) announce(res.matches.length > 200 ? box.lastChild.textContent : res.matches.length ? `${res.matches.length} match${res.matches.length === 1 ? '' : 'es'}` : 'no match', { key: 'search', ms: 900 }); // (the list's own words when it is cut)
@@ -3328,6 +3328,18 @@ window.addEventListener('paste', (e) => {
     const link = text.trim(), local = localTarget(link, location.href);
     if (openOwnShare(link)) return;
     if (local) tell(`the pasted link is an address on this device or its local network (${local}) — nothing was fetched; to open it, press New and use Load URL there`, 8000); else loadUrl(link);
+    return;
+  }
+  // (a path pasted over an open document -- "$.hex" copied from somewhere: it
+  // replaced the document with one of 5 B and "2 problems", unsaid. Gone to;
+  // a query, or a place it has not, said and the document kept)
+  const one = text ? text.trim() : '';
+  if (state.rootDesc && !one.includes('\n') && /^\$(?:[.[]|$)/.test(one)) {
+    e.preventDefault();
+    let p = null;
+    try { p = parsePath(one); } catch { /* a query, or not a path */ }
+    if (!p) { tell('the pasted text is a JSONPath query, not a path to one place — to run it, use Transform; the document is kept', 8000); return; }
+    tree.select(p).then((d) => { if (d == null) tell('the pasted path is not one this document has — the document is kept', 6000); }, () => {});
     return;
   }
   if (text && text.trim()) { e.preventDefault(); loadPasted(text); return; }

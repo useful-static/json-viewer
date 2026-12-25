@@ -70,7 +70,7 @@ export function searchC(c, query, opts = {}) {
     for (let i = from; i < to && qi < q.length; i++) {
       const code = text.charCodeAt(i);
       if (code === 92) return true;
-      if (code === 0xdf || code === 0x1e9e || isMark(code)) return true; // (ß, an accent apart: folded with their neighbours -- the scorer says)
+      if (code === 0xdf || code === 0x1e9e || (code >= 0xfb00 && code <= 0xfb06) || isMark(code)) return true; // (ß, an accent apart: folded with their neighbours -- the scorer says)
       if (code < 128) { if ((code >= 65 && code <= 90 ? code + 32 : code >= 9 && code <= 13 ? 32 : code) === q[qi]) qi++; continue; } // (a tab, a line break: a space, as fold has them)
       if (code === 0x3a3 || code === 0x3c2) { if (q[qi] === 0x3c3) qi++; continue; }
       if (code === 0x131) { if (q[qi] === 105) qi++; continue; } // (dotless ı as i, as fold has it)
@@ -83,8 +83,10 @@ export function searchC(c, query, opts = {}) {
     return qi === q.length;
   };
   const parts = [];
+  let total = 0; // (every match counted, as searchTree counts them)
   const consider = (str, kind) => {
     const sc = score(str);
+    if (sc !== null) total++;
     if (sc !== null && top.wants(sc)) top.add({ path: parts.map((x) => (x.pid !== undefined ? keyPartC(c, x.pid, x.pos, x.k) : x)), kind, score: sc, preview: matchPreview(str, score.at || 0) });
   };
   const walk = (id) => {
@@ -119,7 +121,7 @@ export function searchC(c, query, opts = {}) {
     }
   };
   walk(0);
-  return top.result();
+  return Object.assign(top.result(), { total });
 }
 
 // CSV of the node at id (csv.js toCSV's answer, from the typed arrays): columns

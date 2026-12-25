@@ -955,7 +955,7 @@ const handle = async (e) => {
       // the compact tree is searched in place (searchC: no object view of it)
       const cap = e.data.cap ?? 500;
       const matches = compact ? (flat(), searchC(compact, e.data.query, { cap })) : root ? searchTree(root, e.data.query, { cap }) : [];
-      send({ id, matches: matches.map((m) => ({ parts: m.path, kind: m.kind, score: m.score, preview: m.preview })) });
+      send({ id, total: matches.total ?? matches.length, matches: matches.map((m) => ({ parts: m.path, kind: m.kind, score: m.score, preview: m.preview })) });
     } else if (cmd === 'format' && ysrc !== null) {
       // YAML: written again by the yaml library -- its comments kept -- and
       // held as the new YAML text (Minify is JSON's)

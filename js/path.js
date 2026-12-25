@@ -17,9 +17,11 @@ export function parsePath(str) {
   const parts = [];
   let i = 0;
   // (the root's "$" -- "$", "$.a", "$[0]" -- not a key's: "$schema")
-  const s = String(str ?? '').trim().replace(/^\$(?:\.|(?=\[)|$)/, '');
+  const s0 = String(str ?? '').trim(), s = s0.replace(/^\$(?:\.|(?=\[)|$)/, '');
+  // (a descendant ".." is a query, not a place: $..top read as $.top, a link selected it unsaid)
+  if (/^\$\.\./.test(s0)) throw new Error('".." (any depth) is a JSONPath query, not a path');
   while (i < s.length) {
-    if (s[i] === '.') { i++; continue; }
+    if (s[i] === '.') { if (s[i + 1] === '.') throw new Error('".." (any depth) is a JSONPath query, not a path'); i++; continue; }
     if (s[i] === '[') {
       i++;
       if (s[i] === '"' || s[i] === "'") {
