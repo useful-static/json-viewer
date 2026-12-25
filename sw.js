@@ -98,9 +98,12 @@ const keyOf = (url) => { let p = url.pathname.slice(scope.length);
 self.addEventListener('message', (e) => {
   if (e.data !== 'refresh') return;
   e.waitUntil((async () => {
-    // (asked by a page served from the kept copy: not now -- the copy replaced
-    // under it, its next files were the new version's)
-    if (e.source && (await keptSet()).has(e.source.id)) return;
+    // (not while any open page is served from the kept copy -- the copy
+    // replaced under it, its next files were the new version's: asked by
+    // another tab online, a kept one's jq-worker.js came new under its old
+    // main.js. Ids of tabs since closed not counted)
+    { const kept = await keptSet();
+      if (kept.size && (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).some((w) => kept.has(w.id))) return; }
     const c = await caches.open(CACHE);
     const keys = await c.keys();
     const urls = new Set([...APP, ...OPTIONAL].filter((f) => f !== './').map((f) => keyOf(new URL(f, self.location.href))));

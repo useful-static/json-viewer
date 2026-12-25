@@ -201,7 +201,8 @@ export async function decodeShare(payload, maxLen = Infinity, info = null) {
     } else out = bytes;
     if (info) info.unchecked = true;
   } else {
-    throw new Error('this link is not one this version reads — it may be from a newer version: reload the page online'); // (said as the app's, not the link's fault)
+    // (a mark this version does not know: a newer version's, or a damaged link's first letter -- "QUJD"x400000 was said newer only)
+    throw new Error('this link is not one this version reads — it is damaged, or from a newer version: reload the page online, or ask for the link again');
   }
   if (crc !== null && crc32(out) !== crc) throw new Error(DAMAGED);
   let text;

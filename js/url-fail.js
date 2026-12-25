@@ -34,8 +34,12 @@ function privateName(h) {
 // (and its direction controls as %-escapes: a link's U+202E turned the page's own words around in its card)
 const USERINFO = /^((?:(?:[a-z][a-z0-9+.-]*:)?\/\/)?[^/?#@:]*):[^/?#]*@/i; // (to the last @ before the path, as a URL reads it: "user:p@ss@host" showed "@ss")
 // (the password alone masked: for a caller that cuts the address before showing it -- cut first, "user:sec ret@" showed "user:sec…")
-export const maskUrl = (url) => String(url).replace(USERINFO, '$1:…@');
-export const shownUrl = (url, n = 200) => short(String(url).replace(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, (c) => encodeURIComponent(c)).replace(USERINFO, '$1:…@') /* (with no scheme too: a link's user:pw@host) */, n);
+// (a user name alone, after a scheme's //, masked whole: a token is sent as one -- http://ghp_…@host showed it in the
+// card. Without // left: "me@example.com" is no address's)
+const USERONLY = /^([a-z][a-z0-9+.-]*:\/\/)[^/?#:]+@/i; // (to the last @ before the path: a@b@host showed b)
+const mask = (s) => s.replace(USERINFO, '$1:…@').replace(USERONLY, '$1…@');
+export const maskUrl = (url) => mask(String(url));
+export const shownUrl = (url, n = 200) => short(String(url).replace(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, (c) => encodeURIComponent(c)).replace(USERINFO, '$1:…@').replace(USERONLY, '$1…@') /* (with no scheme too: a link's user:pw@host) */, n);
 
 export function localTarget(url, pageHref) {
   let u, page;

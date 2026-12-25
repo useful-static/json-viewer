@@ -1199,9 +1199,9 @@ function openFile(file) {
 // request, the message masks it -- the address bar and history kept it whole
 function scrubPassword(abs) {
   try {
-    if (!new URL(abs).password) return;
+    { const u = new URL(abs); if (!u.password && !u.username) return; } // (a user name alone too: a token is sent as one)
     const here = new URL(location.href);
-    const clean = (params) => { let changed = false; for (const k of ['src', 'url']) { const v = params.get(k); if (!v) continue; try { const w = new URL(v, location.href); if (w.password) { w.password = ''; params.set(k, w.href); changed = true; } } catch { /* (no URL: left) */ } } return changed; };
+    const clean = (params) => { let changed = false; for (const k of ['src', 'url']) { const v = params.get(k); if (!v) continue; try { const w = new URL(v, location.href); if (w.password || w.username) { w.password = ''; w.username = ''; params.set(k, w.href); changed = true; } } catch { /* (no URL: left) */ } } return changed; };
     const q = here.searchParams, h = new URLSearchParams(here.hash.slice(1));
     const cq = clean(q), ch = here.hash.length > 1 && clean(h);
     if (ch) here.hash = h.toString();
@@ -1242,7 +1242,8 @@ function loadUrl(url, selectPath = null, fromLink = false) {
   return loadBytes({ url: abs, yaml, csv, sniff: !yaml && !csv && !/\.(json|jsonc|json5|geojson)$/i.test(path) }, { name: url, nameUrl: true, path: selectPath, fromLink }, async (err) => {
     if (/^cancelled:/.test(err.message)) { hideTell(FETCHING); return null; } // (another document opened: no failure card for this one -- nor its toast, 4 s over the file)
     scrubPassword(abs); scrubMasked(); /* (and one the card masks that no URL holds as a password -- "user:pw d@[x", a user: link) */ // (refused, a password in it: kept in the address bar and history -- taken out)
-    if (err.message === 'stopped') { hideTell(FETCHING); tell('stopped — nothing was opened'); return ''; } // (Stop pressed: no failure card)
+    // (Back to this address, stopped: another entry's document was left under it -- the start page, as a failed one leaves)
+    if (err.message === 'stopped') { hideTell(FETCHING); if (nav && state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); $('empty').hidden = false; } tell('stopped — nothing was opened'); return ''; } // (Stop pressed: no failure card)
     if (/^not a text file/.test(err.message) && !state.rootDesc) { $('empty').hidden = false; $('urlwarn').hidden = false; $('urlwarn').textContent = `could not open ${abs}: ${err.message}`; hideTell(FETCHING); return ''; } // (on the start page's card, as a 404 is: a 10 s toast over an empty page, then nothing)
     if (/^(YAML|CSV|TSV|JSON Lines|not a text file)/.test(err.message)) return err.message; // (TSV: its own word for its limit -- "could not read the file" said in its place)
     // A blocked read stays on the empty card. The status line hides after 4 s.
@@ -3365,7 +3366,8 @@ window.addEventListener('keydown', (e) => {
   // (no document open: the browser's own find -- the page's words, the
   // questions; ours searched an empty document and said nothing)
   // (in a modal dialog -- Diff's -- the browser's own find: ours opened outside it, both open)
-  else if (mod && e.key.toLowerCase() === 'f' && (state.rootDesc || state.len) && !(document.activeElement && document.activeElement.closest('[aria-modal="true"]:not([hidden])'))) {
+  // (a dialog open, wherever the focus -- a click on its text left it on the page: the search opened behind it, inert)
+  else if (mod && e.key.toLowerCase() === 'f' && (state.rootDesc || state.len) && !document.querySelector('body > .panel.dialog:not([hidden])')) {
     e.preventDefault();
     if (document.activeElement && document.activeElement !== document.body && !$('search').contains(document.activeElement)) opener.set('search', document.activeElement);
     $('search').hidden = false; searchShown(); syncPressed(); $('searchinput').focus();
