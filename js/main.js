@@ -806,9 +806,9 @@ async function work(label, cmd, data, { quiet = false } = {}) {
 // opts.yaml: the text is YAML (held as YAML); opts.csv: a table, which the
 // worker converts to JSON (its text comes back, and is the document from then on)
 async function loadText(text, opts = {}) {
-  if (text.length > MAX_TEXT) { tell(tooLarge(text.length)); return; }
+  if (text.length > MAX_TEXT) { navLoad = false; tell(tooLarge(text.length)); return; } // (an Undo's "this entry" not left for the next load)
   const ok = await asLoad(() => loadText1(text, opts));
-  if (ok) pageUrl(null);
+  if (ok && !opts.inPlace) pageUrl(null); // (an Undo: this entry's address -- ?src=, #data= -- kept; it was set to the bare page)
   return ok;
 }
 // The address names the document open: a URL's (?src=), a shared one's
@@ -1194,7 +1194,7 @@ function loadUrl(url, selectPath = null, fromLink = false) {
     // (none of the link's words: a sentence after the address, quoted and cut
     // to 80, still read as this page telling you something -- a quote in it
     // closed ours)
-    shareFail(`could not fetch ${shownUrl(url, 80)}: that is not a web address — nothing was fetched`); /* (its password masked, cut to 80: a link's words, a whole sentence, read as the page's) */ return; // (the start page's card, as every other failed link: a toast at boot went unseen -- ?src=example.com:99999 said nothing)
+    { const s = shownUrl(url, 80), w = s.split(/\s/)[0]; shareFail(`could not fetch ${w}${w.length < s.length && !w.endsWith('…') ? '…' : ''}: that is not a web address — nothing was fetched`); } /* (to its first space: the words after it a sentence of the link's, read as the page's) */ /* (its password masked, cut to 80: a link's words, a whole sentence, read as the page's) */ return; // (the start page's card, as every other failed link: a toast at boot went unseen -- ?src=example.com:99999 said nothing)
   }
   // (a data: link is the document itself, in the address: ?src=data:... sent it to the page's server on every open -- refused, as a share link keeps it in the fragment)
   if (/^data:/i.test(abs)) { navLoad = false; if (nav && state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); } shareFail('a data: link is not opened here — it puts the document in the address, which goes to the server; Share makes a link that keeps it in the #fragment'); return; }
@@ -2297,7 +2297,7 @@ function doUndo() { if (code && code.undo) { if (!code.undo() && !undoPast()) un
 // (nothing older in the editor's history, and no Repair to put back: said when the text is not the one opened -- the
 // editor keeps 100 steps; past them Undo did nothing, unsaid, the original out of reach)
 const undoPast = () => (preRepair ? (undoRepair(), true) : false);
-function undoEnd() { const t = currentText(); if (state.orig != null && t != null && t !== state.orig && !sameButCR(t, state.orig)) tell('nothing older to undo — the editor’s history starts at its last Edit, Back or reload, and keeps 100 steps; the document as opened is past it (open the file again for it)'); else tell('nothing to undo'); return true; } /* (Done then Edit, Back: a new editor -- "100 steps" alone blamed the cap for one edit) (nothing changed: the button did nothing, unsaid) */
+function undoEnd() { const t = currentText(); const say = (m) => { if ($('tell').hidden || $('tell').textContent !== m) tell(m); }; /* (once while shown: Ctrl+Z held said it 15 times) */ if (state.orig != null && t != null && t !== state.orig && !sameButCR(t, state.orig)) say('nothing older to undo — the editor’s history starts at its last Edit, Back or reload, and keeps 100 steps; the document as opened is past it (open the file again for it)'); else say('nothing to undo'); return true; } /* (Done then Edit, Back: a new editor -- "100 steps" alone blamed the cap for one edit) (nothing changed: the button did nothing, unsaid) */
 function doRedo() { if (code && code.redo && code.redo()) { repairUndone = false; return; } if (repairUndone) { repairUndone = false; tell('Redo cannot bring back a Repair or Replace that was undone — run it again'); } else tell('nothing to redo'); } // (the button pressed with nothing undone: it did nothing, unsaid)
 // (read-only, a repair's original is kept: Ctrl+Z puts it back -- a repair
 // can guess wrong, and the read-only view has no undo of its own)
@@ -2428,7 +2428,7 @@ function undoRepair() {
   if (p) typedDoc = false;
   // (said: 30 MB put back in silence, the "formatted" message still up)
   if (p) navLoad = true; // (in this entry: an Undo is no new page -- it pushed one, Back then showed the change undone)
-  if (p) Promise.resolve(loadText(p.text, { name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml', bom: p.bom, parts: state.selectedPath !== null ? state.selectedParts : undefined })).then((ok) => { if (ok) { repairUndone = true; if (p.unsaved) typedDoc = true; tell('undone — the document as it was before'); } }); // (a YAML document back as YAML)
+  if (p) Promise.resolve(loadText(p.text, { inPlace: true, name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml', bom: p.bom, parts: state.selectedPath !== null ? state.selectedParts : undefined })).then((ok) => { if (ok) { repairUndone = true; if (p.unsaved) typedDoc = true; tell('undone — the document as it was before'); } }); // (a YAML document back as YAML)
   return !!p;
 }
 function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden; if (!p.hidden) focusPanel('transformpanel'); else if (jqStop) jqStop(); syncPressed(); } // (closed: its jq run stopped, as Escape stops it -- its Stop was in the closed panel) // (as every panel: on touch the keyboard raised as it opened)

@@ -19,7 +19,7 @@ export const showHidden = (t) => (HIDDEN.test(t) ? (HIDDEN.lastIndex = 0, t.repl
 // (a text all right-to-left -- Arabic, Hebrew, no left-to-right letter -- laid out as one: cut at its own end, its
 // first words kept. A mixed one stays in the row's direction: "שלום https://…" so cut lost the address's start)
 // (by the right-to-left ranges, not a list of scripts: Adlam, Mandaic, Samaritan were read as left to right)
-const RTL_L = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u, LTR_L = /(?![\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}])\p{L}/u;
+const RTL_L = /(?=\p{L})[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u, LTR_L = /(?![\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}])\p{L}/u;
 const rtlOnly = (el) => { const s = el.textContent.slice(0, 2000); if (RTL_L.test(s) && !LTR_L.test(s)) el.dir = 'rtl'; };
 
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
