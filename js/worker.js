@@ -1045,7 +1045,17 @@ const handle = async (e) => {
         const ls = s.lastIndexOf('\n', a - 1) + 1, ind = /^[ \t]*/.exec(s.slice(ls, a))[0];
         if (ind && t.includes('\n')) t = t.split('\n' + ind).join('\n');
       } }
-      send({ id, text: t });
+      // (e.data.check: the YAML text Copy would give -- read alone, is it this
+      // value? An alias, a merge, a tag above it read otherwise; past 1 MB not
+      // read again, taken as it is)
+      let same = false;
+      if (t != null && typeof e.data.check === 'string' && e.data.check.length <= 1048576) {
+        try {
+          const y = yamlDocument(await loadYaml(), e.data.check, MAX_TEXT, { minSpan: 0 });
+          same = !y.errors.some((x) => x.severity !== 'warning') && y.documents === 1 && JSON.stringify(JSON.parse(y.text)) === JSON.stringify(JSON.parse(t));
+        } catch { same = false; }
+      } else if (typeof e.data.check === 'string') same = true;
+      send({ id, text: t, same });
     } else if (cmd === 'json') {
       // the document as JSON text (a YAML document: what it converts to)
       // (a YAML document's: what the JSON leaves out or joins, said with "saved as" -- several documents one array, comments dropped)

@@ -1181,6 +1181,16 @@ function scrubPassword(abs) {
     if (cq || ch) history.replaceState(history.state, '', here.href);
   } catch { /* (an address no URL: nothing to take out) */ }
 }
+// (an address no URL with a password in it -- "user:sec ret@[x": the card
+// masked it, the address bar and history kept it whole): masked there too
+function scrubMasked() {
+  try {
+    const here = new URL(location.href); let changed = false;
+    const q = here.searchParams;
+    for (const k of ['src', 'url']) { const v = q.get(k); if (v && maskUrl(v) !== v) { q.set(k, maskUrl(v)); changed = true; } }
+    if (changed) history.replaceState(history.state, '', here.href);
+  } catch { /* (nothing to take out) */ }
+}
 function loadUrl(url, selectPath = null, fromLink = false) {
   const nav = navLoad; // (Back's: the address is this one's -- read before the load takes it)
   if (!url) { navLoad = false; return; }
@@ -1194,6 +1204,7 @@ function loadUrl(url, selectPath = null, fromLink = false) {
     // (none of the link's words: a sentence after the address, quoted and cut
     // to 80, still read as this page telling you something -- a quote in it
     // closed ours)
+    scrubMasked();
     { const raw = maskUrl(url), w0 = raw.split(/[\s\p{Cf}\u2800\u3164\u115F\u1160\uFFA0]/u)[0], w = shownUrl(w0, 80); /* (cut before shown: at a space, or a blank that is none -- braille, Hangul fillers, zero-width; "http://[x\u200Byour\u200Bsession" read as one run) */ shareFail(`could not fetch ${w}${w0.length < raw.length && !w.endsWith('…') ? '…' : ''}: that is not a web address — nothing was fetched`); } /* (to its first space: the words after it a sentence of the link's, read as the page's) */ /* (its password masked, cut to 80: a link's words, a whole sentence, read as the page's) */ return; // (the start page's card, as every other failed link: a toast at boot went unseen -- ?src=example.com:99999 said nothing)
   }
   // (a data: link is the document itself, in the address: ?src=data:... sent it to the page's server on every open -- refused, as a share link keeps it in the fragment)
@@ -1234,7 +1245,7 @@ function srcParam(params) {
   return null;
 }
 function openSrc(url, selectPath = null, pname = 'src') {
-  if (!trimLink(url)) { navLoad = false; shareFail(`the link’s address (?${pname}=) is empty — nothing was fetched`); return Promise.resolve(false); } // (?src=%20%20%20: the start page, nothing said)
+  if (!trimLink(url)) { const nav = navLoad; navLoad = false; if (nav && state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); } /* (Back to it: the document shown was another entry's) */ shareFail(`the link’s address (?${pname}=) is empty — nothing was fetched`); return Promise.resolve(false); } // (?src=%20%20%20: the start page, nothing said)
   url = withScheme(trimLink(url), false); // (?src=127.0.0.1:8080/x.json: a host, as the box reads it -- it was this site's path, HTTP 404; a bare domain stays a path here: a link's my.data/x.json was this site's)
   const host = localTarget(url, location.href);
   if (!host) return loadUrl(url, selectPath, true);
@@ -1536,16 +1547,17 @@ function copyNode() {
   if (!d) return false;
   const t = currentText().slice(d.start, d.end);
   // (the file's line ends: the editor's text is LF -- a CRLF file's value came out LF, its document CRLF)
-  const copyText = (s, what) => copyText0(state.crlf && !s.includes('\r') ? s.replace(/\n/g, '\r\n') : state.crOnly && !s.includes('\r') ? s.replace(/\n/g, '\r') : s, what);
-  // (a YAML value its text does not say alone: its JSON -- an alias ("*b"
-  // was copied), one inside it or a merge ("<<: *b" read back as null),
-  // or a tag before it ("!!int \"42\"" copied as the string "42")
-  const all0 = currentText(), lead0 = all0.slice(all0.lastIndexOf('\n', d.start - 1) + 1, d.start);
-  if (state.kind === 'yaml' && (/^\*[^\s,[\]{}]+$/.test(t.trim()) || /(?:^|[\s,[{])\*[^\s,[\]{}]+/.test(t) || /(?:^|\s)<<\s*:/.test(t) || /(?:^|\s)!\S*\s+(?:&\S+\s+)?$/.test(lead0))) {
-    const parts = state.selectedParts, gen = loadGen;
-    ask('nodeJson', { parts }).then((r) => { if (gen === loadGen) copyText0(r && r.text != null ? r.text : t, 'value'); }, () => copyText(t, 'value'));
-    return true;
-  }
+  const le = (s) => (state.crlf && !s.includes('\r') ? s.replace(/\n/g, '\r\n') : state.crOnly && !s.includes('\r') ? s.replace(/\n/g, '\r') : s);
+  // (a YAML value whose text read alone is not its value -- an alias ("*b"),
+  // a merge ("<<: *b" read back as null), a tag before it, on its line or the
+  // one before ("!!int \"42\"" copied as the string "42"): its JSON. The
+  // worker reads the text as YAML and compares -- a "*" or "!" in a quoted
+  // string, a block scalar or a comment is no reason: the text as written)
+  const copyText = (s) => {
+    if (state.kind !== 'yaml') { copyText0(le(s), 'value'); return; }
+    const gen = loadGen;
+    ask('nodeJson', { parts: state.selectedParts, check: s }).then((r) => { if (gen === loadGen) copyText0(le(r && !r.same && r.text != null ? r.text : s), 'value'); }, () => copyText0(le(s), 'value'));
+  };
   // (a YAML block value of several lines: each out-dented by its first
   // line's column -- "x: 1\n  y: [1, 2]" kept the others' indent, and
   // parsed as no YAML)
