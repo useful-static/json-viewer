@@ -123,7 +123,10 @@ export function createTree(container, opts = {}) {
       if (gen !== generation) return;
       // (a window that adds no row -- past a container's end -- renders
       // nothing new: rendering again would ask for it again, forever)
-      if (!cachePut(path, res.items)) { pendingRow = null; return; }
+      // (nothing new -- another window's answer, its rows brought by a wider one: the row waited for still
+      // waits for its own window, or is here now. Dropped, held ArrowUp left the cursor on items[24699] and
+      // the path, Copy, on items[24960], unsaid)
+      if (!cachePut(path, res.items)) { if (pendingRow !== null) { const r = rowInfo(pendingRow); if (r && r.desc && r.parts) selectRow(pendingRow); } return; }
       if (pendingRow !== null) selectRow(pendingRow);
       render();
     }).catch(() => { inflight.delete(key); pendingRow = null; });

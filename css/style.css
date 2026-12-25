@@ -176,6 +176,8 @@ button.selpath:hover { text-decoration: underline; }
 .lint-note { color: var(--muted, inherit); font-style: italic; }
 
 .panel { position: fixed; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); z-index: 20; }
+/* (a modal dialog open: the page behind takes no pointer -- it is aria-modal, Tab stays in it, and a click went to the File button behind) */
+body:has(> .dialog:not([hidden])) > :is(header, main, .panel:not(.dialog)) { pointer-events: none; }
 .panel:not(.dialog) { z-index: 19; } /* (under the toolbar, z 20: the Search panel, later in the page, covered More's items -- a click on Table hit a result) */
 #helpbox { z-index: 21; } /* (Help over Schema or Diff: it came first in the page, drawn under them while it held the focus) */
 .code, .tree, .statusbar, #selpath, .results { direction: ltr; } /* (code and paths left to right on a page set rtl -- a translator, an extension: the JSON read `} :"path"`, the markers <U+202E> turned) */
