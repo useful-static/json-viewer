@@ -264,7 +264,7 @@ export function createTable(container, opts = {}) {
       // (past the first TABLE_MAX_COLS: said, in a last header cell)
       const more = (res.columnsTotal || 0) - res.columns.length;
       shownCols = res.columns.length; rowsMode = !!res.rowsMode;
-      columns = more > 0 ? res.columns.concat(`+${more.toLocaleString()} more columns — Export CSV has all`) : res.columns; total = res.rows.length < WINDOW ? Math.min(res.total, from + res.rows.length) : res.total;
+      columns = more > 0 ? res.columns.concat(`+${more.toLocaleString('en-US')} more columns — Export CSV has all`) : res.columns; total = res.rows.length < WINDOW ? Math.min(res.total, from + res.rows.length) : res.total;
       // (an empty array: said -- an empty grid of one "value" column was all)
       const empty = from === 0 && res.total === 0 && columns.length > 0;
       note.textContent = empty ? 'An empty array — no rows.' : NOT_ARRAY;

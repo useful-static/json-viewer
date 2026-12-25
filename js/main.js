@@ -308,7 +308,7 @@ let yamlNoted = -1; // (the loadGen the read-only notice was said for)
 // (its size in bytes, as the status bar says it: 4M CJK characters, 12 MB, opened in an editor said to hold 10 MB)
 const docBytes = () => (state.stats && state.stats.bytes != null ? state.stats.bytes : state.len);
 // (the limit in bytes too: "past 10.0 MB" over a status bar of 10.0 MB)
-const limitText = (n) => `${fmtBytes(n)} (${n.toLocaleString()} bytes)`;
+const limitText = (n) => `${fmtBytes(n)} (${n.toLocaleString('en-US')} bytes)`;
 const roNote = () => `a document past ${limitText(EDIT_DEFAULT_MAX)} opens read-only — Edit to edit it anyway`;
 const yamlSlowText = () => `a YAML document past ${limitText(YAML_EDIT_DEFAULT_MAX)} opens read-only: an edit that makes a parse error converts all of it again (seconds per key) — Edit to edit anyway`;
 async function toggleEdit(ev) {
@@ -657,8 +657,8 @@ function applyParsed(res, text, opts = {}) {
   // (written only when it changes: a live region says each write -- ten edits
   // said the same line ten times)
   state.depth = res.stats.depth;
-  const st = (state.kind === 'yaml' ? 'YAML · ' : '') + `${fmtBytes(res.stats.bytes)} · ${res.stats.nodes.toLocaleString()} node${res.stats.nodes === 1 ? '' : 's'} · depth ${res.stats.depth}` +
-    (state.errorsTotal ? ` · ${state.errorsTotal.toLocaleString()} problem${state.errorsTotal > 1 ? 's' : ''}` : ' · valid');
+  const st = (state.kind === 'yaml' ? 'YAML · ' : '') + `${fmtBytes(res.stats.bytes)} · ${res.stats.nodes.toLocaleString('en-US')} node${res.stats.nodes === 1 ? '' : 's'} · depth ${res.stats.depth}` +
+    (state.errorsTotal ? ` · ${state.errorsTotal.toLocaleString('en-US')} problem${state.errorsTotal > 1 ? 's' : ''}` : ' · valid');
   // (typing: the bar written, not said -- a reader heard the size after every key; a load, a Format, said)
   $('status').setAttribute('aria-live', opts.fromEdit ? 'off' : 'polite');
   if ($('status').textContent !== st) $('status').textContent = st;
@@ -934,7 +934,7 @@ async function loadText1(text, opts) {
   focusLoaded(text); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ // (Download writes it back as lines while unedited)
   if (webPageSaid(text, res)) { /* said */ } else if (res.from) toldFrom(res.from);
   // (with a fence's note, as toldFrom joins it -- the fence's alone was said over it; not again on Back, as JSON Lines)
-  else if (res.documents > 1 && !opts.noNote) { const also = unwrapNote ? ` — ${unwrapNote}` : ''; unwrapNote = null; tell(`YAML: ${res.documents.toLocaleString()} documents read as an array${also}`, also ? 8000 : undefined); }
+  else if (res.documents > 1 && !opts.noNote) { const also = unwrapNote ? ` — ${unwrapNote}` : ''; unwrapNote = null; tell(`YAML: ${res.documents.toLocaleString('en-US')} documents read as an array${also}`, also ? 8000 : undefined); }
   mark('jp:load-applied');
   return true;
 }
@@ -950,7 +950,7 @@ async function loadText1(text, opts) {
 function tellPastCap(offset) {
   if (code.isEditor || !code.lineCol) return;
   const lc = code.lineCol(offset);
-  if (lc.col > CODE_LINE_CAP && capTold !== lc.line) { capTold = lc.line; tell(`it is at line ${lc.line.toLocaleString()}, column ${lc.col.toLocaleString()} — past the ${CODE_LINE_CAP.toLocaleString()} characters of the line shown` + (state.kind === 'yaml' ? '' : state.hasError ? ': Repair, then Format, splits the line' : ': Format splits the line'), 8000); }
+  if (lc.col > CODE_LINE_CAP && capTold !== lc.line) { capTold = lc.line; tell(`it is at line ${lc.line.toLocaleString('en-US')}, column ${lc.col.toLocaleString('en-US')} — past the ${CODE_LINE_CAP.toLocaleString('en-US')} characters of the line shown` + (state.kind === 'yaml' ? '' : state.hasError ? ': Repair, then Format, splits the line' : ': Format splits the line'), 8000); }
   else if (lc.col <= CODE_LINE_CAP) capTold = -1;
 }
 let lintClick = 0;
@@ -1003,11 +1003,11 @@ const loadPasted = (text) => {
 // (a table converted to JSON says so)
 function toldFrom(f, enc = '') {
   const also = (unwrapNote ? ` — ${unwrapNote}` : '') + (enc ? ` — ${enc}` : ''); unwrapNote = null; // (enc: its bytes' note -- not UTF-8, bad bytes -- said with it: the conversion's alone hid them)
-  if (f.kind === 'JSON Lines') { tell(`JSON Lines: ${f.rows.toLocaleString()} line${f.rows === 1 ? '' : 's'} read as an array${f.broken ? ` — ${f.broken.toLocaleString()} not a whole JSON value, kept as ${f.broken === 1 ? 'its' : 'their'} text` : ''}${also}`, also ? 8000 : undefined); return; } // (longer with a note joined: the encoding's went at 4 s)
-  if (f.kind === 'JSON text sequence') { tell(`JSON text sequence: ${f.rows.toLocaleString()} record${f.rows === 1 ? '' : 's'} read as an array${also}`, also ? 8000 : undefined); return; }
-  const made = [f.numHeader ? 'its first row, all numbers, read as the header' : '', f.shortRows ? `${f.shortRows.toLocaleString()} row${f.shortRows === 1 ? '' : 's'} shorter than the header — ${f.shortRows === 1 ? 'its' : 'their'} last keys left out` : '', f.renamed ? `${f.renamed.toLocaleString()} header${f.renamed === 1 ? '' : 's'} renamed (empty or repeated)` : '', f.extraCols ? `${f.extraCols.toLocaleString()} column${f.extraCols === 1 ? '' : 's'} past the header named "column N"` : '', f.jsonCells ? `${f.jsonCells.toLocaleString()} cell${f.jsonCells === 1 ? '' : 's'} of JSON text read as ${f.jsonCells === 1 ? 'its value' : 'their values'}` : ''].filter(Boolean).join('; ');
+  if (f.kind === 'JSON Lines') { tell(`JSON Lines: ${f.rows.toLocaleString('en-US')} line${f.rows === 1 ? '' : 's'} read as an array${f.broken ? ` — ${f.broken.toLocaleString('en-US')} not a whole JSON value, kept as ${f.broken === 1 ? 'its' : 'their'} text` : ''}${also}`, also ? 8000 : undefined); return; } // (longer with a note joined: the encoding's went at 4 s)
+  if (f.kind === 'JSON text sequence') { tell(`JSON text sequence: ${f.rows.toLocaleString('en-US')} record${f.rows === 1 ? '' : 's'} read as an array${also}`, also ? 8000 : undefined); return; }
+  const made = [f.numHeader ? 'its first row, all numbers, read as the header' : '', f.shortRows ? `${f.shortRows.toLocaleString('en-US')} row${f.shortRows === 1 ? '' : 's'} shorter than the header — ${f.shortRows === 1 ? 'its' : 'their'} last keys left out` : '', f.renamed ? `${f.renamed.toLocaleString('en-US')} header${f.renamed === 1 ? '' : 's'} renamed (empty or repeated)` : '', f.extraCols ? `${f.extraCols.toLocaleString('en-US')} column${f.extraCols === 1 ? '' : 's'} past the header named "column N"` : '', f.jsonCells ? `${f.jsonCells.toLocaleString('en-US')} cell${f.jsonCells === 1 ? '' : 's'} of JSON text read as ${f.jsonCells === 1 ? 'its value' : 'their values'}` : ''].filter(Boolean).join('; ');
   const by = f.delim && f.delim !== ',' && f.delim !== '\t' ? ` (separated by ${f.delim === ' ' ? 'spaces' : `“${f.delim}”`})` : ''; // (the separator it took, when not the kind's own)
-  tell(`converted from ${f.kind}${by}: ${f.rows.toLocaleString()} row${f.rows === 1 ? '' : 's'}, ${f.columns.toLocaleString()} column${f.columns === 1 ? '' : 's'}${made ? ` (${made})` : ''}${also}`, made || enc ? 8000 : undefined);
+  tell(`converted from ${f.kind}${by}: ${f.rows.toLocaleString('en-US')} row${f.rows === 1 ? '' : 's'}, ${f.columns.toLocaleString('en-US')} column${f.columns === 1 ? '' : 's'}${made ? ` (${made})` : ''}${also}`, made || enc ? 8000 : undefined);
 }
 
 // the node at the editor's caret, selected as a click in the read-only view
@@ -1044,7 +1044,7 @@ function renderLint() {
   // (editing: a change of the count said, quietly -- a comma typed that broke the document said nothing; the status is silent while typing)
   if (state.editMode && n !== lintSaid && lintSaid >= 0) announce(n ? `${n.toLocaleString('en-US')} problem${n === 1 ? '' : 's'}` : 'no problems', { key: 'lint', ms: 1200 });
   lintSaid = state.editMode ? n : -1;
-  $('lintcount').textContent = n ? n.toLocaleString() : ''; // (grouped, as the list's note: "120000" beside "120,000")
+  $('lintcount').textContent = n ? n.toLocaleString('en-US') : ''; // (grouped, as the list's note: "120000" beside "120,000")
   // the icons-only bar hides the label, so the count is in the name too
   $('linttoggle').setAttribute('aria-label', n ? `Problems (${n.toLocaleString('en-US')})` : 'Problems');
   $('lint').hidden = n === 0 && !state.editMode; // (kept while editing: each pause on a broken state opened it and the text moved down 37 px, and back)
@@ -1101,7 +1101,7 @@ function renderLint() {
   // (editing, none: a row saying so, the list a line high -- the first problem's row moved the text down 24 px, and back)
   if (!n && state.editMode && !$('lintlist').hidden) { const li = document.createElement('li'); li.className = 'lint-note'; li.textContent = 'no problems'; $('lintlist').append(li); }
   // (the count is every problem; the list, the first 200: said)
-  if (n > Math.min(200, errs.length) && errs.length) { const li = document.createElement('li'); li.className = 'lint-note'; li.textContent = `the first ${Math.min(200, errs.length).toLocaleString()} of ${n.toLocaleString()} problems listed`; $('lintlist').append(li); }
+  if (n > Math.min(200, errs.length) && errs.length) { const li = document.createElement('li'); li.className = 'lint-note'; li.textContent = `the first ${Math.min(200, errs.length).toLocaleString('en-US')} of ${n.toLocaleString('en-US')} problems listed`; $('lintlist').append(li); }
 }
 
 // -- input routes ----------------------------------------------------------
@@ -1135,9 +1135,9 @@ async function loadBytes1(src, opts, failed) {
     if (host) { hideTell(FETCHING); askLocal(host, res.finalUrl, opts.path, true); return false; }
   }
   applyParsed(res, res.text, opts);
-  focusLoaded(); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ const encNote = res.encoding === 'utf-8' ? `not valid UTF-8: ${res.badBytes.toLocaleString()} bad byte${res.badBytes === 1 ? '' : 's'} shown as � (Download writes � in their place)` : res.encoding ? `not UTF-8: read as ${res.encoding}${res.maybe ? ` (if its letters look wrong: it reads as ${res.maybe.join(' or ')} too — open it from an address whose server names that charset)` : ''} — Download saves it as UTF-8` : '';
+  focusLoaded(); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ const encNote = res.encoding === 'utf-8' ? `not valid UTF-8: ${res.badBytes.toLocaleString('en-US')} bad byte${res.badBytes === 1 ? '' : 's'} shown as � (Download writes � in their place)` : res.encoding ? `not UTF-8: read as ${res.encoding}${res.maybe ? ` (if its letters look wrong: it reads as ${res.maybe.join(' or ')} too — open it from an address whose server names that charset)` : ''} — Download saves it as UTF-8` : '';
   if (webPageSaid(res.text, res)) { /* said */ } else if (res.from) toldFrom(res.from, encNote);
-  else if (res.documents > 1) tell(`YAML: ${res.documents.toLocaleString()} documents read as an array${encNote ? ` — ${encNote}` : ''}`, encNote ? 8000 : undefined); // (as JSON Lines says it: three documents became an array, unsaid)
+  else if (res.documents > 1) tell(`YAML: ${res.documents.toLocaleString('en-US')} documents read as an array${encNote ? ` — ${encNote}` : ''}`, encNote ? 8000 : undefined); // (as JSON Lines says it: three documents became an array, unsaid)
   else if (encNote) tell(encNote, 8000);
   mark('jp:load-applied');
   return true;
@@ -1255,7 +1255,7 @@ function openShare(frag, path) {
       if (gen !== loadGen) return false; // (New since)
       applyParsed(res, res.text, { path });
       // (an older link has no check: one changed in transit opened as another document, "valid", unsaid)
-      const notes = [res.badBytes && `not valid UTF-8: ${res.badBytes.toLocaleString()} bad byte${res.badBytes === 1 ? '' : 's'} shown as �`, res.unchecked && 'an older share link — it has no check for damage: if this is not the document meant, ask for the link again'].filter(Boolean);
+      const notes = [res.badBytes && `not valid UTF-8: ${res.badBytes.toLocaleString('en-US')} bad byte${res.badBytes === 1 ? '' : 's'} shown as �`, res.unchecked && 'an older share link — it has no check for damage: if this is not the document meant, ask for the link again'].filter(Boolean);
       if (notes.length) tell(notes.join('; '), 10000); // (as a file's: a link's bad bytes opened unsaid)
       return true;
     } catch (err) { shareFail('bad share link: ' + err.message); return false; }
@@ -1680,7 +1680,7 @@ function wellFormed(text, type, json = /^application\/(json|x-ndjson|geo\+json)$
     if (!n) return out;
     text = out;
   } else n = (text.match(LONE) || []).length;
-  tell(`${n.toLocaleString()} unpaired surrogate${n === 1 ? '' : 's'} written as U+FFFD — ${json ? 'each follows a backslash, a broken escape' : 'this format has no escape for them'}`, 10000);
+  tell(`${n.toLocaleString('en-US')} unpaired surrogate${n === 1 ? '' : 's'} written as U+FFFD — ${json ? 'each follows a backslash, a broken escape' : 'this format has no escape for them'}`, 10000);
   return text;
 }
 // Edits not downloaded nor on the shelf: the browser asks before the page
@@ -1794,11 +1794,11 @@ async function doExportYaml() {
     try { res = await work('writing JSON…', 'json', { notes: true }); } catch (err) { tell(err.message); return; }
     // (said as it is saved: three documents became one array, comments and the Problems' warnings -- an unresolved tag, a "<<" kept as a key -- silent before)
     const notes = [];
-    if (res.documents > 1) notes.push(`its ${res.documents.toLocaleString()} documents are one array`);
+    if (res.documents > 1) notes.push(`its ${res.documents.toLocaleString('en-US')} documents are one array`);
     if (res.comments) notes.push('comments are left out (JSON has none)');
     if (state.hasError) notes.push('.inf and .nan are written as null (JSON has no infinity or NaN)'); // (exported now, not refused: said)
     const warns = (state.errors || []).filter((e) => e.severity === 'warning').length;
-    if (warns) notes.push(warns === 1 ? 'a warning in Problems applies to it' : `${warns.toLocaleString()} warnings in Problems apply to it`);
+    if (warns) notes.push(warns === 1 ? 'a warning in Problems applies to it' : `${warns.toLocaleString('en-US')} warnings in Problems apply to it`);
     saveAs(res.text, 'application/json', asExt('json'), notes.length ? `saved as ${asExt('json')} — ${notes.join('; ')}` : undefined, 8000); // (one message: "saved as x.json — saved as x.json — …")
     document.documentElement.dataset.jsonOut = res.text.length <= 1 << 16 ? res.text : ''; // for the tests (a 100 MB one stayed held on <html>)
     return;
@@ -1808,7 +1808,7 @@ async function doExportYaml() {
   // (written, but deeper than YAML is read here: its own file would not open again, unsaid)
   // (both said, in one: the second tell took the first's place)
   const notes = [];
-  if (res.reopens === false) notes.push(`nested ${state.depth.toLocaleString()} levels deep, it is deeper than json.place reads YAML, so it will not open here again (other YAML readers may)`);
+  if (res.reopens === false) notes.push(`nested ${state.depth.toLocaleString('en-US')} levels deep, it is deeper than json.place reads YAML, so it will not open here again (other YAML readers may)`);
   // (written as they are: YAML readers refuse a repeated key)
   if ((state.errors || []).some((e) => /^duplicate key/.test(e.message))) notes.push('the document repeats keys — the YAML keeps each key’s last member, as JSON reads it; the earlier ones are left out');
   if (notes.length) tell(`saved as ${asExt('yaml')} — ${notes.join('; ')}`, 8000);
@@ -1857,7 +1857,7 @@ async function doShare() {
   // (by what the load read -- a pasted CSV has no name -- and only as it came: edited into an object, it is no array of its lines)
   const fk = state.jsonlFrom && state.kind !== 'yaml' && !state.hasError && currentText().trimStart().startsWith('[') ? state.jsonlFrom.kind : null; // (still the array it was read as -- Formatted too; edited into an object, not)
   const conv = !fk ? '' : /JSON Lines|sequence/i.test(fk) ? ' — as JSON: its lines as one array' : ' — as JSON: its rows as an array';
-  tell(`${copied ? 'link copied' : 'the clipboard is blocked — the link is selected: copy it'} (${url.length.toLocaleString()} characters)${conv}`, conv ? 10000 : undefined);
+  tell(`${copied ? 'link copied' : 'the clipboard is blocked — the link is selected: copy it'} (${url.length.toLocaleString('en-US')} characters)${conv}`, conv ? 10000 : undefined);
   $('shareurl').focus(); $('shareurl').setSelectionRange(0, url.length, 'backward'); $('shareurl').scrollLeft = 0; // (selected, its start in sight: the host -- it opened at the payload's tail)
 }
 function newDoc() {
@@ -1965,11 +1965,12 @@ let insightSeq = 0, insightTimer = 0;
 function insightFollows() {
   clearTimeout(insightTimer);
   if ($('insightpanel').hidden) return;
+  $('insightbody').classList.add('insight-stale'); $('insightbody').setAttribute('aria-busy', 'true'); // (the text before's values, 400 ms and more: marked)
   insightTimer = setTimeout(() => { if (!$('insightpanel').hidden) updateInsight(state.selectedParts); }, 400);
 }
 async function updateInsight(parts) {
   const body = $('insightbody'), my = ++insightSeq;
-  body.replaceChildren();
+  body.replaceChildren(); body.classList.remove('insight-stale');
   if (!state.rootDesc) { body.append(fineText('no document open')); body.removeAttribute('aria-busy'); return; } // (a wait cut short by New: busy, said so, until the next update)
   body.append(fineText('reading…')); body.setAttribute('aria-busy', 'true'); // (a blank panel while it worked)
   // (a moment's pause: arrows held through a 1M-item array asked for each row passed -- 7 moves, 5.8 s before the last one's)
@@ -1992,16 +1993,18 @@ async function updateInsight(parts) {
   body.append(pv);
   if (cen.census && cen.census.arrayPath !== null && cen.census.total > 1) {
     const cs = document.createElement('div'); cs.className = 'insight-sec';
-    const ch = document.createElement('h3'); ch.append('Related values · '); const fp = document.createElement('bdi'); fp.className = 'asis'; fp.textContent = cen.census.fieldPath || '(item)'; ch.append(fp, cen.census.read != null && cen.census.read < cen.census.total ? ` across the first ${cen.census.read.toLocaleString()} of ${cen.census.total.toLocaleString()}` : ` across ${cen.census.total.toLocaleString()}`); cs.append(ch); // (the key as written: the heading's capitals made status and Status one)
+    const ch = document.createElement('h3'); ch.append('Related values · '); const fp = document.createElement('bdi'); fp.className = 'asis'; fp.textContent = cen.census.fieldPath || '(item)'; ch.append(fp, cen.census.read != null && cen.census.read < cen.census.total ? ` across the first ${cen.census.read.toLocaleString('en-US')} of ${cen.census.total.toLocaleString('en-US')}` : ` across ${cen.census.total.toLocaleString('en-US')}`); cs.append(ch); // (the key as written: the heading's capitals made status and Status one)
+    { const ap = document.createElement('bdi'); ap.className = 'asis'; ap.textContent = cen.census.arrayPath || '$'; ch.append(' in ', ap); } // (which array: an item's tags across 2 -- of which?)
     const ul = document.createElement('ul'); ul.className = 'results';
     // (the value isolated, its hidden characters shown: "a\u202E" × 12 read
     // "a21 × ", "admin" and "admin\u200B" as one)
-    for (const v of cen.census.values) { const li = document.createElement('li'); const b = document.createElement('bdi'); b.textContent = showHidden(String(v.value)); li.append(b, ` × ${v.count.toLocaleString()}`); ul.append(li); }
+    for (const v of cen.census.values) { const li = document.createElement('li'); const b = document.createElement('bdi'); b.textContent = showHidden(String(v.value)); li.append(b, ` × ${v.count.toLocaleString('en-US')}`); ul.append(li); }
     // (the values past the first ones said: 50 listed of a million read as all;
     // null is among the values, not listed again)
-    if (cen.census.distinct > cen.census.values.length) ul.append(fineLi(`${(cen.census.distinct - cen.census.values.length).toLocaleString()} more distinct values not listed`));
+    const fineLi = (s) => { const li = document.createElement('li'); li.className = 'fine'; li.textContent = s; return li; }; // (a list item of the list: the listbox's role=none put it outside)
+    if (cen.census.distinct > cen.census.values.length) ul.append(fineLi(`${(cen.census.distinct - cen.census.values.length).toLocaleString('en-US')} more distinct values not listed`));
     if (cen.census.bySize) ul.append(fineLi('objects and arrays counted by their size: too many to compare by content'));
-    if (cen.census.missing) ul.append(fineLi(`missing × ${cen.census.missing.toLocaleString()}`));
+    if (cen.census.missing) ul.append(fineLi(`missing × ${cen.census.missing.toLocaleString('en-US')}`));
     cs.append(ul); body.append(cs);
   }
   const ss = document.createElement('div'); ss.className = 'insight-sec';
@@ -2235,7 +2238,7 @@ async function validateRun() {
     if (r.capped) box.append(fineLi('past 100,000 errors, the others are counted, not kept — all of them would not fit in memory'));
     if (r.inexact) box.append(fineLi('numbers of 16 digits or more are compared as doubles here: maximum, minimum, const, enum and uniqueItems on them may be wrong'));
     if (r.formats) box.append(fineLi('"format" is not checked — draft 2020-12 makes it an annotation'));
-    if (r.unknown && r.unknown.length) box.append(fineLi(`not keywords of draft 2020-12, so not checked: ${r.unknown.map((k) => JSON.stringify(k)).join(', ')}${r.unknownMore ? ` and ${r.unknownMore.toLocaleString()} more` : ''} — a misspelling?`));
+    if (r.unknown && r.unknown.length) box.append(fineLi(`not keywords of draft 2020-12, so not checked: ${r.unknown.map((k) => JSON.stringify(k)).join(', ')}${r.unknownMore ? ` and ${r.unknownMore.toLocaleString('en-US')} more` : ''} — a misspelling?`));
     if (r.proto) box.append(fineLi('a schema property named "__proto__" is not checked by this validator'));
     if (r.dyn) box.append(fineLi('"$dynamicRef" is read by this validator only in part: a verdict that rests on it may be wrong'));
     if (r.unevC) box.append(fineLi('"unevaluatedItems" with "contains": this validator counts every item as evaluated by "contains" — items it did not match pass'));
@@ -2245,7 +2248,7 @@ async function validateRun() {
   if (r.valid) { box.append(fineLi('✓ valid against the schema')); notes(); announce('valid against the schema', { key: 'validate' }); box.firstElementChild.scrollIntoView({ block: 'nearest' }); return; }
   // (no verdict: even its first error past the cap -- said as such, not as invalid)
   if (r.unchecked) { const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = 'not checked: the validator counted over 2,000,000 errors — some may be of branches it tried, which a match drops — and stopped there, with no verdict'; box.append(li); announce(li.textContent); return; }
-  box.append(fineLi(`${r.total.toLocaleString()} error${r.total === 1 ? '' : 's'}${r.total > r.errors.length ? (r.capped ? ` (${r.errors.length.toLocaleString()} listed: past 100,000 only the first of each kind at each place is kept)` : r.errors.length < 200 ? ` (${r.errors.length.toLocaleString()} listed — the others repeat a place and message)` : ` (the first ${r.errors.length} shown)`) : ''}`)); announce(box.lastChild.textContent, { key: 'validate' }); /* (a repeat not listed again: "65,536 errors (the first 1 shown)" read as one of many found) */ box.lastChild.scrollIntoView({ block: 'nearest' });
+  box.append(fineLi(`${r.total.toLocaleString('en-US')} error${r.total === 1 ? '' : 's'}${r.total > r.errors.length ? (r.capped ? ` (${r.errors.length.toLocaleString('en-US')} listed: past 100,000 only the first of each kind at each place is kept)` : r.errors.length < 200 ? ` (${r.errors.length.toLocaleString('en-US')} listed — the others repeat a place and message)` : ` (the first ${r.errors.length} shown)`) : ''}`)); announce(box.lastChild.textContent, { key: 'validate' }); /* (a repeat not listed again: "65,536 errors (the first 1 shown)" read as one of many found) */ box.lastChild.scrollIntoView({ block: 'nearest' });
   for (const e of r.errors) {
     const li = document.createElement('li'); li.className = 'lint-error';
     li.textContent = `${jsonPath(e.parts)} ${shownText(e.message)}`;
@@ -2270,9 +2273,9 @@ async function doCSV() {
   // mojibake; and "ID" first read as SYLK. json.place drops it on import)
   // (the name saved and the name said: data.csv.json saved data.csv, said data.csv.csv; data..json.json no "data..csv")
   const csvName = (docBase().replace(/\.(?:json|ya?ml|csv)$/i, '').replace(/[.\s]+$/, '') || 'document') + '.csv';
-  const defusedNote = r.defused ? `saved as ${csvName} — ${r.defused.toLocaleString()} cell${r.defused === 1 ? '' : 's'} starting with = + - @, a tab or a carriage return ${r.defused === 1 ? 'has' : 'have'} a ' put first, so a spreadsheet does not run ${r.defused === 1 ? 'it' : 'them'} as a formula` : undefined;
+  const defusedNote = r.defused ? `saved as ${csvName} — ${r.defused.toLocaleString('en-US')} cell${r.defused === 1 ? '' : 's'} starting with = + - @, a tab or a carriage return ${r.defused === 1 ? 'has' : 'have'} a ' put first, so a spreadsheet does not run ${r.defused === 1 ? 'it' : 'them'} as a formula` : undefined;
   // (a repeated key -- a warning, no error -- said as YAML's export says it: {"a":1,"a":2} wrote a=2, unsaid)
-  const dupNote = !state.hasError && r.dups ? `${defusedNote || `saved as ${csvName}`} — ${r.dups === 1 ? 'a row repeats a key' : `${r.dups.toLocaleString()} rows repeat keys`}: its column has the key’s last member, as JSON reads it; the earlier ones are left out` : null;
+  const dupNote = !state.hasError && r.dups ? `${defusedNote || `saved as ${csvName}`} — ${r.dups === 1 ? 'a row repeats a key' : `${r.dups.toLocaleString('en-US')} rows repeat keys`}: its column has the key’s last member, as JSON reads it; the earlier ones are left out` : null;
   const csvNote = state.hasError ? `${defusedNote || `saved as ${csvName}`} (a value JSON cannot hold — .inf, .nan, an alias to no anchor — is an empty cell, a repeated key its last value)` : dupNote || defusedNote; // ("null" said; the cell is empty)
   saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', csvName, csvNote, 8000); /* (data.csv.json: data.csv, not data.csv.csv) */ // (one message: two tells at once were said joined, "saved as x.csv — saved as x.csv — 6 cells…")
 }
@@ -2361,7 +2364,7 @@ async function doRepair() {
   // (an empty element: said where, after -- the repairer may have read it as a new array, [1,2,3,,4] as [[1,2,3],4])
   let emptyNote = '';
   if (rep.emptyAt != null) { const b0 = orig0.slice(0, rep.emptyAt); emptyNote = `; check the empty element (,,) that was at line ${b0.split('\n').length}, column ${rep.emptyAt - b0.lastIndexOf('\n')}: the repairer may read it as a new array`; }
-  const made = [bare.cut && 'the text ended early: what was open is closed — check the end', (bare.comments || rep.hashes) && 'comments taken out', rep.escapes && `${rep.escapes === 1 ? 'a backslash' : `${rep.escapes.toLocaleString()} backslashes`} before a character JSON does not escape kept as text, \\q as \\\\q`, rep.docs > 1 && `${rep.docs.toLocaleString()} documents side by side became one array`, rep.hex && `${rep.hex === 1 ? 'a hex number' : `${rep.hex.toLocaleString()} hex numbers`} (0x…) written in decimal`, bare.mongo && 'MongoDB types (ObjectId(…), ISODate(…), NumberLong(…)) became plain strings and numbers', bare.nan && 'NaN and Infinity became strings', bare.undef && 'undefined became null', rep.bom && `${rep.bom === 1 ? 'a byte order mark' : `${rep.bom.toLocaleString()} byte order marks`} (U+FEFF) inside the text taken out`].filter(Boolean).join(', ');
+  const made = [bare.cut && 'the text ended early: what was open is closed — check the end', (bare.comments || rep.hashes) && 'comments taken out', rep.escapes && `${rep.escapes === 1 ? 'a backslash' : `${rep.escapes.toLocaleString('en-US')} backslashes`} before a character JSON does not escape kept as text, \\q as \\\\q`, rep.docs > 1 && `${rep.docs.toLocaleString('en-US')} documents side by side became one array`, rep.hex && `${rep.hex === 1 ? 'a hex number' : `${rep.hex.toLocaleString('en-US')} hex numbers`} (0x…) written in decimal`, bare.mongo && 'MongoDB types (ObjectId(…), ISODate(…), NumberLong(…)) became plain strings and numbers', bare.nan && 'NaN and Infinity became strings', bare.undef && 'undefined became null', rep.bom && `${rep.bom === 1 ? 'a byte order mark' : `${rep.bom.toLocaleString('en-US')} byte order marks`} (U+FEFF) inside the text taken out`].filter(Boolean).join(', ');
   // (a result that still has problems -- a JSON5 line continuation became a raw line break -- is no "repaired")
   const left = state.hasError && !yamlValuesOnly();
   tell((left ? 'repaired in part — problems remain, listed in Problems' : 'repaired') + (before ? ' — Ctrl+Z puts the original back' : '') + (made ? ` (${made})` : '') + emptyNote, emptyNote || left ? 12000 : undefined);
@@ -2433,7 +2436,7 @@ async function runJsonPath() {
   let r; try { r = await work('querying…', 'jsonpath', { expr }); } catch (err) { if (my === transformSeq && gen === loadGen) box.append(errLi(err.message)); return; }
   if (my !== transformSeq || gen !== loadGen) return;
   box.replaceChildren();
-  box.append(fineLi(r.more ? `more than ${r.total.toLocaleString()} matches (the first ${Math.min(200, r.total)} shown)` : `${r.total.toLocaleString()} match${r.total === 1 ? '' : 'es'}${r.total > 200 ? ' (the first 200 shown)' : ''}`));
+  box.append(fineLi(r.more ? `more than ${r.total.toLocaleString('en-US')} matches (the first ${Math.min(200, r.total)} shown)` : `${r.total.toLocaleString('en-US')} match${r.total === 1 ? '' : 'es'}${r.total > 200 ? ' (the first 200 shown)' : ''}`));
   announce(box.lastChild.textContent);
   if (state.hasError) box.append(fineLi(YAML_GUESS));
   if (r.badRegex != null) box.append(fineLi(`match() or search() was given ${jsonShown(JSON.stringify(r.badRegex).length > 40 ? cutText(JSON.stringify(r.badRegex), 39) + '…' : JSON.stringify(r.badRegex))}, not a regular expression JSONPath reads (I-Regexp, RFC 9485): it matches nothing`)); // ("0 matches" alone for match(@.a, '('))
@@ -2588,7 +2591,7 @@ async function runJq(retried = null) {
   // (said, as JSONPath's count is: a short result itself, a long one by its size)
   // (outputs counted, not lines: .arr[] and one pretty object both read "3 lines")
   { const one = text.trim(); announce(one.length <= 120 && !one.includes('\n') ? `jq result: ${jsonShown(one)}` : (() => { const k = !raw && text.length <= 1 << 20 ? collectTexts(text).length : 0; if (k > 1) return `jq result: ${k.toLocaleString('en-US')} outputs`; if (k === 1) return `jq result: one value, ${fmtBytes(text.length)}`; if (text.length > 1 << 20) return `jq result: ${fmtBytes(text.length)}`; /* (not counted past 1 MB: "120,002 lines" for one value) */ const n = (text.replace(/\n+$/, '').match(/\n/g) || []).length + 1; return `jq result: ${n.toLocaleString('en-US')} line${n === 1 ? '' : 's'}`; })()); }
-  if (shown.length < text.length) box.append(fineLi(`the first ${shown.length.toLocaleString()} of ${text.length.toLocaleString()} characters shown — Replace document opens all of it`));
+  if (shown.length < text.length) box.append(fineLi(`the first ${shown.length.toLocaleString('en-US')} of ${text.length.toLocaleString('en-US')} characters shown — Replace document opens all of it`));
   const apply = document.createElement('button'); apply.textContent = 'Replace document with result';
   apply.addEventListener('click', () => {
     if (raw) { tell('Replace takes jq\'s JSON output — clear "raw" and run it again'); return; } // (a raw "1" read as the number 1)
@@ -2606,7 +2609,7 @@ async function runJq(retried = null) {
     const crlf = state.crlf && before.kind !== 'yaml', out = resultDocument(vals);
     // (named as a result: it kept "ryd.yaml" -- Download then saved ryd.json, a
     // re-save over the source's name; Undo gives the name back)
-    loadText(crlf ? out.replace(/\r?\n/g, '\r\n') : out, { name: jqBase() + '.jq.json', nameUrl: null }).then((ok) => { if (ok) { typedDoc = true; setPre(before); preRepair.after = currentText(); tell('replaced' + (before.kind === 'yaml' ? ' (as JSON: jq writes JSON)' : '') + (vals.length > 1 ? ` (its ${vals.length.toLocaleString()} outputs as one array)` : '') + ' — Ctrl+Z puts the document back', 8000); } }); // (numbers as jq wrote them)
+    loadText(crlf ? out.replace(/\r?\n/g, '\r\n') : out, { name: jqBase() + '.jq.json', nameUrl: null }).then((ok) => { if (ok) { typedDoc = true; setPre(before); preRepair.after = currentText(); tell('replaced' + (before.kind === 'yaml' ? ' (as JSON: jq writes JSON)' : '') + (vals.length > 1 ? ` (its ${vals.length.toLocaleString('en-US')} outputs as one array)` : '') + ' — Ctrl+Z puts the document back', 8000); } }); // (numbers as jq wrote them)
     $('tree').focus(); // (the button goes with the results it replaced)
   });
   // (the result out without replacing the document: a 20 MB result showed its
@@ -2625,7 +2628,7 @@ async function runJq(retried = null) {
 function jqStderr(box, r) {
   if (!r.stderr) return;
   const pre = jqPre(); pre.setAttribute('aria-label', 'jq stderr (debug)'); pre.classList.add('jq-stderr'); pre.textContent = jsonShown(r.stderr.replace(/\n+$/, '')) + (r.stderrCut ? '\n…' : '');
-  box.append(fineLi(r.stderrCut ? `jq stderr (debug, stderr) — the first ${r.stderr.length.toLocaleString()} of ${r.stderrCut.toLocaleString()} characters:` : 'jq stderr (debug, stderr):'), pre.parentNode);
+  box.append(fineLi(r.stderrCut ? `jq stderr (debug, stderr) — the first ${r.stderr.length.toLocaleString('en-US')} of ${r.stderrCut.toLocaleString('en-US')} characters:` : 'jq stderr (debug, stderr):'), pre.parentNode);
 }
 // (a jq result's name: the document's, its own .jq not doubled -- ry.jq.jq.json after a second Replace; a pasted one's "document", as Download names it)
 const jqBase = () => docBase().replace(/\.jq$/i, '');
@@ -2675,7 +2678,7 @@ async function runDiff() {
   box.replaceChildren();
   // (its tree a guess, as this document's is refused: "~ $.b: 2 → null" was in neither)
   if (!r.otherOk) { box.append(errLi(`the second document has a problem${r.otherWhy ? ' — ' + cutText(r.otherWhy, 200) : ''}; fix it before diffing (its tree is a guess at what was meant)`)); announce(box.lastChild.textContent); return; }
-  box.append(fineLi(r.more ? `more than ${r.changes.length.toLocaleString()} changes (the first ${r.changes.length.toLocaleString()} found)` : `${r.changes.length.toLocaleString()} change${r.changes.length === 1 ? '' : 's'}`));
+  box.append(fineLi(r.more ? `more than ${r.changes.length.toLocaleString('en-US')} changes (the first ${r.changes.length.toLocaleString('en-US')} found)` : `${r.changes.length.toLocaleString('en-US')} change${r.changes.length === 1 ? '' : 's'}`));
   // (its caveats with it: "0 changes" was heard for null against .inf, the note that made it so only shown)
   // (no brackets read out; and the second document's caveat as general as its cause -- an alias or a map key was heard as ".inf … compared as null")
   // (the count and every note said once they are in -- the first 300 listed, a repeated key, arrays by position were shown only)
@@ -2904,7 +2907,7 @@ function hideTell(msg) { const el = $('tell'); if (el.textContent === msg) el.hi
 // (in the reader's own digits, as the counts beside it: "67.0 KB · ١٢٬٥٢٠
 // nodes" mixed two digit systems in one line under ar-EG)
 const ONE_PLACE = { minimumFractionDigits: 1, maximumFractionDigits: 1 };
-function fmtBytes(n) { return n < 1024 ? n.toLocaleString() + ' B' : n < 1048525 ? /* (not "1,024.0 KB": that is 1.0 MB) */ (Math.round(n / 102.4) / 10).toLocaleString(undefined, ONE_PLACE) + ' KB' : (Math.round(n / 104857.6) / 10).toLocaleString(undefined, ONE_PLACE) + ' MB'; }
+function fmtBytes(n) { return n < 1024 ? n.toLocaleString('en-US') + ' B' : n < 1048525 ? /* (not "1,024.0 KB": that is 1.0 MB) */ (Math.round(n / 102.4) / 10).toLocaleString(undefined, ONE_PLACE) + ' KB' : (Math.round(n / 104857.6) / 10).toLocaleString(undefined, ONE_PLACE) + ' MB'; }
 
 // -- wiring ----------------------------------------------------------------
 $('open').addEventListener('click', () => $('file').click());
@@ -3360,7 +3363,7 @@ addEventListener('beforeprint', () => {
   // the rest of the line backwards, "USD 0001" as 1000 -- the paper said another thing)
   const cut = PRINT_MAX - (t.length > PRINT_MAX && /[\ud800-\udbff]/.test(t[PRINT_MAX - 1]) ? 1 : 0); // (not half an emoji)
   const p = (t.length > PRINT_MAX ? t.slice(0, cut) : t).replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
-  $('printdoc').textContent = t.length > PRINT_MAX ? p + `\n\n… (the first ${chars(t, cut).toLocaleString()} of ${chars(t, t.length).toLocaleString()} characters printed — Download for the whole document)` : p;
+  $('printdoc').textContent = t.length > PRINT_MAX ? p + `\n\n… (the first ${chars(t, cut).toLocaleString('en-US')} of ${chars(t, t.length).toLocaleString('en-US')} characters printed — Download for the whole document)` : p;
   document.documentElement.classList.add('printing-doc');
 });
 addEventListener('afterprint', () => { document.documentElement.classList.remove('printing-doc'); $('printdoc').textContent = ''; });

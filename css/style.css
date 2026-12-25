@@ -322,8 +322,8 @@ button.selpath:hover { text-decoration: underline; }
 /* M2: insight panel */
 .insightbody { padding: 10px 12px; overflow: auto; min-height: 0; flex: 1 1 auto; }
 .insight-sec { margin-bottom: 14px; overflow-wrap: anywhere; } /* (a 100,000-character value with no space ran off the panel's side) */
-.insight-sec h3 .asis { text-transform: none; letter-spacing: normal; } /* (a key as written) */
-.insight-sec h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 6px; }
+.insight-sec h3 .asis { font-variant-caps: normal; letter-spacing: normal; } /* (a key as written) */
+.insight-sec h3 { font-size: 13px; font-variant-caps: all-small-caps; /* (not uppercase: a screen reader was given "RELATED VALUES") */ letter-spacing: .04em; color: var(--muted); margin: 0 0 6px; }
 .insight-schema { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; background: var(--pane); border: 1px solid var(--line); border-radius: 6px; padding: 8px; overflow: auto; max-height: 240px; white-space: pre; margin: 0; }
 .preview { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .swatch { width: 24px; height: 24px; border-radius: 4px; border: 1px solid var(--line); display: inline-block; forced-color-adjust: none; } /* (its colour is the content: forced colours made it white) */
@@ -412,3 +412,5 @@ button.selpath:hover { text-decoration: underline; }
   html:not(.printing-doc) :is(header.toolbar, button, input, textarea, select) { display: none !important; } /* (no document: the bar, the paste box and buttons printed) */
   html.printing-doc #printdoc { display: block; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 9pt/1.35 ui-monospace, Menlo, Consolas, monospace; color: #000; }
 }
+
+#insightbody.insight-stale { opacity: .55; } /* (an edit made: the values are of the text before, until read again) */

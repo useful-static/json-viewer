@@ -213,9 +213,9 @@ export function createGraph(container, opts = {}) {
       const tip = document.createElementNS('http://www.w3.org/2000/svg', 'title');
       // (its type said: "s: 1" and "n: 1" were one to a reader; children not drawn said)
       const drawn = (children.get(n.id) || []).length, hidden = (n.type === 'object' || n.type === 'array') ? n.size - drawn : 0;
-      tip.textContent = (n.preview !== undefined ? `${tipCut(label)}: ${tipCut(n.type === 'string' ? shownStr(n.preview) : String(n.preview))} (${n.type})` : `${tipCut(label)}${size}`) + (hidden > 0 ? ` — ${hidden.toLocaleString()} not drawn` : '');
+      tip.textContent = (n.preview !== undefined ? `${tipCut(label)}: ${tipCut(n.type === 'string' ? shownStr(n.preview) : String(n.preview))} (${n.type})` : `${tipCut(label)}${size}`) + (hidden > 0 ? ` — ${hidden.toLocaleString('en-US')} not drawn` : '');
       g.append(rect, text, tip);
-      if (hidden > 0) { const more = document.createElementNS('http://www.w3.org/2000/svg', 'text'); more.setAttribute('class', 'graph-more'); more.setAttribute('x', NODE_W + 4); more.setAttribute('y', 6); /* (above the links' line at mid-height: struck through at 17) */ more.textContent = `+${hidden.toLocaleString()}`; g.append(more); }
+      if (hidden > 0) { const more = document.createElementNS('http://www.w3.org/2000/svg', 'text'); more.setAttribute('class', 'graph-more'); more.setAttribute('x', NODE_W + 4); more.setAttribute('y', 6); /* (above the links' line at mid-height: struck through at 17) */ more.textContent = `+${hidden.toLocaleString('en-US')}`; g.append(more); }
       g.dataset.parts = pk(n.parts); byParts.set(g.dataset.parts, g);
       if (hidden > 0 && (children.get(n.id) || []).filter((c) => (byId.get(c).pos ?? SEL_KIDS) < SEL_KIDS).length < Math.min(n.size, SEL_KIDS)) g.dataset.kids = '0'; // (its first members, not as many: m0..m10 and m15 left m11 out) // (fewer than a selection draws -- only the child it was reached from: "+2" stayed)
       g.setAttribute('aria-level', String(n.parts.length + 1)); // (the document's level: deep, the graph starts at an ancestor, and its first node said 1)

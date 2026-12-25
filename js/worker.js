@@ -201,7 +201,7 @@ async function fetchBytes(url) {
       arm();
       const now = Date.now();
       while (marks.length > 1 && now - marks[1][0] >= 60000) marks.shift();
-      if (now - t0 > 60000 && now - marks[0][0] >= 60000 && total - marks[0][1] < 4096) { slow = `the server is sending too slowly (${(total - marks[0][1]).toLocaleString()} bytes in the last minute)`; reader.cancel().catch(() => {}); ac.abort(); throw new Error(slow); }
+      if (now - t0 > 60000 && now - marks[0][0] >= 60000 && total - marks[0][1] < 4096) { slow = `the server is sending too slowly (${(total - marks[0][1]).toLocaleString('en-US')} bytes in the last minute)`; reader.cancel().catch(() => {}); ac.abort(); throw new Error(slow); }
       marks.push([now, total]);
       let got;
       try { got = await reader.read(); } catch (err) {
@@ -211,7 +211,7 @@ async function fetchBytes(url) {
         if (!enc && !total && !ac.signal.aborted && err && err.name === 'TypeError' && new URL(res.url || url).origin !== self.location.origin) throw refuse('what the server sent could not be read as it began — the connection dropped, or its gzip or br compression is broken (the server does not let the page see which it used)');
         if (enc && enc !== 'identity' && !total && !ac.signal.aborted && err && err.name === 'TypeError') throw refuse(`the server's ${enc} compression is broken — the browser could not unpack what it sent`); // (at the start only: a connection dropped midway is that, not the compression)
         // (cut off partway: "network error" said nothing of the part that came)
-        if (total && !ac.signal.aborted && err && err.name === 'TypeError') { const len = +res.headers.get('Content-Length'); throw refuse(`the connection dropped partway — ${total.toLocaleString()} byte${total === 1 ? '' : 's'}${len > total && !(res.headers.get('Content-Encoding') || '').trim() && (res.headers.has('Content-Encoding') || new URL(res.url || url).origin === self.location.origin) ? ` of ${len.toLocaleString()}` : ''} came, then it closed: try again`); }
+        if (total && !ac.signal.aborted && err && err.name === 'TypeError') { const len = +res.headers.get('Content-Length'); throw refuse(`the connection dropped partway — ${total.toLocaleString('en-US')} byte${total === 1 ? '' : 's'}${len > total && !(res.headers.get('Content-Encoding') || '').trim() && (res.headers.has('Content-Encoding') || new URL(res.url || url).origin === self.location.origin) ? ` of ${len.toLocaleString('en-US')}` : ''} came, then it closed: try again`); }
         throw err;
       }
       const { done, value } = got;

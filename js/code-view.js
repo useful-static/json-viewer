@@ -419,7 +419,7 @@ export function createCode(container, opts = {}) {
       // (no name of its own: "line N" hid the line's text; its gutter says the number)
       el.setAttribute('aria-selected', String(i === cursorLine));
       el.setAttribute('aria-setsize', String(lineCount)); el.setAttribute('aria-posinset', String(i + 1)); // (41 rows in the page of 400,002: "of 41" without these)
-      const probs0 = errorLines.has(i) ? errorLines.get(i) : null, probs = probs0 && (probs0.length > 20 ? [...probs0.filter((p) => /^error/.test(p)), ...probs0.filter((p) => !/^error/.test(p))] : probs0), shown = probs && (probs.length > 20 ? /* (errors first: 24 warnings named, the 2 errors in "and 6 more") */ [...probs.slice(0, 20), `and ${(probs.length - 20).toLocaleString()} more`] : probs); // (10,000 on one line: a 76,785-character description)
+      const probs0 = errorLines.has(i) ? errorLines.get(i) : null, probs = probs0 && (probs0.length > 20 ? [...probs0.filter((p) => /^error/.test(p)), ...probs0.filter((p) => !/^error/.test(p))] : probs0), shown = probs && (probs.length > 20 ? /* (errors first: 24 warnings named, the 2 errors in "and 6 more") */ [...probs.slice(0, 20), `and ${(probs.length - 20).toLocaleString('en-US')} more`] : probs); // (10,000 on one line: a 76,785-character description)
       if (probs) el.setAttribute('aria-description', 'problem: ' + shown.join('; ')); // (the gutter's title alone: no reader nor key reached it)
       if (i === cursorLine) { el.setAttribute('aria-current', 'true'); container.setAttribute('aria-activedescendant', el.id); }
       const gut = document.createElement('span');
@@ -436,7 +436,7 @@ export function createCode(container, opts = {}) {
         const more = document.createElement('span');
         more.className = 'code-more';
         // (Format's advice where the rest holds more than one value: one long string -- 50 MB of it -- Format does not split; a MB looked at)
-        more.textContent = ` … +${(line.length - LINE_CAP).toLocaleString()} more characters` + (splitHelps(line) ? (opts.splitAdvice ? opts.splitAdvice() : ' (Format splits it into lines)') : '');
+        more.textContent = ` … +${(line.length - LINE_CAP).toLocaleString('en-US')} more characters` + (splitHelps(line) ? (opts.splitAdvice ? opts.splitAdvice() : ' (Format splits it into lines)') : '');
         code.append(more);
       }
       el.addEventListener('click', (ev) => {
