@@ -165,7 +165,7 @@ export function jsonishFixes(text, hashes = false) {
       // and a space: not a cut holding JSON's shape -- a ", or ": or a " and a closer -- that is a stray quote's string,
       // "it"s 5 # y z", "b": [1, 2]} lost "b"; a comment's own quotes, "# the \"a\" field", are words)
       const line = b < 0 || p === '\n' || p === '\r', cut = text.slice(i, e);
-      const ok = line || ('[{,'.includes(p) ? !(e === len && /[\]}]\s*$/.test(cut)) : b < i - 1 && (hashes === 2 || !/"\s*[,:\]}]/.test(cut))); // (hashes 2: when that will not repair, those too -- "# was \"a\", now \"b\"" is a comment's)
+      const ok = line || ('[{,'.includes(p) ? !(e === len && /[\]}]\s*$/.test(cut)) : b < i - 1 && (hashes === 2 ? !/"\s*:/.test(cut) : !/"\s*[,:\]}]/.test(cut) && (cut.split('"').length - 1) % 2 === 0)); // (an odd number of ": a stray quote's string, its closer on the next line -- "a" # b"\n}; hashes 2, when that will not repair: those too but a ": -- "# was \"a\", now \"b\"" is a comment's, "# inch\", \"w\": 60" a key lost)
       // (a closer at the text's end only: "# TODO: fix [3]" is a comment)
       if (after && ok) { put(i, e, ''); hash++; i = e; continue; }
     }
@@ -233,8 +233,10 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     const run = (t0) => {
       let f = jsonishFixes(t0, true); if (f.hash && !/^(?:\s|\/\/[^\n]*|\/\*[^]*?\*\/)*(?:[[{"\d-]|true\b|false\b|null\b)/.test(f.text.replace(/^\ufeff/, ''))) f = jsonishFixes(t0);
       if (f.changed) { try { return [...run1(f.text), f]; } catch { /* the text as it was */ } }
-      if (f.hash) { const g = jsonishFixes(t0, 2); if (g.hash > f.hash) { try { return [...run1(g.text), g]; } catch { /* the text as it was */ } } }
-      return [...run1(t0), null];
+      const bold = () => { const g = jsonishFixes(t0, 2); if (g.hash > f.hash) { try { return [...run1(g.text), g]; } catch { /* the text as it was */ } } return null; };
+      if (f.hash) { const r = bold(); if (r) return r; }
+      // (no comment taken out carefully: the text as it was first -- "\"a\" # b\"" is a stray quote's -- then those comments, last: "[1, 2] # x \"y")
+      try { return [...run1(t0), null]; } catch (err) { if (!f.hash) { const r = bold(); if (r) return r; } throw err; }
     };
     const run1 = (t0) => { const hx = hexToDecimal(t0); if (hx.n) { try { const [o, d] = repairSideBySide(jsonrepair, hx.text); return [o, d, hx.n]; } catch { /* the text as it was */ } } const [o, d] = repairSideBySide(jsonrepair, t0); return [o, d, 0]; };
     // (taken out first, as before: tried as it was, the repairer kept each as a value's -- [1,\ufeff2] became [1,"\ufeff2"], two documents joined three -- and a failing text was repaired twice. Not when nothing else is left)

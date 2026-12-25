@@ -42,7 +42,8 @@ const quoted = (k, strict) => {
   // shownKey to show the same way: the header said "a\u202eb" over a cell's a<U+202E>b)
   const one = new RegExp(re.source, re.flags.replace('g', '')), hid = new RegExp(HIDDEN.source, HIDDEN.flags.replace('g', ''));
   // (look-alikes told apart -- strict -- a line break as its escape: "a\rb" and "a\nb" were both a⏎b)
-  return '"' + [...k].map((ch) => (/[\n\r\t]/.test(ch) ? (strict ? null : ch) : hid.test(ch) ? ch : null) ?? ( ch === '"' || ch === '\\' ? '\\' + ch : one.test(ch) ? ch.split('').map((u) => SHORT[u] || '\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join('') : ch)).join('') + '"';
+  const nfd = strict && k.normalize('NFC') !== k; // (and a character composing otherwise -- "\u0958" is "\u0915\u093c" composed: alike, unmarked)
+  return '"' + [...k].map((ch) => (/[\n\r\t]/.test(ch) ? (strict ? null : ch) : hid.test(ch) ? ch : null) ?? ( ch === '"' || ch === '\\' ? '\\' + ch : one.test(ch) || (nfd && ch.normalize('NFC') !== ch) ? ch.split('').map((u) => SHORT[u] || '\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join('') : ch)).join('') + '"';
 };
 const shownKey = (k0, strict) => ((k) => (k.length > 200 ? cutText(String(k), 200) + '…' : String(k)).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>'))(quoted(String(k0), strict));
 const NOT_ARRAY = 'Not an array. Select an array (in the tree or the code) to see it as a table.';
@@ -212,7 +213,7 @@ export function createTable(container, opts = {}) {
     } }
     if (!grew) return;
     // (the cursor's cell in view stays so: PageDown into wider rows left it past the right edge)
-    const seen = cur.r >= 0 && colX && colX.length > cur.c + 1 && colX[cur.c] >= body.scrollLeft && colX[cur.c + 1] <= body.scrollLeft + body.clientWidth;
+    const seen = cur.r >= first && cur.r < last && colX && colX.length > cur.c + 1 && colX[cur.c] >= body.scrollLeft && colX[cur.c + 1] <= body.scrollLeft + body.clientWidth;
     applyWidths();
     if (seen) showCol(cur.c);
   }
@@ -371,7 +372,8 @@ export function createTable(container, opts = {}) {
     // (setTarget starts it over at the top)
     refresh(p) {
       if (JSON.stringify(p) !== JSON.stringify(parts)) { this.setTarget(p); return; }
-      generation++; cache.clear(); template = ''; colW = null; // (sized again: an edit's narrower values kept the old text's widths, 320 px for "b")
+      generation++; cache.clear(); if (body.scrollLeft === 0) { template = ''; colW = null; } // (scrolled sideways: kept -- sized again, the columns in view moved)
+      // (sized again: an edit's narrower values kept the old text's widths, 320 px for "b")
       fetchWindow(Math.floor(tall.top() / ROW_H / WINDOW) * WINDOW);
     },
     clear() { guess.hidden = true; cur = { r: -1, c: 0 }; generation++; parts = []; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; colW = null; note.hidden = true; container.setAttribute('role', 'grid'); head.replaceChildren(); layer.replaceChildren(); tall.size(0); },

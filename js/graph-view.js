@@ -263,7 +263,8 @@ export function createGraph(container, opts = {}) {
     const g = selKey && byParts.get(selKey);
     if (!g) return false;
     // (the one Tab stop with it: a node chosen from Search, Diff or Validate, then Shift+Tab, focused the root, the view scrolled away)
-    if (!g.contains(document.activeElement) && !svg.contains(document.activeElement)) { for (const x of svg.querySelectorAll('[tabindex="0"]')) x.setAttribute('tabindex', '-1'); g.setAttribute('tabindex', '0'); }
+    // (a click too: the focus was in the graph, the stop left on the root)
+    if (g.getAttribute('tabindex') !== '0') { for (const x of svg.querySelectorAll('[tabindex="0"]')) x.setAttribute('tabindex', '-1'); g.setAttribute('tabindex', '0'); }
     g.classList.add('selected'); g.setAttribute('aria-selected', 'true'); reveal(g); selShown = seen();
     return g.dataset.kids !== '0'; // (drawn without its first members: false, drawn again with them)
   }

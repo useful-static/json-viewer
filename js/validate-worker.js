@@ -106,7 +106,21 @@ function sameResource(base, id) {
 // subschema, capped. properties, items and the like move to other places:
 // a layered schema of 280 $defs was no fan-out, and was counted one.
 const FANOUT_CAP = 1e6;
-const MAX_ERRORS = 100000; // (the validator stops past it: memory, not a verdict -- one is enough to say invalid)
+// (the code between string literals rewritten, each literal -- " ' or ` -- kept as it is)
+function outsideStrings(src, f) {
+  let out = '', i = 0, from = 0; const n = src.length;
+  while (i < n) {
+    const c = src[i];
+    if (c === '"' || c === "'" || c === '`') {
+      out += f(src.slice(from, i)); let j = i + 1;
+      while (j < n && src[j] !== c) { if (src[j] === '\\') j++; j++; }
+      out += src.slice(i, j + 1); i = from = j + 1; continue;
+    }
+    i++;
+  }
+  return out + f(src.slice(from));
+}
+const MAX_ERRORS = 100000, VERDICT_ERRORS = 1000000; // (the validator stops past it: memory, not a verdict -- one is enough to say invalid)
 export function refFanout(schema, cap = FANOUT_CAP) {
   const resOf = new Map(reachable(schema)), memo = new Map(), busy = new Set();
   const size = (o, res) => {
@@ -198,24 +212,30 @@ export async function runValidate(schemaText, doc, ready) {
   // (errors capped where they are counted, in the validator's own code -- its code.process: a schema whose checks
   // multiply -- allOf [$ref, $ref] down 30 levels, or down the document's own depth through properties -- kept every
   // failing path's error, 2^30, and the tab died out of memory with the document; no count of the schema bounds it)
-  const capErrors = (src) => src.replace(/\berrors\+\+;/g, `errors++;if(errors>${MAX_ERRORS})throw {jpCap:vErrors};`).replace(/\berrors = vErrors\.length;/g, `errors = vErrors.length;if(errors>${MAX_ERRORS})throw {jpCap:vErrors};`);
-  const ajv = new Ajv({ allErrors: true, strict: false, ownProperties: true, validateFormats: false, code: { process: capErrors } });
-  // (multipleOf exact, by the numbers' decimals: Ajv's multipleOfPrecision 12
-  // let 3.0000000000001 be a multiple of 1, and 1e308 of 0.123456789; its own
-  // remainder said 0.3 was no multiple of 0.1)
-  ajv.removeKeyword('multipleOf');
-  // (a keyword of generated code, as Ajv's own: its errors pushed one by one
-  // with their number -- a function keyword's error list was concatenated
-  // per failure, the square of them; and one without, worded after, read the
-  // number at a schemaPath that is relative to a $ref's target: "of 5" for
-  // "of 3", "of undefined")
-  ajv.addKeyword({ keyword: 'multipleOf', type: 'number', schemaType: 'number',
-    error: { message: ({ schemaCode }) => str`must be multiple of ${schemaCode}`, params: ({ schemaCode }) => _`{multipleOf: ${schemaCode}}` },
-    code(cxt) { const f = cxt.gen.scopeValue('func', { ref: multipleOfExact }); cxt.fail(_`!${f}(${cxt.data}, ${cxt.schemaCode})`); } });
-  // (draft 2019-09's and draft-07's words, which 2020-12 has not: not read,
-  // and said as not keywords -- "dependencies" made {"a":1} invalid while
-  // 2020-12 calls it dependentRequired; "$recursiveRef" ran out of stack)
-  for (const k of ['dependencies', '$recursiveRef', '$recursiveAnchor']) { try { ajv.removeKeyword(k); } catch { /* (not one of this build's) */ } }
+  // (the generated statements only -- outside its string literals: a key "errors++;" was rewritten with them, its verdict changed)
+  const capErrors = (cap) => (src) => outsideStrings(src, (code) => code.replace(/\berrors\+\+;/g, `errors++;if(errors>${cap})throw {jpCap:vErrors};`).replace(/\berrors = vErrors\.length;/g, `errors = vErrors.length;if(errors>${cap})throw {jpCap:vErrors};`));
+  // (two of them alike but for allErrors: the second, the first error only, gives a capped run its verdict)
+  const makeAjv = (allErrors, cap) => {
+    const ajv = new Ajv({ allErrors, strict: false, ownProperties: true, validateFormats: false, code: { process: capErrors(cap) } });
+    // (multipleOf exact, by the numbers' decimals: Ajv's multipleOfPrecision 12
+    // let 3.0000000000001 be a multiple of 1, and 1e308 of 0.123456789; its own
+    // remainder said 0.3 was no multiple of 0.1)
+    ajv.removeKeyword('multipleOf');
+    // (a keyword of generated code, as Ajv's own: its errors pushed one by one
+    // with their number -- a function keyword's error list was concatenated
+    // per failure, the square of them; and one without, worded after, read the
+    // number at a schemaPath that is relative to a $ref's target: "of 5" for
+    // "of 3", "of undefined")
+    ajv.addKeyword({ keyword: 'multipleOf', type: 'number', schemaType: 'number',
+      error: { message: ({ schemaCode }) => str`must be multiple of ${schemaCode}`, params: ({ schemaCode }) => _`{multipleOf: ${schemaCode}}` },
+      code(cxt) { const f = cxt.gen.scopeValue('func', { ref: multipleOfExact }); cxt.fail(_`!${f}(${cxt.data}, ${cxt.schemaCode})`); } });
+    // (draft 2019-09's and draft-07's words, which 2020-12 has not: not read,
+    // and said as not keywords -- "dependencies" made {"a":1} invalid while
+    // 2020-12 calls it dependentRequired; "$recursiveRef" ran out of stack)
+    for (const k of ['dependencies', '$recursiveRef', '$recursiveAnchor']) { try { ajv.removeKeyword(k); } catch { /* (not one of this build's) */ } }
+    return ajv;
+  };
+  const ajv = makeAjv(true, MAX_ERRORS);
   let schema;
   // (comments, as a .jsonc or a schema.json headed "// see …" has them: read past -- dropped, it was refused as "not JSON")
   try { schema = JSON.parse(schemaText); } catch (err) { const s2 = noComments(schemaText); try { if (s2 === schemaText) throw err; schema = JSON.parse(s2); } catch { throw new Error('the schema is not JSON: ' + err.message + (!/^\s*[[{]/.test(schemaText) && /^[ \t]*[\w"'-][^:\n]*:(\s|$)/m.test(schemaText) ? ' — it looks like YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first' : '')); } } /* (a pasted YAML schema said as one, as a dropped .yaml file is) */ // (said as the schema's: it read as the document's)
@@ -230,6 +250,8 @@ export async function runValidate(schemaText, doc, ready) {
     // (the items hint only where items is an array: said of every draft-07 schema)
     throw new Error(`this schema is ${name}: the validator here reads JSON Schema draft 2020-12 only — change its "$schema", and what differs${schemaHas(schema, (o) => Array.isArray(o.items)) ? ' (items as an array is prefixItems now)' : ''}`);
   }
+  // ("$async": the validator answers with a promise -- read as no verdict, "valid" {} -- not one this page checks)
+  if (schema && typeof schema === 'object' && schema.$async === true) throw new Error('the schema is "$async": its checks run as promises, which this page does not wait on — remove "$async" to check it here');
   let validateFn;
   // (a schema whose $refs fan out -- 30 levels of allOf [$ref next, $ref next], 1.3 KB -- checks a place 2^30 times, and
   // every failing path keeps its error: the tab ran out of memory and died with the document. The first error only
@@ -276,13 +298,20 @@ export async function runValidate(schemaText, doc, ready) {
   }
   if (ready) ready();
   // (no $ref in it: not a loop -- 50,000 properties on a flat document were said as one, or as the document's depth)
-  let valid, capped = null; try { valid = validateFn(doc); } catch (err) { if (!(err && Array.isArray(err.jpCap))) { if (err instanceof RangeError && /call stack/i.test(err.message)) { const loop = refLoop(schema); if (loop) throw new Error(`the schema's "$ref" leads back to itself with nothing between (${loop}): it cannot be checked`); } if (err instanceof RangeError && /call stack/i.test(err.message) && !hasRef(schema)) throw new Error(depthOf(doc) < 1000 ? 'the schema is too large for the validator here (it ran out of stack checking it)' : 'the document nests too deeply for the validator here (it ran out of stack)'); if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the validator ran out of stack on this document — the schema refers to itself without end (a $ref to itself, with nothing to stop it), or the document nests too deeply for it' + recNote(schema)); throw err; } valid = false; capped = err.jpCap; } // ("Maximum call stack size exceeded" alone)
-  const all = capped || validateFn.errors || [];
+  let valid, capped = null; try { valid = validateFn(doc); } catch (err) { if (!(err && Array.isArray(err.jpCap))) { if (err instanceof RangeError && /call stack/i.test(err.message)) { const loop = refLoop(schema); if (loop) throw new Error(`the schema's "$ref" leads back to itself with nothing between (${loop}): it cannot be checked`); } if (err instanceof RangeError && /call stack/i.test(err.message) && !hasRef(schema)) throw new Error(depthOf(doc) < 1000 ? 'the schema is too large for the validator here (it ran out of stack checking it)' : 'the document nests too deeply for the validator here (it ran out of stack)'); if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the validator ran out of stack on this document — the schema refers to itself without end (a $ref to itself, with nothing to stop it), or the document nests too deeply for it' + recNote(schema)); throw err; } capped = err.jpCap; } // ("Maximum call stack size exceeded" alone)
+  // (past the cap: the errors counted then include branches' -- anyOf, contains -- that a match drops: a valid document was
+  // said invalid. Its verdict from the first error only; the errors listed are that run's, said as more)
+  let unchecked = false;
+  if (capped) {
+    const one = makeAjv(false, VERDICT_ERRORS); // (contains counts each item that fails it until one matches: 100,001 numbers then "x" was not checked)
+    try { const f = one.compile(schema); valid = f(doc); capped = valid ? null : (f.errors || []); } catch (err) { if (err && Array.isArray(err.jpCap)) { unchecked = true; valid = false; capped = []; } else throw err; }
+  }
+  const all = valid ? [] : capped || validateFn.errors || []; // (a capped run found valid: no errors -- its branches' were dropped)
   const unknown = unknownKeywords(schema);
   // (what this validator reads wrong, said beside its verdict -- by the schema's keywords, not its text: a description reading "contains" flagged it)
   const dyn = subschemas(schema, false, (o) => typeof o.$dynamicRef === 'string');
   const unevC = subschemas(schema, false, (o) => Object.hasOwn(o, 'unevaluatedItems') && subschemas(o, false, (x) => Object.hasOwn(x, 'contains')));
-  return { capped: !!capped, dyn, unevC, valid, errors: shownErrors(all, doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
+  return { capped: !!capped, unchecked, dyn, unevC, valid, errors: shownErrors(all, doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
 }
 
 // (a local $ref chain that comes back to where it began, nothing between: "#/$defs/a → #/$defs/a")

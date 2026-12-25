@@ -774,7 +774,7 @@ async function validate(schemaText, ag) {
   let inexact = false;
   // (digits in a string are no number)
   try { const t = compact ? flat() : null; inexact = t != null && /\d{16}/.test(t) && !!matchOutsideStrings(t, LONG_NUMBER_G); } catch { /* (no text at hand: not said) */ }
-  return { valid: r.valid, errors, total: r.total, inexact, formats: r.formats, proto: r.proto, unknown: r.unknown, unknownMore: r.unknownMore, dyn: r.dyn, unevC: r.unevC }; // (each note's flag passed on: dyn and unevC were made and dropped here)
+  return { valid: r.valid, errors, total: r.total, inexact, formats: r.formats, proto: r.proto, unknown: r.unknown, unknownMore: r.unknownMore, dyn: r.dyn, unevC: r.unevC, capped: r.capped, unchecked: r.unchecked }; // (each note's flag passed on: dyn and unevC were made and dropped here)
 }
 
 // One message at a time, in order: a command waiting on something (a file's
