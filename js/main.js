@@ -2360,7 +2360,7 @@ function doUndo() { if (code && code.undo) { if (!code.undo() && !undoPast()) un
 // editor keeps 100 steps; past them Undo did nothing, unsaid, the original out of reach)
 const undoPast = () => (preRepair ? (undoRepair(), true) : false);
 function undoEnd() { const t = currentText(); const say = (m) => { if ($('tell').hidden || $('tell').textContent !== m) tell(m); }; /* (once while shown: Ctrl+Z held said it 15 times) */ if (state.orig != null && t != null && t !== state.orig && !sameButCR(t, state.orig)) say('nothing older to undo — the editor’s history starts at its last Edit, Back or reload, and keeps 100 steps; the document as opened is past it (open the file again for it)'); else say('nothing to undo'); return true; } /* (Done then Edit, Back: a new editor -- "100 steps" alone blamed the cap for one edit) (nothing changed: the button did nothing, unsaid) */
-function doRedo() { if (code && code.redo && code.redo()) { repairUndone = false; return; } if (repairUndone) { repairUndone = false; tell('Redo cannot bring back a Repair or Replace that was undone — run it again'); } else tell('nothing to redo'); } // (the button pressed with nothing undone: it did nothing, unsaid)
+function doRedo() { if (code && code.redo && code.redo()) { repairUndone = false; return; } if (repairUndone) { repairUndone = false; tell('Redo cannot bring back a Repair or Replace that was undone — run it again'); } else if ($('tell').hidden || $('tell').textContent !== 'nothing to redo') tell('nothing to redo'); } /* (once while shown, as undoEnd: Ctrl+Y held said it 7 times) */ // (the button pressed with nothing undone: it did nothing, unsaid)
 // (read-only, a repair's original is kept: Ctrl+Z puts it back -- a repair
 // can guess wrong, and the read-only view has no undo of its own)
 let preRepair = null;
@@ -2490,8 +2490,9 @@ function undoRepair() {
   if (p) typedDoc = false;
   // (said: 30 MB put back in silence, the "formatted" message still up)
   if (p) navLoad = true; // (in this entry: an Undo is no new page -- it pushed one, Back then showed the change undone)
-  // (in the editor the text as opened stays it -- a Replace there kept it, its Undo made the typed text it: "nothing to undo" then, the opened text past reach)
-  const keep = p && code && code.isEditor ? { orig: state.orig, seq: origSeq } : null;
+  // (the text as opened as it was before the Replace -- its Undo made the typed text it: "nothing to undo", the opened text past reach;
+  // the one after the Replace kept instead said "past it" with the opened text back)
+  const keep = p && p.orig !== undefined ? { orig: p.orig, seq: p.origSeq } : null;
   if (p) Promise.resolve(loadText(p.text, { inPlace: true, name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml', bom: p.bom, parts: state.selectedPath !== null ? state.selectedParts : undefined })).then((ok) => { if (ok && keep) { state.orig = keep.orig; origSeq = keep.seq; } if (ok) { repairUndone = true; if (p.unsaved) typedDoc = true; tell('undone — the document as it was before'); } }); // (a YAML document back as YAML)
   return !!p;
 }
@@ -2649,7 +2650,7 @@ async function runJq(retried = null) {
   // without an exponent too -- 0.00000001 came out 1E-8, unsaid)
   let bigEx = false;
   { const strip = (s) => s.slice(0, 1 << 20).replace(/"(?:[^"\\]|\\.)*"/g, '""'), NUM = /-?(?<![\w.])\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
-    const outEx = raw ? (text.slice(0, 1 << 20).match(/^-?\d+(?:\.\d+)?[eE][+-]\d+$/gm) || []) /* (e too: a computed one, jq writes lower) */ : (strip(text).match(/-?(?<![\w.])\d+(?:\.\d+)?[eE][+-]?\d+/g) || []);
+    const outEx = raw ? (text.slice(0, 1 << 20).match(/^-?\d+(?:\.\d+)?E[+-]\d+$/gm) || []) /* (E only: raw, a string "1e+20" is the line a computed 1e+20 is -- noted wrongly; a computed one in raw unsaid) */ : (strip(text).match(/-?(?<![\w.])\d+(?:\.\d+)?[eE][+-]?\d+/g) || []);
     if (outEx.length) { const srcNums = strip(ranOn || '').match(NUM) || [], spelt = new Set(srcNums), vals = new Set(srcNums.map(Number)); const re = outEx.slice(0, 2000).filter((x) => !spelt.has(x) && vals.has(Number(x)));
       // (from 2^53 up, the value may be one jq computed and rounded onto the document's: [100000000000000000] .[0]+1 printed 1e+17, "the same values".
       // jq 1.7 writes a document's own number as its literal, E upper -- 1E+20 --, and one it computed in doubles e lower: those only)
@@ -2694,7 +2695,7 @@ async function runJq(retried = null) {
     // (typed into since jq ran: the result is the old text's -- applied, the
     // typing went, silently)
     if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { tell('the document changed since — run it again'); return; }
-    const before = { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind, unsaved: docUnsaved() };
+    const before = { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind, unsaved: docUnsaved(), orig: state.orig, origSeq }; // (orig: the text as opened, before this load makes the result it -- its Undo puts it back)
     // (the document's name and line ends: saved as "jq result.json", LF, from a CRLF file; and the result is nowhere else -- leaving asks)
     const crlf = state.crlf && before.kind !== 'yaml', out = resultDocument(vals);
     // (named as a result: it kept "ryd.yaml" -- Download then saved ryd.json, a

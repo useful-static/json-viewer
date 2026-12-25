@@ -118,7 +118,7 @@ let T = '', N = 0, NLS = 0, NEXT = -1, DOC = -1;
 function note11(s, off) {
   // (by its first character first: y, n, o, a digit or a sign -- every scalar tested took 9% onto 19 MB)
   // (a digit first: only 0.., or one with _ : e E -- 123 and 1.5 are the same to both; D11 on each took 8% onto 20 MB)
-  if ((H11 < 0 || off < H11) && s.length < 48) { const c = s.charCodeAt(0); if (c === 48 ? s.length > 1 : c > 48 && c <= 57 ? MAYNUM11.test(s) : c === 43 || c === 45 || (s.length <= 3 && (c === 121 || c === 110 || c === 111 || c === 89 || c === 78 || c === 79)) /* (y yes on off n no: 3 letters at most -- "name", "nginx" not tested) */) { const d = differs11(s); if (d) { H11 = off; H11M = msg11(s, d); } } }
+  if ((H11 < 0 || off < H11) && s.length < 48) { const c = s.charCodeAt(0); if (c === 48 ? s.length > 1 : c > 48 && c <= 57 ? MAYNUM11.test(s)   : c === 43 || c === 45 || (c === 46 && s.length > 1) /* (.5e5) */ || (s.length <= 3 && (c === 121 || c === 110 || c === 111 || c === 89 || c === 78 || c === 79)) /* (y yes on off n no: 3 letters at most -- "name", "nginx" not tested) */) { const d = differs11(s); if (d) { H11 = off; H11M = msg11(s, d); } } }
 }
 function plain(s, key) {
   if (V11) return plain11(s, key);
@@ -156,12 +156,14 @@ let H11 = -1, H11M = '';
 const D11 = /^(?:[-+]?0[0-7_]+|0o[0-7]+|[-+]?0b[01_]+|[-+]?0x[0-9a-fA-F]*_[0-9a-fA-F_]*|[-+]?[0-9][0-9_]*_[0-9_]*(?:\.[0-9_]*)?|[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+(?:\.[0-9_]*)?)$/;
 // a plain scalar -> [as YAML 1.2 reads it, as YAML 1.1 does], or null: the same
 const MAYNUM11 = /[_:eE]/;
-// (PyYAML's 1.1: 08 and 09 a string -- no octal, no decimal with a 0 first --, and 1e5, 1.5e5, 1e+5: a float needs a "." and a signed exponent)
-const STR11 = /^[-+]?(?:0[0-9]*[89][0-9]*|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[eE][-+]?[0-9]+)$/;
+// (a number here PyYAML's 1.1 reads as a string: no int, no float of its resolver -- 08, 09, 1e5, 1.5e5, 1e+5, .5e5, -.5)
+const PY_INT = /^(?:[-+]?0b[0-1_]+|[-+]?0[0-7_]+|[-+]?(?:0|[1-9][0-9_]*)|[-+]?0x[0-9a-fA-F_]+|[-+]?[1-9][0-9_]*(?::[0-5]?[0-9])+)$/;
+const PY_FLOAT = /^(?:[-+]?(?:[0-9][0-9_]*)\.[0-9_]*(?:[eE][-+][0-9]+)?|\.[0-9][0-9_]*(?:[eE][-+][0-9]+)?|[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+\.[0-9_]*|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
 export function differs11(s) {
   const c = s.charCodeAt(0);
-  if (c <= 57 && STR11.test(s) && !/\.[0-9]*[eE][-+]/.test(s) && CORE_NUM.test(s)) return [String(Number(s)), JSON.stringify(s)];
-  if (c > 57) return TRUES.has(s) || FALSES.has(s) ? null : TRUE11.has(s) ? [JSON.stringify(s), 'true'] : FALSE11.has(s) ? [JSON.stringify(s), 'false'] : null;
+  if (c <= 57 && CORE_NUM.test(s) && !PY_INT.test(s) && !PY_FLOAT.test(s)) return [s[0] === '0' && s[1] === 'o' ? String(parseInt(s.slice(2), 8)) : String(Number(s)), JSON.stringify(s)];
+  // (y, n, Y, N: bools to the 1.1 spec and go-yaml, strings to PyYAML -- "read true" was wrong there; an answers: [y, n] noted)
+  if (c > 57) return s.length < 2 || TRUES.has(s) || FALSES.has(s) ? null : TRUE11.has(s) ? [JSON.stringify(s), 'true'] : FALSE11.has(s) ? [JSON.stringify(s), 'false'] : null;
   if (c < 43 || !D11.test(s)) return null;
   const b = s.replace(/^[-+]/, '').replace(/_/g, '');
   let v;

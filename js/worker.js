@@ -94,7 +94,7 @@ const ERR_CAP = 1000;
 // length as the text before it, often.
 // (a plain scalar YAML 1.1 may read otherwise, roughly: yes/no/on/off/y/n, 0644, 0o17, 0b1, 1_000, 22:30 -- before
 // the end of its line, a comment, a flow's end or a key's ":". A guess: the conversion says)
-const MAY11 = /(?:^|[:?-][ \t]+|[[{,][ \t]*)[-+]?(?:[yYnN]|[yY]es|YES|[nN]o|NO|[oO]n|ON|[oO]ff|OFF|0[0-7_]+|0[bo][0-9_]+|0x[0-9a-fA-F]*_[0-9a-fA-F_]*|[0-9][0-9_]*[_:][0-9_.:]*)[ \t]*(?:#|$|[,\]}]|:(?:[ \t]|$))/m;
+const MAY11 = /(?:^|[:?-][ \t]+|[[{,][ \t]*)[-+]?(?:[yYnN]|[yY]es|YES|[nN]o|NO|[oO]n|ON|[oO]ff|OFF|0[0-9_]+|0[bo][0-9_]+|0x[0-9a-fA-F]*_[0-9a-fA-F_]*|[0-9][0-9_]*[_:][0-9_.:]*|[0-9]*\.?[0-9]*[eE][-+]?[0-9]+|\.[0-9][0-9_]*)[ \t]*(?:#|$|[,\]}]|:(?:[ \t]|$))/m;
 let ver = 0;
 function send(msg, transfer) {
   if (msg && msg.root !== undefined) msg.ver = ++ver;
