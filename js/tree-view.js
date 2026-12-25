@@ -192,6 +192,8 @@ export function createTree(container, opts = {}) {
       if (typeof label === 'string') rtlOnly(key);
       const val = document.createElement('span'); val.className = 'tree-val t-' + (desc ? desc.type : 'pending'); val.textContent = desc && desc.type === 'string' ? showHidden(summary(desc)) : summary(desc); if (desc && desc.type === 'string') rtlOnly(val);
       el.append(toggle, key, val);
+      // (a value's type in words: "n 3" and "s \"3\"" were one to a reader, who skips quotes)
+      if (desc && ['string', 'number', 'boolean', 'null'].includes(desc.type)) { const w = document.createElement('span'); w.className = 'sr-only'; w.textContent = ', ' + desc.type; el.append(w); }
       // (a container's count in words to a reader: "beta {2}" was read "beta left brace 2 right brace")
       if (desc && (desc.type === 'object' || desc.type === 'array')) { val.setAttribute('aria-hidden', 'true'); const w = document.createElement('span'); w.className = 'sr-only'; const n = desc.size; w.textContent = desc.type === 'object' ? `, object, ${n.toLocaleString('en-US')} ${n === 1 ? 'key' : 'keys'}` : `, array, ${n.toLocaleString('en-US')} ${n === 1 ? 'item' : 'items'}`; el.append(w); }
       // a collapsed object says which one it is (its name, id...: hint.js)

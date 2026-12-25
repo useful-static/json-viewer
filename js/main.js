@@ -2045,7 +2045,19 @@ function showFrom(panel, parts) {
   Promise.resolve(picked).then((d) => { if (my !== showSeq) return; if (d == null) gone(); else close(); }, close);
 }
 // (a listbox only while it holds options: "✓ valid" or a failure alone in one was a listbox of nothing)
-function listRole(box) { box.setAttribute('role', box.querySelector('li[role="option"]') ? 'listbox' : 'list'); }
+function listRole(box) { box.setAttribute('role', box.querySelector('li[role="option"]') ? 'listbox' : 'list'); listSum(box); }
+// (a listbox holds options only: its count and notes -- "3 errors", "format is not checked" -- were text inside one.
+// Shown where they are; to a reader, hidden there and said once by a summary beside the list, its description)
+function listSum(box) {
+  const lb = box.getAttribute('role') === 'listbox';
+  const notes = [...box.children].filter((li) => li.tagName === 'LI' && li.classList.contains('sr-none') && li.getAttribute('role') !== 'alert');
+  for (const li of notes) { if (lb) li.setAttribute('aria-hidden', 'true'); else li.removeAttribute('aria-hidden'); }
+  let sum = document.getElementById(box.id + '-sum');
+  if (!sum) { sum = document.createElement('div'); sum.id = box.id + '-sum'; sum.className = 'sr-only'; box.before(sum); }
+  const t = lb ? notes.map((li) => li.textContent).join('. ') : '';
+  if (sum.textContent !== t) sum.textContent = t;
+  if (t) box.setAttribute('aria-describedby', sum.id); else box.removeAttribute('aria-describedby');
+}
 // (on every change of them: each exit setting it by hand missed some -- Diff against "{not json" left a listbox of one alert)
 for (const id of ['diffresults', 'validateerrors']) { const b = document.getElementById(id); if (b) new MutationObserver(() => { showSeq++; listRole(b); }).observe(b, { childList: true }); }
 function rovingRows(rows) {
@@ -2074,7 +2086,7 @@ function listKeys(input, list, { stale = () => false, refresh = null } = {}) {
     if (li) { if (!li.id) li.id = 'opt-' + (++listSeq); input.setAttribute('aria-activedescendant', li.id); li.scrollIntoView({ block: 'nearest' }); }
     else input.removeAttribute('aria-activedescendant');
   };
-  new MutationObserver(() => { const all = rows(); for (const r of all) { r.setAttribute('role', 'option'); r.tabIndex = -1; } /* (arrows from the box move here: 200 Tab stops) */ const role = list.getAttribute('role'); if (role === 'listbox' && list.children.length && !all.length) list.setAttribute('role', 'list'); else if (role === 'list' && all.length) list.setAttribute('role', 'listbox'); /* (a listbox of one alert -- "$[", 0 matches -- is no listbox; jq's "group", its run's mark, left alone) */ input.setAttribute('aria-expanded', String(all.length > 0)); mark(null); }).observe(list, { childList: true });
+  new MutationObserver(() => { const all = rows(); for (const r of all) { r.setAttribute('role', 'option'); r.tabIndex = -1; } /* (arrows from the box move here: 200 Tab stops) */ const role = list.getAttribute('role'); if (role === 'listbox' && list.children.length && !all.length) list.setAttribute('role', 'list'); else if (role === 'list' && all.length) list.setAttribute('role', 'listbox'); /* (a listbox of one alert -- "$[", 0 matches -- is no listbox; jq's "group", its run's mark, left alone) */ input.setAttribute('aria-expanded', String(all.length > 0)); mark(null);  listSum(list);}).observe(list, { childList: true });
   input.addEventListener('keydown', async (e) => {
     if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) return;
     // (a second Enter while the first waits: the same query, ignored -- it
@@ -2112,6 +2124,15 @@ function announce(t, { key = null, ms = 60 } = {}) {
 }
 // (an error in a panel's list: said by a screen reader as it comes)
 function errLi(t) { const li = fineLi(t); li.setAttribute('role', 'alert'); return li; }
+// (the field whose text the error is about: invalid, described by it, until it is typed in or the error goes)
+let invalidSeq = 0;
+function markInvalid(input, li) {
+  if (!li.id) li.id = 'err-' + (++invalidSeq);
+  input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', li.id);
+  const clear = () => { mo.disconnect(); input.removeEventListener('input', clear); if (input.getAttribute('aria-describedby') === li.id) { input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby'); } };
+  const mo = new MutationObserver(() => { if (!li.isConnected) clear(); }); if (li.parentNode) mo.observe(li.parentNode, { childList: true });
+  input.addEventListener('input', clear);
+}
 function renderPreview(p, value) {
   const wrap = document.createElement('div'); wrap.className = 'preview';
   if (p.kind === 'color' && !(globalThis.CSS && CSS.supports('color', p.color))) return null; // ("rgb(garbage)": no colour, an empty swatch -- a plain string, said as one, its value too)
@@ -2242,7 +2263,7 @@ async function validateRun() {
   stop.addEventListener('click', () => worker.postMessage({ cmd: 'abortValidate', why: 'validation stopped' }));
   const stopT = setTimeout(() => { late = true; offer(); }, 400);
   try { r = await work('validating…', 'validate', { schemaText, notifyStop: true }); if (gen !== loadGen || seq !== validateSeq) return; } // (New or another document since: not its answer)
-  catch (err) { if (gen !== loadGen || seq !== validateSeq) return; const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = err.message; box.append(li); announce(err.message); return; } // (announced: the live region still said the last run's "valid")
+  catch (err) { if (gen !== loadGen || seq !== validateSeq) return; const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = err.message; box.append(li); markInvalid($('validatetext'), li); return; } /* (its alert says it: announced too, it was heard twice) */ // (announced: the live region still said the last run's "valid")
   finally { clearTimeout(stopT); onStoppable = null; const had = document.activeElement === stop; stopLi.remove(); if (had) $('validatebtn').focus(); } // (its focus not dropped to the page)
   // (what the validator does not check, said beside its verdict)
   const notes = () => {
@@ -2444,9 +2465,9 @@ async function runJsonPath() {
   await flushEdits(); // (the worker queries its copy)
   if (!state.rootDesc || my !== transformSeq) return;
   // (a broken document's tree is a guess: "$.b = null" was invented, a comment read as a key -- refused, as Diff does)
-  if (state.hasError && !yamlValuesOnly()) { box.append(errLi(queryGuess())); announce(queryGuess()); return; } // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
+  if (state.hasError && !yamlValuesOnly()) { box.append(errLi(queryGuess())); return; } /* (the alert says it: announced too, twice) */ // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
   const gen = loadGen; // (another document since -- New, a paste -- its answer dropped)
-  let r; try { r = await work('querying…', 'jsonpath', { expr }); } catch (err) { if (my === transformSeq && gen === loadGen) box.append(errLi(err.message)); return; }
+  let r; try { r = await work('querying…', 'jsonpath', { expr }); } catch (err) { if (my === transformSeq && gen === loadGen) { const li = errLi(err.message); box.append(li); markInvalid($('jpathinput'), li); } return; }
   if (my !== transformSeq || gen !== loadGen) return;
   box.replaceChildren();
   box.append(fineLi(r.more ? `more than ${r.total.toLocaleString('en-US')} matches (the first ${Math.min(200, r.total)} shown)` : `${r.total.toLocaleString('en-US')} match${r.total === 1 ? '' : 'es'}${r.total > 200 ? ' (the first 200 shown)' : ''}`));
@@ -2501,7 +2522,7 @@ async function runJq(retried = null) {
   // (a document still opening: run once it is open, as JSONPath waits -- "run it again" was cleared by the load 250 ms later, unheard)
   if (loading) { const g = loadGen; box.append(fineLi('jq: runs once the document is open…')); announce('jq: runs once the document is open'); while (loading && g === loadGen) await new Promise((r) => setTimeout(r, 100)); if (!$('transformpanel') || $('transformpanel').hidden) return; if (g !== loadGen) { tell('jq: not run — the document changed while it waited (opened, failed or cleared); run it again'); return; } /* (a toast: a line in the list was cleared by the next load 200 ms later) */ return runJq(retried); } // (dropped unsaid: "runs once open" was the last word heard) // (it read the document being replaced)
   // (a YAML .inf or .nan went to jq as null, unsaid; a broken JSON one gave jq's parse error)
-  if (state.hasError && !yamlValuesOnly()) { box.append(errLi(queryGuess())); announce(queryGuess()); return; } // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
+  if (state.hasError && !yamlValuesOnly()) { box.append(errLi(queryGuess())); return; } /* (the alert says it: announced too, twice) */ // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
   if (!jqWorker) { checkVersion(true).catch(() => {}); } // (a first use: its files the live version's)
   if (!jqWorker) jqWorker = new Worker(new URL('./jq-worker.js', import.meta.url), { type: 'module' });
   const w = jqWorker, id = ++jqSeq, btn = $('jqgo');
@@ -2560,7 +2581,7 @@ async function runJq(retried = null) {
     // the run did not finish)
     if (r.out) { const pre = jqPre(); pre.textContent = jsonShown(r.out.length > JQ_SHOWN ? cutText(r.out, JQ_SHOWN) + '\n…' : r.out); box.append(pre.parentNode); } // (escaped as a full result is: a raw U+202E turned them around)
     jqStderr(box, r); // (the run's debug output up to its error too)
-    box.append(errLi('jq: ' + r.error));
+    { const li = errLi('jq: ' + r.error); box.append(li); markInvalid($('jqinput'), li); }
     if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { const li = fineLi('the document changed since — run it again'); li.classList.add('stale'); box.append(li); } // (an error of the text before too)
     // (said: the last run's "jq result" stood for a screen reader)
     announce(''); // (the alert says it -- said twice, with this; the last result's words cleared)

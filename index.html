@@ -102,6 +102,7 @@
 
 <main>
   <div id="loadbar" class="loadbar" hidden></div>
+  <h1 id="doch" class="sr-only">Document</h1><!-- (the start card's h1 hidden with a document open: the page had no heading) -->
   <section id="empty" class="empty">
     <h1>Read JSON. Privately.</h1>
     <p id="urlwarn" class="urlwarn" role="alert" hidden></p>
@@ -147,13 +148,13 @@
 </main>
 
 <div id="search" class="search panel" hidden>
-  <div class="panelhead"><strong>Search</strong><button id="searchclose" class="x" title="Close (Esc)">×</button></div>
+  <div class="panelhead"><strong role="heading" aria-level="2">Search</strong><button id="searchclose" class="x" title="Close (Esc)">×</button></div>
   <input id="searchinput" type="search" placeholder="Fuzzy search keys and values…" spellcheck="false">
   <ul id="searchresults" class="results"></ul>
 </div>
 
 <div id="share" class="panel dialog" hidden>
-  <div class="panelhead"><strong>Share link</strong><button id="shareclose" class="x" title="Close (Esc)">×</button></div>
+  <div class="panelhead"><strong role="heading" aria-level="2">Share link</strong><button id="shareclose" class="x" title="Close (Esc)">×</button></div>
   <p class="fine">The document is in the URL fragment (<code id="sharemark">#data=</code>), which browsers never send to a server. Anyone with the link can read it, and it stays in browser history and anywhere it is pasted (chats and mail keep it); nothing is stored here.</p>
   <input id="shareurl" type="text" readonly spellcheck="false">
   <p id="sharewarn" class="warn" hidden>This link is long; some chat apps truncate it. For a large document, download the file and share that instead.</p>
@@ -189,12 +190,12 @@
 </div>
 
 <div id="insightpanel" class="search panel" hidden>
-  <div class="panelhead"><strong>Insight</strong><button id="insightclose" class="x" title="Close (Esc)">×</button></div>
+  <div class="panelhead"><strong role="heading" aria-level="2">Insight</strong><button id="insightclose" class="x" title="Close (Esc)">×</button></div>
   <div id="insightbody" class="insightbody"></div>
 </div>
 
 <div id="schemapanel" class="panel dialog" hidden>
-  <div class="panelhead"><strong>Schema</strong><button id="schemaclose" class="x" title="Close (Esc)">×</button></div>
+  <div class="panelhead"><strong role="heading" aria-level="2">Schema</strong><button id="schemaclose" class="x" title="Close (Esc)">×</button></div>
   <p class="fine">Inferred JSON Schema (draft 2020-12) for the document.</p>
   <textarea id="schematext" class="schemata" readonly spellcheck="false" aria-label="Inferred JSON Schema"></textarea>
   <div class="emptyrow"><button id="schemadl">Download schema</button></div>
@@ -206,7 +207,7 @@
 </div>
 
 <div id="transformpanel" class="search panel" hidden>
-  <div class="panelhead"><strong>Transform</strong><button id="transformclose" class="x" title="Close (Esc)">×</button></div>
+  <div class="panelhead"><strong role="heading" aria-level="2">Transform</strong><button id="transformclose" class="x" title="Close (Esc)">×</button></div>
   <div class="transformrow">
     <input id="jpathinput" type="text" placeholder="JSONPath, e.g. $.sample.tags[*]" spellcheck="false">
     <button id="jpathgo">Query</button>
@@ -220,7 +221,7 @@
 </div>
 
 <div id="diffpanel" class="panel dialog" hidden>
-  <div class="panelhead"><strong>Diff</strong><button id="diffclose" class="x" title="Close (Esc)">×</button></div>
+  <div class="panelhead"><strong role="heading" aria-level="2">Diff</strong><button id="diffclose" class="x" title="Close (Esc)">×</button></div>
   <p class="fine">Paste a second document, or pick its file, to compare against the current one.</p>
   <textarea id="difftext" class="schemata" placeholder="Paste the second document (JSON or YAML)…" spellcheck="false"></textarea>
   <p id="diffsource" class="fine" hidden></p>
@@ -230,7 +231,7 @@
 </div>
 
 <div id="shelfpanel" class="search panel" hidden>
-  <div class="panelhead"><strong>Local shelf</strong><button id="shelfclose" class="x" title="Close (Esc)">×</button></div>
+  <div class="panelhead"><strong role="heading" aria-level="2">Local shelf</strong><button id="shelfclose" class="x" title="Close (Esc)">×</button></div>
   <p class="fine">Saved in this browser only (IndexedDB) — a private window forgets it when closed. Nothing is uploaded.</p>
   <div class="transformrow">
     <input id="shelfname" type="text" placeholder="Document name" aria-label="Document name" spellcheck="false">

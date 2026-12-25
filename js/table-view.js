@@ -341,7 +341,7 @@ export function createTable(container, opts = {}) {
           const c = document.createElement('span');
           c.className = 'table-td';
           c.setAttribute('role', 'gridcell'); c.setAttribute('aria-colindex', String(j + 1)); c.setAttribute('aria-readonly', 'true'); // (the grid read-only, each cell said editable)
-          if (i === cur.r && j === cur.c) { c.id = idBase + 'cur'; c.classList.add('cursor'); }
+          if (i === cur.r && j === cur.c) { c.id = idBase + i + '-' + j; c.classList.add('cursor'); } // (an id per cell: one id moved along, the active descendant never changed -- no move said)
           c.style.gridColumnStart = String(j + 1);
           c.style.gridRowStart = '1';
           c.textContent = cell;
@@ -358,7 +358,7 @@ export function createTable(container, opts = {}) {
       frag.append(el);
     }
     layer.replaceChildren(frag);
-    if (cur.r >= 0 && document.getElementById(idBase + 'cur')) container.setAttribute('aria-activedescendant', idBase + 'cur'); else container.removeAttribute('aria-activedescendant');
+    if (cur.r >= 0 && document.getElementById(idBase + cur.r + '-' + cur.c)) container.setAttribute('aria-activedescendant', idBase + cur.r + '-' + cur.c); else container.removeAttribute('aria-activedescendant');
     if (needFrom >= 0) fetchWindow(needFrom);
   }
 
