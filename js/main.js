@@ -286,7 +286,8 @@ function onEditClick() { if (!state.editMode && $('viewer').hidden && loading) r
 let entering = false; // an editor is being created: a second enter must not make another
 let yamlChecking = -1; // (the loadGen a YAML check is out for)
 let lastPanelFocus = null; document.addEventListener('focusin', (e) => { const p = e.target.closest && e.target.closest('.panel'); if (p && p.id !== 'helpbox') lastPanelFocus = e.target; else if (!p && e.target.id !== 'help' && !e.target.closest('.menu-panel, #morepanel, .menu-btn, #morebtn')) lastPanelFocus = null; }); /* (a menu on the way to Help: no leaving the field) */ /* (left for the tree or the page: forgotten -- Help then sent the focus back into a panel left before it) */ // (where the focus was in a panel: Help closed over it returns there)
-let editLoadFailed = false; // (the editor's library failed to load: later loads open read-only, Edit tries again)
+let editLoadFailed = false; addEventListener('online', () => { editLoadFailed = false; }); // (offline's failure not kept past it: online, loads open in the editor again)
+// (above: the editor's library failed to load -- later loads open read-only, Edit tries again)
 let yamlNoted = -1; // (the loadGen the read-only notice was said for)
 // (its size in bytes, as the status bar says it: 4M CJK characters, 12 MB, opened in an editor said to hold 10 MB)
 const docBytes = () => (state.stats && state.stats.bytes != null ? state.stats.bytes : state.len);
@@ -2542,11 +2543,12 @@ async function runJq(retried = null) {
     if (outEx.length) { const srcNums = strip(ranOn || '').match(NUM) || [], spelt = new Set(srcNums), vals = new Set(srcNums.map(Number)); if (outEx.slice(0, 2000).some((x) => !spelt.has(x) && vals.has(Number(x)))) box.append(fineLi('numbers with an exponent are written as jq writes them (1e5 as 1E+5): the same values')); } }
   // (jq computes in doubles: .big+1 on 9007199254740993 gave 9007199254740992, unsaid -- an integer of 16 digits or
   // more in the output that the document does not have)
-  // (the output's numbers -- its strings not: .a + .b joined two digit strings; -r, all of it -- against every run of
-  // digits in the document, its strings and inside "ID7777…" too: an id copied out by -r or tonumber is its own)
-  { const LONG = /-?(?<![\w.])\d{16,}(?![\d.eE])/g;
-    const outL = (raw ? text.slice(0, 1 << 20) : text.slice(0, 1 << 20).replace(/"(?:[^"\\]|\\.)*"/g, '""')).match(LONG) || [];
-    if (outL.length) { const src = new Set(((ranOn || '').match(/-?\d{16,}/g) || []).flatMap((x) => (x[0] === '-' ? [x, x.slice(1)] : [x]))); if (outL.slice(0, 2000).some((x) => !src.has(x) && Math.abs(Number(x)) >= 2 ** 53)) box.append(fineLi('jq computes in doubles: an integer from 9,007,199,254,740,992 up that it worked out may be rounded')); } }
+  // (a double's print only -- 17 significant digits at most: .a + .b joining two digit strings is none, .big+1|tostring
+  // is one, in a string or not -- against every run of digits in the document, its strings and "ID7777…" too, not a
+  // fraction's: an id copied out by -r or tonumber is its own)
+  { const LONG = /-?(?<![\w.])\d{16,}(?![\d.eE])/g, dbl = (x) => x.replace(/^-/, '').replace(/0+$/, '').length <= 17;
+    const outL = (text.slice(0, 1 << 20).match(LONG) || []).filter(dbl);
+    if (outL.length) { const src = new Set(((ranOn || '').match(/-?(?<![\d.])\d{16,}/g) || []).flatMap((x) => (x[0] === '-' ? [x, x.slice(1)] : [x]))); if (outL.slice(0, 2000).some((x) => !src.has(x) && Math.abs(Number(x)) >= 2 ** 53)) box.append(fineLi('jq computes in doubles: an integer from 9,007,199,254,740,992 up that it worked out may be rounded')); } }
   // (typed into while it ran: its result is of the text before -- said, as an
   // edit after it says)
   // (ranOn null: a Format meanwhile reset it)

@@ -146,7 +146,7 @@ async function keepClient(id) {
   } catch { /* (kept here, as before) */ }
 }
 async function allKept() {
-  const s = await keptSet(); const w = await self.clients.matchAll({ type: 'window' });
+  const s = await keptSet(); const w = await self.clients.matchAll({ type: 'window', includeUncontrolled: true }); // (a Shift+Reload tab too: not served by this worker, it is no kept one)
   return w.length > 0 && w.every((c) => s.has(c.id));
 }
 self.addEventListener('fetch', (e) => {
