@@ -1966,8 +1966,9 @@ async function runSearch(q) {
     const li = document.createElement('li');
     li.innerHTML = `<span class="sr-path"></span> <span class="sr-kind"></span> <span class="sr-prev"></span>`;
     // (which of a repeated key: {"a":1,"a":2} listed two rows "$.a", alike)
-    const nth = m.parts.length && m.parts[m.parts.length - 1].nth;
-    { const fp = jsonPath(m.parts); li.querySelector('.sr-path').textContent = (fp.length > 200 ? '…' + tail(fp, 199) : fp) + (nth ? /* (a 3000-character key: a 419 px row) */ ` (#${nth + 1} of this key)` : ''); if (fp.length > 200) li.title = fp; } /* (cut from the start, as the path bar is: a 1000-deep path hid its leaf) */ // (1 MiB keys: 1.2 s laying the list out)
+    // (and of a key above it: {"a":{"x":1},"a":{"x":2}} two rows "$.a.x")
+    const k = m.parts.findLastIndex((p) => p && p.nth), nth = k >= 0 && m.parts[k].nth, at = k === m.parts.length - 1 ? 'this key' : jsonShown(JSON.stringify(cutText(String(m.parts[k]?.key), 40)));
+    { const fp = jsonPath(m.parts); li.querySelector('.sr-path').textContent = (fp.length > 200 ? '…' + tail(fp, 199) : fp) + (nth ? /* (a 3000-character key: a 419 px row) */ ` (#${nth + 1} of ${at})` : ''); if (fp.length > 200) li.title = fp; } /* (cut from the start, as the path bar is: a 1000-deep path hid its leaf) */ // (1 MiB keys: 1.2 s laying the list out)
     li.querySelector('.sr-kind').textContent = m.kind;
     li.querySelector('.sr-prev').textContent = m.kind === 'key' && /^[\s⇥⏎]|[\s⇥⏎]$/.test(m.preview) ? `"${m.preview}"` : m.preview; // (" lead" quoted, as the tree's and graph's keys) // (shown as the tree shows it, by matchPreview: a U+202E turned it around)
     li.addEventListener('click', () => { if (box.dataset.stale) { tell('the document changed — searching again'); return; } showFrom('search', m.parts); }); /* (as Diff's and Validate's: at 320 px the node stayed under the panel) */ // (a row of the text before an edit selected another node)
@@ -2503,6 +2504,8 @@ async function runJsonPath() {
   box.append(fineLi(r.more ? `more than ${r.total.toLocaleString('en-US')} matches (the first ${Math.min(200, r.total)} shown)` : `${r.total.toLocaleString('en-US')} match${r.total === 1 ? '' : 'es'}${r.total > 200 ? ' (the first 200 shown)' : ''}`));
   announce(box.lastChild.textContent);
   if (state.hasError) box.append(fineLi(YAML_GUESS));
+  // (as jq's result says it: {"a":1,"a":2} $.a gave the 2 alone, unsaid)
+  if ((state.errors || []).some((e) => /^duplicate key/.test(e.message))) box.append(fineLi('the document repeats keys — a name selects the last member of its key'));
   if (r.badRegex != null) box.append(fineLi(`match() or search() was given ${jsonShown(JSON.stringify(r.badRegex).length > 40 ? cutText(JSON.stringify(r.badRegex), 39) + '…' : JSON.stringify(r.badRegex))}, not a regular expression JSONPath reads (I-Regexp, RFC 9485): it matches nothing`)); // ("0 matches" alone for match(@.a, '('))
   for (const m of r.matches.slice(0, 200)) {
     const li = document.createElement('li');
@@ -2591,7 +2594,8 @@ async function runJq(retried = null) {
   // (the engine's own words only: "Aborted(by user)" in a value jq quoted in
   // its error read as out of memory, the worker ended)
   const aborted = r.error != null && (/^Aborted\(\)(?:\. Build with -sASSERTIONS[^]*)?$|^Aborted\([^)]*\)\. Build with -sASSERTIONS/.test(r.error.trim()) || /^(?:RangeError: )?(?:Invalid array length|Array buffer allocation failed)$/.test(r.error.trim()));
-  if (aborted) r.error = 'ran out of memory — the result is too large, or the filter calls itself without end (try a filter that keeps less)';
+  // (a 200-deep array's getpath ended so, on 400 bytes: past the engine's depth too)
+  if (aborted) r.error = 'ran out of memory — the result is too large, the filter calls itself without end, or a value nests too deep for the engine (past about 40 levels)';
   // (the engine failed: this worker ended. On one that had run before, an
   // earlier run may have left it broken -- run once more, afresh)
   if (r.crashed && !aborted) {
@@ -2632,9 +2636,13 @@ async function runJq(retried = null) {
   // (a number of the document's spelled another way -- not one jq computed, 1e300*10 --; numbers only, outside strings, and whole: "1E+5" in a string, raw text, and 1e5 beside a 21E+5 in the document were taken for it)
   // (raw output: the lines that are a number alone -- the text of a string is not one; a document number written
   // without an exponent too -- 0.00000001 came out 1E-8, unsaid)
+  let bigEx = false;
   { const strip = (s) => s.slice(0, 1 << 20).replace(/"(?:[^"\\]|\\.)*"/g, '""'), NUM = /-?(?<![\w.])\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
     const outEx = raw ? (text.slice(0, 1 << 20).match(/^-?\d+(?:\.\d+)?E[+-]\d+$/gm) || []) : (strip(text).match(/-?(?<![\w.])\d+(?:\.\d+)?[eE][+-]?\d+/g) || []);
-    if (outEx.length) { const srcNums = strip(ranOn || '').match(NUM) || [], spelt = new Set(srcNums), vals = new Set(srcNums.map(Number)); if (outEx.slice(0, 2000).some((x) => !spelt.has(x) && vals.has(Number(x)))) box.append(fineLi('numbers with an exponent are written as jq writes them (1e5 as 1E+5): the same values')); } }
+    if (outEx.length) { const srcNums = strip(ranOn || '').match(NUM) || [], spelt = new Set(srcNums), vals = new Set(srcNums.map(Number)); const re = outEx.slice(0, 2000).filter((x) => !spelt.has(x) && vals.has(Number(x)));
+      // (from 2^53 up, the value may be one jq computed and rounded onto the document's: [100000000000000000] .[0]+1 printed 1e+17, "the same values")
+      if (re.length) box.append(fineLi('numbers with an exponent are written as jq writes them (1e5 as 1E+5)' + (re.some((x) => Math.abs(Number(x)) >= 2 ** 53 && Number.isFinite(Number(x)) /* (1E+1000: jq keeps the literal) */) ? '' : ': the same values')));
+      if (outEx.slice(0, 2000).some((x) => Math.abs(Number(x)) >= 2 ** 53 && Math.abs(Number(x)) < Number.MAX_VALUE /* (infinite, as jq writes it: said below) */ && !spelt.has(x))) bigEx = true; } }
   // (jq computes in doubles: .big+1 on 9007199254740993 gave 9007199254740992, unsaid -- an integer of 16 digits or
   // more in the output that the document does not have)
   // (a double's print only -- 17 significant digits at most: .a + .b joining two digit strings is none, .big+1|tostring
@@ -2642,7 +2650,10 @@ async function runJq(retried = null) {
   // fraction's: an id copied out by -r or tonumber is its own)
   { const LONG = /-?(?<![\w.])\d{16,}(?![\d.eE])/g, dbl = (x) => String(Number(x)).replace(/^(-?)(\d)(?:\.(\d+))?e\+(\d+)$/, (_, s, h, f = '', e) => s + h + f + '0'.repeat(+e - f.length)) === x; // (as a double prints: "99999999" + "99999999" is not one, 9999999999999999 reading 10000000000000000)
     const outL = (text.slice(0, 1 << 20).match(LONG) || []).filter(dbl);
-    if (outL.length) { const src = new Set(((ranOn || '').match(/-?(?<![\d.])\d{16,}/g) || []).flatMap((x) => (x[0] === '-' ? [x, x.slice(1)] : [x]))); if (outL.slice(0, 2000).some((x) => !src.has(x) && Math.abs(Number(x)) >= 2 ** 53)) box.append(fineLi('jq computes in doubles: an integer from 9,007,199,254,740,992 up that it worked out may be rounded')); } }
+    if (outL.length) { const src = new Set(((ranOn || '').match(/-?(?<![\d.])\d{16,}/g) || []).flatMap((x) => (x[0] === '-' ? [x, x.slice(1)] : [x]))); if (outL.slice(0, 2000).some((x) => !src.has(x) && Math.abs(Number(x)) >= 2 ** 53)) bigEx = true; }
+    if (bigEx) box.append(fineLi('jq computes in doubles: an integer from 9,007,199,254,740,992 up that it worked out may be rounded')); }
+  // (infinite and nan: jq 1.7 writes the largest double and null -- a Replace kept them so, unsaid)
+  if (!raw && /(?<![\w.])1\.7976931348623157e\+308/.test(text.slice(0, 1 << 20))) box.append(fineLi('jq writes infinite as ±1.7976931348623157e+308, the largest number JSON here holds, and nan as null'));
   // (typed into while it ran: its result is of the text before -- said, as an
   // edit after it says)
   // (ranOn null: a Format meanwhile reset it)
