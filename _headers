@@ -4,15 +4,37 @@
   Content-Security-Policy: frame-ancestors 'self'
   X-Frame-Options: SAMEORIGIN
   Cross-Origin-Opener-Policy: same-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=(), serial=(), hid=(), payment=()
 
-# (the module workers hold the document and fetch ?src=: a page's meta policy
-# does not reach them. Ajv compiles schemas with new Function -- eval stays for
-# the two that validate; jq's worker gets none)
+# The module workers are documents of their own: a page's meta policy does
+# not reach them, each takes the policy its own response carries. Cloudflare
+# applies EVERY matching rule, in byte order of the pattern, and joins a header
+# set twice with ", " -- two CSPs, both enforced, so a later rule can only
+# narrow /js/*. A worker that needs more detaches it ("! Name", the space
+# kept) and sets its own. /js/* itself grants nothing: the YAML helpers and
+# Repair's worker run no eval and no WebAssembly, and a new worker starts here.
 /js/*
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; connect-src 'self' http: https: data: blob:; img-src 'none'; object-src 'none'; base-uri 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'
 
+# jq 1.7 is WebAssembly: no eval
 /js/jq-worker.js
-  Content-Security-Policy: script-src 'self' 'wasm-unsafe-eval'
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'
+
+# Ajv compiles a schema with new Function
+/js/validate-worker.js
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'unsafe-eval'; connect-src 'self'
+
+# the document's worker: parse.wasm, Ajv in place (a document over 20 MB with
+# a plain schema imports validate-worker.js here), and ?src= from any host
+/js/worker.js
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; connect-src 'self' http: https:
+
+# the offline copy: same-origin fetches only, no scripts of its own
+/sw.js
+  Content-Security-Policy: default-src 'none'; connect-src 'self'
 
 /help/*
   Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://known.name; object-src 'none'; base-uri 'self'; form-action 'none'
