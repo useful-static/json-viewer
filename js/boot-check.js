@@ -40,7 +40,7 @@
         f.disabled = true;
         var done = function () { location.reload(); };
         Promise.all([
-          navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }),
+          navigator.serviceWorker.getRegistration().then(function (r) { return r && r.unregister(); }), /* (this page's own: another app's worker on the origin was dropped too) */
           caches.keys().then(function (ks) { return Promise.all(ks.filter(function (k) { return k.indexOf('jp-app-') === 0; }).map(function (k) { return caches.delete(k); })); })
         ]).then(done, done);
       });

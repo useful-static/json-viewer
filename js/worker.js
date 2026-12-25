@@ -14,7 +14,7 @@ import { toCSV, defusedCount, dupCount } from './csv.js';
 import { detectKind } from './preview.js';
 import { jsonPath, previewJSON } from './jsonpath.js';
 import { diff, diffPreview, diffPreviewPair } from './diff.js';
-import { MAX_TEXT, SHARE_HARD_CAP, SCHEMA_MAX, YAML_VALUE_ERR, YAML_FORMAT_MAX, tooLarge, firstProblems, cutText, matchOutsideStrings } from './limits.js';
+import { MAX_TEXT, SHARE_HARD_CAP, SCHEMA_MAX, YAML_VALUE_ERR, YAML_FORMAT_MAX, tooLarge, firstProblems, cutText, inexactNumberIn } from './limits.js';
 import { parseCompact, parseLoose, editCompact, lineCol, settle, BAIL, INVALID, startC, endC } from './json-compact.js';
 import { view, descC, resolveC, childrenWindowC, locateC, heroWalkC, atOffsetC, tableWindowC, searchC, csvC, jsonToYamlC, plainC, lastPartsC, graphModelC, dropCaches } from './compact-query.js';
 import { commonEnds } from './common-ends.js';
@@ -763,7 +763,6 @@ function validateApart(schemaText, doc) {
 }
 // (numbers past a double's precision are compared as doubles by the
 // validator: 9007199254740993 passed maximum 9007199254740992, said valid)
-const LONG_NUMBER_G = /(?<![\w."\\])-?\d{16,}/g;
 async function validate(schemaText, ag) {
   if (ag !== undefined && ag !== abortGen) throw new Error('validation stopped — another document');
   if (!compact && !root) throw new Error('no document to validate'); // (dropped: New -- null was validated)
@@ -774,7 +773,8 @@ async function validate(schemaText, ag) {
   const errors = r.errors.map((e) => ({ message: e.message, parts: lastOfDoc(pointerParts(doc, e.path)) }));
   let inexact = false;
   // (digits in a string are no number)
-  try { const t = compact ? flat() : null; inexact = t != null && /\d{16}/.test(t) && !!matchOutsideStrings(t, LONG_NUMBER_G); } catch { /* (no text at hand: not said) */ }
+  // (by each number's digits, the document's and the schema's: 16 integer digits alone missed 1.0000000000000001, 9.007199254740993e15 and the schema's own)
+  try { const t = compact ? flat() : null; inexact = inexactNumberIn(t) || inexactNumberIn(schemaText); } catch { /* (no text at hand: not said) */ }
   return { valid: r.valid, errors, total: r.total, inexact, formats: r.formats, proto: r.proto, unknown: r.unknown, unknownMore: r.unknownMore, dyn: r.dyn, unevC: r.unevC, capped: r.capped, unchecked: r.unchecked }; // (each note's flag passed on: dyn and unevC were made and dropped here)
 }
 

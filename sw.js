@@ -39,7 +39,7 @@ self.addEventListener('install', (e) => {
     // (each checked as kept: addAll took a web page answered for a script)
     await Promise.all(APP.filter((f) => f !== './' && f !== 'index.html').map(async (f) => {
       const res = await fetch(f);
-      if (!keepable(res)) throw new Error(`${f} did not load`);
+      if (!keepable(res, f)) throw new Error(`${f} did not load`);
       await c.put(new URL(f, self.location.href).href, await plain(res));
     }));
     const page = await fetch('./', { cache: 'no-cache' });
@@ -54,7 +54,7 @@ self.addEventListener('install', (e) => {
     await Promise.all(OPTIONAL.map(async (f) => {
       const key = keyOf(new URL(f, self.location.href));
       const res = await fetch(f);
-      if (keepable(res)) { await c.put(key, await plain(res)); return; }
+      if (keepable(res, f)) { await c.put(key, await plain(res)); return; }
       if (res.status === 404 || res.status === 410) return;
       for (const name of await caches.keys()) { if (name === CACHE + '~' || !name.startsWith('jp-app-')) continue; /* (this app's caches only: another's file of that name broke the editor) */ const old = await (await caches.open(name)).match(key); if (old) { await c.put(key, old); return; } }
     }));
@@ -82,8 +82,10 @@ const PAGE = new URL('index.html', self.location.href).href;
 // index.html with '/', or help/x.html with help/x)
 // (a web page answered for a script, a style, a library -- a host's "not found" page with 200, a captive
 // portal: no copy of that file. Kept, it replaced the good copy, and jq "did not load" for good offline)
-const wrongType = (res) => { try { return /text\/html/i.test(res.headers.get('content-type') || '') && /\.(?:m?js|css|wasm|json|svg|txt|webmanifest)$/i.test(new URL(res.url).pathname); } catch { return false; } };
-const keepable = (res) => res.ok && res.status !== 206 && res.type === 'basic' && !wrongType(res); // (a part -- a Range request's 206 -- no file: Cache.put threw on it, uncaught)
+// (by the file asked for, and the one answered: a redirect to '/' ends at a page's address -- the script asked for was kept as that page)
+const NOT_PAGE = /\.(?:m?js|css|wasm|json|svg|txt|webmanifest)$/i;
+const wrongType = (res, asked) => { try { return /text\/html/i.test(res.headers.get('content-type') || '') && (NOT_PAGE.test(new URL(asked ?? res.url, self.location.href).pathname) || NOT_PAGE.test(new URL(res.url).pathname)); } catch { return false; } };
+const keepable = (res, asked) => res.ok && res.status !== 206 && res.type === 'basic' && !wrongType(res, asked); // (a part -- a Range request's 206 -- no file: Cache.put threw on it, uncaught)
 const plain = async (res) => (res.redirected ? new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers: res.headers }) : res);
 // (a file is kept once, by its path: a query -- ?v=2 -- made a copy each)
 const keyOf = (url) => { let p = url.pathname.slice(scope.length);
@@ -113,7 +115,7 @@ self.addEventListener('message', (e) => {
         // (a 404 for a file the app does not need -- an optional one not
         // staged, or one kept lazily that a deploy removed: its copy dropped.
         // It threw, and the offline copy stayed of the old deploy for good)
-        if (!keepable(res)) { if (res.status === 404 && !APP.some((f) => f !== './' && keyOf(new URL(f, self.location.href)) === u)) return [u, null]; throw new Error(u); }
+        if (!keepable(res, u)) { if ((res.status === 404 || wrongType(res, u)) && !APP.some((f) => f !== './' && keyOf(new URL(f, self.location.href)) === u)) return [u, null]; throw new Error(u); }
         return [u, new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers: res.headers })]; // (read whole now: a body cut off midway failed its put, the ones before it put)
       }));
     } catch { return; } // (offline, or a file failing: the cache as it was)
@@ -191,11 +193,11 @@ self.addEventListener('fetch', (e) => {
       // (kept only when the cache has none: a file replaced as the page used
       // it left the offline copy of two versions -- the refresh replaces them,
       // all or none)
-      if (keepable(res)) { const copy = res.clone(); e.waitUntil(caches.open(CACHE).then(async (c) => { if (!(await c.match(key))) await c.put(key, await plain(copy)); })); }
+      if (keepable(res, req.url)) { const copy = res.clone(); e.waitUntil(caches.open(CACHE).then(async (c) => { if (!(await c.match(key))) await c.put(key, await plain(copy)); })); }
       // (an error answer -- a 5xx, a captive portal, a deploy missing a
       // module: the kept copy, as with no network; the server's "down" was
       // the page, and one module's 404 left the app dead online)
-      else if (res.status >= 500 || res.status === 404 || wrongType(res)) { const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); /* (the live copy only, never an install's staging) */ if (hit) return hit; }
+      else if (res.status >= 500 || res.status === 404 || wrongType(res, req.url)) { const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); /* (the live copy only, never an install's staging) */ if (hit) return hit; }
       return res;
     } catch (err) {
       const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); /* (the live copy only, never an install's staging) */

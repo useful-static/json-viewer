@@ -160,6 +160,31 @@ function endScan(t) {
   }
   return { comments, end, closers, openDq: inStr === 34 };
 }
+// A number written with more than a double holds -- "1.0000000000000001",
+// "9.007199254740993e15", a schema's "0.30000000000000001": its digits are
+// not those of the double it becomes, and a validator comparing doubles
+// called 1.0000000000000001 an integer, said valid. Only one of 16 or more
+// digits (or an exponent of 3) can be: up to 15 a double keeps exactly.
+const NUM_CAND = /(?<![\w."\\])-?(?=[\d.]{16,}|[\d.]+[eE][+-]?\d{3})\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+const canonNum = (s) => {
+  const m = /^-?(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(s); if (!m) return null;
+  let d = (m[1] + (m[2] || '')).replace(/^0+/, ''), e = Number(m[3] || 0) - (m[2] || '').length;
+  const z = /0*$/.exec(d)[0].length; d = d.slice(0, d.length - z); e += z;
+  return d ? `${s[0] === '-' ? '-' : ''}${d}e${e}` : '0';
+};
+export const inexactNumber = (lit) => { const v = Number(lit); return Number.isFinite(v) && canonNum(lit) !== canonNum(String(v)); };
+// (any such number outside a string, in a document's or a schema's text)
+export function inexactNumberIn(t) {
+  if (typeof t !== 'string') return false;
+  NUM_CAND.lastIndex = 0;
+  let p = 0, inStr = false, m;
+  while ((m = NUM_CAND.exec(t))) {
+    for (; p < m.index; p++) { const c = t.charCodeAt(p); if (inStr) { if (c === 92) p++; else if (c === 34 || c === 10) inStr = false; } else if (c === 34) inStr = true; }
+    if (p > m.index || inStr) continue;
+    if (inexactNumber(m[0])) return true;
+  }
+  return false;
+}
 export function matchOutsideStrings(t, re) {
   re.lastIndex = 0;
   let p = 0, inStr = false, m;

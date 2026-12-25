@@ -21,7 +21,15 @@ function noComments(s) {
     else if (c === '/' && s[i + 1] === '*') { const j = s.indexOf('*/', i + 2); if (j < 0) return s; i = j + 2; o += ' '; } // (one never closed: not a comment, the text refused as it is)
     else { o += c; i++; }
   }
-  return o;
+  // (a comma before } or ], as a .jsonc's last member has: dropped -- "{\"type\": \"string\",}" was "not JSON")
+  let r = '';
+  for (let i = 0; i < o.length;) {
+    const c = o[i];
+    if (c === '"') { let j = i + 1; while (j < o.length && o[j] !== '"') j += o[j] === '\\' ? 2 : 1; r += o.slice(i, j + 1); i = j + 1; }
+    else if (c === ',' && /^\s*[}\]]/.test(o.slice(i + 1, i + 200))) { i++; }
+    else { r += c; i++; }
+  }
+  return r;
 }
 // (a joiner kept where it joins a letter of a script that uses it -- Persian, Devanagari, an emoji --
 // escaped elsewhere: "a\u200cb" read "ab")
@@ -182,6 +190,8 @@ function placed(e, doc) {
   const extra = p.additionalProperty ?? p.unevaluatedProperty;
   // (the key's hidden characters escaped, as the path's are: a U+200B was in the message unseen)
   if (extra != null) return { message: `${e.message}: ${shownName(extra)}`, path: `${e.instancePath}/${escPtr(extra)}` }; // (as a propertyNames key is: a joiner between Latin letters escaped)
+  // (an item past what "items": false or "unevaluatedItems": false allows: placed at that item -- at the array, Show selected the whole of it)
+  if ((e.keyword === 'items' || e.keyword === 'unevaluatedItems') && Number.isInteger(p.limit) && Array.isArray(valueAt(doc, e.instancePath))) return { message: e.message, path: `${e.instancePath}/${p.limit}` };
   return { message: e.message, path: e.instancePath };
 }
 
