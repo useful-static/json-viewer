@@ -145,6 +145,10 @@ async function keepClient(id) {
     await (await caches.open(KEPT)).put('/__kept', new Response(JSON.stringify([...s])));
   } catch { /* (kept here, as before) */ }
 }
+async function allKept() {
+  const s = await keptSet(); const w = await self.clients.matchAll({ type: 'window' });
+  return w.length > 0 && w.every((c) => s.has(c.id));
+}
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
@@ -161,6 +165,9 @@ self.addEventListener('fetch', (e) => {
       // a deploy, and it did not start)
       const nav = req.mode === 'navigate';
       // (a worker such a page starts -- jq's, the parser's: its own files from the copy too)
+      // (a worker started by a worker -- Validate's: Chromium gives its own files no clientId. From the copy when
+      // every open page is: on a hung network Validate waited 52 s for lib-load.js, saying nothing)
+      if (!nav && !e.clientId && (await keptSet()).size && await allKept()) { const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); if (hit) return hit; }
       if (!nav && e.clientId && (await keptSet()).has(e.clientId)) { if (e.resultingClientId) await keepClient(e.resultingClientId); const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); if (hit) return hit; }
       const net = fetch(req);
       let res = null;
@@ -184,7 +191,7 @@ self.addEventListener('fetch', (e) => {
     } catch (err) {
       const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); /* (the live copy only, never an install's staging) */
       if (hit) return hit;
-      throw err;
+      return Response.error(); // (the page's own fetch fails as before; rethrown, an uncaught TypeError in the worker's console each time)
     }
   })());
 });

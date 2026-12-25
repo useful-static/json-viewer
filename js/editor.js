@@ -11,7 +11,7 @@ const mark = (name) => { performance.clearMarks(name); performance.mark(name); }
 export async function createEditor(container, opts = {}) {
   let CM;
   mark('jp:edit-import');
-  try { CM = await loadLib(new URL('../vendor/codemirror.mjs', import.meta.url), 'the editor'); } catch { return null; } // (asked again at a new URL next time: the failed import is kept)
+  try { CM = await loadLib(new URL('../vendor/codemirror.mjs', import.meta.url), 'the editor'); } catch (err) { if (opts.onLoadError) opts.onLoadError(err); return null; } // (asked again at a new URL next time: the failed import is kept)
   mark('jp:edit-imported');
   const { EditorView, EditorState, Text, basicSetup, json, yaml, Compartment, ViewPlugin, Decoration, syntaxTree, lintGutter, setDiagnostics, undo, redo, keymap, HighlightStyle, syntaxHighlighting, tags: t } = CM;
   let suppress = false;

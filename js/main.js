@@ -286,6 +286,7 @@ function onEditClick() { if (!state.editMode && $('viewer').hidden && loading) r
 let entering = false; // an editor is being created: a second enter must not make another
 let yamlChecking = -1; // (the loadGen a YAML check is out for)
 let lastPanelFocus = null; document.addEventListener('focusin', (e) => { const p = e.target.closest && e.target.closest('.panel'); if (p && p.id !== 'helpbox') lastPanelFocus = e.target; else if (!p && e.target.id !== 'help' && !e.target.closest('.menu-panel, #morepanel, .menu-btn, #morebtn')) lastPanelFocus = null; }); /* (a menu on the way to Help: no leaving the field) */ /* (left for the tree or the page: forgotten -- Help then sent the focus back into a panel left before it) */ // (where the focus was in a panel: Help closed over it returns there)
+let editLoadFailed = false; // (the editor's library failed to load: later loads open read-only, Edit tries again)
 let yamlNoted = -1; // (the loadGen the read-only notice was said for)
 // (its size in bytes, as the status bar says it: 4M CJK characters, 12 MB, opened in an editor said to hold 10 MB)
 const docBytes = () => (state.stats && state.stats.bytes != null ? state.stats.bytes : state.len);
@@ -306,9 +307,10 @@ async function toggleEdit(ev) {
     if (code && code.destroy) code.destroy(); // (the read-only view: its listeners on #code)
     $('code').replaceChildren();
     let ed;
-    try { ed = await createEditor($('code'), { language: state.kind, onChange: scheduleEdit, onCaret, onUndoPast: () => undoPast() || undoEnd(), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } finally { entering = false; }
-    if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); const keptEd = navigator.onLine === false && self.caches ? await caches.match(new URL('vendor/codemirror.mjs', location.href).href).catch(() => null) : null; /* (kept, and still failing: damaged -- "not kept" was untrue) */ tell(keptEd ? 'the editor\'s files kept for offline use did not run (damaged?) — online, a reload fetches them again; read-only here' : navigator.onLine === false ? 'the editor is not available offline — it was not kept from an online visit; read-only here' : 'the editor could not be loaded — try Edit again'); return; } // (fetch-deps.sh: the developer's words, not a visitor's)
-    mark('jp:edit-created');
+    let edErr = null;
+    try { ed = await createEditor($('code'), { language: state.kind, onLoadError: (err) => { edErr = err; }, onChange: scheduleEdit, onCaret, onUndoPast: () => undoPast() || undoEnd(), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } finally { entering = false; }
+    if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); const keptEd = navigator.onLine === false && self.caches ? await caches.match(new URL('vendor/codemirror.mjs', location.href).href).catch(() => null) : null; /* (kept, and still failing: damaged -- "not kept" was untrue) */ tell(keptEd ? 'the editor\'s files kept for offline use did not run (damaged?) — online, a reload fetches them again; read-only here' : navigator.onLine === false ? 'the editor is not available offline — it was not kept from an online visit; read-only here' : edErr && /\(HTTP \d+|not a script/.test(edErr.message) ? `${edErr.message.replace(/ — try again$/, '')} — read-only here` : 'the editor could not be loaded — try Edit again'); editLoadFailed = true; return; } // (fetch-deps.sh: the developer's words, not a visitor's)
+    editLoadFailed = false; mark('jp:edit-created');
     // (a YAML past the limit opened while the editor loaded -- not asked for
     // by Edit: it stays read-only, said; it opened in the editor unsaid)
     // (Edit pressed on another document, this one opened since: the same)
@@ -615,10 +617,12 @@ function applyParsed(res, text, opts = {}) {
   $('urlwarn').hidden = true;
   // (a document past the editor's size opened while the editor was on, from an earlier one: read-only before its text
   // goes in -- filled into the editor, a 50 MB line held the page 858 ms in its bracket matching, then left it anyway)
-  if (!opts.fromEdit && !opts.undoable && code.isEditor && text != null && text.length > (res.kind === 'yaml' ? YAML_EDIT_DEFAULT_MAX : EDIT_DEFAULT_MAX)) {
+  if (!opts.fromEdit && !opts.undoable && code.isEditor && text != null && (res.stats && res.stats.bytes != null ? res.stats.bytes : text.length) > (res.kind === 'yaml' ? YAML_EDIT_DEFAULT_MAX : EDIT_DEFAULT_MAX)) {
+    const hadFocus = $('code').contains(document.activeElement);
     if (code.destroy) code.destroy();
-    $('code').replaceChildren(); code = makeReadOnly(); state.editMode = false; $('edit').setAttribute('aria-pressed', 'false'); setEditLabel();
-    yamlNoted = loadGen; const yamlRo = res.kind === 'yaml'; setTimeout(() => tell(yamlRo ? yamlSlowText() : roNote(), 8000), 0);
+    $('code').replaceChildren(); code = makeReadOnly(); state.editMode = false; $('edit').setAttribute('aria-pressed', 'false'); setEditLabel(); syncEditButtons(); // (Undo and Redo hidden, as a fresh open)
+    // (the load's own note -- JSON Lines read, a share's, a Replace's -- kept, as on a fresh open; the editor's focus to the tree)
+    yamlNoted = loadGen; const yamlRo = res.kind === 'yaml'; setTimeout(() => { if ($('tell').hidden) tell(yamlRo ? yamlSlowText() : roNote(), 8000); if (hadFocus) focusLoaded(); }, 0);
   }
   if (!opts.fromEdit) { if (code.isEditor) code.setText(text, { undoable: !!opts.undoable }); else code.setSource(text, res.errors); }
   else if (!code.isEditor && state.text != null) code.setSource(state.text, res.errors, { keep: true }); // (after Done: its problems, the read-only view's -- its scroll kept)
@@ -726,7 +730,8 @@ function applyParsed(res, text, opts = {}) {
   // that makes a parse error converts the whole -- 28 s at 10 MiB, 8 s at 8
   // MiB of documents that converted fast as they opened)
   const editMax = state.kind === 'yaml' ? YAML_EDIT_DEFAULT_MAX : EDIT_DEFAULT_MAX;
-  if (!opts.fromEdit && !state.editMode && docBytes() <= editMax && editByDefault()) toggleEdit();
+  // (not again on each load once the editor's file failed -- a 404: asked again at every open, said each time; Edit tries it)
+  if (!opts.fromEdit && !state.editMode && docBytes() <= editMax && editByDefault() && !editLoadFailed) toggleEdit();
   // (the editor on from an earlier document: a 10 MB YAML opened in it, 29 s a
   // key -- read-only, said; Edit then still opens it, warned)
   else if (!opts.fromEdit && state.editMode && state.kind === 'yaml' && docBytes() > YAML_EDIT_DEFAULT_MAX) { toggleEdit().then(() => tell(yamlSlowText(), 8000)); }
@@ -2537,11 +2542,11 @@ async function runJq(retried = null) {
     if (outEx.length) { const srcNums = strip(ranOn || '').match(NUM) || [], spelt = new Set(srcNums), vals = new Set(srcNums.map(Number)); if (outEx.slice(0, 2000).some((x) => !spelt.has(x) && vals.has(Number(x)))) box.append(fineLi('numbers with an exponent are written as jq writes them (1e5 as 1E+5): the same values')); } }
   // (jq computes in doubles: .big+1 on 9007199254740993 gave 9007199254740992, unsaid -- an integer of 16 digits or
   // more in the output that the document does not have)
-  // (strings too, both sides: an id written as a string, copied out by -r or tonumber, is the document's digits; a
-  // tostring of a rounded number is not)
+  // (the output's numbers -- its strings not: .a + .b joined two digit strings; -r, all of it -- against every run of
+  // digits in the document, its strings and inside "ID7777…" too: an id copied out by -r or tonumber is its own)
   { const LONG = /-?(?<![\w.])\d{16,}(?![\d.eE])/g;
-    const outL = text.slice(0, 1 << 20).match(LONG) || [];
-    if (outL.length) { const src = new Set((ranOn || '').match(LONG) || []); if (outL.slice(0, 2000).some((x) => !src.has(x) && Math.abs(Number(x)) >= 2 ** 53)) box.append(fineLi('jq computes in doubles: an integer from 9,007,199,254,740,992 up that it worked out may be rounded')); } }
+    const outL = (raw ? text.slice(0, 1 << 20) : text.slice(0, 1 << 20).replace(/"(?:[^"\\]|\\.)*"/g, '""')).match(LONG) || [];
+    if (outL.length) { const src = new Set(((ranOn || '').match(/-?\d{16,}/g) || []).flatMap((x) => (x[0] === '-' ? [x, x.slice(1)] : [x]))); if (outL.slice(0, 2000).some((x) => !src.has(x) && Math.abs(Number(x)) >= 2 ** 53)) box.append(fineLi('jq computes in doubles: an integer from 9,007,199,254,740,992 up that it worked out may be rounded')); } }
   // (typed into while it ran: its result is of the text before -- said, as an
   // edit after it says)
   // (ranOn null: a Format meanwhile reset it)
@@ -3271,7 +3276,8 @@ if ('serviceWorker' in navigator) {
     fetch('./index.html', { cache: 'no-store' }).then((r) => (r.ok ? r.text() : '')).then((h) => say((/<meta name="jp-version" content="([0-9a-f]{16})">/.exec(h) || [])[1] || 'another'), () => say('another'));
   });
   // (online: the offline copy brought to this version, once the page is up)
-  if (navigator.onLine) setTimeout(() => navigator.serviceWorker.ready.then((r) => r.active && r.active.postMessage('refresh')).catch(() => {}), 1000);
+  // (a page the worker did not serve -- a first visit: the install fetching every file now -- not asked: each fetched a third time)
+  if (navigator.onLine && navigator.serviceWorker.controller) setTimeout(() => navigator.serviceWorker.ready.then((r) => r.active && r.active.postMessage('refresh')).catch(() => {}), 1000);
 }
 // (a tab left open, a newer json.place live: said when the tab is shown again
 // and each half hour, at most once in 10 minutes -- its later files, a
