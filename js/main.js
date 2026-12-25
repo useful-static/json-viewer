@@ -20,7 +20,7 @@ import { looksLikeYaml, isYamlName } from './yaml.js';
 import { maybeStartYamlHelpers } from './yaml-helpers.js';
 import { looksLikeCsv, csvDelimiterOfName, startsAsJson } from './csv-import.js';
 import { busyAfter } from './busy.js';
-import { urlFailText, localTarget, shownUrl } from './url-fail.js';
+import { urlFailText, localTarget, shownUrl, maskUrl } from './url-fail.js';
 import { hiddenRe } from './hidden.js';
 const NAME_HIDDEN = hiddenRe('g'); // (plainName: what hidden.js counts hidden, taken out of a name)
 
@@ -1194,7 +1194,7 @@ function loadUrl(url, selectPath = null, fromLink = false) {
     // (none of the link's words: a sentence after the address, quoted and cut
     // to 80, still read as this page telling you something -- a quote in it
     // closed ours)
-    { const raw = String(url), w0 = raw.split(/[\s\p{Cf}\u2800\u3164\u115F\u1160\uFFA0]/u)[0], w = shownUrl(w0, 80); /* (cut before shown: at a space, or a blank that is none -- braille, Hangul fillers, zero-width; "http://[x\u200Byour\u200Bsession" read as one run) */ shareFail(`could not fetch ${w}${w0.length < raw.length && !w.endsWith('…') ? '…' : ''}: that is not a web address — nothing was fetched`); } /* (to its first space: the words after it a sentence of the link's, read as the page's) */ /* (its password masked, cut to 80: a link's words, a whole sentence, read as the page's) */ return; // (the start page's card, as every other failed link: a toast at boot went unseen -- ?src=example.com:99999 said nothing)
+    { const raw = maskUrl(url), w0 = raw.split(/[\s\p{Cf}\u2800\u3164\u115F\u1160\uFFA0]/u)[0], w = shownUrl(w0, 80); /* (cut before shown: at a space, or a blank that is none -- braille, Hangul fillers, zero-width; "http://[x\u200Byour\u200Bsession" read as one run) */ shareFail(`could not fetch ${w}${w0.length < raw.length && !w.endsWith('…') ? '…' : ''}: that is not a web address — nothing was fetched`); } /* (to its first space: the words after it a sentence of the link's, read as the page's) */ /* (its password masked, cut to 80: a link's words, a whole sentence, read as the page's) */ return; // (the start page's card, as every other failed link: a toast at boot went unseen -- ?src=example.com:99999 said nothing)
   }
   // (a data: link is the document itself, in the address: ?src=data:... sent it to the page's server on every open -- refused, as a share link keeps it in the fragment)
   if (/^data:/i.test(abs)) { navLoad = false; if (nav && state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); } shareFail('a data: link is not opened here — it puts the document in the address, which goes to the server; Share makes a link that keeps it in the #fragment'); return; }
@@ -1343,7 +1343,7 @@ async function onNav1() {
   } else if (frag) {
     navLoad = true;
     // (a ?src= page's own &path= is its document's: not the link's -- "not one this document has", and kept in the address)
-    const own = new URLSearchParams(params); if (own.get('src') || own.get('url')) own.delete('path');
+    const own = new URLSearchParams(params); if (srcParam(own)) own.delete('path'); /* (a blank ?src= as a set one: its &path= was taken as the link's) */
     // (the entry's own selection and view, as a reload restores them: Back to it after a reload opened it at $, no table, and wrote that over them)
     const keptSel = hs0 && Array.isArray(hs0.sel) && hs0.sel.length ? hs0.sel : null;
     if (await openShare(frag, keptSel ? null : frag.path ?? own.get('path'))) { entryViewBack(hs0, keptSel); shownEntry = nextEntry(); history.replaceState(hstate(), '', fragOnly(frag, own)); }
@@ -1373,7 +1373,7 @@ function framedElsewhere() {
 // bookmark, a copy of it sent the document's keys to the server again)
 function fragOnly(frag, params) {
   // (a ?src= page's query: not this document's -- a link typed over it kept ?src= beside #data=, two documents in one address)
-  if (params.get('src') || params.get('url')) { const u = new URL(location.href); u.search = ''; return u.href; }
+  if (srcParam(params)) { const u = new URL(location.href); u.search = ''; return u.href; }
   if (!params.get('path')) return undefined;
   if (frag.path != null) { const u = new URL(location.href); u.searchParams.delete('path'); return u.href; } // (both: the fragment's is the one opened)
   return shareUrl(location.href, frag.payload, frag.kind);
@@ -1401,7 +1401,7 @@ async function boot() {
   const kept = hs && Array.isArray(hs.sel) && hs.sel.length ? hs.sel : null, keptView = hs && hs.view;
   const bootHref = location.href;
   // (a share link over a ?src= page's address: its &path= is that page's, not the link's -- as onNav has it)
-  const own = new URLSearchParams(params); if (frag && (own.get('src') || own.get('url'))) own.delete('path');
+  const own = new URLSearchParams(params); if (frag && srcParam(own)) own.delete('path');
   const viewBack = (ok) => {
     // (the address as the link wrote it: its own &path= went -- a bookmark of it then selected nothing)
     if (ok && kept && location.href !== bootHref && new URL(bootHref).searchParams.get('path') != null) history.replaceState(history.state, '', bootHref);

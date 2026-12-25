@@ -32,7 +32,10 @@ function privateName(h) {
 }
 // an address as a message shows it: its password masked, cut to n
 // (and its direction controls as %-escapes: a link's U+202E turned the page's own words around in its card)
-export const shownUrl = (url, n = 200) => short(String(url).replace(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, (c) => encodeURIComponent(c)).replace(/^((?:(?:[a-z][a-z0-9+.-]*:)?\/\/)?[^/?#@:]*):[^/?#@]*@/i, '$1:…@') /* (with no scheme too: a link's user:pw@host) */, n);
+const USERINFO = /^((?:(?:[a-z][a-z0-9+.-]*:)?\/\/)?[^/?#@:]*):[^/?#@]*@/i;
+// (the password alone masked: for a caller that cuts the address before showing it -- cut first, "user:sec ret@" showed "user:sec…")
+export const maskUrl = (url) => String(url).replace(USERINFO, '$1:…@');
+export const shownUrl = (url, n = 200) => short(String(url).replace(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, (c) => encodeURIComponent(c)).replace(USERINFO, '$1:…@') /* (with no scheme too: a link's user:pw@host) */, n);
 
 export function localTarget(url, pageHref) {
   let u, page;
