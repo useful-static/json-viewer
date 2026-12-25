@@ -36,10 +36,12 @@
     p.id = 'bootwait'; p.className = 'updatenote'; p.setAttribute('role', 'status');
     p.textContent = 'json.place is starting — its files are still loading';
     document.body.appendChild(p);
-    var t = setInterval(function () { if (window.__jpStarted || document.getElementById('bootfail')) { clearInterval(t); p.remove(); } }, 250);
+    // (a press while it loaded did nothing -- the app started with no document, unsaid: said, to press again)
+    var t = setInterval(function () { if (window.__jpStarted || document.getElementById('bootfail')) { clearInterval(t); if (pressed && window.__jpStarted && !document.getElementById('bootfail')) { p.textContent = 'json.place is ready — press the button again'; setTimeout(function () { p.remove(); }, 5000); } else p.remove(); } }, 250);
   }
+  var pressed = false;
   setTimeout(waiting, 1500);
-  document.addEventListener('click', function (e) { if (!window.__jpStarted && e.target && e.target.closest && e.target.closest('button, [role="button"], a[href], select')) waiting(); }, true);
+  document.addEventListener('click', function (e) { if (!window.__jpStarted && e.target && e.target.closest && e.target.closest('button, [role="button"], a[href], select')) { pressed = true; waiting(); } }, true);
   // (module scripts run before load; a moment more for a slow one)
   window.addEventListener('load', function () { setTimeout(show, 1500); });
 })();
