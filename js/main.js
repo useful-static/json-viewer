@@ -230,7 +230,7 @@ async function flushOnce() {
       const want = selD.start + shift, at = selP;
       // (asked before any later edit, so of this edit's text: typing queued meanwhile goes after it, waiting on it)
       followP = ask('atOffset', { offset: want }).then((h) => {
-        if (gen !== newGen || partsKey(state.selectedParts || []) !== partsKey(at) || !code.isEditor || !h || !h.hit || !h.hit.desc || h.hit.desc.start !== want) return;
+        if (gen !== newGen || partsKey(state.selectedParts || []) !== partsKey(at) || !h || !h.hit || !h.hit.desc || h.hit.desc.start !== want) return;
         if (partsKey(h.hit.parts) !== partsKey(at)) caretNode(h);
       }, () => {}).finally(() => { followP = null; });
     }
@@ -698,7 +698,7 @@ function applyParsed(res, text, opts = {}) {
     // (Validate's errors too: an edit left "$.a must
     // be string" about a value fixed since, unmarked)
     for (const [id, words] of [['transformresults', 'the document changed since — run it again'], ['validateerrors', 'the document changed since — validate it again'], ['diffresults', 'the document changed since — compare it again']]) {
-      const tb = $(id); if (!tb || !tb.children.length || tb.querySelector('.stale')) continue;
+      const tb = $(id); if (!tb || !tb.children.length || tb.querySelector('.stale:not(.schemastale)')) continue; // (the schema's own mark is no document's)
       const li = fineLi(words); li.classList.add('stale'); tb.prepend(li); { const tl = $('tell'); if (tl.hidden || tl.textContent !== words || Date.now() - tellAt > 1500) announce(words); } /* (said just now, not a refusal still shown from before) */ // (each panel's, not only Transform's; not again when Replace has just said it -- the edit's parse came after, said twice)
     }
   }
@@ -708,7 +708,7 @@ function applyParsed(res, text, opts = {}) {
   if (!opts.fromEdit) {
     const vb = $('validateerrors');
     if (!opts.keepTree) vb.replaceChildren();
-    else if (!unchanged && vb.children.length && !vb.querySelector('.stale')) { const li = fineLi('the document changed since — validate it again'); li.classList.add('stale'); vb.prepend(li); }
+    else if (!unchanged && vb.children.length && !vb.querySelector('.stale:not(.schemastale)')) { const li = fineLi('the document changed since — validate it again'); li.classList.add('stale'); vb.prepend(li); }
   }
   if (!unchanged) {
     schemaFollows(!!opts.fromEdit);
@@ -2195,7 +2195,9 @@ async function validateOnce() {
   // (an edit while it ran -- apart, the queue no longer waits for it: its list came after the edit, unmarked -- marked as the edit marks one already there)
   const gen = loadGen; validateEs = null; await validateRun();
   const box = $('validateerrors');
-  if (validateEs !== null && editSeq !== validateEs && gen === loadGen && box.children.length && !box.querySelector('.stale')) { const words = 'the document changed since — validate it again'; const li = fineLi(words); li.classList.add('stale'); box.prepend(li); announce(words); }
+  if (validateEs !== null && editSeq !== validateEs && gen === loadGen && box.children.length && !box.querySelector('.stale:not(.schemastale)')) { const words = 'the document changed since — validate it again'; const li = fineLi(words); li.classList.add('stale'); box.prepend(li); announce(words); }
+  // (the schema typed into as it ran: its result is of the schema before -- the box's own listener found the list still empty)
+  schemaStale();
 }
 async function validateRun() {
   const box = $('validateerrors'); box.replaceChildren(); listRole(box);
@@ -2243,7 +2245,7 @@ async function validateRun() {
     const li = document.createElement('li'); li.className = 'lint-error';
     li.textContent = `${jsonPath(e.parts)} ${shownText(e.message)}`;
     li.title = 'Show in the document';
-    actionable(li, () => { if (box.querySelector('.stale')) { tell('the document changed since — validate it again'); return; } showFrom('schemapanel', e.parts); }, 'option'); // (by keyboard too) (stale: its path another value since -- $[1].id now held 1, selected unsaid)
+    actionable(li, () => { if (box.querySelector('.stale:not(.schemastale)')) { tell('the document changed since — validate it again'); return; } if (box.querySelector('.schemastale')) { tell('the schema changed since — validate it again'); return; } showFrom('schemapanel', e.parts); }, 'option'); // (by keyboard too) (stale: its path another value since -- $[1].id now held 1, selected unsaid)
     box.append(li);
   }
   rovingRows([...box.querySelectorAll('li[role="option"]')]); listRole(box); // (one Tab stop, the arrows within: 200 errors were 200 Tabs)
@@ -2944,12 +2946,14 @@ function schemaFromFile(f, more = 0) {
 }
 $('schemafile').addEventListener('click', () => $('schemafilein').click());
 // (the schema edited since its result: marked as a document edit marks it -- "$.a must be string" stood under another schema, unmarked)
-$('validatetext').addEventListener('input', () => {
-  const vb = $('validateerrors'), old = vb.querySelector('.schemastale'), changed = $('validatetext').value.trim() !== validatedSchema;
+// (its own mark beside the document's: one hid the other, and taking it away left the document's change unmarked)
+function schemaStale() {
+  const vb = $('validateerrors'), old = vb.querySelector('.schemastale'), changed = validatedSchema != null && $('validatetext').value.trim() !== validatedSchema;
   if (!changed) { if (old) old.remove(); return; }
-  if (!vb.children.length || vb.querySelector('.stale')) return;
-  const li = fineLi('the schema changed since — validate it again'); li.classList.add('stale', 'schemastale'); vb.prepend(li);
-});
+  if (!vb.children.length || old) return;
+  const words = 'the schema changed since — validate it again', li = fineLi(words); li.classList.add('stale', 'schemastale'); vb.prepend(li); announce(words);
+}
+$('validatetext').addEventListener('input', schemaStale);
 $('schemafilein').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) schemaFromFile(f); });
 $('difffile').addEventListener('click', () => $('difffilein').click());
 $('difffilein').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) { setDiffOther({ file: f }, `${f.name} · ${fmtBytes(f.size)}`, true); runDiff(); } });
