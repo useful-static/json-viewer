@@ -375,7 +375,7 @@ function primitiveValue(node) {
 // YAML positions; the JSON is always valid. null: a JSON document.
 let ysrc = null;
 // (the last conversion of ysrc: yamlEdit converts an edit from it)
-let ylast = null;
+let ylast = null, ysrcLoaded = null; // (the text ylast converted: an export's notes read from it while the text is that)
 // A large YAML document converts in pieces side by side: this worker converts
 // the text around the split and one piece, helper workers (one fewer than the
 // cores, at most 4: js/yaml-piece-worker.js) the others, and yamlJoin puts
@@ -480,7 +480,7 @@ async function yamlResult(src, converted, res) {
   const t1 = performance.now();
   res ??= parseResult(y.text);
   const t2 = performance.now();
-  compact.src = y.src; ysrc = src; ylast = y;
+  compact.src = y.src; ysrc = src; ylast = y; ysrcLoaded = src;
   // (its JSON's own errors -- nested past 1,000 levels -- the YAML's too: a
   // YAML 1,001 deep showed valid at depth 1000, its export then refused)
   const jsonErr = (res.errors || []).find((e) => e.severity === 'error');
@@ -1069,7 +1069,8 @@ const handle = async (e) => {
       if (ysrc !== null) { let comments = false; if (e.data.notes && /(?:^|[ \t])#/m.test(ysrc)) { const Y = await loadYaml(); let prev = ''; for (const t of new Y.Lexer().lex(ysrc)) { if (t[0] === '#' && prev !== '\x1f') { comments = true; break; } prev = t; } } /* (asked by Export only -- jq's reads did it too; a '#' after a space or at a line's start only -- a URL's lexed 10 MB, 3.3 s; a block scalar's line, after the scalar mark, no comment) */ about = { documents: ylast?.documents ?? 1, comments };
         // (what a YAML 1.1 tool reads otherwise -- "enabled: yes" -- and a !!binary: read from the text as it is now,
         // converted again only where a plain scalar may be one -- a line's "yes", "0644", "1_000", "22:30" -- or a !!binary is)
-        if (e.data.notes && (MAY11.test(ysrc) || ysrc.includes('!!binary'))) { try { const c = yamlDocument(await loadYaml(), ysrc, MAX_TEXT, { minSpan: Infinity }); about.y11 = c.y11 ?? null; about.binary = !!c.binary; } catch { /* (not said) */ } } }
+        // (from the load's conversion while the text is the loaded one -- converted again, 8 MB on the library's path took 6.4 s; edited, again up to 4 MB)
+        if (e.data.notes && (MAY11.test(ysrc) || ysrc.includes('!!binary'))) { try { const c = ylast && ysrc === ysrcLoaded && ylast.y11 !== undefined ? ylast : ysrc.length <= 4 << 20 ? yamlDocument(await loadYaml(), ysrc, MAX_TEXT, { minSpan: Infinity }) : null; if (c) { about.y11 = c.y11 ?? null; about.binary = !!c.binary; } } catch { /* (not said) */ } } }
       send({ id, text: flat(), ...about });
     } else if (cmd === 'yamlClean') {
       // (the hint's "reads as YAML" proven: a first line alone hinted `items: [], other: {}` and JSON's tail, which as YAML had problems)

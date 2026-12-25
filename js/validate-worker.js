@@ -14,8 +14,6 @@ const escPtr = (k) => String(k).replace(/~/g, '~0').replace(/\//g, '~1');
 // (a key's hidden characters escaped, as the path's are: a U+200B was in the message unseen)
 // (a comment's text out, strings kept as written)
 const CLOSE = /\s*[}\]]/y;
-// (the last character but white space -- a comment dropped left its own: 64 characters back was the reach)
-const afterMember = (r) => { let j = r.length - 1; while (j >= 0 && /\s/.test(r[j])) j--; return j >= 0 && !'{[,'.includes(r[j]); };
 function noComments(s) {
   let o = '', i = 0;
   while (i < s.length) {
@@ -26,13 +24,14 @@ function noComments(s) {
     else { o += c; i++; }
   }
   // (a comma before } or ], as a .jsonc's last member has: dropped -- "{\"type\": \"string\",}" was "not JSON")
-  let r = '';
+  // (last: the last character kept but white space -- read back from r at each comma, an enum of 80,000 strings took 22 s)
+  let r = '', last = '';
   for (let i = 0; i < o.length;) {
     const c = o[i];
-    if (c === '"') { let j = i + 1; while (j < o.length && o[j] !== '"') j += o[j] === '\\' ? 2 : 1; r += o.slice(i, j + 1); i = j + 1; }
+    if (c === '"') { let j = i + 1; while (j < o.length && o[j] !== '"') j += o[j] === '\\' ? 2 : 1; r += o.slice(i, j + 1); i = j + 1; last = '"'; }
     // (only after a member: "{,}" and "[,]" stay no JSON; past any run of white space -- 200 characters was the reach)
-    else if (c === ',' && afterMember(r) && (CLOSE.lastIndex = i + 1, CLOSE.test(o))) { i++; }
-    else { r += c; i++; }
+    else if (c === ',' && last !== '' && !'{[,'.includes(last) && (CLOSE.lastIndex = i + 1, CLOSE.test(o))) { i++; }
+    else { r += c; i++; if (c !== ' ' && c !== '\n' && c !== '\t' && c !== '\r') last = c; }
   }
   return r;
 }
@@ -393,6 +392,9 @@ const ANY_WORDS = new Set(['additionalItems', 'contentSchema']);
 // "x-defs", which subschemas does not walk -- and a $ref out of it (another
 // file, the metaschema): maybe. Past 2,000,000 places: maybe)
 const NUMK = ['maximum', 'minimum', 'exclusiveMaximum', 'exclusiveMinimum', 'multipleOf', 'const', 'enum', 'uniqueItems'];
+// (a map of names -- "properties": {"maximum": ..} -- its names no keywords; and data -- default, examples, const, enum's
+// values -- not walked: a property named "maximum" took the document's numbers for compared)
+const NAMEMAPS = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas']), DATA = new Set(['default', 'examples', 'const', 'enum']);
 function comparesNumbers(schema) {
   const stack = [schema], seen = new Set(); let n = 0;
   while (stack.length) {
@@ -403,7 +405,7 @@ function comparesNumbers(schema) {
     if (Array.isArray(o)) { for (const x of o) stack.push(x); continue; }
     if (NUMK.some((k) => Object.hasOwn(o, k)) || o.type === 'integer' || (Array.isArray(o.type) && o.type.includes('integer'))) return true;
     for (const k of ['$ref', '$dynamicRef', '$recursiveRef']) if (typeof o[k] === 'string' && o[k][0] !== '#') return true;
-    for (const k in o) stack.push(o[k]);
+    for (const k in o) { const x = o[k]; if (DATA.has(k) || !x || typeof x !== 'object') continue; if (NAMEMAPS.has(k) && !Array.isArray(x)) { for (const nk in x) stack.push(x[nk]); } else stack.push(x); }
   }
   return false;
 }

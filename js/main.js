@@ -202,7 +202,8 @@ async function flushOnce() {
   // a fallback hides a broken patch, so a test asserts it did not happen
   const count = (k) => { const d = document.documentElement.dataset; d[k] = String(Number(d[k] || 0) + 1); };
   try {
-    res = await ask('edit', { ...delta, ver: docVer });
+    // (said past a second: an anchor typed in a 20 MB YAML converts it all again -- 11 s, "valid" and the old tree, unsaid)
+    { const unbusy = busyAfter($('status'), 're-reading the edited text…', 1000, $('loadbar')); try { res = await ask('edit', { ...delta, ver: docVer }); } finally { unbusy(); } }
     if (res.stale) {
       // (a new text is going in -- a load under way, or its fill -- it brings
       // its own parse: the editor's text, the old one's, sent now would be
@@ -328,7 +329,7 @@ async function toggleEdit(ev) {
     $('code').replaceChildren();
     let ed;
     let edErr = null;
-    try { ed = await createEditor($('code'), { language: state.kind, onLoadError: (err) => { edErr = err; }, onChange: scheduleEdit, onCaret, onUndoPast: () => undoPast() || undoEnd(), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } finally { entering = false; }
+    try { ed = await createEditor($('code'), { language: state.kind, onLoadError: (err) => { edErr = err; }, onChange: scheduleEdit, onCaret, onUndoPast: () => undoPast() || undoEnd(), onRedoPast: () => (doRedo(), true), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } finally { entering = false; }
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); const keptEd = navigator.onLine === false && self.caches ? await caches.match(new URL('vendor/codemirror.mjs', location.href).href).catch(() => null) : null; /* (kept, and still failing: damaged -- "not kept" was untrue) */ tell(keptEd ? 'the editor\'s files kept for offline use did not run (damaged?) — online, a reload fetches them again; read-only here' : navigator.onLine === false ? 'the editor is not available offline — it was not kept from an online visit; read-only here' : edErr && /\(HTTP \d+|not a script/.test(edErr.message) ? `${edErr.message.replace(/ — try again$/, '')} — read-only here` : 'the editor could not be loaded — try Edit again'); editLoadFailed = true; return; } // (fetch-deps.sh: the developer's words, not a visitor's)
     editLoadFailed = false; mark('jp:edit-created');
     // (a YAML past the limit opened while the editor loaded -- not asked for
@@ -2489,7 +2490,9 @@ function undoRepair() {
   if (p) typedDoc = false;
   // (said: 30 MB put back in silence, the "formatted" message still up)
   if (p) navLoad = true; // (in this entry: an Undo is no new page -- it pushed one, Back then showed the change undone)
-  if (p) Promise.resolve(loadText(p.text, { inPlace: true, name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml', bom: p.bom, parts: state.selectedPath !== null ? state.selectedParts : undefined })).then((ok) => { if (ok) { repairUndone = true; if (p.unsaved) typedDoc = true; tell('undone — the document as it was before'); } }); // (a YAML document back as YAML)
+  // (in the editor the text as opened stays it -- a Replace there kept it, its Undo made the typed text it: "nothing to undo" then, the opened text past reach)
+  const keep = p && code && code.isEditor ? { orig: state.orig, seq: origSeq } : null;
+  if (p) Promise.resolve(loadText(p.text, { inPlace: true, name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml', bom: p.bom, parts: state.selectedPath !== null ? state.selectedParts : undefined })).then((ok) => { if (ok && keep) { state.orig = keep.orig; origSeq = keep.seq; } if (ok) { repairUndone = true; if (p.unsaved) typedDoc = true; tell('undone — the document as it was before'); } }); // (a YAML document back as YAML)
   return !!p;
 }
 function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden; if (!p.hidden) focusPanel('transformpanel'); else if (jqStop) jqStop(); syncPressed(); } // (closed: its jq run stopped, as Escape stops it -- its Stop was in the closed panel) // (as every panel: on touch the keyboard raised as it opened)
@@ -2646,7 +2649,7 @@ async function runJq(retried = null) {
   // without an exponent too -- 0.00000001 came out 1E-8, unsaid)
   let bigEx = false;
   { const strip = (s) => s.slice(0, 1 << 20).replace(/"(?:[^"\\]|\\.)*"/g, '""'), NUM = /-?(?<![\w.])\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
-    const outEx = raw ? (text.slice(0, 1 << 20).match(/^-?\d+(?:\.\d+)?E[+-]\d+$/gm) || []) : (strip(text).match(/-?(?<![\w.])\d+(?:\.\d+)?[eE][+-]?\d+/g) || []);
+    const outEx = raw ? (text.slice(0, 1 << 20).match(/^-?\d+(?:\.\d+)?[eE][+-]\d+$/gm) || []) /* (e too: a computed one, jq writes lower) */ : (strip(text).match(/-?(?<![\w.])\d+(?:\.\d+)?[eE][+-]?\d+/g) || []);
     if (outEx.length) { const srcNums = strip(ranOn || '').match(NUM) || [], spelt = new Set(srcNums), vals = new Set(srcNums.map(Number)); const re = outEx.slice(0, 2000).filter((x) => !spelt.has(x) && vals.has(Number(x)));
       // (from 2^53 up, the value may be one jq computed and rounded onto the document's: [100000000000000000] .[0]+1 printed 1e+17, "the same values".
       // jq 1.7 writes a document's own number as its literal, E upper -- 1E+20 --, and one it computed in doubles e lower: those only)

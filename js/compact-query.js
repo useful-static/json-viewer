@@ -175,6 +175,7 @@ export function csvC(c, id) {
       // an item that is no object fills the "value" column ('' for a container)
       const j = objectItems ? col.get('value') : 0;
       if (j !== undefined) { const t = c.type[el]; cell[j] = t === OBJ || t === ARR ? csvCell(nestedJSONC(c, el)) : scalarCell(el); }
+      if (objectItems) missingCount.n += columns.length - (j !== undefined ? 1 : 0); // (as csv.js counts)
     }
     out.push(cell.length === 1 && cell[0] === '' ? 'null' : cell.join(',')); // (csv.js: one column, an empty row)
   }

@@ -320,7 +320,6 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     if (d) { hinted11 = msg11(s, d); at11 = n.range[0]; } // (the first in the text: the fast path's)
   };
   const keyText = (doc, k) => {
-    if (Y.isScalar(k)) hint11(doc, k);
     if (Y.isAlias(k)) k = resolve(doc, k);
     if (k == null) return 'null';
     if (!Y.isScalar(k)) {
@@ -1003,6 +1002,8 @@ export function yamlJoin(Y, text, outerConv, split, loc, subs, maxLen = Infinity
   }
   const y = splice(outerConv, split.outer, text, loc, joinPieces(text, pieces), maxLen);
   if (!y) return null;
+  // (what an export says, from the pieces too: the first piece's that has one)
+  { const all = [outerConv, ...subs.flatMap((s) => (s.pieces ? s.pieces.map((p) => p.sub) : [s]))]; y.y11 = all.find((c) => c && c.y11)?.y11 ?? null; y.binary = all.some((c) => c && c.binary); }
   // (one span for the parse errors: the pieces holding them, and all between)
   if (bad.length) G.errorSpan = [bad[0][0], bad[bad.length - 1][1]];
   G.minSpan = DEFAULT_MIN_SPAN; // (the outer text's 0: later edits keep only large collections)

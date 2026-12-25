@@ -256,7 +256,7 @@ export async function createEditor(container, opts = {}) {
     // (the page's keys, before basicSetup's: Ctrl+Shift+M opened its lint
     // panel, not Minify; Ctrl+Shift+Z redid on Linux and Mac only -- Windows
     // had Ctrl+Y alone, the help saying Ctrl+Shift+Z)
-    ...(keymap ? [keymap.of([{ key: 'Mod-Shift-z', run: (v) => redoAll(v) }, { key: 'Mod-y', run: (v) => redoAll(v) }, ...(opts.onMinify ? [{ key: 'Mod-Shift-m', run: () => (opts.onMinify(), true) }] : [])])] : []),
+    ...(keymap ? [keymap.of([{ key: 'Mod-Shift-z', run: (v) => redoAll(v) || (opts.onRedoPast ? opts.onRedoPast() : false) }, { key: 'Mod-y', run: (v) => redoAll(v) || (opts.onRedoPast ? opts.onRedoPast() : false) }, /* (past the editor's: the page's word -- a Replace undone said nothing) */ ...(opts.onMinify ? [{ key: 'Mod-Shift-m', run: () => (opts.onMinify(), true) }] : [])])] : []),
     basicSetup,
     lang.of(langExt()),
     labelC.of(label()),

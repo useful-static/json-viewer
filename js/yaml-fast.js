@@ -114,10 +114,14 @@ const bail = () => { throw BAIL; };
 let T = '', N = 0, NLS = 0, NEXT = -1, DOC = -1;
 
 // a plain scalar's JSON (value) or its key text (key)
-function plain(s, key, off = -1) {
-  if (V11) return plain11(s, key);
+// (a value's 1.1 reading: out of plain, which it made larger -- 5% onto 20 MB)
+function note11(s, off) {
   // (by its first character first: y, n, o, a digit or a sign -- every scalar tested took 9% onto 19 MB)
-  if (off >= 0 && (H11 < 0 || off < H11)) { const c = s.charCodeAt(0); if ((c >= 48 && c <= 57 ? s.length > 1 && s.length < 48 : c === 121 || c === 110 || c === 111 || c === 89 || c === 78 || c === 79 || c === 43 || c === 45) && s.length < 48) { const d = differs11(s); if (d) { H11 = off; H11M = msg11(s, d); } } }
+  // (a digit first: only 0.., or one with _ : e E -- 123 and 1.5 are the same to both; D11 on each took 8% onto 20 MB)
+  if ((H11 < 0 || off < H11) && s.length < 48) { const c = s.charCodeAt(0); if (c === 48 ? s.length > 1 : c > 48 && c <= 57 ? MAYNUM11.test(s) : c === 43 || c === 45 || (s.length <= 3 && (c === 121 || c === 110 || c === 111 || c === 89 || c === 78 || c === 79)) /* (y yes on off n no: 3 letters at most -- "name", "nginx" not tested) */) { const d = differs11(s); if (d) { H11 = off; H11M = msg11(s, d); } } }
+}
+function plain(s, key) {
+  if (V11) return plain11(s, key);
   // (a letter other than these starts neither a number, a null nor a bool)
   const c = s.charCodeAt(0);
   if (((c >= 97 && c <= 122) || (c >= 65 && c <= 90)) && !'nNtTfF'.includes(s[0])) return key ? s : JSON.stringify(s);
@@ -151,8 +155,12 @@ let V11 = false;
 let H11 = -1, H11M = '';
 const D11 = /^(?:[-+]?0[0-7_]+|0o[0-7]+|[-+]?0b[01_]+|[-+]?0x[0-9a-fA-F]*_[0-9a-fA-F_]*|[-+]?[0-9][0-9_]*_[0-9_]*(?:\.[0-9_]*)?|[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+(?:\.[0-9_]*)?)$/;
 // a plain scalar -> [as YAML 1.2 reads it, as YAML 1.1 does], or null: the same
+const MAYNUM11 = /[_:eE]/;
+// (PyYAML's 1.1: 08 and 09 a string -- no octal, no decimal with a 0 first --, and 1e5, 1.5e5, 1e+5: a float needs a "." and a signed exponent)
+const STR11 = /^[-+]?(?:0[0-9]*[89][0-9]*|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[eE][-+]?[0-9]+)$/;
 export function differs11(s) {
   const c = s.charCodeAt(0);
+  if (c <= 57 && STR11.test(s) && !/\.[0-9]*[eE][-+]/.test(s) && CORE_NUM.test(s)) return [String(Number(s)), JSON.stringify(s)];
   if (c > 57) return TRUES.has(s) || FALSES.has(s) ? null : TRUE11.has(s) ? [JSON.stringify(s), 'true'] : FALSE11.has(s) ? [JSON.stringify(s), 'false'] : null;
   if (c < 43 || !D11.test(s)) return null;
   const b = s.replace(/^[-+]/, '').replace(/_/g, '');
@@ -306,7 +314,7 @@ function keyAt(p) {
   let ke = q;
   while (T.charCodeAt(ke - 1) === 32) ke--;
   const s = T.slice(p, ke);
-  KE = ke; KT = plain(s, true, p); KC = q;
+  KE = ke; KT = plain(s, true); KC = q; // (a key's 1.1 reading not said: GitHub Actions' "on:" is a key to it, said on every workflow)
   return true;
 }
 
@@ -415,7 +423,7 @@ function flowValue(p, padN, k) {
           let e = ke;
           while (T.charCodeAt(e - 1) === 32) e--;
           if (e === q) bail();
-          kt = plain(T.slice(q, e), true, q); ke = e;
+          kt = plain(T.slice(q, e), true); ke = e;
         }
         if (T.charCodeAt(ke) !== 58 || T.charCodeAt(ke + 1) !== 32) bail();
         // (a large map's keys in a set, as a block map's)
@@ -457,7 +465,7 @@ function flowValue(p, padN, k) {
   let e = q;
   while (T.charCodeAt(e - 1) === 32) e--;
   if (e <= p) bail();
-  at(p, e, k); put(plain(T.slice(p, e), false, p));
+  { const s = T.slice(p, e); if (!V11) note11(s, p); at(p, e, k); put(plain(s, false)); }
   return q;
 }
 
@@ -573,7 +581,7 @@ function inlineScalar(p, col, padN, k) {
         empty = 0; e = ce; pos = cle + 1;
       }
     }
-    at(p, e, k); put(plain(parts ? parts.join('') : T.slice(p, e), false, parts ? -1 : p)); // (one line: a 1.1 reading is of one)
+    { const s = parts ? parts.join('') : T.slice(p, e); if (!parts && !V11) note11(s, p); /* (one line: a 1.1 reading is of one) */ at(p, e, k); put(plain(s, false)); }
     end = e;
   }
   const le = restOfLine(end);

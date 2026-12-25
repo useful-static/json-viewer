@@ -65,7 +65,7 @@ function discoverColumns(items) {
 
 // one item's cell in column col, as written in the CSV
 function cellOut(item, col) {
-  if (item.type !== 'object') return col === 'value' ? valueCell(item) : '';
+  if (item.type !== 'object') { if (col !== 'value') missingCount.n++; return col === 'value' ? valueCell(item) : ''; } // (an item no object, among objects: its other cells read back as null, it an object)
   const c = item.children.findLast((c) => (c.key ?? '') === col);
   if (!c) { missingCount.n++; return ''; }
   const n = c.node;
