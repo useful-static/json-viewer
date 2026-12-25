@@ -2930,6 +2930,25 @@ $('jqgo').addEventListener('click', () => { if (jqStop) { jqStop(); return; } ru
 $('diff').addEventListener('click', toggleDiff);
 $('diffclose').addEventListener('click', () => closePanel('diffpanel'));
 $('diffgo').addEventListener('click', runDiff);
+// (a schema file: dropped on the box, or picked with its button -- a keyboard could not load one)
+function schemaFromFile(f, more = 0) {
+  const sb = $('validatetext');
+  if (f.type && !/^text\/|json|yaml/i.test(f.type)) { tell(`not a schema: ${f.name} is ${f.type}`); return; }
+  if (f.size > 5 * 1048576) { tell(`not a schema: ${f.name} is ${(f.size / 1048576).toFixed(1)} MB`); return; }
+  // (said at the drop: Validate then said "not JSON" of what the drop had taken)
+  if (isYamlName(f.name)) { tell(`${f.name} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; }
+  // (by its text too: a .json or a .txt of YAML, a type of application/yaml)
+  f.text().then((t) => { if (/yaml/i.test(f.type) || (!/^\s*(?:(?:\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)\s*)*[{[]/.test(t.replace(/^\uFEFF/, '')) && looksLikeYaml(t))) { tell(`${f.name} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; } sb.value = t; sb.dispatchEvent(new Event('input')); sb.focus(); tell('schema from ' + f.name + (more ? ` (the first of ${more + 1} files dropped)` : '')); }, () => tell('could not read ' + f.name));
+}
+$('schemafile').addEventListener('click', () => $('schemafilein').click());
+// (the schema edited since its result: marked as a document edit marks it -- "$.a must be string" stood under another schema, unmarked)
+$('validatetext').addEventListener('input', () => {
+  const vb = $('validateerrors'), old = vb.querySelector('.schemastale'), changed = $('validatetext').value.trim() !== validatedSchema;
+  if (!changed) { if (old) old.remove(); return; }
+  if (!vb.children.length || vb.querySelector('.stale')) return;
+  const li = fineLi('the schema changed since — validate it again'); li.classList.add('stale', 'schemastale'); vb.prepend(li);
+});
+$('schemafilein').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) schemaFromFile(f); });
 $('difffile').addEventListener('click', () => $('difffilein').click());
 $('difffilein').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) { setDiffOther({ file: f }, `${f.name} · ${fmtBytes(f.size)}`, true); runDiff(); } });
 $('difftext').addEventListener('paste', (e) => {
@@ -3116,16 +3135,10 @@ window.addEventListener('drop', (e) => {
     if (f === null) { tell('a folder cannot be read — drop a file'); return; } // ("Comparing against folder", then the browser's raw error)
     // (a schema is text: an image's bytes went into the box; a link alone emptied it; a 30 MB file took 12 s)
     if (f) {
-      if (f.type && !/^text\/|json|yaml/i.test(f.type)) { tell(`not a schema: ${f.name} is ${f.type}`); return; }
-      if (f.size > 5 * 1048576) { tell(`not a schema: ${f.name} is ${(f.size / 1048576).toFixed(1)} MB`); return; }
-      // (said at the drop: Validate then said "not JSON" of what the drop had taken)
-      if (isYamlName(f.name)) { tell(`${f.name} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; }
-      const more = otherFiles(e.dataTransfer);
-      // (by its text too: a .json or a .txt of YAML, a type of application/yaml)
-      f.text().then((t) => { if (/yaml/i.test(f.type) || (!/^\s*(?:(?:\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)\s*)*[{[]/.test(t.replace(/^\uFEFF/, '')) && looksLikeYaml(t))) { tell(`${f.name} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; } sb.value = t; sb.focus(); tell('schema from ' + f.name + (more ? ` (the first of ${more + 1} files dropped)` : '')); }, () => tell('could not read ' + f.name));
+      schemaFromFile(f, otherFiles(e.dataTransfer));
       return;
     }
-    if (dropped) { sb.value = dropped; sb.focus(); return; }
+    if (dropped) { sb.value = dropped; sb.dispatchEvent(new Event('input')); sb.focus(); return; }
     tell('drop JSON text or a .json file on the schema box'); return; // (a link alone opened as the document, over the one shown)
   }
   const files = e.dataTransfer.files;

@@ -265,9 +265,11 @@ export async function runValidate(schemaText, doc, ready) {
   // (another draft said in the validator's words: no schema with key or ref
   // "http://json-schema.org/draft-07/schema#")
   // ("http://json-schema.org/schema#" is "the latest": read as 2020-12, not refused under its URL)
-  if (schema && typeof schema === 'object' && typeof schema.$schema === 'string' && /^https?:\/\/json-schema\.org\/schema#?$/.test(schema.$schema)) { schema = { ...schema }; delete schema.$schema; }
+  if (schema && typeof schema === 'object' && typeof schema.$schema === 'string' && /^\s*https?:\/\/json-schema\.org\/schema#?\s*$/.test(schema.$schema)) { schema = { ...schema }; delete schema.$schema; }
+  // (2020-12 by http, with its # or a space: the validator's raw "no schema with key or ref")
+  else if (schema && typeof schema === 'object' && typeof schema.$schema === 'string' && /^\s*https?:\/\/json-schema\.org\/draft\/2020-12\/schema#?\s*$/.test(schema.$schema)) schema = { ...schema, $schema: 'https://json-schema.org/draft/2020-12/schema' };
   const draft = schema && typeof schema === 'object' && typeof schema.$schema === 'string' ? schema.$schema : null;
-  if (draft && !/draft\/2020-12\/schema/.test(draft)) {
+  if (draft && draft !== 'https://json-schema.org/draft/2020-12/schema') { // (…/2020-12/schema-not: by name, not compiled)
     const name = /draft-0?(\d+)/.exec(draft) ? `draft-${/draft-0?(\d+)/.exec(draft)[1].padStart(2, '0')}` : /2019-09/.test(draft) ? 'draft 2019-09' : draft;
     // (the items hint only where items is an array: said of every draft-07 schema)
     throw new Error(`this schema is ${name}: the validator here reads JSON Schema draft 2020-12 only — change its "$schema", and what differs${schemaHas(schema, (o) => Array.isArray(o.items)) ? ' (items as an array is prefixItems now)' : ''}`);
@@ -298,7 +300,7 @@ export async function runValidate(schemaText, doc, ready) {
     // (a pattern this engine cannot read: named with its place, not "/[/u: Unterminated character class" alone)
     if (err instanceof SyntaxError && /regular expression/i.test(err.message)) { const src = /Invalid regular expression: \/(.*)\/[a-z]*: /s.exec(err.message); const b = badPattern(schema, src ? src[1] : null) || (src ? badPattern(schema) : null); throw new Error(`a pattern in the schema is not a regular expression this validator reads${b ? ` — ${b}` : ''}: ${err.message}`); }
     const m = /^schema is invalid: (.*)$/s.exec(String(err && err.message));
-    if (!m) { const n = recNote(schema); if (n && err && err.message) throw new Error(err.message + n); throw err; }
+    if (!m) { const n = recNote(schema); if (n && err && err.message) throw new Error(err.message + n); if (err && err.message && !/^the /.test(err.message)) throw new Error('the schema is invalid: ' + err.message); throw err; } // ("enum must have non-empty array" alone, said as the schema's)
     const parts = [...new Set(m[1].split(/, (?=data)/))];
     const old = parts.some((p) => /items must be object,boolean/.test(p)) && /"items"\s*:\s*\[/.test(JSON.stringify(schema)); // (anywhere: under properties/a too)
     // (a misspelt type: Ajv's three lines named no value -- "data/type must be equal to one of the allowed values; …")

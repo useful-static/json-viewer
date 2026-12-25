@@ -199,7 +199,8 @@
   <div class="emptyrow"><button id="schemadl">Download schema</button></div>
   <p class="fine">Validate the document against a schema:</p>
   <textarea id="validatetext" class="schemata" placeholder="Paste a JSON Schema…" spellcheck="false"></textarea>
-  <div class="emptyrow"><button id="validatebtn" class="primary">Validate</button></div>
+  <div class="emptyrow"><button id="validatebtn" class="primary">Validate</button><button id="schemafile">Schema from a file…</button></div>
+  <input id="schemafilein" type="file" accept=".json,.jsonc,.schema.json,application/json,application/schema+json,text/plain" hidden>
   <ul id="validateerrors" class="results" role="list" aria-label="Validation errors"></ul>
 </div>
 
