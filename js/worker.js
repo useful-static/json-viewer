@@ -688,7 +688,7 @@ async function convertIn(data, t) {
     if (c.text.length > MAX_TEXT) throw new Error(`JSON Lines: as JSON, ${tooLarge(c.text.length)}`);
     return { text: c.text, from: { kind: 'JSON Lines', rows: c.values, bom, endNl: /\n$/.test(t), broken: c.broken } }; // (its BOM and final line end: Download writes it back as it was)
   }
-  if (seq) return { text: t };
+  if (seq) return { text: t, dropped: true }; // (its marks taken out: the page's text the parsed one -- a click selected one character off)
   if (data.csv) {
     const c = csvToJson(t, typeof data.csv === 'string' ? data.csv : undefined, !!data.csvPipe, MAX_TEXT); // (| sniffed in an opened file only: a pasted markdown table or shell line was one)
     if (c.over) throw new Error(`${c.delim === '\t' ? 'TSV' : 'CSV'}: as JSON, past the ${MAX_TEXT / 1048576} MB limit by row ${c.rows.toLocaleString('en-US')} — JSON is larger (the keys on every row, quotes and line breaks escaped); open part of it`);
@@ -810,7 +810,7 @@ const handle = async (e) => {
       const runs = wasmParse.runs, t0 = performance.now();
       const res = parseResult(y ? y.text : e.data.text);
       const wasm = wasmParse.runs > runs;
-      send({ id, ...(y ? { text: y.text, from: y.from } : null), ...res, parser: wasm ? 'wasm' : 'js', parseMs: Math.round(performance.now() - t0), parseSteps: wasm ? wasmParse.steps : null });
+      send({ id, ...(y ? { text: y.text, from: y.from, dropped: y.dropped } : null), ...res, parser: wasm ? 'wasm' : 'js', parseMs: Math.round(performance.now() - t0), parseSteps: wasm ? wasmParse.steps : null });
     } else if (cmd === 'load') {
       // a dropped file or a URL, read here as bytes: the parser takes them as
       // they are (no decode on the page, no encode here), and the text, decoded
@@ -848,7 +848,7 @@ const handle = async (e) => {
       // (YAML by the type a server gave -- a path with no extension -- or, for
       // a name that says nothing, by its text, as a paste is)
       // (+yaml: application/vnd.foo+yaml, RFC 9512's suffix)
-      const yaml = e.data.yaml || (!e.data.csv && (/^(application|text)\/((x-)?yaml|[\w.-]+\+yaml)$/.test(fetchType) || (e.data.sniff && looksLikeYaml(t))));
+      const yaml = e.data.yaml || (!e.data.csv && (/^(application|text)\/((x-)?yaml|[\w.-]+\+yaml)$/.test(fetchType) || (e.data.sniff && !/^\ufeff?\u001e/.test(t) && looksLikeYaml(t))));  /* (a JSON text sequence's record mark first: JSON, not YAML) */
       if (yaml) { send({ id, text: t, encoding, badBytes, bom, ...(maybe ? { maybe } : null), ...(await yamlResult(t)), readMs: Math.round(performance.now() - t0) }); return; }
       // a CSV file: its JSON text is the document (no bytes of it to hand the parser)
       // (and a table, by its text, as a paste's)

@@ -784,11 +784,11 @@ function loadBusy(label, stoppable = false) {
   $('status').setAttribute('aria-live', 'polite');
   const d1 = busyAfter($('status'), label, 150, $('loadbar'));
   const d2 = !$('empty') || $('empty').hidden ? () => {} : ($('emptystop').hidden = !stoppable, busyAfter($('emptybusytext'), label, 150));
-  const done = () => { d1(); d2(); $('emptystop').hidden = true; if (loadDone === done) { loadDone = null; loadStoppable = false; } };
+  const done = () => { d1(); d2(); if (document.activeElement === $('emptystop') && !$('empty').hidden) $('emptyurl').focus(); /* (Stop hidden with focus: it fell to the page) */ $('emptystop').hidden = true; if (loadDone === done) { loadDone = null; loadStoppable = false; } };
   loadDone = done;
   return done;
 }
-$('emptystop').addEventListener('click', () => { worker.postMessage({ cmd: 'abortFetch', why: 'stopped' }); $('emptystop').hidden = true; });
+$('emptystop').addEventListener('click', () => { worker.postMessage({ cmd: 'abortFetch', why: 'stopped' }); if (document.activeElement === $('emptystop')) $('emptyurl').focus(); /* (hidden with focus: it fell to the page) */ $('emptystop').hidden = true; });
 // a worker request the user waits on: the loader (busy.js) if it runs long
 async function work(label, cmd, data, { quiet = false } = {}) {
   checkVersion(true).catch(() => {});
@@ -932,7 +932,7 @@ async function loadText1(text, opts) {
   mark('jp:load-parsed');
   // for the tests: which parser ran in the worker (wasm | js), and its ms
   Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps) });
-  applyParsed(res, res.from ? res.text : text, opts);
+  applyParsed(res, res.from || res.dropped ? res.text : text, opts);
   focusLoaded(text); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ // (Download writes it back as lines while unedited)
   if (webPageSaid(text, res)) { /* said */ } else if (res.from) toldFrom(res.from);
   // (with a fence's note, as toldFrom joins it -- the fence's alone was said over it; not again on Back, as JSON Lines)
@@ -996,7 +996,7 @@ const loadPasted = (text) => {
   if (un) text = un.text;
   unwrapNote = un ? `${un.what} left out` : null;
   // (a table whose header has no ":" is a table, whatever its cells say: a cell "disk: low" made a log CSV YAML)
-  const yaml = !(looksLikeCsv(text) && !/:|^\s*(?:-\s|#|---|%|[?!&*|>])/.test(text.slice(0, text.indexOf('\n') >>> 0))) && looksLikeYaml(text); // (the box's own text: a document pasted on the page is the clipboard's)
+  const yaml = !/^\u001e/.test(text) && !(looksLikeCsv(text) && !/:|^\s*(?:-\s|#|---|%|[?!&*|>])/.test(text.slice(0, text.indexOf('\n') >>> 0))) && looksLikeYaml(text); // (the box's own text: a document pasted on the page is the clipboard's)
   // (by the load's own number: a CSV's original is the JSON it became, and
   // "the original is the typed text" missed it)
   const p = loadText(text, { yaml, csv: !yaml && looksLikeCsv(text), jsonl: !yaml }), g = loadGen;
@@ -1217,6 +1217,7 @@ function loadUrl(url, selectPath = null, fromLink = false) {
 // empty page's card. (Opened unasked, a link made the visitor's browser send a
 // GET to their own router or intranet; the Load URL box, typed here, is not a link.)
 function openSrc(url, selectPath = null) {
+  url = withScheme(String(url).trim()); // (?src=127.0.0.1:8080/x.json: a host, as the box reads it -- it was this site's path, HTTP 404)
   const host = localTarget(url, location.href);
   if (!host) return loadUrl(url, selectPath, true);
   // (a load still going is cancelled: landing after, it replaced the card,
@@ -3066,7 +3067,9 @@ $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sampl
 // ("example.com/data.json": https:// before it -- read as a path on this page's site, "HTTP 404")
 // (a local server -- localhost:8080/x.json, 127.0.0.1:5000 -- by http://: read
 // as a scheme "localhost:", it failed as no address)
-$('emptyurlgo').addEventListener('click', () => { const v0 = $('emptyurl').value.trim(); if (/\s/.test(v0) && !/[./:]/.test(v0)) { tell('not a web address — a document goes in the box above'); return; } /* ("hello world" was fetched as this site's /hello%20world: HTTP 404) */ const v = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(v0) ? 'http://' + v0 : /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}(?::\d+)?(?:[/?#]|$)/.test(v0) ? 'https://' + v0 : v0; /* (a bare IP address: a host, not a path on this site) */ loadUrl(/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) || /^[./]/.test(v) || !/^[^/\s:?#]+\.[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(v) || /^[^/\s:?#]+\.(?:json[c5l]?|geojson|ndjson|ya?ml|csv|tsv|txt|webmanifest|xml|html?|m?js|toml|png|gz)(?:[?#]|$)/i.test(v) ? v : 'https://' + v); }); // (a bare file name -- robots.txt, data.json -- stays this site's file; example.com is a site)
+// (an address as typed -- a bare host, an IP address, a domain with no scheme -- its scheme added; a bare file name stays this site's)
+function withScheme(v0) { const v = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(v0) ? 'http://' + v0 : /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}(?::\d+)?(?:[/?#]|$)/.test(v0) ? 'https://' + v0 : v0; /* (a bare IP address: a host, not a path on this site) */ return /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) || /^[./]/.test(v) || !/^[^/\s:?#]+\.[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(v) || /^[^/\s:?#]+\.(?:json[c5l]?|geojson|ndjson|ya?ml|csv|tsv|txt|webmanifest|xml|html?|m?js|toml|png|gz)(?:[?#]|$)/i.test(v) ? v : 'https://' + v; }
+$('emptyurlgo').addEventListener('click', () => { const v0 = $('emptyurl').value.trim(); if (!v0) { tell('type the address of a JSON or YAML file first'); $('emptyurl').focus(); return; } if (/\s/.test(v0) && !/[./:]/.test(v0)) { tell('not a web address — a document goes in the box above'); return; } /* ("hello world" was fetched as this site's /hello%20world: HTTP 404) */ loadUrl(withScheme(v0)); }); // (a bare file name -- robots.txt, data.json -- stays this site's file; example.com is a site)
 $('paste').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); loadPasted($('paste').value); } });
 $('pastego').addEventListener('click', () => loadPasted($('paste').value));
 $('paste').addEventListener('input', (e) => { if (!$('paste').value) pasteTyped = false; else if (e.inputType && !/^insertFrom(?:Paste|Drop)/.test(e.inputType)) pasteTyped = true; });
