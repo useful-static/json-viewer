@@ -18,7 +18,7 @@ import { createFold } from './fold.js';
 import { createMenus } from './menus.js';
 import { looksLikeYaml, isYamlName } from './yaml.js';
 import { maybeStartYamlHelpers } from './yaml-helpers.js';
-import { looksLikeCsv, csvDelimiterOfName } from './csv-import.js';
+import { looksLikeCsv, csvDelimiterOfName, startsAsJson } from './csv-import.js';
 import { busyAfter } from './busy.js';
 import { urlFailText, localTarget } from './url-fail.js';
 import { hiddenRe } from './hidden.js';
@@ -746,6 +746,8 @@ function applyParsed(res, text, opts = {}) {
           if (state.selectedParts !== parts) return;
           caretNode(h, true);
         }, () => {});
+        // (the array shown read again now -- rows deleted before the caret stayed shown; which array, the caret's node decides when it is followed)
+        if (state.tableView && table.target) table.refresh(table.target);
       }
       else if (state.tableView) tableRefresh(parts);
     }, () => {});
@@ -996,7 +998,7 @@ const loadPasted = (text) => {
   if (un) text = un.text;
   unwrapNote = un ? `${un.what} left out` : null;
   // (a table whose header has no ":" is a table, whatever its cells say: a cell "disk: low" made a log CSV YAML)
-  const yaml = !/^\u001e/.test(text) && !(looksLikeCsv(text) && !/:|^\s*(?:-\s|#|---|%|[?!&*|>])/.test(text.slice(0, text.indexOf('\n') >>> 0))) && looksLikeYaml(text); // (the box's own text: a document pasted on the page is the clipboard's)
+  const yaml = !(/^\u001e/.test(text) && startsAsJson(text.replace(/^\u001e+/, ''))) && !(looksLikeCsv(text) && /* (a record mark before JSON: a JSON text sequence; before YAML, YAML -- its reader takes the mark) */ !/:|^\s*(?:-\s|#|---|%|[?!&*|>])/.test(text.slice(0, text.indexOf('\n') >>> 0))) && looksLikeYaml(text); // (the box's own text: a document pasted on the page is the clipboard's)
   // (by the load's own number: a CSV's original is the JSON it became, and
   // "the original is the typed text" missed it)
   const p = loadText(text, { yaml, csv: !yaml && looksLikeCsv(text), jsonl: !yaml }), g = loadGen;
@@ -1217,7 +1219,7 @@ function loadUrl(url, selectPath = null, fromLink = false) {
 // empty page's card. (Opened unasked, a link made the visitor's browser send a
 // GET to their own router or intranet; the Load URL box, typed here, is not a link.)
 function openSrc(url, selectPath = null) {
-  url = withScheme(String(url).trim()); // (?src=127.0.0.1:8080/x.json: a host, as the box reads it -- it was this site's path, HTTP 404)
+  url = withScheme(String(url).trim(), false); // (?src=127.0.0.1:8080/x.json: a host, as the box reads it -- it was this site's path, HTTP 404; a bare domain stays a path here: a link's my.data/x.json was this site's)
   const host = localTarget(url, location.href);
   if (!host) return loadUrl(url, selectPath, true);
   // (a load still going is cancelled: landing after, it replaced the card,
@@ -3068,7 +3070,7 @@ $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sampl
 // (a local server -- localhost:8080/x.json, 127.0.0.1:5000 -- by http://: read
 // as a scheme "localhost:", it failed as no address)
 // (an address as typed -- a bare host, an IP address, a domain with no scheme -- its scheme added; a bare file name stays this site's)
-function withScheme(v0) { const v = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(v0) ? 'http://' + v0 : /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}(?::\d+)?(?:[/?#]|$)/.test(v0) ? 'https://' + v0 : v0; /* (a bare IP address: a host, not a path on this site) */ return /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) || /^[./]/.test(v) || !/^[^/\s:?#]+\.[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(v) || /^[^/\s:?#]+\.(?:json[c5l]?|geojson|ndjson|ya?ml|csv|tsv|txt|webmanifest|xml|html?|m?js|toml|png|gz)(?:[?#]|$)/i.test(v) ? v : 'https://' + v; }
+function withScheme(v0, domains = true) { const v = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(v0) ? 'http://' + v0 : /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}(?::\d+)?(?:[/?#]|$)/.test(v0) ? 'https://' + v0 : v0; /* (a bare IP address: a host, not a path on this site) */ return !domains || /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) || /^[./]/.test(v) || !/^[^/\s:?#]+\.[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(v) || /^[^/\s:?#]+\.(?:json[c5l]?|geojson|ndjson|ya?ml|csv|tsv|txt|webmanifest|xml|html?|m?js|toml|png|gz)(?:[?#]|$)/i.test(v) ? v : 'https://' + v; }
 $('emptyurlgo').addEventListener('click', () => { const v0 = $('emptyurl').value.trim(); if (!v0) { tell('type the address of a JSON or YAML file first'); $('emptyurl').focus(); return; } if (/\s/.test(v0) && !/[./:]/.test(v0)) { tell('not a web address — a document goes in the box above'); return; } /* ("hello world" was fetched as this site's /hello%20world: HTTP 404) */ loadUrl(withScheme(v0)); }); // (a bare file name -- robots.txt, data.json -- stays this site's file; example.com is a site)
 $('paste').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); loadPasted($('paste').value); } });
 $('pastego').addEventListener('click', () => loadPasted($('paste').value));
