@@ -1518,6 +1518,7 @@ function linesNote() {
 }
 // the selected node: its path (the status bar's button), or its JSON exactly
 // as written (Ctrl/Cmd+C in the tree, when no text is selected)
+const copyText0 = (text, what) => copyText(text, what); // (copyNode's own copyText puts the file's line ends back, then this)
 async function copyText(text, what) {
   try { await navigator.clipboard.writeText(text); tell(`copied ${what}`); }
   catch { tell('clipboard blocked — select the text and copy manually'); }
@@ -1534,10 +1535,15 @@ function copyNode() {
   const d = state.selectedDesc;
   if (!d) return false;
   const t = currentText().slice(d.start, d.end);
-  // (a YAML value written as an alias, or under one: its JSON -- "*b" was copied)
-  if (state.kind === 'yaml' && /^\*[^\s,[\]{}]+$/.test(t.trim())) {
+  // (the file's line ends: the editor's text is LF -- a CRLF file's value came out LF, its document CRLF)
+  const copyText = (s, what) => copyText0(state.crlf && !s.includes('\r') ? s.replace(/\n/g, '\r\n') : state.crOnly && !s.includes('\r') ? s.replace(/\n/g, '\r') : s, what);
+  // (a YAML value its text does not say alone: its JSON -- an alias ("*b"
+  // was copied), one inside it or a merge ("<<: *b" read back as null),
+  // or a tag before it ("!!int \"42\"" copied as the string "42")
+  const all0 = currentText(), lead0 = all0.slice(all0.lastIndexOf('\n', d.start - 1) + 1, d.start);
+  if (state.kind === 'yaml' && (/^\*[^\s,[\]{}]+$/.test(t.trim()) || /(?:^|[\s,[{])\*[^\s,[\]{}]+/.test(t) || /(?:^|\s)<<\s*:/.test(t) || /(?:^|\s)!\S*\s+(?:&\S+\s+)?$/.test(lead0))) {
     const parts = state.selectedParts, gen = loadGen;
-    ask('nodeJson', { parts }).then((r) => { if (gen === loadGen) copyText(r && r.text != null ? r.text : t, 'value'); }, () => copyText(t, 'value'));
+    ask('nodeJson', { parts }).then((r) => { if (gen === loadGen) copyText0(r && r.text != null ? r.text : t, 'value'); }, () => copyText(t, 'value'));
     return true;
   }
   // (a YAML block value of several lines: each out-dented by its first
