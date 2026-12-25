@@ -384,8 +384,13 @@ export function createTable(container, opts = {}) {
     },
     // the same target after an edit: its rows read again where the view is
     // (setTarget starts it over at the top)
-    refresh(p) {
-      if (JSON.stringify(p) !== JSON.stringify(parts)) { this.setTarget(p); return; }
+    refresh(p, { alt = null, col = null } = {}) {
+      // (the row's own array shown -- the outer's rows not by position -- kept: an edit started it over each time)
+      if (alt && JSON.stringify(alt.arr) === JSON.stringify(parts)) p = alt.arr;
+      else if (JSON.stringify(p) !== JSON.stringify(parts)) { this.setTarget(p); return; }
+      // (the outer shown, a value of a row selected: read again, its column checked -- an edit that put an object
+      // among the rows left the value in no cell)
+      else if (alt && col != null) { pendingCol = col; fallback = alt; }
       generation++; cache.clear(); if (body.scrollLeft === 0) { template = ''; colW = null; } else staleW = true; // (scrolled sideways: kept -- sized again, the columns in view moved -- until back at the left edge)
       // (sized again: an edit's narrower values kept the old text's widths, 320 px for "b")
       fetchWindow(Math.floor(tall.top() / ROW_H / WINDOW) * WINDOW);

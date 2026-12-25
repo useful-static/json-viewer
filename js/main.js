@@ -553,6 +553,8 @@ function selectNode(parts, desc) {
 function tableTo(parts) { if (tablePick) { const p = tablePick; tablePick = null; table.setTarget(p.arr, p.row); return; } const arr = nearestArray(parts, undefined, true), at = parts.length > arr.length ? parts[arr.length].index : undefined, m = parts[arr.length + 1]; const inner = arr.length < parts.length - 1 ? nearestArray(parts) : null, ia = inner && parts[inner.length] ? parts[inner.length].index : undefined; table.setTarget(arr, at !== undefined ? at : -1, m ? (m.key ?? `column ${m.index + 1}`) : null, inner && inner.length !== arr.length ? { arr: inner, row: ia !== undefined ? ia : -1, col: null } : null); }
 // (the table's array for these parts: the one it shows when that is either reading of them -- the outer for a
 // cell of an array row, or the row's own -- else the outer: a refresh to the other one started it over)
+// (an edit's: the table's array read again, as tableTo would pick it -- the row's own when the outer's column is gone)
+function tableRefresh(parts) { const o = nearestArray(parts, undefined, true), i = nearestArray(parts), m = parts[o.length + 1]; if (JSON.stringify(o) === JSON.stringify(i)) { table.refresh(o); return; } const ia = parts[i.length] ? parts[i.length].index : undefined; table.refresh(o, { col: m ? (m.key ?? `column ${m.index + 1}`) : null, alt: { arr: i, row: ia !== undefined ? ia : -1, col: null } }); }
 function tableArr(parts) { const o = nearestArray(parts, undefined, true), i = nearestArray(parts), k = JSON.stringify(table.target); return k === JSON.stringify(i) ? i : o; }
 function nearestArray(parts, desc = state.selectedDesc, outer = false) {
   if (desc && desc.type === 'array') return parts;
@@ -728,7 +730,7 @@ function applyParsed(res, text, opts = {}) {
   // document, or an edit while it was hidden, and they are read again --
   // the last one's rows stayed, its row 1 marked)
   // (Format, Minify, Repair -- the same document's tree kept: its rows read again where the view is)
-  if (opts.keepTree && !opts.fromEdit && state.tableView) table.refresh(tableArr(state.selectedParts || []));
+  if (opts.keepTree && !opts.fromEdit && state.tableView) tableRefresh(state.selectedParts || []);
   else if (!opts.fromEdit || !state.tableView) table.forget();
   if (!opts.keepTree && !opts.fromEdit) graph.resetZoom();
   if (opts.fromEdit) {
@@ -745,7 +747,7 @@ function applyParsed(res, text, opts = {}) {
           caretNode(h, true);
         }, () => {});
       }
-      else if (state.tableView) table.refresh(tableArr(parts));
+      else if (state.tableView) tableRefresh(parts);
     }, () => {});
   }
   // (past 1 MiB a YAML one read-only, whatever it did on opening: an edit
@@ -1994,7 +1996,7 @@ async function updateInsight(parts) {
   if (cen.census && cen.census.arrayPath !== null && cen.census.total > 1) {
     const cs = document.createElement('div'); cs.className = 'insight-sec';
     const ch = document.createElement('h3'); ch.append('Related values · '); const fp = document.createElement('bdi'); fp.className = 'asis'; fp.textContent = cen.census.fieldPath || '(item)'; ch.append(fp, cen.census.read != null && cen.census.read < cen.census.total ? ` across the first ${cen.census.read.toLocaleString('en-US')} of ${cen.census.total.toLocaleString('en-US')}` : ` across ${cen.census.total.toLocaleString('en-US')}`); cs.append(ch); // (the key as written: the heading's capitals made status and Status one)
-    { const ap = document.createElement('bdi'); ap.className = 'asis'; ap.textContent = cen.census.arrayPath || '$'; ch.append(' in ', ap); } // (which array: an item's tags across 2 -- of which?)
+    { const ap = document.createElement('bdi'); ap.className = 'asis'; ap.textContent = !cen.census.arrayPath ? '$' : (cen.census.arrayPath[0] === '[' ? '$' : '$.') + cen.census.arrayPath; /* (as the path bar writes it: "in x.ys" beside $.x.ys[0].k) */ ch.append(' in ', ap); } // (which array: an item's tags across 2 -- of which?)
     const ul = document.createElement('ul'); ul.className = 'results';
     // (the value isolated, its hidden characters shown: "a\u202E" × 12 read
     // "a21 × ", "admin" and "admin\u200B" as one)
@@ -2904,10 +2906,10 @@ function tell(msg, ms0 = /^(could not|fix |bad |no |the |not |wait |repair faile
 $('tell').addEventListener('pointerenter', () => { tellHeld = true; clearTimeout(tellTimer); });
 $('tell').addEventListener('pointerleave', () => { tellHeld = false; if (tellMs && !$('tell').hidden) tellTimer = setTimeout(() => { if (workerDead && $('tell').textContent !== WORKER_DEAD) tell(WORKER_DEAD, 0); else $('tell').hidden = true; }, 2000); }); // (the worker failed: that comes back)
 function hideTell(msg) { const el = $('tell'); if (el.textContent === msg) el.hidden = true; }
-// (in the reader's own digits, as the counts beside it: "67.0 KB · ١٢٬٥٢٠
+// (in the digits of the counts beside it -- en-US, the page's -- as one: once "67.0 KB · ١٢٬٥٢٠
 // nodes" mixed two digit systems in one line under ar-EG)
 const ONE_PLACE = { minimumFractionDigits: 1, maximumFractionDigits: 1 };
-function fmtBytes(n) { return n < 1024 ? n.toLocaleString('en-US') + ' B' : n < 1048525 ? /* (not "1,024.0 KB": that is 1.0 MB) */ (Math.round(n / 102.4) / 10).toLocaleString(undefined, ONE_PLACE) + ' KB' : (Math.round(n / 104857.6) / 10).toLocaleString(undefined, ONE_PLACE) + ' MB'; }
+function fmtBytes(n) { return n < 1024 ? n.toLocaleString('en-US') + ' B' : n < 1048525 ? /* (not "1,024.0 KB": that is 1.0 MB) */ (Math.round(n / 102.4) / 10).toLocaleString('en-US', ONE_PLACE) + ' KB' : (Math.round(n / 104857.6) / 10).toLocaleString('en-US', ONE_PLACE) + ' MB'; }
 
 // -- wiring ----------------------------------------------------------------
 $('open').addEventListener('click', () => $('file').click());
