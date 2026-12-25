@@ -264,12 +264,11 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     const places = (t1) => {
       const at = [], next = { '*/': [-2, 0], '\n': [-2, 0] };
       const find1 = (s, j) => { const c = next[s]; if (c[0] === -1 && j >= c[1]) return -1; if (c[0] >= j && c[1] <= j) return c[0]; c[1] = j; c[0] = t1.indexOf(s, j); return c[0]; };
-      // (past 8,000,000 characters, a "…" string closed on its own line passed over: 50 MB of ,, in strings, the marked
-      // copy repaired too, peaked at 3 GB -- below that, every place is the repairer's to read)
-      const big = t1.length > 8e6;
+      // (every place the repairer's to read: past 8,000,000 characters a "…" string on its line was passed over, and the "
+      // of 'it"s' paired with a later one -- [1,,2] between them nested, unsaid. A text of ,, in strings costs the marked
+      // copy's repair beside its own)
       for (let i = 0; i < t1.length; i++) {
         const c = t1.charCodeAt(i);
-        if (big && c === 34) { let j = i + 1; while (j < t1.length) { const d = t1.charCodeAt(j); if (d === 92) j += 2; else if (d === 34 || d === 10 || d === 13) break; else j++; } if (t1.charCodeAt(j) === 34) i = j; continue; }
         if (c !== 44 && c !== 91) continue;
         let j = i + 1;
         for (;;) {

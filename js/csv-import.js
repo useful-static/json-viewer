@@ -27,6 +27,7 @@ export const csvDelimiterOfName = (name) => {
 // the delimiter of a table: the one of , ; TAB seen most in its first row
 // (outside quotes), comma when none is
 export function sniffDelimiter(text, pipe = false) {
+  sniffTie = false; // (each call its own: a | file after a tie was said a guess)
   const n = { ',': 0, ';': 0, '\t': 0, '|': 0 };
   // (a quote opens one at a field's start only, as readRows reads it: na"me;b;c
   // was a quote never closed -- nothing counted, one column; "" in one is a quote)
@@ -53,8 +54,13 @@ function tieBreak(text) {
   const fit = (d) => { let rows; try { rows = readRows(text, d, 51); } catch { return -1; } const w = rows.length ? rows[0].length : 0; let k = 0; for (let i = 1; i < rows.length; i++) if (rows[i].length === w) k++; return k; };
   const c = fit(','), s = fit(';');
   if (c !== s) return s > c ? ';' : ',';
-  let rows; try { rows = readRows(text, ';', 51); } catch { return ','; }
-  return rows.slice(1).some((r) => r.some((f) => /\d,\d/.test(f.v))) ? ';' : ',';
+  // (then the one that splits the rows: "id;name,amount\n1,1,000" -- by ;, one field a row; then ; only where its fields
+  // hold a decimal comma and the , reading's no ; between digits: "id,codes;v\n1,2;3" is as much a , file)
+  let sr, cr; try { sr = readRows(text, ';', 51); cr = readRows(text, ',', 51); } catch { return ','; }
+  const split = (rows) => rows.slice(1).filter((r) => r.length > 1).length, ks = split(sr), kc = split(cr);
+  if (ks !== kc) return ks > kc ? ';' : ',';
+  const has = (rows, re) => rows.slice(1).some((r) => r.some((f) => re.test(f.v)));
+  return has(sr, /\d,\d/) && !has(cr, /\d;\d/) ? ';' : ',';
 }
 
 // the rows of a table: arrays of { v, q } (q: the field was quoted). Throws
