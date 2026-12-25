@@ -3334,7 +3334,8 @@ window.addEventListener('paste', (e) => {
   // replaced the document with one of 5 B and "2 problems", unsaid. Gone to;
   // a query, or a place it has not, said and the document kept)
   const one = text ? text.trim() : '';
-  if (state.rootDesc && !one.includes('\n') && /^\$(?:[.[]|$)/.test(one)) {
+  // (not a YAML line -- "$.a: 1", "$[1]: x" are documents: a ":" outside a bracketed key)
+  if (state.rootDesc && !one.includes('\n') && /^\$(?:[.[]|$)/.test(one) && !one.replace(/\[(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\]]*)\]/g, '').includes(':')) {
     e.preventDefault();
     let p = null;
     try { p = parsePath(one); } catch { /* a query, or not a path */ }

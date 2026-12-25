@@ -294,7 +294,8 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     return /^(?:---|\.\.\.)(?=[ \t\r\n]|$)|^%/.test(text.slice(i + 1, i + 5)) || inPrefix(text, i, inner);
   };
   let lineEnd = -1, more = 0, last = null, okBom = -2;
-  const flush = () => { if (last && more) last.message += ` (and ${more.toLocaleString('en-US')} more on this line)`; more = 0; };
+  // (grouped past 999 only: toLocaleString each line, 10 MB loaded in 21 s, not 11)
+  const flush = () => { if (last && more) last.message += ` (and ${more < 1000 ? more : more.toLocaleString('en-US')} more on this line)`; more = 0; };
   for (let m; (m = NOT_PRINTABLE.exec(text));) {
     const i = m.index, c = text.charCodeAt(i), u = 'U+' + c.toString(16).toUpperCase().padStart(4, '0');
     if (c === 0xfeff && bomOk(i)) { okBom = i; continue; }
@@ -675,7 +676,7 @@ function convertPiece(Y, text, base, end, C, minSpan, maxLen, errorsOk = false, 
   // not)
   if (end < text.length && /(?:^|\n)[ \t]+\n$/.test(piece)) return null;
   const probe = probeFor(C, end, text.length);
-  const opts = { pad: C.pad, minSpan, keepSegs: true, adopt: false, fast, inner: !inPrefix(text, base, inner) }; // (inner: its start in a document -- a BOM there is inside; after comments only, at the stream's start, it is not)
+  const opts = { pad: C.pad, minSpan, keepSegs: true, adopt: false, fast, inner: piece.includes('\ufeff') ? !inPrefix(text, base, inner) : true }; // (inner: its start in a document -- a BOM there is inside; after comments only, at the stream's start, it is not. Asked only with a BOM in it: the walk over 2 MB of comments before was each keystroke's)
   const sub = yamlDocument(Y, piece + probe, maxLen, opts);
   if (why && sub && (!sub.segs || sub.segs.parseEnd)) why.parse = true;
   const k = sub ? checkPiece(sub, C, piece.length, probe) : -1;
@@ -943,7 +944,7 @@ function inPrefix(text, i, inner = false) {
     return /^\.\.\.(?:[ \t]+(?:#.*)?)?\r?$/.test(line);
   }
 }
-const ANCHOR_TOKEN = /(?:^[ \t]*(?:[-?:][ \t]+)*|:[ \t]+|[[{,][ \t]*)[&*][^ \t\r\n[\]{},]/gm;
+const ANCHOR_TOKEN = /(?:^[ \t]*(?:[-?:][ \t]+)*|:[ \t]+|[[{,][ \t]*)(?:![^ \t\r\n,[\]{}]*[ \t]+)?[&*][^ \t\r\n[\]{},]/gm; // (a tag before it too: !!str &a)
 export function yamlSplit(text, parts, { minPiece = 65536 } = {}) {
   if (parts < 2 || /^(?:---|\.\.\.)(?:[ \t\r\n]|$)|^%/m.test(text)) return null;
   // one pass over the lines: at each of SPLIT_COLS, the runs of lines at least
@@ -1012,7 +1013,7 @@ export function yamlLocate(outerConv, split) {
 }
 export function pieceJob(text, split, loc, q) {
   const base = split.cuts[q], end = split.cuts[q + 1], C = loc.C;
-  return { text: text.slice(base, end) + probeFor(C, end, text.length), pieceLen: end - base, C: { col: C.col, kind: C.kind, pad: C.pad }, root: !loc.chain.length, inner: !inPrefix(text, base) };
+  return { text: text.slice(base, end) + probeFor(C, end, text.length), pieceLen: end - base, C: { col: C.col, kind: C.kind, pad: C.pad }, root: !loc.chain.length, inner: text.indexOf('\ufeff', base) >= 0 && text.indexOf('\ufeff', base) < end ? !inPrefix(text, base) : true };
 }
 // A piece job (pieceJob; a helper worker runs it, or the caller) -> the
 // piece's conversion, on yaml-fast.js; where it declines, for the root's
