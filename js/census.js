@@ -52,7 +52,9 @@ export function relatedValues(root, parts) {
     // (a repeated key's last member in each item, as JSONPath, the table and
     // jq read it: the first was counted -- 1 where they had 2. The selected
     // item by the member selected: it was counted "missing")
-    const node = !fieldParts.length ? el : ix === selIndex ? resolvePath(el, fieldParts) : resolveLast(el, fieldParts);
+    // (the selected item too by its last: by the member selected, {"s":"a","s":"b"} counted "a" x 3 from its first "s" and
+    // "a" x 2, "b" x 1 from its second -- one field, two counts)
+    const node = !fieldParts.length ? el : resolveLast(el, fieldParts) ?? (ix === selIndex ? resolvePath(el, fieldParts) : null);
     if (!node) { missing++; continue; }
     if (node.type === 'null') nulls++;
     // (a number by its value: -0 and 0, 1.0 and 1, 1E5 and 1e5 one value, shown as first written)
