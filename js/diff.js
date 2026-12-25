@@ -163,13 +163,14 @@ function align(a, b, out) {
     if (u <= few && !shift) n0 = true;
   }
   // (more items put in or taken out than MAX_D: no alignment could finish -- said by position at once)
-  if (n && m && Math.abs(n - m) > MAX_D) { out.positional = true; n0 = true; }
+  if (n && m && Math.abs(n - m) > MAX_D) n0 = 'far';
   if (n && m && (n !== m || n > 1) && !n0) {
     // (each item's form made when the alignment first reaches it: one that gives
     // up early -- every item changed -- made the forms of all 50 MB first, 3.6 s)
     const ha = new Array(n), hb = new Array(m);
     const A = (i) => ha[i] ??= canon(a[s + i]), B = (j) => hb[j] ??= canon(b[s + j]);
     script = myers(n, m, (x, y) => A(x) === B(y));
+    if (!script) script = patience(n, m, A, B);
     if (!script) out.positional = true;
     else {
       // (whichever says fewer changes: [1,2,3] against [3,2,1] aligned is 2 removed and 2 added; by position, 2 changed)
@@ -179,6 +180,7 @@ function align(a, b, out) {
       if (pos <= al) script = null;
     }
   }
+  if (n0 === 'far') { const ha = new Array(n), hb = new Array(m); script = patience(n, m, (i) => ha[i] ??= canon(a[s + i]), (j) => hb[j] ??= canon(b[s + j])); if (!script) out.positional = true; }
   if (!script) { // (by position)
     for (let k = 0; k < Math.max(n, m); k++) pairs.push(k < n && k < m ? [s + k, s + k] : k < n ? [s + k, -1] : [-1, s + k]);
     return pairs;
@@ -206,6 +208,39 @@ function canon(v) {
   if (k === 'bigint') return 'B' + String(v);
   if (k === 'number') return Object.is(v, -0) ? 'N0' : 'N' + String(v);
   return k[0] + JSON.stringify(v);
+}
+// (past Myers' bounds -- 1,500 taken out and 1,500 changed among 300,000: every item after the first taken out
+// was "changed", by position -- anchored: the items found once on each side, the longest run of them in
+// order (patience), each anchor's equal neighbours added; between two, by position. Not the shortest
+// edit, but aligned. null: no anchor -- repeated values only)
+function patience(n, m, A, B) {
+  const ca = new Map(), cb = new Map();
+  for (let i = 0; i < n; i++) { const f = A(i), e = ca.get(f); ca.set(f, e === undefined ? i : -1); }
+  for (let j = 0; j < m; j++) { const f = B(j), e = cb.get(f); cb.set(f, e === undefined ? j : -1); }
+  const an = [];
+  for (let i = 0; i < n; i++) { const ia = ca.get(A(i)); if (ia !== i) continue; const j = cb.get(A(i)); if (j !== undefined && j >= 0) an.push([i, j]); }
+  if (!an.length) return null;
+  // (the longest increasing run of j: tails and links, n log n)
+  const tails = [], prev = new Int32Array(an.length);
+  for (let k = 0; k < an.length; k++) {
+    let lo = 0, hi = tails.length; const j = an[k][1];
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (an[tails[mid]][1] < j) lo = mid + 1; else hi = mid; }
+    prev[k] = lo ? tails[lo - 1] : -1; tails[lo] = k;
+  }
+  const lis = []; for (let k = tails[tails.length - 1]; k >= 0; k = prev[k]) lis.push(an[k]); lis.reverse();
+  // (equal neighbours after and before each anchor, up to the next one's)
+  const script = []; let px = -1, py = -1;
+  for (let q = 0; q <= lis.length; q++) {
+    const [nx, ny] = q < lis.length ? lis[q] : [n, m];
+    let x = px + 1, y = py + 1;
+    while (x < nx && y < ny && A(x) === B(y)) { script.push([x, y]); x++; y++; }
+    const tail = []; let x2 = nx - 1, y2 = ny - 1;
+    while (x2 >= x && y2 >= y && A(x2) === B(y2)) { tail.push([x2, y2]); x2--; y2--; }
+    for (let r = tail.length - 1; r >= 0; r--) script.push(tail[r]);
+    if (q < lis.length) script.push([nx, ny]);
+    px = nx; py = ny;
+  }
+  return script;
 }
 // Myers' O((N+M)D) shortest edit: the matched index pairs, or null past
 // ALIGN_WORK steps or MAX_D edits (its trace is D^2 numbers)

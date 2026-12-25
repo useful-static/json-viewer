@@ -123,7 +123,10 @@ export function repairNote(before, after) {
   const marks = (s) => (s.match(/\/[/*]/g) || []).length, dropped = marks(before) > marks(after);
   const tail = e.comments && !dropped ? before.trimEnd() : before.slice(0, e.end);
   const closers = Math.max(e.closers, (/[\]}][\]}\s,;)]*$/.exec(tail) || [''])[0].replace(/[^\]}]/g, '').length);
-  return { mongo, nan: b.odd > a.odd, undef: a.undef && b.nulls > a.nulls, cut: (e.openDq && quoteAdded(before, after)) || closedMore(tail, after, closers), comments: e.comments && dropped }; // (a "…" string still open at the end: cut, whatever it ends in -- {"a":"x} read as closed)
+  // (said as the others are: a JSONP wrapper, Python's True/False/None, a "..." left in -- each was "repaired" alone)
+  const count = (s, re) => (s.match(re) || []).length, CALL = /^\s*[A-Za-z_$][\w$.]*\s*\(/;
+  const jsonp = CALL.test(before) && !CALL.test(after), python = count(before, /\b(?:True|False|None)\b/g) > count(after, /\b(?:True|False|None)\b/g), ellipsis = count(before, /\.\.\./g) > count(after, /\.\.\./g);
+  return { jsonp, python, ellipsis, mongo, nan: b.odd > a.odd, undef: a.undef && b.nulls > a.nulls, cut: (e.openDq && quoteAdded(before, after)) || closedMore(tail, after, closers), comments: e.comments && dropped }; // (a "…" string still open at the end: cut, whatever it ends in -- {"a":"x} read as closed)
 }
 // (cut off: Repair's text ends in more ] and } than the text did (its
 // comments after the value left out) -- from what it did, not a scan of what

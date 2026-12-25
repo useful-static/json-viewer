@@ -12,7 +12,7 @@ const B64URL = /^[A-Za-z0-9_-]+$/;
 
 export function detectKind(value) {
   if (typeof value !== 'string' || value.length === 0) return { kind: 'none' };
-  const v = value; // (as written, each kind alike -- " https://example.com " showed the link, its spaces gone, unsaid)
+  const v = value.trim(); // (a link, an image, a token: as a browser reads an address -- a block scalar's "https://x\n" is one; a date and a colour as written, below)
   // (a base64 image whose data is not base64: a broken-image icon, the value not shown)
   // (its media type alone says base64: an SVG with a base64 image inside it is not; the padding may be left off,
   // as the browser takes it; spaces the browser drops -- tab, line breaks, space -- and no others)

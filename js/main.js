@@ -1512,6 +1512,7 @@ async function formatOnce(minify) {
   const curT = currentText();
   if (res.text === curT || (state.crlf && !/(?:^|[^\r])\n/.test(curT) && res.text === toLF(curT)) || (state.crOnly && !curT.includes('\n') && res.text === curT.replace(/\r/g, '\n'))) { tell(minify ? 'already minified — nothing changed' : 'already formatted — nothing changed'); return; }
   // (its line ends the file's: a CRLF file formatted read-only went out LF, the editor's CRLF)
+  const mixedEnds = !minify && state.crlf && typeof state.orig === 'string' && /(?:^|[^\r])\n/.test(state.orig); // (the text as it came, CRLF and LF both: all CRLF after, said -- the Download's bytes changed, unsaid; the editor's copy is all LF)
   const wasTyped = typedDoc; // (a typed paste formatted read-only: still nowhere else -- leaving asked no more)
   pendingCaret = caret0;
   applyParsed(res, res.text, { keepTree: true, parts: keepParts, undoable: true, keepCrlf: true });
@@ -1520,7 +1521,7 @@ async function formatOnce(minify) {
   // (a second change: Ctrl+Z gives the text before the first -- said so; "undoes it" promised one step)
   const second = before && preRepair;
   if (before) { if (!preRepair) setPre(before); preRepair.after = currentText(); }
-  tell((minify ? 'minified' : 'formatted') + linesNote() + (second ? ' — Ctrl+Z puts back the document as it was before the first change' : before ? ' — Ctrl+Z undoes it' : ''));
+  tell((minify ? 'minified' : 'formatted') + linesNote() + (mixedEnds ? ' — its mixed line ends are all CRLF now' : '') + (second ? ' — Ctrl+Z puts back the document as it was before the first change' : before ? ' — Ctrl+Z undoes it' : ''));
 }
 // (a JSON Lines file laid out so its values are no longer one a line: Download saves the JSON array, .json -- said only by Share before)
 function linesNote() {
@@ -2437,7 +2438,7 @@ async function doRepair() {
   // (an empty element: said where, after -- the repairer may have read it as a new array, [1,2,3,,4] as [[1,2,3],4])
   let emptyNote = '';
   if (rep.emptyAt != null) { const b0 = orig0.slice(0, rep.emptyAt); emptyNote = `; check the empty element (,,) that was at line ${b0.split('\n').length}, column ${rep.emptyAt - b0.lastIndexOf('\n')}: the repairer may read it as a new array`; }
-  const made = [bare.cut && 'the text ended early: what was open is closed — check the end', (bare.comments || rep.hashes) && 'comments taken out', rep.escapes && `${rep.escapes === 1 ? 'a backslash' : `${rep.escapes.toLocaleString('en-US')} backslashes`} before a character JSON does not escape kept as text, \\q as \\\\q`, rep.docs > 1 && `${rep.docs.toLocaleString('en-US')} documents side by side became one array`, rep.hex && `${rep.hex === 1 ? 'a hex number' : `${rep.hex.toLocaleString('en-US')} hex numbers`} (0x…) written in decimal`, bare.mongo && 'MongoDB types (ObjectId(…), ISODate(…), NumberLong(…)) became plain strings and numbers', bare.nan && 'NaN and Infinity became strings', bare.undef && 'undefined became null', rep.bom && `${rep.bom === 1 ? 'a byte order mark' : `${rep.bom.toLocaleString('en-US')} byte order marks`} (U+FEFF) inside the text taken out`].filter(Boolean).join(', ');
+  const made = [bare.cut && 'the text ended early: what was open is closed — check the end', (bare.comments || rep.hashes) && 'comments taken out', rep.escapes && `${rep.escapes === 1 ? 'a backslash' : `${rep.escapes.toLocaleString('en-US')} backslashes`} before a character JSON does not escape kept as text, \\q as \\\\q`, rep.docs > 1 && `${rep.docs.toLocaleString('en-US')} documents side by side became one array`, rep.hex && `${rep.hex === 1 ? 'a hex number' : `${rep.hex.toLocaleString('en-US')} hex numbers`} (0x…) written in decimal`, bare.mongo && 'MongoDB types (ObjectId(…), ISODate(…), NumberLong(…)) became plain strings and numbers', bare.nan && 'NaN and Infinity became strings', rep.fence && 'the Markdown code fence (```) taken off', bare.jsonp && 'the function call around it (JSONP) taken off', bare.python && 'Python\'s True, False and None became true, false and null', bare.ellipsis && 'a "..." placeholder taken out', bare.undef && 'undefined became null', rep.bom && `${rep.bom === 1 ? 'a byte order mark' : `${rep.bom.toLocaleString('en-US')} byte order marks`} (U+FEFF) inside the text taken out`].filter(Boolean).join(', ');
   // (a result that still has problems -- a JSON5 line continuation became a raw line break -- is no "repaired")
   const left = state.hasError && !yamlValuesOnly();
   tell((left ? 'repaired in part — problems remain, listed in Problems' : 'repaired') + (before ? ' — Ctrl+Z puts the original back' : '') + (made ? ` (${made})` : '') + emptyNote, emptyNote || left ? 12000 : undefined);
@@ -3003,6 +3004,8 @@ const ONE_PLACE = { minimumFractionDigits: 1, maximumFractionDigits: 1 };
 function fmtBytes(n) { return n < 1024 ? n.toLocaleString('en-US') + ' B' : n < 1048525 ? /* (not "1,024.0 KB": that is 1.0 MB) */ (Math.round(n / 102.4) / 10).toLocaleString('en-US', ONE_PLACE) + ' KB' : (Math.round(n / 104857.6) / 10).toLocaleString('en-US', ONE_PLACE) + ' MB'; }
 
 // -- wiring ----------------------------------------------------------------
+// (a modal dialog open: a press beside it keeps the focus in it -- the page behind takes no pointer, the focus went to the page, and Tab to the toolbar behind)
+document.addEventListener('mousedown', (e) => { const dlg = [...document.querySelectorAll('body > .dialog')].find((d) => !d.hidden); if (dlg && !dlg.contains(e.target) && !(e.target.closest && e.target.closest('.dialog'))) e.preventDefault(); }, true);
 $('open').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', (e) => { openFile(e.target.files[0]); e.target.value = ''; });
 $('new').addEventListener('click', () => { newDoc(); if (!$('empty').hidden) { $('emptyopen').focus(); announce('new document — open, paste or drop one'); } }); // (said: focus on Open alone did not say the document was gone) // (focus on the start page, not the body -- its Open button: in the paste box, a Ctrl+V went into the box, not opened)
@@ -3214,6 +3217,8 @@ window.addEventListener('drop', (e) => {
   // (looked for under the "Drop to open" cover, which a real drag drops on;
   // put in as typed -- an Undo takes it out -- at the box's caret)
   e.preventDefault();
+  // (a modal dialog open, dropped beside it: nothing -- the page behind takes no pointer, and text dropped there replaced the document, the dialog still open)
+  { const dlg = [...document.querySelectorAll('body > .dialog')].find((d) => !d.hidden); if (dlg && !document.elementsFromPoint(e.clientX, e.clientY).some((el) => dlg.contains(el))) { tell('a dialog is open — drop onto it, or close it first'); return; } }
   if (!e.dataTransfer.files.length) {
     // (the top element only, the cover passed over: a box behind a panel -- the editor under Schema, the paste box under Help -- took it; and one that can be typed in: a read-only box -- the share link -- was written)
     const top = document.elementsFromPoint(e.clientX, e.clientY).find((el) => !el.closest('#drop'));
@@ -3343,7 +3348,7 @@ window.addEventListener('keydown', (e) => {
   // (the editor's own Undo/Redo from the tree or a panel -- as the buttons: a Repair's Ctrl+Z did nothing unless the editor had the focus)
   else if (mod && e.key.toLowerCase() === 'z' && code && code.isEditor && !$('code').contains(document.activeElement) && !isTextControl(document.activeElement)) { e.preventDefault(); if (e.shiftKey) doRedo(); else doUndo(); }
   else if (mod && !e.shiftKey && e.key.toLowerCase() === 'y' && code && code.isEditor && !$('code').contains(document.activeElement) && !isTextControl(document.activeElement)) { e.preventDefault(); doRedo(); }
-  else if (mod && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); if (loading || haveDoc()) doFormat(true); }
+  else if (mod && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); if ($('minify').disabled) tell('Minify is for JSON documents — export this one as JSON first'); /* (a YAML document: nothing happened, unsaid) */ else if (loading || haveDoc()) doFormat(true); }
   else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); doCopy(); }
   else if (e.key === 'Escape') {
     if (escMenu) return;

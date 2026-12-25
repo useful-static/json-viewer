@@ -124,10 +124,11 @@ ok(gr.nodes && gr.nodes.length > 0 && gr.links.length > 0, 'worker graph');
 // (Repair runs in its own worker: js/repair-worker.js)
 const rw = new Worker(new URL('../js/repair-worker.js', import.meta.url), { type: 'module' });
 const rwAsk = (id, text) => new Promise((res) => { rw.onmessage = (e) => { if (e.data.id === id) res(e.data); }; rw.postMessage({ id, text }); });
-const rep = await rwAsk(1, '{a:1,}'), empty = await rwAsk(2, '[1,,2]');
+// (an empty element in an array: refused, pointed at -- the repairer made [1,,2] [[1],2])
+const rep = await rwAsk(1, '{a:1,}'), hole = await rwAsk(2, '[1,,2]');
 rw.terminate();
 let repOk = false; try { repOk = JSON.stringify(JSON.parse(rep.text)) === '{"a":1}'; } catch { /* (not JSON) */ }
-ok(repOk && empty.emptyAt === 3, 'worker repair');
+ok(repOk && !hole.text && /empty element \(,,\) in an array at line 1, column 4/.test(hole.error || ''), 'worker repair');
 worker.terminate();
 
 // renderers: the tree view fetches descriptors through a query interface
