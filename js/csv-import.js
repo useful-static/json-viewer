@@ -41,7 +41,20 @@ export function sniffDelimiter(text, pipe = false) {
   }
   // (| only when none of the others is in it: "a|b|c" was one column)
   if (pipe && n['|'] && !n[','] && !n[';'] && !n['\t']) return '|';
-  return n['\t'] > n[','] && n['\t'] >= n[';'] ? '\t' : n[';'] > n[','] ? ';' : ',';
+  const d = n['\t'] > n[','] && n['\t'] >= n[';'] ? '\t' : n[';'] > n[','] ? ';' : ',';
+  sniffTie = d === ',' && n[','] > 0 && n[','] === n[';'];
+  return sniffTie ? tieBreak(text) : d;
+}
+// (as many , as ; in the first row -- "name;price,eur": the one whose rows keep the first row's count, of the next 50;
+// still even, ; where a field holds a comma between digits -- 1,5 is a decimal where ; separates. Said a guess:
+// x;1,5 was read {"name;price":"x;1","eur":5}, unsaid)
+export let sniffTie = false;
+function tieBreak(text) {
+  const fit = (d) => { let rows; try { rows = readRows(text, d, 51); } catch { return -1; } const w = rows.length ? rows[0].length : 0; let k = 0; for (let i = 1; i < rows.length; i++) if (rows[i].length === w) k++; return k; };
+  const c = fit(','), s = fit(';');
+  if (c !== s) return s > c ? ';' : ',';
+  let rows; try { rows = readRows(text, ';', 51); } catch { return ','; }
+  return rows.slice(1).some((r) => r.some((f) => /\d,\d/.test(f.v))) ? ';' : ',';
 }
 
 // the rows of a table: arrays of { v, q } (q: the field was quoted). Throws
@@ -100,9 +113,10 @@ function eachRow(text, delim, onRow) {
     i = e; fieldStart = false;
   }
 }
+// (lines as the rows are read: \r\n, a lone \r, \n -- a lone-CR file said line 1 for line 4)
 function lineOf(text, at) {
   let line = 1;
-  for (let i = text.indexOf('\n'); i >= 0 && i < at; i = text.indexOf('\n', i + 1)) line++;
+  for (let i = 0; i < at && i < text.length; i++) { const c = text.charCodeAt(i); if (c === 10 || (c === 13 && text.charCodeAt(i + 1) !== 10)) line++; }
   return line;
 }
 
@@ -130,7 +144,8 @@ const SEP_LINE = /^\uFEFF?sep=([^\p{L}\p{N}\p{Z}\s"\u{10000}-\u{10FFFF}]|\t)\r?\
 export function csvToJson(text, delim, pipe = false, max = Infinity) {
   const sep = SEP_LINE.exec(text);
   if (sep) { text = text.slice(sep[0].length); if (delim === undefined) delim = sep[1]; }
-  if (delim === undefined) delim = sniffDelimiter(text, pipe);
+  let guessed = false;
+  if (delim === undefined) { delim = sniffDelimiter(text, pipe); guessed = sniffTie; }
   let keys = null, rows = 0, renamed = 0, extraCols = 0, shortRows = 0, numHeader = false, named = 0; // (named: up to the header's last named column -- "a,b," a trailing comma: rows of 2 are not short) // (short rows: keys left out, said; a header of numbers only: likely data, said)
   jsonCells = 0;
   const out = [];
@@ -170,7 +185,7 @@ export function csvToJson(text, delim, pipe = false, max = Infinity) {
   if (over) return { over: true, rows, size, delim };
   // (what was made of it, said: a header renamed, a column the header has
   // not, a cell of JSON text read as its value -- "2 rows, 4 columns" said none)
-  const notes = { renamed, extraCols, jsonCells, shortRows, numHeader };
+  const notes = { renamed, extraCols, jsonCells, shortRows, numHeader, ...(guessed ? { guessed } : null) };
   if (!rows) return { text: '[]\n', rows: 0, columns: keys ? keys.length : 0, delim, ...notes };
   out.push('}\n]\n');
   return { text: out.join(''), rows, columns: keys.length, delim, ...notes };
