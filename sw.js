@@ -147,7 +147,8 @@ async function keepClient(id) {
 }
 async function allKept() {
   const s = await keptSet(); const w = await self.clients.matchAll({ type: 'window', includeUncontrolled: true }); // (a Shift+Reload tab too: not served by this worker, it is no kept one)
-  return w.length > 0 && w.every((c) => s.has(c.id));
+  const app = w.filter((c) => { try { return isApp(new URL(c.url)); } catch { return false; } }); // (a page of this app: a srcdoc frame or a same-origin text file is none -- served by the network, they held a kept tab's Validate 12 s)
+  return app.length > 0 && app.every((c) => s.has(c.id));
 }
 self.addEventListener('fetch', (e) => {
   const req = e.request;

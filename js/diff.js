@@ -33,6 +33,14 @@ function plainDecimal(v) {
 }
 // (a Number of 1e21 or more written out, as an integer is in a document:
 // 10^29 beside 10^29 + 1 read "1e+29"; past 21 digits of zeros, shortInt's form)
+// (a Number's integer as the digits it is written with -- its shortest form, 1e23 as 1 and 23 zeros: BigInt(1e23)
+// wrote the double's own 99999999999999991611392, digits not in the document)
+function numDigits(n) {
+  const m = /^(-?)(\d)(?:\.(\d+))?e\+(\d+)$/.exec(String(n));
+  if (!m) return String(n);
+  const digits = m[2] + (m[3] || '');
+  return m[1] + digits + '0'.repeat(+m[4] - digits.length + 1);
+}
 function plainNumber(n) {
   const m = /^(-?)(\d)(?:\.(\d+))?e\+(\d+)$/.exec(String(n));
   if (!m) return JSON.stringify(n);
@@ -74,7 +82,7 @@ export function diffPreviewPair(a, b) {
   const intK = (v) => kind(v) === 'bigint' || (typeof v === 'number' && Number.isInteger(v)) || (kind(v) === 'decimal' && typeof v.e === 'number' && v.e >= 0 && v.e < 1e5);
   const ints = intK(a) && intK(b) && (pa.endsWith('…') || pb.endsWith('…'));
   if (pa !== pb && !cutAlike && !ints) return [pa, pb];
-  const full = (v) => { const k = kind(v); return k === 'bigint' ? String(v) : k === 'decimal' ? (ints ? (v.neg ? '-' : '') + v.digits + '0'.repeat(v.e) : plainDecimal(v)) : ints && typeof v === 'number' ? BigInt(v).toString() : JSON.stringify(v); }; // (two integers: in digits both, 1e1000 too) // (as diffPreview writes it: an exponent form not in the document)
+  const full = (v) => { const k = kind(v); return k === 'bigint' ? String(v) : k === 'decimal' ? (ints ? (v.neg ? '-' : '') + v.digits + '0'.repeat(v.e) : plainDecimal(v)) : ints && typeof v === 'number' ? numDigits(v) : JSON.stringify(v); }; // (two integers: in digits both, 1e1000 too) // (as diffPreview writes it: an exponent form not in the document)
   // (two strings: compared as written, not as their JSON -- a window opened
   // inside an escape, "00" shown that is not in the string)
   if (typeof a === 'string' && typeof b === 'string') {
@@ -86,10 +94,11 @@ export function diffPreviewPair(a, b) {
   }
   const fa = full(a), fb = full(b);
   if (typeof fa !== 'string' || typeof fb !== 'string' || fa === fb) return [pa, pb];
+  if (ints && !cutAlike && pa !== pb && fa.length !== fb.length) return [pa, pb]; // (of other sizes: 1e23 against a 72-digit one, two windows of zeros said less than "1e23 → 1000…")
   let i = 0; while (i < fa.length && i < fb.length && fa[i] === fb[i]) i++;
   let from = Math.max(0, i - 20);
   if (from && fa.charCodeAt(from) >= 0xdc00 && fa.charCodeAt(from) < 0xe000) from--; // (not inside a surrogate pair)
-  const win = (s) => { let t = s.slice(from); t = t.length > PREVIEW - 2 ? cutText(t, PREVIEW - 2) + '…' : t; return (from ? '…' : '') + t; };
+  const win = (s) => { let t = s.slice(from); t = t.length > PREVIEW - 2 ? cutText(t, PREVIEW - 2) + '…' : t; return (from ? (ints && s[0] === '-' ? '-…' : '…') : '') + t; }; // (the sign kept: -1e400 against -10…01 read as two positive numbers)
   return [win(fa), win(fb)];
 }
 

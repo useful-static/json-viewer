@@ -2560,7 +2560,7 @@ async function runJq(retried = null) {
   // (a double's print only -- 17 significant digits at most: .a + .b joining two digit strings is none, .big+1|tostring
   // is one, in a string or not -- against every run of digits in the document, its strings and "ID7777…" too, not a
   // fraction's: an id copied out by -r or tonumber is its own)
-  { const LONG = /-?(?<![\w.])\d{16,}(?![\d.eE])/g, dbl = (x) => x.replace(/^-/, '').replace(/0+$/, '').length <= 17;
+  { const LONG = /-?(?<![\w.])\d{16,}(?![\d.eE])/g, dbl = (x) => String(Number(x)).replace(/^(-?)(\d)(?:\.(\d+))?e\+(\d+)$/, (_, s, h, f = '', e) => s + h + f + '0'.repeat(+e - f.length)) === x; // (as a double prints: "99999999" + "99999999" is not one, 9999999999999999 reading 10000000000000000)
     const outL = (text.slice(0, 1 << 20).match(LONG) || []).filter(dbl);
     if (outL.length) { const src = new Set(((ranOn || '').match(/-?(?<![\d.])\d{16,}/g) || []).flatMap((x) => (x[0] === '-' ? [x, x.slice(1)] : [x]))); if (outL.slice(0, 2000).some((x) => !src.has(x) && Math.abs(Number(x)) >= 2 ** 53)) box.append(fineLi('jq computes in doubles: an integer from 9,007,199,254,740,992 up that it worked out may be rounded')); } }
   // (typed into while it ran: its result is of the text before -- said, as an
