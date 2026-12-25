@@ -73,6 +73,19 @@ test('invalid escape', () => {
   assert.match(r.errors.map((e) => e.message).join('|'), /invalid escape/);
 });
 
+// (at the escape's letter and at the newline itself: one past the letter,
+// a click put the caret on the next character -- both parsers say the same)
+test('an invalid escape and a raw newline are placed at their own character', async () => {
+  const { parseLoose } = await import('../js/json-compact.js');
+  const at = (r) => r.errors.map((e) => [e.line, e.col, e.offset]);
+  for (const p of [parse, parseLoose]) {
+    assert.deepEqual(at(p('[\n  "ab\\xcd"]'))[0], [2, 7, 8]);
+    assert.deepEqual(at(p('[\r\n  "ab\\xcd"]'))[0], [2, 7, 9]);
+    assert.deepEqual(at(p('["a\nb"]'))[0], [1, 4, 3]);
+    assert.deepEqual(at(p('["\\uZZZZ"]'))[0], at(parse('["\\uZZZZ"]'))[0]);
+  }
+});
+
 test('valid escapes decode', () => {
   const r = parse('"a\\u0041\\n\\t\\"b"');
   assert.equal(r.ok, true);
