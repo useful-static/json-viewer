@@ -432,7 +432,10 @@ test('yamlDocument: repeated keys are reported where the library reports them', 
     assert.deepEqual(first('a: x\ud800y\n', fast), [1, 5, 'a lone surrogate (U+D800']);
     assert.deepEqual(first('a: 1\n\ufeffb: 2\n', fast), [2, 1, 'a byte-order mark (U+FEF']);
     assert.deepEqual(first('a: "x\\"', fast), [1, 4, 'Missing closing "quote: ']);
-    for (const ok of ['\ufeffa: 1\n', 'a: 1\n...\n\ufeff---\nb: 2\n', 'a: "x\ty\\x07"\nb: x\u0085y\n', 'a: "x\\\\"']) assert.equal(first(ok, fast), undefined, JSON.stringify(ok));
+    // (a BOM in a document's prefix: after "...", after comments at the start, BOM BOM)
+    for (const ok of ['\ufeffa: 1\n', 'a: 1\n...\n\ufeff---\nb: 2\n', 'a: 1\n...\n\ufeffb: 2\n', 'a: 1\n...\n\ufeff# c\n---\nb: 2\n', '# head\n\ufeff# c\nk: 1\n', '\n\ufeffa: 1\n', 'a: 1\n...\n\ufeff\ufeffb: 2\n', 'a: "x\ty\\x07"\nb: x\u0085y\n', 'a: "x\\\\"']) assert.equal(first(ok, fast), undefined, JSON.stringify(ok));
+    // (one problem a line, with how many more: a piece's and a whole conversion's the same)
+    assert.deepEqual(yamlDocument(Y, 'a: \u0001\u0002\u0003\nb: \u0004\n', Infinity, { fast }).errors.map((e) => [e.line, e.col, / \(and (\d+) more on this line\)$/.exec(e.message)?.[1]]), [[1, 4, '2'], [2, 4, undefined]]);
   }
   // (a large map: no longer quadratic)
   // (by how its time grows -- 4x the keys, well under 16x the time -- not a

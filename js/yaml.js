@@ -212,7 +212,7 @@ function nestBound(text) {
   }
   return max;
 }
-function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan = DEFAULT_MIN_SPAN, fast = true, keepSegs = false, adopt = true } = {}) {
+function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan = DEFAULT_MIN_SPAN, fast = true, keepSegs = false, adopt = true, inner = false } = {}) {
   // (fast 'only': null where yaml-fast.js declines -- refinePiece cuts finer)
   if (fast) { const f = fastYaml(text, maxLen, { pad: rootPad, minSpan }); if (f || fast === 'only') return f; }
   // (keepSourceTokens: an entry's indicator, for yamlEdit's entry boundaries)
@@ -283,16 +283,32 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     for (const w of d.warnings) report(said(w.message), w.pos[0], 'warning');
   }
   // Characters YAML has no place for (it reads printable text only), and a
-  // byte-order mark past a document's start: the library takes them in, and
-  // the document was called valid -- a BEL in a key, a BOM inside one
-  for (let m, n = 0; n < 1000 && (m = NOT_PRINTABLE.exec(text)); n++) {
+  // byte-order mark inside a document: the library takes them in, and the
+  // document was called valid -- a BEL in a key, a BOM inside one. One
+  // problem a line, with how many more it holds: a piece's and an edit's are
+  // its lines' (a cap of 1000 a conversion gave 75,428 in pieces, 1000 whole)
+  const bomOk = (i) => {
+    // (a document's prefix: a BOM then comments, before ---, a directive, or
+    // a bare document at the stream's start or after a "..." line)
+    if (i > 0 && text.charCodeAt(i - 1) !== 10) return okBom === i - 1; // (BOM BOM: two prefixes, each a BOM -- allowed)
+    return /^(?:---|\.\.\.)(?=[ \t\r\n]|$)|^%/.test(text.slice(i + 1, i + 5)) || inPrefix(text, i, inner);
+  };
+  let lineEnd = -1, more = 0, last = null, okBom = -2;
+  const flush = () => { if (last && more) last.message += ` (and ${more.toLocaleString('en-US')} more on this line)`; more = 0; };
+  for (let m; (m = NOT_PRINTABLE.exec(text));) {
     const i = m.index, c = text.charCodeAt(i), u = 'U+' + c.toString(16).toUpperCase().padStart(4, '0');
-    if (c === 0xfeff) {
-      if (i === 0 || (text[i - 1] === '\n' && /^(?:---|\.\.\.)(?=[ \t\r\n]|$)|^%/.test(text.slice(i + 1, i + 5)))) continue;
-      report(`a byte-order mark (${u}) is allowed only before a document — inside one, write it as "\\uFEFF" in a double-quoted string`, i);
-    } else if (c >= 0xd800 && c <= 0xdfff) report(`a lone surrogate (${u}) is not allowed in YAML`, i);
+    if (c === 0xfeff && bomOk(i)) { okBom = i; continue; }
+    if (i < lineEnd) { more++; continue; }
+    flush();
+    lineEnd = text.indexOf('\n', i);
+    if (lineEnd < 0) lineEnd = text.length;
+    const n0 = errors.length;
+    if (c === 0xfeff) report(`a byte-order mark (${u}) is allowed only before a document — inside one, write it as "\\uFEFF" in a double-quoted string`, i);
+    else if (c >= 0xd800 && c <= 0xdfff) report(`a lone surrogate (${u}) is not allowed in YAML`, i);
     else report(`the character ${u} is not allowed in YAML — in a double-quoted string, write it as "\\${c < 0x100 ? 'x' + c.toString(16).padStart(2, '0') : 'u' + c.toString(16).toUpperCase()}"`, i);
+    last = errors.length > n0 ? errors[errors.length - 1] : null;
   }
+  flush();
   NOT_PRINTABLE.lastIndex = 0;
   const out = [];
   let len = 0;
@@ -650,7 +666,7 @@ function checkPiece(sub, C, pieceLen, probe) {
   return k;
 }
 // (why: told .parse when its conversion had a parse error)
-function convertPiece(Y, text, base, end, C, minSpan, maxLen, errorsOk = false, fast = true, why = null) {
+function convertPiece(Y, text, base, end, C, minSpan, maxLen, errorsOk = false, fast = true, why = null, inner = false) {
   const piece = text.slice(base, end);
   // (a document marker or directive in it splits or changes the whole text)
   if (/^(?:---|\.\.\.)(?:[ \t\r\n]|$)|^%/m.test(piece)) return null;
@@ -659,7 +675,7 @@ function convertPiece(Y, text, base, end, C, minSpan, maxLen, errorsOk = false, 
   // not)
   if (end < text.length && /(?:^|\n)[ \t]+\n$/.test(piece)) return null;
   const probe = probeFor(C, end, text.length);
-  const opts = { pad: C.pad, minSpan, keepSegs: true, adopt: false, fast };
+  const opts = { pad: C.pad, minSpan, keepSegs: true, adopt: false, fast, inner: !inPrefix(text, base, inner) }; // (inner: its start in a document -- a BOM there is inside; after comments only, at the stream's start, it is not)
   const sub = yamlDocument(Y, piece + probe, maxLen, opts);
   if (why && sub && (!sub.segs || sub.segs.parseEnd)) why.parse = true;
   const k = sub ? checkPiece(sub, C, piece.length, probe) : -1;
@@ -914,7 +930,20 @@ function editAt(Y, prev, prevText, text, loc, maxLen) {
 // text). Lines that look like entries, by indent and a "- " or "key:" start:
 const ENTRY_LINE = /(?:(-)(?=[ \t\r\n]|$)|[^\s#'"[\]{},&*!|>%@`?:-][^\n]*?:(?=[ \t\r\n]|$))/y;
 const SPLIT_COLS = [0, 2, 4, 6];
-const ANCHOR_TOKEN = /(?:^|[ \t[{,])[&*][^ \t\r\n[\]{},]/gm;
+// (where a node starts: after its indentation, "- ", "? ", ": ", or a flow [ { , -- not
+// "make a && make b", "&amp;" or "2 *3" in a plain scalar, which cost the split)
+// Whether line start i of text is in a document prefix: only blank and comment
+// lines before it, back to the stream's start (a piece's: as inner says) or a
+// "..." line -- where a BOM may stand
+function inPrefix(text, i, inner = false) {
+  for (let e = i; ;) {
+    if (e === 0) return !inner;
+    const s = e >= 2 ? text.lastIndexOf('\n', e - 2) + 1 : 0, line = text.slice(s, e - 1); // (e 1: the line before is the empty one at 0 -- lastIndexOf(-1) found that \n again, the walk stood still)
+    if (/^[ \t]*(?:#.*)?\r?$/.test(line)) { e = s; continue; }
+    return /^\.\.\.(?:[ \t]+(?:#.*)?)?\r?$/.test(line);
+  }
+}
+const ANCHOR_TOKEN = /(?:^[ \t]*(?:[-?:][ \t]+)*|:[ \t]+|[[{,][ \t]*)[&*][^ \t\r\n[\]{},]/gm;
 export function yamlSplit(text, parts, { minPiece = 65536 } = {}) {
   if (parts < 2 || /^(?:---|\.\.\.)(?:[ \t\r\n]|$)|^%/m.test(text)) return null;
   // one pass over the lines: at each of SPLIT_COLS, the runs of lines at least
@@ -983,7 +1012,7 @@ export function yamlLocate(outerConv, split) {
 }
 export function pieceJob(text, split, loc, q) {
   const base = split.cuts[q], end = split.cuts[q + 1], C = loc.C;
-  return { text: text.slice(base, end) + probeFor(C, end, text.length), pieceLen: end - base, C: { col: C.col, kind: C.kind, pad: C.pad }, root: !loc.chain.length };
+  return { text: text.slice(base, end) + probeFor(C, end, text.length), pieceLen: end - base, C: { col: C.col, kind: C.kind, pad: C.pad }, root: !loc.chain.length, inner: !inPrefix(text, base) };
 }
 // A piece job (pieceJob; a helper worker runs it, or the caller) -> the
 // piece's conversion, on yaml-fast.js; where it declines, for the root's
@@ -992,11 +1021,11 @@ export function pieceJob(text, split, loc, q) {
 // on yaml-fast.js or, in small pieces, the library -- else the library's
 // conversion of it all
 export function runPieceJob(Y, job, maxLen = Infinity) {
-  const opts = { pad: job.C.pad, adopt: false };
+  const opts = { pad: job.C.pad, adopt: false, inner: !!job.inner };
   const conv = yamlDocument(Y, job.text, maxLen, { ...opts, fast: 'only' });
   if (conv) return conv;
   const pieces = [], bad = [];
-  if (job.root && refinePiece(Y, job.text, job.C, 0, job.pieceLen, maxLen, pieces, bad)) return { pieces, bad, errors: [] };
+  if (job.root && refinePiece(Y, job.text, job.C, 0, job.pieceLen, maxLen, pieces, bad, !!job.inner)) return { pieces, bad, errors: [] };
   return yamlDocument(Y, job.text, maxLen, opts);
 }
 // [base, end) of the root's entries C, which did not convert as one piece:
@@ -1007,7 +1036,7 @@ export function runPieceJob(Y, job, maxLen = Infinity) {
 // library's work little more. Its pieces go onto pieces, those with a parse
 // error onto bad as [base, end); false: a piece that does not convert even so.
 const REFINE_PARTS = 8, REFINE_LIB = 16384;
-function refinePiece(Y, text, C, base, end, maxLen, pieces, bad) {
+function refinePiece(Y, text, C, base, end, maxLen, pieces, bad, inner = false) {
   const cuts = [base];
   {
     const step = (end - base) / REFINE_PARTS;
@@ -1023,16 +1052,16 @@ function refinePiece(Y, text, C, base, end, maxLen, pieces, bad) {
   }
   cuts.push(end);
   if (cuts.length === 2) {
-    const p = convertPiece(Y, text, base, end, C, DEFAULT_MIN_SPAN, maxLen, true);
+    const p = convertPiece(Y, text, base, end, C, DEFAULT_MIN_SPAN, maxLen, true, true, null, inner);
     if (!p) return false;
     pieces.push(p);
     if (p.sub.segs.parseEnd) bad.push([base, end]);
     return true;
   }
   for (let q = 0; q + 1 < cuts.length; q++) {
-    const p = convertPiece(Y, text, cuts[q], cuts[q + 1], C, DEFAULT_MIN_SPAN, maxLen, false, cuts[q + 1] - cuts[q] <= REFINE_LIB || 'only');
+    const p = convertPiece(Y, text, cuts[q], cuts[q + 1], C, DEFAULT_MIN_SPAN, maxLen, false, cuts[q + 1] - cuts[q] <= REFINE_LIB || 'only', null, inner);
     if (p) pieces.push(p);
-    else if (!refinePiece(Y, text, C, cuts[q], cuts[q + 1], maxLen, pieces, bad)) return false;
+    else if (!refinePiece(Y, text, C, cuts[q], cuts[q + 1], maxLen, pieces, bad, inner)) return false;
   }
   return true;
 }
