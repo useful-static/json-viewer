@@ -1480,6 +1480,7 @@ async function formatOnce(minify) {
     if (code.isEditor && !code.isFilling() && !code.hasChanges() && code.length() === res.base) {
       const old = code.getText();
       const sameText = old.slice(res.from, res.to) === res.mid; // (nothing to format: no stale mark)
+      const mixed = mixedNote(minify); // (the text as it came: before it is the formatted one)
       pendingCaret = caret0;
       code.replaceRange(res.from, res.to, res.mid);
       const d = document.documentElement.dataset; d.formatSpan = String(Number(d.formatSpan || 0) + 1); // for the tests
@@ -1487,7 +1488,7 @@ async function formatOnce(minify) {
       if (code.isFilling()) state.text = old.slice(0, res.from) + res.mid + old.slice(res.to); // (a large span goes in by parts: Download and Copy read this meanwhile)
       tree.select(keepParts || []);
       // (nothing changed, said -- after the version step: returned before it, the next key was reparsed whole)
-      tell(sameText ? (minify ? 'already minified — nothing changed' : 'already formatted — nothing changed') : (minify ? 'minified' : 'formatted') + linesNote());
+      tell(sameText ? (minify ? 'already minified — nothing changed' : 'already formatted — nothing changed') : (minify ? 'minified' : 'formatted') + linesNote() + mixed);
       return;
     }
     res = null; // it does not: the whole formatted text
@@ -1512,7 +1513,7 @@ async function formatOnce(minify) {
   const curT = currentText();
   if (res.text === curT || (state.crlf && !/(?:^|[^\r])\n/.test(curT) && res.text === toLF(curT)) || (state.crOnly && !curT.includes('\n') && res.text === curT.replace(/\r/g, '\n'))) { tell(minify ? 'already minified — nothing changed' : 'already formatted — nothing changed'); return; }
   // (its line ends the file's: a CRLF file formatted read-only went out LF, the editor's CRLF)
-  const mixedEnds = !minify && state.crlf && typeof state.orig === 'string' && /(?:^|[^\r])\n/.test(state.orig); // (the text as it came, CRLF and LF both: all CRLF after, said -- the Download's bytes changed, unsaid; the editor's copy is all LF)
+  const mixed = mixedNote(minify);
   const wasTyped = typedDoc; // (a typed paste formatted read-only: still nowhere else -- leaving asked no more)
   pendingCaret = caret0;
   applyParsed(res, res.text, { keepTree: true, parts: keepParts, undoable: true, keepCrlf: true });
@@ -1521,8 +1522,10 @@ async function formatOnce(minify) {
   // (a second change: Ctrl+Z gives the text before the first -- said so; "undoes it" promised one step)
   const second = before && preRepair;
   if (before) { if (!preRepair) setPre(before); preRepair.after = currentText(); }
-  tell((minify ? 'minified' : 'formatted') + linesNote() + (mixedEnds ? ' — its mixed line ends are all CRLF now' : '') + (second ? ' — Ctrl+Z puts back the document as it was before the first change' : before ? ' — Ctrl+Z undoes it' : ''));
+  tell((minify ? 'minified' : 'formatted') + linesNote() + mixed + (second ? ' — Ctrl+Z puts back the document as it was before the first change' : before ? ' — Ctrl+Z undoes it' : ''));
 }
+// (the text as it came, CRLF and LF both: all CRLF after a Format, said -- the Download's bytes changed, unsaid; the editor's copy is all LF)
+const mixedNote = (minify) => !minify && state.crlf && typeof state.orig === 'string' && /(?:^|[^\r])\n/.test(state.orig) ? ' — its mixed line ends are all CRLF now' : '';
 // (a JSON Lines file laid out so its values are no longer one a line: Download saves the JSON array, .json -- said only by Share before)
 function linesNote() {
   if (state.jsonlAs == null || state.kind === 'yaml') return '';
@@ -1988,7 +1991,7 @@ async function runSearch(q) {
   // (cut, said -- as JSONPath's list says it)
   else if (res.matches.length > 200) box.append(fineLi(`the best 200 matches shown${res.matches.length >= 500 ? ' (of 500 or more)' : ` of ${res.matches.length}`} — a longer query narrows them`));
   // (after the list's own note: prepended, the note above was taken by its else)
-  if (state.hasError) box.prepend(fineLi('the document has syntax errors — these results are from a guess at what was meant'));
+  if (state.hasError && !yamlValuesOnly()) box.prepend(fineLi('the document has syntax errors — these results are from a guess at what was meant')); // (a YAML .inf, a repeated key: read as the library read it -- "syntax errors" said of valid YAML)
   if (!$('search').hidden) announce(res.matches.length > 200 ? box.lastChild.textContent : res.matches.length ? `${res.matches.length} match${res.matches.length === 1 ? '' : 'es'}` : 'no match', { key: 'search', ms: 900 }); // (the list's own words when it is cut)
 }
 

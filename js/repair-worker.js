@@ -35,6 +35,7 @@ export function emptyInArray(t) {
     }
     if (c === '/' && t[i + 1] === '/') { const j = t.indexOf('\n', i); i = j < 0 ? n : j; continue; }
     if (c === '/' && t[i + 1] === '*') { const j = t.indexOf('*/', i + 2); i = j < 0 ? n : j + 2; continue; }
+    if (c === '#') { const j = t.indexOf('\n', i); i = j < 0 ? n : j; continue; } // (a # comment, as Repair takes them out: "[1, # a,,b" refused)
     if (c === '[' || c === '{') st.push(c); else if (c === ']' || c === '}') st.pop();
     if (c === ',' && (last === '[' || last === ',') && st[st.length - 1] === '[') return i;
     if (c !== ' ' && c !== '\t' && c !== '\n' && c !== '\r') last = c;
@@ -254,7 +255,7 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
   const { id, text } = e.data;
   try {
     const { jsonrepair } = await loadLib(new URL('../vendor/jsonrepair.mjs', import.meta.url), 'Repair (jsonrepair)');
-    const at = firstEmptyElement(text);
+    let at = firstEmptyElement(text);
     let out;
     // (a failure said with the ,, that may be its cause: "Colon expected at
     // position 11" was all of {"a":1,,"b":2})
@@ -275,21 +276,23 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     };
     const run1 = (t0) => { const hx = hexToDecimal(t0); if (hx.n) { try { const [o, d] = repairSideBySide(jsonrepair, hx.text); return [o, d, hx.n]; } catch { /* the text as it was */ } } const [o, d] = repairSideBySide(jsonrepair, t0); return [o, d, 0]; };
     // (taken out first, as before: tried as it was, the repairer kept each as a value's -- [1,\ufeff2] became [1,"\ufeff2"], two documents joined three -- and a failing text was repaired twice. Not when nothing else is left)
-    const s0 = stripStrayBom(text), src = s0.n && s0.text.trim() ? s0.text : text; if (src !== text) bom = s0.n;
+    const s0 = stripStrayBom(text); let src = s0.n && s0.text.trim() ? s0.text : text; if (src !== text) bom = s0.n;
+    // (a Markdown code fence around the whole text -- \`\`\`json … \`\`\` -- "Unexpected character \"\`\"": its two lines blanked,
+    // first -- the ,, check and the failures' lines and columns then read the document's own; one fence only: two blocks
+    // read as one became [{"a":1},"","\n\n","","json",{"b":2}])
+    let fence = false;
+    { const fm = /^(\s*)(```[\w+-]*[ \t]*)(\r?\n)([^]*?)(\r?\n)([ \t]*```)(\s*)$/.exec(src); if (fm && !/^[ \t]*```/m.test(fm[4])) { src = fm[1] + ' '.repeat(fm[2].length) + fm[3] + fm[4] + fm[5] + ' '.repeat(fm[6].length) + fm[7]; fence = true; at = firstEmptyElement(src); } } // (the same places: the fence's ` read as a string's quote, to the end)
     // (a failure's place, in the text shown: one past each mark taken out before it)
     // (lines as the Problems list counts them: a lone \r, \r\n, \n -- a lone-CR text said line 1 where it said line 3)
     const lineCol = (q) => { const ls = q.split(/\r\n|\r|\n/); return `line ${ls.length}, column ${ls[ls.length - 1].length + 1}`; };
     const back = (p) => { if (src === text) return p; for (const r of s0.at) { if (r <= p) p++; else break; } return p; };
     { const ai = emptyInArray(src); if (ai >= 0) { self.postMessage({ id, error: `an empty element (,,) in an array at ${lineCol(text.slice(0, back(ai)))}: Repair would put the items before it in an array of their own — write null there, or take the comma out, then Repair` }); return; } }
-    // (a Markdown code fence around it -- \`\`\`json … \`\`\` -- "Unexpected character \"\`\"": taken off when the text will not repair with it)
-    let fence = false, inner = null;
-    const runF = (t0) => { try { return run(t0); } catch (err) { const m = /^\s*```[\w+-]*[ \t]*\r?\n([^]*?)\r?\n[ \t]*```\s*$/.exec(t0); if (!m) throw err; const r = run(m[1]); fence = true; inner = m[1]; return r; } };
     let fix = null;
-    try { [out, docs, hex, fix] = runF(src); } catch (err) {
+    try { [out, docs, hex, fix] = run(src); if (fence) out = out.trim(); } catch (err) {
       // (nested past the stack: said as Format says it -- "Maximum call stack size exceeded" was the repairer's)
       if (err instanceof RangeError || (err && err.name === 'InternalError')) throw new Error('the document nests too deeply to repair here'); const msg0 = String(err && err.message || err), m = /position (\d+)/.exec(msg0), b = text.slice(0, at); const msg = m ? msg0.replace(/at position \d+/, () => { const p = back(+m[1]), q = text.slice(0, p); return `at ${lineCol(q)}`; }) : msg0; /* (a character count said as the Problems list says places) */ throw new Error(msg + (at >= 0 && (!m || back(+m[1]) >= at) ? ` — perhaps the empty element (,,) at ${lineCol(b)}: remove it, then Repair` : '')); }
     // (what it did, read here: on the page's thread, a 95 MB text's scan held it 3 s)
-    self.postMessage({ id, text: out, note: repairNote(inner ?? text, out), /* (fenced: the text inside -- the fence's ``` read as cut off) */ ...(at >= 0 ? { emptyAt: at } : null), ...(fence ? { fence } : null), ...(docs > 1 ? { docs } : null), ...(hex ? { hex } : null), ...(bom ? { bom } : null), ...(fix && fix.esc ? { escapes: fix.esc } : null), ...(fix && fix.hash ? { hashes: fix.hash } : null) });
+    self.postMessage({ id, text: out, note: repairNote(fence ? src : text, out), /* (fenced: the text inside -- the fence's ``` read as cut off) */ ...(at >= 0 ? { emptyAt: at } : null), ...(fence ? { fence } : null), ...(docs > 1 ? { docs } : null), ...(hex ? { hex } : null), ...(bom ? { bom } : null), ...(fix && fix.esc ? { escapes: fix.esc } : null), ...(fix && fix.hash ? { hashes: fix.hash } : null) });
   } catch (err) {
     self.postMessage({ id, error: String(err && err.message || err) });
   }

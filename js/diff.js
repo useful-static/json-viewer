@@ -170,17 +170,19 @@ function align(a, b, out) {
     const ha = new Array(n), hb = new Array(m);
     const A = (i) => ha[i] ??= canon(a[s + i]), B = (j) => hb[j] ??= canon(b[s + j]);
     script = myers(n, m, (x, y) => A(x) === B(y));
-    if (!script) script = patience(n, m, A, B);
-    if (!script) out.positional = true;
-    else {
-      // (whichever says fewer changes: [1,2,3] against [3,2,1] aligned is 2 removed and 2 added; by position, 2 changed)
-      let pos = Math.abs(n - m), al = 0, x0 = 0, y0 = 0;
-      for (let k = 0; k < Math.min(n, m); k++) if (A(k) !== B(k)) pos++;
-      for (const [x1, y1] of [...script, [n, m]]) { al += Math.max(x1 - x0, y1 - y0); x0 = x1 + 1; y0 = y1 + 1; }
-      if (pos <= al) script = null;
-    }
+    let fell = false;
+    if (!script) { script = patience(n, m, A, B); fell = true; }
+    if (script && fewerByPosition(script, n, m, A, B)) script = null;
+    if (!script && fell) out.positional = true; // (the fallback no better: said by position, as before)
   }
-  if (n0 === 'far') { const ha = new Array(n), hb = new Array(m); script = patience(n, m, (i) => ha[i] ??= canon(a[s + i]), (j) => hb[j] ??= canon(b[s + j])); if (!script) out.positional = true; }
+  // (far apart in length: anchored too, while small enough -- every item's form made: 300,000 took 1.4 s and
+  // 218 MB where by position answered at once; past it, by position, said)
+  if (n0 === 'far') {
+    const ha = new Array(n), hb = new Array(m), A = (i) => ha[i] ??= canon(a[s + i]), B = (j) => hb[j] ??= canon(b[s + j]);
+    script = n + m <= FAR_MAX ? patience(n, m, A, B) : null;
+    if (script && fewerByPosition(script, n, m, A, B)) script = null;
+    if (!script) out.positional = true;
+  }
   if (!script) { // (by position)
     for (let k = 0; k < Math.max(n, m); k++) pairs.push(k < n && k < m ? [s + k, s + k] : k < n ? [s + k, -1] : [-1, s + k]);
     return pairs;
@@ -242,6 +244,15 @@ function patience(n, m, A, B) {
   }
   return script;
 }
+// (whichever says fewer changes: [1,2,3] against [3,2,1] aligned is 2 removed and 2 added; by position, 2 changed;
+// an anchored one can be worse than by position -- 15,000 against 5,001)
+function fewerByPosition(script, n, m, A, B) {
+  let pos = Math.abs(n - m), al = 0, x0 = 0, y0 = 0;
+  for (let k = 0; k < Math.min(n, m); k++) if (A(k) !== B(k)) pos++;
+  for (const [x1, y1] of [...script, [n, m]]) { al += Math.max(x1 - x0, y1 - y0); x0 = x1 + 1; y0 = y1 + 1; }
+  return pos <= al;
+}
+const FAR_MAX = 100000;
 // Myers' O((N+M)D) shortest edit: the matched index pairs, or null past
 // ALIGN_WORK steps or MAX_D edits (its trace is D^2 numbers)
 const MAX_D = 4000;
