@@ -5,6 +5,7 @@
 // other step, Minify queued behind it for two minutes with no way to stop.
 // in:  { schemaText, doc }   out: { valid, errors: [{ message, path }], total } | { error }
 import { loadLib } from './lib-load.js';
+import { inexactNumberIn } from './limits.js';
 
 const SHOWN_ERRORS = 200;
 // (a member named by the error's own params -- additionalProperties says "$
@@ -12,6 +13,7 @@ const SHOWN_ERRORS = 200;
 const escPtr = (k) => String(k).replace(/~/g, '~0').replace(/\//g, '~1');
 // (a key's hidden characters escaped, as the path's are: a U+200B was in the message unseen)
 // (a comment's text out, strings kept as written)
+const CLOSE = /\s*[}\]]/y;
 function noComments(s) {
   let o = '', i = 0;
   while (i < s.length) {
@@ -26,7 +28,8 @@ function noComments(s) {
   for (let i = 0; i < o.length;) {
     const c = o[i];
     if (c === '"') { let j = i + 1; while (j < o.length && o[j] !== '"') j += o[j] === '\\' ? 2 : 1; r += o.slice(i, j + 1); i = j + 1; }
-    else if (c === ',' && /^\s*[}\]]/.test(o.slice(i + 1, i + 200))) { i++; }
+    // (only after a member: "{,}" and "[,]" stay no JSON; past any run of white space -- 200 characters was the reach)
+    else if (c === ',' && /[^\s{[,]\s*$/.test(r.slice(-64)) && (CLOSE.lastIndex = i + 1, CLOSE.test(o))) { i++; }
     else { r += c; i++; }
   }
   return r;
@@ -340,7 +343,14 @@ export async function runValidate(schemaText, doc, ready) {
   // (what this validator reads wrong, said beside its verdict -- by the schema's keywords, not its text: a description reading "contains" flagged it)
   const dyn = subschemas(schema, false, (o) => typeof o.$dynamicRef === 'string');
   const unevC = subschemas(schema, false, (o) => Object.hasOwn(o, 'unevaluatedItems') && subschemas(o, false, (x) => Object.hasOwn(x, 'contains')));
-  return { capped: holes > 0, unchecked, dyn, unevC, valid: unchecked ? false : valid, errors: shownErrors(all, doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length + holes, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
+  // (a number in the schema written past a double's digits -- its comments out)
+  let inexactSchema = false; try { inexactSchema = inexactNumberIn(noComments(schemaText)); } catch { /* (not said) */ }
+  // (whether the verdict rests on a number's value at all: a schema with no
+  // keyword comparing numbers is the same on doubles -- the document's text
+  // not scanned for them, 95 MB of 17-digit numbers 2.5 s)
+  const NUMK = ['maximum', 'minimum', 'exclusiveMaximum', 'exclusiveMinimum', 'multipleOf', 'const', 'enum', 'uniqueItems'];
+  const numeric = subschemas(schema, false, (o) => NUMK.some((k) => Object.hasOwn(o, k)) || o.type === 'integer' || (Array.isArray(o.type) && o.type.includes('integer')));
+  return { numeric, inexactSchema, capped: holes > 0, unchecked, dyn, unevC, valid: unchecked ? false : valid, errors: shownErrors(all, doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length + holes, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
 }
 
 // (a local $ref chain that comes back to where it began, nothing between: "#/$defs/a → #/$defs/a")

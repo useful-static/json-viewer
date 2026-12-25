@@ -165,24 +165,25 @@ function endScan(t) {
 // not those of the double it becomes, and a validator comparing doubles
 // called 1.0000000000000001 an integer, said valid. Only one of 16 or more
 // digits (or an exponent of 3) can be: up to 15 a double keeps exactly.
-const NUM_CAND = /(?<![\w."\\])-?(?=[\d.]{16,}|[\d.]+[eE][+-]?\d{3})\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+// (a string -- to its closing quote, or a line end: JSON has none in one -- or a candidate number outside one)
+const NUM_TOK = /"[^"\\\n]*(?:\\.[^"\\\n]*)*"?|(?<![\w.])-?(?=[\d.]{16,}|[\d.]+[eE][+-]?\d{3})\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
 const canonNum = (s) => {
   const m = /^-?(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(s); if (!m) return null;
   let d = (m[1] + (m[2] || '')).replace(/^0+/, ''), e = Number(m[3] || 0) - (m[2] || '').length;
   const z = /0*$/.exec(d)[0].length; d = d.slice(0, d.length - z); e += z;
   return d ? `${s[0] === '-' ? '-' : ''}${d}e${e}` : '0';
 };
-export const inexactNumber = (lit) => { const v = Number(lit); return Number.isFinite(v) && canonNum(lit) !== canonNum(String(v)); };
+// (past a double's range -- 1e400, 400 digits -- it is Infinity: not that number either; written as the double prints it, as
+// JSON.stringify writes them: exact, no digits compared -- that took Validate on 20 MB of such numbers from 0.45 s to 1.8)
+export const inexactNumber = (lit) => { const v = Number(lit); if (!Number.isFinite(v)) return true; const s = String(v); return s !== lit && canonNum(lit) !== canonNum(s); };
 // (any such number outside a string, in a document's or a schema's text)
 export function inexactNumberIn(t) {
   if (typeof t !== 'string') return false;
-  NUM_CAND.lastIndex = 0;
-  let p = 0, inStr = false, m;
-  while ((m = NUM_CAND.exec(t))) {
-    for (; p < m.index; p++) { const c = t.charCodeAt(p); if (inStr) { if (c === 92) p++; else if (c === 34 || c === 10) inStr = false; } else if (c === 34) inStr = true; }
-    if (p > m.index || inStr) continue;
-    if (inexactNumber(m[0])) return true;
-  }
+  // (a string is one match, skipped whole by the regex engine -- walked a
+  // character at a time, 95 MB of numbers took 2.8 s against 0.47)
+  NUM_TOK.lastIndex = 0;
+  let m;
+  while ((m = NUM_TOK.exec(t))) { if (m[0].charCodeAt(0) !== 34 && inexactNumber(m[0])) return true; }
   return false;
 }
 export function matchOutsideStrings(t, re) {
