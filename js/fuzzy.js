@@ -37,10 +37,11 @@ export function fold(x) {
 }
 const ACCENTED = /[\u00c0-\u024f\u0386-\u03ce\u0400-\u04ff\u1e00-\u1eff]/, ACCENTED_G = /[\u00c0-\u024f\u0386-\u03ce\u0400-\u04ff\u1e00-\u1eff]/g; // (Cyrillic too: "елка" did not find "ёлка")
 const SPACE = /[\t\n\v\f\r\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/, SPACE_G = /[\t\n\v\f\r\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/g;
-const bases = new Map();
+const bases = new Map(), KEEP = new Set(['й', 'Й', 'ў', 'Ў']);
 // (é: e and its accent apart -- the e; ø, đ, ł, æ, which part into none: as they are)
 function baseOf(c) {
   let b = bases.get(c);
+  if (b === undefined && KEEP.has(c)) b = c; // (й, ў: letters of their own, not и, у with a mark -- "мой" found "мои" first)
   if (b === undefined) { const d = c.normalize('NFD'); b = d.length > 1 && /^[\u0300-\u036f]+$/.test(d.slice(1)) ? d[0] : c; bases.set(c, b); }
   return b;
 }

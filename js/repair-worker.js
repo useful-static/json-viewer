@@ -35,7 +35,7 @@ export function emptyInArray(t) {
     }
     if (c === '/' && t[i + 1] === '/') { const j = t.indexOf('\n', i); i = j < 0 ? n : j; continue; }
     if (c === '/' && t[i + 1] === '*') { const j = t.indexOf('*/', i + 2); i = j < 0 ? n : j + 2; continue; }
-    if (c === '#') { const j = t.indexOf('\n', i); i = j < 0 ? n : j; continue; } // (a # comment, as Repair takes them out: "[1, # a,,b" refused)
+    if (c === '#' && HASH_AT(t, i)) { const j = t.indexOf('\n', i); i = j < 0 ? n : j; continue; } // (a # comment, as Repair takes them out: "[1, # a,,b" refused; #fff a value's)
     if (c === '[' || c === '{') st.push(c); else if (c === ']' || c === '}') st.pop();
     if (c === ',' && (last === '[' || last === ',') && st[st.length - 1] === '[') return i;
     if (c !== ' ' && c !== '\t' && c !== '\n' && c !== '\r') last = c;
@@ -43,6 +43,8 @@ export function emptyInArray(t) {
   }
   return -1;
 }
+// (# then a space, or alone on its line's end: a comment -- "[#fff, 1,,2]" is a value's, and was let through)
+const HASH_AT = (t, i) => i + 1 >= t.length || /\s/.test(t[i + 1]);
 export function firstEmptyElement(t) {
   let last = '', i = 0;
   const n = t.length;
@@ -56,6 +58,7 @@ export function firstEmptyElement(t) {
     }
     if (c === '/' && t[i + 1] === '/') { const j = t.indexOf('\n', i); i = j < 0 ? n : j; continue; }
     if (c === '/' && t[i + 1] === '*') { const j = t.indexOf('*/', i + 2); i = j < 0 ? n : j + 2; continue; }
+    if (c === '#' && HASH_AT(t, i)) { const j = t.indexOf('\n', i); i = j < 0 ? n : j; continue; } // (as emptyInArray: a ,, inside "# a,,b" was said)
     if (c === ',' && (last === '[' || last === '{' || last === ',')) return i;
     if (c !== ' ' && c !== '\t' && c !== '\n' && c !== '\r') last = c;
     i++;
@@ -288,7 +291,7 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     const back = (p) => { if (src === text) return p; for (const r of s0.at) { if (r <= p) p++; else break; } return p; };
     { const ai = emptyInArray(src); if (ai >= 0) { self.postMessage({ id, error: `an empty element (,,) in an array at ${lineCol(text.slice(0, back(ai)))}: Repair would put the items before it in an array of their own — write null there, or take the comma out, then Repair` }); return; } }
     let fix = null;
-    try { [out, docs, hex, fix] = run(src); if (fence) out = out.trim(); } catch (err) {
+    try { [out, docs, hex, fix] = run(src); if (fence) out = out.replace(/^[ \t]*\r?\n/, '').replace(/\r?\n[ \t]*$/, ''); /* (the blanked fence lines only: trimmed whole, the first line lost its indent) */ } catch (err) {
       // (nested past the stack: said as Format says it -- "Maximum call stack size exceeded" was the repairer's)
       if (err instanceof RangeError || (err && err.name === 'InternalError')) throw new Error('the document nests too deeply to repair here'); const msg0 = String(err && err.message || err), m = /position (\d+)/.exec(msg0), b = text.slice(0, at); const msg = m ? msg0.replace(/at position \d+/, () => { const p = back(+m[1]), q = text.slice(0, p); return `at ${lineCol(q)}`; }) : msg0; /* (a character count said as the Problems list says places) */ throw new Error(msg + (at >= 0 && (!m || back(+m[1]) >= at) ? ` — perhaps the empty element (,,) at ${lineCol(b)}: remove it, then Repair` : '')); }
     // (what it did, read here: on the page's thread, a 95 MB text's scan held it 3 s)

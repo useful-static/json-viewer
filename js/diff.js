@@ -172,7 +172,7 @@ function align(a, b, out) {
     script = myers(n, m, (x, y) => A(x) === B(y));
     let fell = false;
     if (!script) { script = patience(n, m, A, B); fell = true; }
-    if (script && fewerByPosition(script, n, m, A, B)) script = null;
+    if (script && fewerByPosition(script, n, m, A, B, a, b, s, !fell)) script = null;
     if (!script && fell) out.positional = true; // (the fallback no better: said by position, as before)
   }
   // (far apart in length: anchored too, while small enough -- every item's form made: 300,000 took 1.4 s and
@@ -180,7 +180,7 @@ function align(a, b, out) {
   if (n0 === 'far') {
     const ha = new Array(n), hb = new Array(m), A = (i) => ha[i] ??= canon(a[s + i]), B = (j) => hb[j] ??= canon(b[s + j]);
     script = n + m <= FAR_MAX ? patience(n, m, A, B) : null;
-    if (script && fewerByPosition(script, n, m, A, B)) script = null;
+    if (script && fewerByPosition(script, n, m, A, B, a, b, s, false)) script = null;
     if (!script) out.positional = true;
   }
   if (!script) { // (by position)
@@ -246,13 +246,17 @@ function patience(n, m, A, B) {
 }
 // (whichever says fewer changes: [1,2,3] against [3,2,1] aligned is 2 removed and 2 added; by position, 2 changed;
 // an anchored one can be worse than by position -- 15,000 against 5,001)
-function fewerByPosition(script, n, m, A, B) {
+// (counted as the list will say them: two objects paired, a change for each member unalike -- by items, 45,009
+// changes by position won over 27,000 aligned, objects of 10 members each one changed)
+// (tie: by position for Myers' own, as before; a fallback's kept -- the same count, and "too unalike" was untrue)
+function fewerByPosition(script, n, m, A, B, a, b, s, tie = true) {
+  const cost = (i, j) => { const x = a[s + i], y = b[s + j]; if (!x || !y || typeof x !== 'object' || typeof y !== 'object' || Array.isArray(x) || Array.isArray(y) || kind(x) !== 'object' || kind(y) !== 'object') return 1; let c = 0; for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) if (!(k in x) || !(k in y) || canon(x[k]) !== canon(y[k])) c++; return Math.max(1, c); };
   let pos = Math.abs(n - m), al = 0, x0 = 0, y0 = 0;
-  for (let k = 0; k < Math.min(n, m); k++) if (A(k) !== B(k)) pos++;
-  for (const [x1, y1] of [...script, [n, m]]) { al += Math.max(x1 - x0, y1 - y0); x0 = x1 + 1; y0 = y1 + 1; }
-  return pos <= al;
+  for (let k = 0; k < Math.min(n, m); k++) if (A(k) !== B(k)) pos += cost(k, k);
+  for (const [x1, y1] of [...script, [n, m]]) { const gx = x1 - x0, gy = y1 - y0; for (let q = 0; q < Math.min(gx, gy); q++) al += cost(x0 + q, y0 + q); al += Math.abs(gx - gy); x0 = x1 + 1; y0 = y1 + 1; }
+  return tie ? pos <= al : pos < al;
 }
-const FAR_MAX = 100000;
+const FAR_MAX = 1e6; // (300,000 against 304,500 aligned: 4,502 changes in 1.1 s, by position 71,167)
 // Myers' O((N+M)D) shortest edit: the matched index pairs, or null past
 // ALIGN_WORK steps or MAX_D edits (its trace is D^2 numbers)
 const MAX_D = 4000;

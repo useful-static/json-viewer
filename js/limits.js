@@ -129,7 +129,7 @@ export function repairNote(before, after) {
   const bare = dropped ? before.replace(/\/\*[^]*?\*\//g, '').replace(/(^|[\s,[{])\/\/[^\n]*/g, '$1') : before;
   const LIT = /\b(?:true|false|null)\b/g;
   const jsonp = CALL.test(before) && !CALL.test(after) && !/^\s*(?:ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal|Timestamp|BinData|UUID|DBRef|MinKey|MaxKey)\s*\(/.test(before);
-  const python = count(bare, /\b(?:True|False|None)\b/g) > count(after, /\b(?:True|False|None)\b/g) && count(after, LIT) > count(before, LIT);
+  const python = count(bare, /\b(?:True|False|None)\b/g) > count(after, /\b(?:True|False|None)\b/g) && count(after, LIT) > count(bare, LIT); // (the text without the comments taken out: "// or null" hid True's note)
   const ellipsis = count(bare, /\.\.\./g) > count(after, /\.\.\./g);
   return { jsonp, python, ellipsis, mongo, nan: b.odd > a.odd, undef: a.undef && b.nulls > a.nulls, cut: (e.openDq && quoteAdded(before, after)) || closedMore(tail, after, closers), comments: e.comments && dropped }; // (a "…" string still open at the end: cut, whatever it ends in -- {"a":"x} read as closed)
 }
