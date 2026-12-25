@@ -67,7 +67,7 @@ function discoverColumns(items) {
 function cellOut(item, col) {
   if (item.type !== 'object') return col === 'value' ? valueCell(item) : '';
   const c = item.children.findLast((c) => (c.key ?? '') === col);
-  if (!c) return '';
+  if (!c) { missingCount.n++; return ''; }
   const n = c.node;
   if (n.type === 'object' || n.type === 'array') return csvCell(nestedJSON(n));
   return scalarCell(n);
@@ -93,6 +93,7 @@ export function csvHeader(k) { return k === '' ? '""' : k.charCodeAt(0) === 0xfe
 // a string's cell: quoted when, unquoted, it would read back as another value
 export function csvString(s) {
   if (s === '' || s === 'true' || s === 'false' || s === 'null' || NUMBER.test(s)) return '"' + s + '"';
+  { const c = s.charCodeAt(0); if (c === 123 || c === 91) { try { JSON.parse(s); jsonTextCount.n++; } catch { /* text */ } } } // (csv-import's test)
   return csvCell(defused(s));
 }
 // (a spreadsheet runs a cell that starts = + - @ -- or TAB or CR before
@@ -103,7 +104,9 @@ export function csvString(s) {
 // written)
 const FORMULA = /^[=+\-@\t\r]/;
 // (counted: the export says how many -- they came back with the ', unsaid)
-export const defusedCount = { n: 0 }, dupCount = { n: 0 };
+// (and, said as it is saved -- each read back otherwise, unsaid: a string that is JSON text, read back as
+// that value; an object row missing a column's key, its empty cell read back as null)
+export const defusedCount = { n: 0 }, dupCount = { n: 0 }, jsonTextCount = { n: 0 }, missingCount = { n: 0 };
 const defused = (s) => (FORMULA.test(s) ? (defusedCount.n++, "'" + s) : s);
 
 function nestedJSON(n) {

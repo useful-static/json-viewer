@@ -1836,6 +1836,8 @@ async function doExportYaml() {
     const notes = [];
     if (res.documents > 1) notes.push(`its ${res.documents.toLocaleString('en-US')} documents are one array`);
     if (res.comments) notes.push('comments are left out (JSON has none)');
+    if (res.binary) notes.push('a !!binary value is its base64 text (JSON has no bytes)');
+    if (res.y11) notes.push(res.y11);
     if (state.hasError) notes.push('.inf and .nan are written as null (JSON has no infinity or NaN)'); // (exported now, not refused: said)
     const warns = (state.errors || []).filter((e) => e.severity === 'warning').length;
     if (warns) notes.push(warns === 1 ? 'a warning in Problems applies to it' : `${warns.toLocaleString('en-US')} warnings in Problems apply to it`);
@@ -1967,8 +1969,9 @@ async function runSearch(q) {
     li.innerHTML = `<span class="sr-path"></span> <span class="sr-kind"></span> <span class="sr-prev"></span>`;
     // (which of a repeated key: {"a":1,"a":2} listed two rows "$.a", alike)
     // (and of a key above it: {"a":{"x":1},"a":{"x":2}} two rows "$.a.x")
-    const k = m.parts.findLastIndex((p) => p && p.nth), nth = k >= 0 && m.parts[k].nth, at = k === m.parts.length - 1 ? 'this key' : jsonShown(JSON.stringify(cutText(String(m.parts[k]?.key), 40)));
-    { const fp = jsonPath(m.parts); li.querySelector('.sr-path').textContent = (fp.length > 200 ? '…' + tail(fp, 199) : fp) + (nth ? /* (a 3000-character key: a 419 px row) */ ` (#${nth + 1} of ${at})` : ''); if (fp.length > 200) li.title = fp; } /* (cut from the start, as the path bar is: a 1000-deep path hid its leaf) */ // (1 MiB keys: 1.2 s laying the list out)
+    // (every level repeated: {"a":{"b":..,"b":..},"a":{"b":..,"b":..}} gave two rows "(#2 of this key)"; a key cut with its mark)
+    const last = m.parts.length - 1, reps = m.parts.flatMap((p, i) => (p && p.nth ? [`#${p.nth + 1} of ${i === last ? 'this key' : jsonShown(JSON.stringify(String(p.key).length > 40 ? cutText(String(p.key), 39) + '…' : String(p.key)))}`] : []));
+    { const fp = jsonPath(m.parts); li.querySelector('.sr-path').textContent = (fp.length > 200 ? '…' + tail(fp, 199) : fp) + (reps.length ? /* (a 3000-character key: a 419 px row) */ ` (${reps.join(', ')})` : ''); if (fp.length > 200) li.title = fp; } /* (cut from the start, as the path bar is: a 1000-deep path hid its leaf) */ // (1 MiB keys: 1.2 s laying the list out)
     li.querySelector('.sr-kind').textContent = m.kind;
     li.querySelector('.sr-prev').textContent = m.kind === 'key' && /^[\s⇥⏎]|[\s⇥⏎]$/.test(m.preview) ? `"${m.preview}"` : m.preview; // (" lead" quoted, as the tree's and graph's keys) // (shown as the tree shows it, by matchPreview: a U+202E turned it around)
     li.addEventListener('click', () => { if (box.dataset.stale) { tell('the document changed — searching again'); return; } showFrom('search', m.parts); }); /* (as Diff's and Validate's: at 320 px the node stayed under the panel) */ // (a row of the text before an edit selected another node)
@@ -2340,7 +2343,12 @@ async function doCSV() {
   // (a repeated key -- a warning, no error -- said as YAML's export says it: {"a":1,"a":2} wrote a=2, unsaid)
   const dupNote = !state.hasError && r.dups ? `${defusedNote || `saved as ${csvName}`} — ${r.dups === 1 ? 'a row repeats a key' : `${r.dups.toLocaleString('en-US')} rows repeat keys`}: its column has the key’s last member, as JSON reads it; the earlier ones are left out` : null;
   const csvNote = state.hasError ? `${defusedNote || `saved as ${csvName}`} (a value JSON cannot hold — .inf, .nan, an alias to no anchor — is an empty cell, a repeated key its last value)` : dupNote || defusedNote; // ("null" said; the cell is empty)
-  saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', csvName, csvNote, 8000); /* (data.csv.json: data.csv, not data.csv.csv) */ // (one message: two tells at once were said joined, "saved as x.csv — saved as x.csv — 6 cells…")
+  // (what reads back otherwise, opened again: said with the rest)
+  const back = [];
+  if (r.missing) back.push(`${r.missing.toLocaleString('en-US')} empty cell${r.missing === 1 ? '' : 's'} where a row has no such key, read back as null`);
+  if (r.jsonText) back.push(`${r.jsonText.toLocaleString('en-US')} string${r.jsonText === 1 ? '' : 's'} holding JSON text, read back as that value`);
+  const csvNote2 = back.length ? `${csvNote || `saved as ${csvName}`} — opened again: ${back.join('; ')}` : csvNote;
+  saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', csvName, csvNote2, 8000); /* (data.csv.json: data.csv, not data.csv.csv) */ // (one message: two tells at once were said joined, "saved as x.csv — saved as x.csv — 6 cells…")
 }
 
 // -- M3 workbench: edit / repair / transform / diff / graph / shelf ---------
@@ -2640,9 +2648,11 @@ async function runJq(retried = null) {
   { const strip = (s) => s.slice(0, 1 << 20).replace(/"(?:[^"\\]|\\.)*"/g, '""'), NUM = /-?(?<![\w.])\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
     const outEx = raw ? (text.slice(0, 1 << 20).match(/^-?\d+(?:\.\d+)?E[+-]\d+$/gm) || []) : (strip(text).match(/-?(?<![\w.])\d+(?:\.\d+)?[eE][+-]?\d+/g) || []);
     if (outEx.length) { const srcNums = strip(ranOn || '').match(NUM) || [], spelt = new Set(srcNums), vals = new Set(srcNums.map(Number)); const re = outEx.slice(0, 2000).filter((x) => !spelt.has(x) && vals.has(Number(x)));
-      // (from 2^53 up, the value may be one jq computed and rounded onto the document's: [100000000000000000] .[0]+1 printed 1e+17, "the same values")
-      if (re.length) box.append(fineLi('numbers with an exponent are written as jq writes them (1e5 as 1E+5)' + (re.some((x) => Math.abs(Number(x)) >= 2 ** 53 && Number.isFinite(Number(x)) /* (1E+1000: jq keeps the literal) */) ? '' : ': the same values')));
-      if (outEx.slice(0, 2000).some((x) => Math.abs(Number(x)) >= 2 ** 53 && Math.abs(Number(x)) < Number.MAX_VALUE /* (infinite, as jq writes it: said below) */ && !spelt.has(x))) bigEx = true; } }
+      // (from 2^53 up, the value may be one jq computed and rounded onto the document's: [100000000000000000] .[0]+1 printed 1e+17, "the same values".
+      // jq 1.7 writes a document's own number as its literal, E upper -- 1E+20 --, and one it computed in doubles e lower: those only)
+      const computed = (x) => x.includes('e') && Math.abs(Number(x)) >= 2 ** 53 && Math.abs(Number(x)) < Number.MAX_VALUE /* (infinite, as jq writes it: said below) */;
+      if (re.length) box.append(fineLi('numbers with an exponent are written as jq writes them (1e5 as 1E+5)' + (re.some(computed) ? '' : ': the same values')));
+      if (outEx.slice(0, 2000).some((x) => computed(x) && !spelt.has(x))) bigEx = true; } }
   // (jq computes in doubles: .big+1 on 9007199254740993 gave 9007199254740992, unsaid -- an integer of 16 digits or
   // more in the output that the document does not have)
   // (a double's print only -- 17 significant digits at most: .a + .b joining two digit strings is none, .big+1|tostring
@@ -2653,7 +2663,7 @@ async function runJq(retried = null) {
     if (outL.length) { const src = new Set(((ranOn || '').match(/-?(?<![\d.])\d{16,}/g) || []).flatMap((x) => (x[0] === '-' ? [x, x.slice(1)] : [x]))); if (outL.slice(0, 2000).some((x) => !src.has(x) && Math.abs(Number(x)) >= 2 ** 53)) bigEx = true; }
     if (bigEx) box.append(fineLi('jq computes in doubles: an integer from 9,007,199,254,740,992 up that it worked out may be rounded')); }
   // (infinite and nan: jq 1.7 writes the largest double and null -- a Replace kept them so, unsaid)
-  if (!raw && /(?<![\w.])1\.7976931348623157e\+308/.test(text.slice(0, 1 << 20))) box.append(fineLi('jq writes infinite as ±1.7976931348623157e+308, the largest number JSON here holds, and nan as null'));
+  if (!raw && /(?<![\w.])1\.7976931348623157e\+308/.test(text.slice(0, 1 << 20).replace(/"(?:[^"\\]|\\.)*"/g, '""') /* (in a string: no number) */)) box.append(fineLi('jq writes infinite as ±1.7976931348623157e+308, the largest number JSON here holds, and nan as null'));
   // (typed into while it ran: its result is of the text before -- said, as an
   // edit after it says)
   // (ranOn null: a Format meanwhile reset it)
@@ -2759,7 +2769,9 @@ async function runDiff() {
   // (its caveats with it: "0 changes" was heard for null against .inf, the note that made it so only shown)
   // (no brackets read out; and the second document's caveat as general as its cause -- an alias or a map key was heard as ".inf … compared as null")
   // (the count and every note said once they are in -- the first 300 listed, a repeated key, arrays by position were shown only)
-  if (r.otherAs) box.append(fineLi(`the second document was read as ${r.otherAs} and compared as JSON, keys in any order`));
+  // (said always, as the rest of the page keeps a number as written: {"n":1} against {"n":1.0}, or keys reordered, "0 changes" unsaid)
+  { const how = 'keys in any order, numbers by value (1.0 as 1, 1e2 as 100, -0 as 0)';
+    box.append(fineLi(r.otherAs ? `the second document was read as ${r.otherAs} and compared as JSON, ${how}` : `compared as JSON: ${how}`)); }
   if (state.hasError) box.append(fineLi(YAML_GUESS));
   if (r.otherGuess) box.append(fineLi('the second document holds what JSON cannot (a .inf, -.inf or .nan, a merge, a recursive alias): compared as the converter reads it — .inf, -.inf and .nan each as null, so they compare equal to one another')); // ("the problems listed": the second document's are listed nowhere) // (a YAML .inf compared as its null, as jq reads it -- either document's)
   // (a repeated key: its last value compared -- {"a":1,"a":2} against {"a":2} was "0 changes", unsaid)

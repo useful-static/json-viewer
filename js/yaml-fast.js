@@ -114,8 +114,10 @@ const bail = () => { throw BAIL; };
 let T = '', N = 0, NLS = 0, NEXT = -1, DOC = -1;
 
 // a plain scalar's JSON (value) or its key text (key)
-function plain(s, key) {
+function plain(s, key, off = -1) {
   if (V11) return plain11(s, key);
+  // (by its first character first: y, n, o, a digit or a sign -- every scalar tested took 9% onto 19 MB)
+  if (off >= 0 && (H11 < 0 || off < H11)) { const c = s.charCodeAt(0); if ((c >= 48 && c <= 57 ? s.length > 1 && s.length < 48 : c === 121 || c === 110 || c === 111 || c === 89 || c === 78 || c === 79 || c === 43 || c === 45) && s.length < 48) { const d = differs11(s); if (d) { H11 = off; H11M = msg11(s, d); } } }
   // (a letter other than these starts neither a number, a null nor a bool)
   const c = s.charCodeAt(0);
   if (((c >= 97 && c <= 122) || (c >= 65 && c <= 90)) && !'nNtTfF'.includes(s[0])) return key ? s : JSON.stringify(s);
@@ -140,6 +142,31 @@ function plain(s, key) {
 // booleans, 010 octal, 1_000 and 1:20 numbers, a date a Date -- read here
 // only the words and the numbers already in JSON form
 let V11 = false;
+// (the first plain scalar a YAML 1.1 reader takes otherwise -- "mode: 0644",
+// "enabled: yes", "port: 22:30": read here, as 1.2 has them, 0644, "yes",
+// "22:30"; PyYAML and the Kubernetes and Ansible tools read 420, true and
+// 1350. Exported as JSON, unsaid: said with the export -- in Problems, every
+// "enabled: yes" was a problem. The first in the text, as yaml.js says it
+// (a flow's key is read after its value); its offset, -1 none)
+let H11 = -1, H11M = '';
+const D11 = /^(?:[-+]?0[0-7_]+|0o[0-7]+|[-+]?0b[01_]+|[-+]?0x[0-9a-fA-F]*_[0-9a-fA-F_]*|[-+]?[0-9][0-9_]*_[0-9_]*(?:\.[0-9_]*)?|[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+(?:\.[0-9_]*)?)$/;
+// a plain scalar -> [as YAML 1.2 reads it, as YAML 1.1 does], or null: the same
+export function differs11(s) {
+  const c = s.charCodeAt(0);
+  if (c > 57) return TRUES.has(s) || FALSES.has(s) ? null : TRUE11.has(s) ? [JSON.stringify(s), 'true'] : FALSE11.has(s) ? [JSON.stringify(s), 'false'] : null;
+  if (c < 43 || !D11.test(s)) return null;
+  const b = s.replace(/^[-+]/, '').replace(/_/g, '');
+  let v;
+  if (b[0] === '0' && b[1] === 'o') return [String(parseInt(b.slice(2), 8)), JSON.stringify(s)];
+  if (b[0] === '0' && b[1] === 'b') v = parseInt(b.slice(2), 2);
+  else if (b[0] === '0' && b[1] === 'x') v = parseInt(b.slice(2), 16);
+  else if (b.includes(':')) v = b.split(':').reduce((a, x) => a * 60 + Number(x), 0);
+  else if (/^0[0-7]+$/.test(b)) { v = parseInt(b, 8); if (v === parseInt(b, 10) && !s.includes('_')) return null; }
+  else v = Number(b);
+  if (s[0] === '-') v = -v;
+  return [CORE_NUM.test(s) ? String(Number(s)) : JSON.stringify(s), String(v)];
+}
+export const msg11 = (s, [v12, v11]) => `plain ${s.length > 40 ? s.slice(0, 39) + '…' : s} is ${v12} here, as YAML 1.2 reads it — YAML 1.1 tools (PyYAML, many Kubernetes and Ansible ones) read ${v11}, and so other plain yes, no, on, off, 0644, 1_000 and 22:30; quote such a value to mean the same to both, or begin the text with the lines "%YAML 1.1" and "---" to read it as 1.1 here`;
 export const TRUE11 = new Set(['y', 'Y', 'yes', 'Yes', 'YES', 'on', 'On', 'ON', ...TRUES]);
 export const FALSE11 = new Set(['n', 'N', 'no', 'No', 'NO', 'off', 'Off', 'OFF', ...FALSES]);
 function plain11(s, key) {
@@ -279,7 +306,7 @@ function keyAt(p) {
   let ke = q;
   while (T.charCodeAt(ke - 1) === 32) ke--;
   const s = T.slice(p, ke);
-  KE = ke; KT = plain(s, true); KC = q;
+  KE = ke; KT = plain(s, true, p); KC = q;
   return true;
 }
 
@@ -388,7 +415,7 @@ function flowValue(p, padN, k) {
           let e = ke;
           while (T.charCodeAt(e - 1) === 32) e--;
           if (e === q) bail();
-          kt = plain(T.slice(q, e), true); ke = e;
+          kt = plain(T.slice(q, e), true, q); ke = e;
         }
         if (T.charCodeAt(ke) !== 58 || T.charCodeAt(ke + 1) !== 32) bail();
         // (a large map's keys in a set, as a block map's)
@@ -430,7 +457,7 @@ function flowValue(p, padN, k) {
   let e = q;
   while (T.charCodeAt(e - 1) === 32) e--;
   if (e <= p) bail();
-  at(p, e, k); put(plain(T.slice(p, e), false));
+  at(p, e, k); put(plain(T.slice(p, e), false, p));
   return q;
 }
 
@@ -546,7 +573,7 @@ function inlineScalar(p, col, padN, k) {
         empty = 0; e = ce; pos = cle + 1;
       }
     }
-    at(p, e, k); put(plain(parts ? parts.join('') : T.slice(p, e), false));
+    at(p, e, k); put(plain(parts ? parts.join('') : T.slice(p, e), false, parts ? -1 : p)); // (one line: a 1.1 reading is of one)
     end = e;
   }
   const le = restOfLine(end);
@@ -784,7 +811,7 @@ function fastYaml1(text, maxLength, { pad: rootPad = 0, minSpan: span = 16384 } 
   // (a "<<" key only -- at a line's start, after "- ", or in a flow map: one in a comment took a 0.9 MB text off this path, 4x the time)
   if (!V11 && /^[ \t]*(?:-[ \t]+)*<<[ \t]*:|[{,][ \t]*<<[ \t]*:/m.test(text)) return null; // (its value anywhere: on the next line, as a list, after a comment) // (1.2's "<<: *base", a plain key: the library's path says how to merge it)
   T = text; N = text.length; NEXT = -1; maxLen = maxLength; minSpan = span;
-  out = []; len = 0; nv = 0; ep = 0; dp = 0; DEPTH = 0; ANCH = new Map(); OPEN = new Set(); ANCHORS = []; ANCH_OFF = false;
+  H11 = -1; out = []; len = 0; nv = 0; ep = 0; dp = 0; DEPTH = 0; ANCH = new Map(); OPEN = new Set(); ANCHORS = []; ANCH_OFF = false;
   cap = 1024; S = new Int32Array(cap); E = new Int32Array(cap); K = new Int32Array(cap);
   ecap = 256; EL = new Int32Array(ecap); EJ = new Int32Array(ecap); EJE = new Int32Array(ecap); ES = new Int32Array(ecap);
   try {
@@ -836,7 +863,7 @@ function fastYaml1(text, maxLength, { pad: rootPad = 0, minSpan: span = 16384 } 
     if (several) put('\n]');
     put('\n');
     return {
-      text: out.join(''), src: { start: S.slice(0, nv), end: E.slice(0, nv), key: K.slice(0, nv) }, errors: [], documents: docs,
+      text: out.join(''), src: { start: S.slice(0, nv), end: E.slice(0, nv), key: K.slice(0, nv) }, errors: [], y11: H11 < 0 ? null : H11M, binary: false, documents: docs,
       segs: segs && !several ? { root: segs, anchors: Int32Array.from(new Set(ANCHORS)).sort(), minSpan } : null,
     };
   } catch (err) {

@@ -14,6 +14,8 @@ const escPtr = (k) => String(k).replace(/~/g, '~0').replace(/\//g, '~1');
 // (a key's hidden characters escaped, as the path's are: a U+200B was in the message unseen)
 // (a comment's text out, strings kept as written)
 const CLOSE = /\s*[}\]]/y;
+// (the last character but white space -- a comment dropped left its own: 64 characters back was the reach)
+const afterMember = (r) => { let j = r.length - 1; while (j >= 0 && /\s/.test(r[j])) j--; return j >= 0 && !'{[,'.includes(r[j]); };
 function noComments(s) {
   let o = '', i = 0;
   while (i < s.length) {
@@ -29,7 +31,7 @@ function noComments(s) {
     const c = o[i];
     if (c === '"') { let j = i + 1; while (j < o.length && o[j] !== '"') j += o[j] === '\\' ? 2 : 1; r += o.slice(i, j + 1); i = j + 1; }
     // (only after a member: "{,}" and "[,]" stay no JSON; past any run of white space -- 200 characters was the reach)
-    else if (c === ',' && /[^\s{[,]\s*$/.test(r.slice(-64)) && (CLOSE.lastIndex = i + 1, CLOSE.test(o))) { i++; }
+    else if (c === ',' && afterMember(r) && (CLOSE.lastIndex = i + 1, CLOSE.test(o))) { i++; }
     else { r += c; i++; }
   }
   return r;
@@ -348,8 +350,7 @@ export async function runValidate(schemaText, doc, ready) {
   // (whether the verdict rests on a number's value at all: a schema with no
   // keyword comparing numbers is the same on doubles -- the document's text
   // not scanned for them, 95 MB of 17-digit numbers 2.5 s)
-  const NUMK = ['maximum', 'minimum', 'exclusiveMaximum', 'exclusiveMinimum', 'multipleOf', 'const', 'enum', 'uniqueItems'];
-  const numeric = subschemas(schema, false, (o) => NUMK.some((k) => Object.hasOwn(o, k)) || o.type === 'integer' || (Array.isArray(o.type) && o.type.includes('integer')));
+  const numeric = comparesNumbers(schema);
   return { numeric, inexactSchema, capped: holes > 0, unchecked, dyn, unevC, valid: unchecked ? false : valid, errors: shownErrors(all, doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length + holes, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
 }
 
@@ -388,6 +389,24 @@ function resourcesOf(root) {
 // whatever its names: one named "default" or "enum" hid what was under it)
 // (any: every word a schema of any draft holds subschemas under -- a draft-07 hint's search, not what the validator runs)
 const ANY_WORDS = new Set(['additionalItems', 'contentSchema']);
+// (every object in the schema, under any key -- a $ref reaches "#/x/1" or
+// "x-defs", which subschemas does not walk -- and a $ref out of it (another
+// file, the metaschema): maybe. Past 2,000,000 places: maybe)
+const NUMK = ['maximum', 'minimum', 'exclusiveMaximum', 'exclusiveMinimum', 'multipleOf', 'const', 'enum', 'uniqueItems'];
+function comparesNumbers(schema) {
+  const stack = [schema], seen = new Set(); let n = 0;
+  while (stack.length) {
+    if (++n > 2000000) return true;
+    const o = stack.pop();
+    if (o === null || typeof o !== 'object' || seen.has(o)) continue;
+    seen.add(o);
+    if (Array.isArray(o)) { for (const x of o) stack.push(x); continue; }
+    if (NUMK.some((k) => Object.hasOwn(o, k)) || o.type === 'integer' || (Array.isArray(o.type) && o.type.includes('integer'))) return true;
+    for (const k of ['$ref', '$dynamicRef', '$recursiveRef']) if (typeof o[k] === 'string' && o[k][0] !== '#') return true;
+    for (const k in o) stack.push(o[k]);
+  }
+  return false;
+}
 function childrenOf(o, any = false) {
   if (Array.isArray(o)) return o.entries();
   const out = [];

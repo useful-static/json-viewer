@@ -14,7 +14,7 @@ const JSON_NUM = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/;
 
 import { loadLib } from './lib-load.js';
 import { YAML_NEST } from './limits.js';
-import { fastYaml, decimalJson, numberKey } from './yaml-fast.js';
+import { fastYaml, decimalJson, numberKey, differs11, msg11 } from './yaml-fast.js';
 
 let lib = null;
 // the YAML parser (vendor/yaml.mjs, staged by fetch-deps.sh), loaded on first use
@@ -225,7 +225,7 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     return { line: lo + 1, col: offset - starts[lo] + 1 };
   };
   const errors = [], reported = new Set();
-  let mergeHinted = false;
+  let mergeHinted = false, hinted11 = false, at11 = -1, binHinted = false;
   const report = (message, offset, severity = 'error') => {
     // (once at a place: a map's problem seen through 2,000 aliases was said 2,001 times)
     const said = offset + ' ' + message;
@@ -311,7 +311,16 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     }
     return t.get(a);
   };
+  // (as yaml-fast.js says it: the first plain scalar a 1.1 reader reads otherwise, in a document read as 1.2)
+  const hint11 = (doc, n) => {
+    // (!!binary: its base64 text, as JSON has no bytes -- exported so, unsaid)
+    if (n.tag === 'tag:yaml.org,2002:binary') binHinted = true;
+    if ((at11 >= 0 && n.range && n.range[0] >= at11) || n.type !== 'PLAIN' || n.tag /* (!!str yes: a string to both) */ || !n.range || doc.directives?.yaml?.version === '1.1') return;
+    const s = text.slice(n.range[0], n.range[1]).trimEnd(), d = s.includes('\n') ? null : differs11(s);
+    if (d) { hinted11 = msg11(s, d); at11 = n.range[0]; } // (the first in the text: the fast path's)
+  };
   const keyText = (doc, k) => {
+    if (Y.isScalar(k)) hint11(doc, k);
     if (Y.isAlias(k)) k = resolve(doc, k);
     if (k == null) return 'null';
     if (!Y.isScalar(k)) {
@@ -416,7 +425,7 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     const idx = S.length;
     at(s, e, k);
     if (node == null) { put('null'); return null; }
-    if (Y.isScalar(node)) { put(scalar(node)); return null; }
+    if (Y.isScalar(node)) { hint11(doc, node); put(scalar(node)); return null; }
     const inner = pad + '  ';
     const where = (n) => (fixed || !n || !n.range ? [s, e] : [n.range[0], n.range[1]]);
     const isMap = Y.isMap(node), isSeq = Y.isSeq(node);
@@ -529,7 +538,8 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
   // (a text with \r: no segs, as yaml-fast.js keeps none for one -- edits are
   // the editor's, which holds \n line ends only)
   if (segs && text.includes('\r')) segs = null;
-  return { text: json, src: { start: Int32Array.from(S), end: Int32Array.from(E), key: Int32Array.from(K) }, errors, documents: docs.length, segs };
+  // (said with an export: a value as YAML 1.1 tools read it otherwise, a !!binary kept as text)
+  return { text: json, src: { start: Int32Array.from(S), end: Int32Array.from(E), key: Int32Array.from(K) }, errors, documents: docs.length, segs, y11: hinted11 || null, binary: binHinted };
 }
 
 // (yamlEdit's probe entry's key)

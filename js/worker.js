@@ -10,7 +10,7 @@ import { descOf, childrenWindow, locate, heroWalk, atOffset, toPlain, tableWindo
 import { resolvePath, pointerParts, parsePath } from './path.js';
 import { inferSchema, inferDocumentSchema, refFanOut, REF_FANOUT } from './schema.js';
 import { relatedValues } from './census.js';
-import { toCSV, defusedCount, dupCount } from './csv.js';
+import { toCSV, defusedCount, dupCount, jsonTextCount, missingCount } from './csv.js';
 import { detectKind } from './preview.js';
 import { jsonPath, previewJSON } from './jsonpath.js';
 import { diff, diffPreview, diffPreviewPair } from './diff.js';
@@ -92,6 +92,9 @@ const ERR_CAP = 1000;
 // page's editor last took from a reply): another means the two copies differ,
 // whatever their lengths -- a format the page did not apply is the same
 // length as the text before it, often.
+// (a plain scalar YAML 1.1 may read otherwise, roughly: yes/no/on/off/y/n, 0644, 0o17, 0b1, 1_000, 22:30 -- before
+// the end of its line, a comment, a flow's end or a key's ":". A guess: the conversion says)
+const MAY11 = /(?:^|[:?-][ \t]+|[[{,][ \t]*)[-+]?(?:[yYnN]|[yY]es|YES|[nN]o|NO|[oO]n|ON|[oO]ff|OFF|0[0-7_]+|0[bo][0-9_]+|0x[0-9a-fA-F]*_[0-9a-fA-F_]*|[0-9][0-9_]*[_:][0-9_.:]*)[ \t]*(?:#|$|[,\]}]|:(?:[ \t]|$))/m;
 let ver = 0;
 function send(msg, transfer) {
   if (msg && msg.root !== undefined) msg.ver = ++ver;
@@ -1063,7 +1066,10 @@ const handle = async (e) => {
       // the document as JSON text (a YAML document: what it converts to)
       // (a YAML document's: what the JSON leaves out or joins, said with "saved as" -- several documents one array, comments dropped)
       let about = {};
-      if (ysrc !== null) { let comments = false; if (e.data.notes && /(?:^|[ \t])#/m.test(ysrc)) { const Y = await loadYaml(); let prev = ''; for (const t of new Y.Lexer().lex(ysrc)) { if (t[0] === '#' && prev !== '\x1f') { comments = true; break; } prev = t; } } /* (asked by Export only -- jq's reads did it too; a '#' after a space or at a line's start only -- a URL's lexed 10 MB, 3.3 s; a block scalar's line, after the scalar mark, no comment) */ about = { documents: ylast?.documents ?? 1, comments }; }
+      if (ysrc !== null) { let comments = false; if (e.data.notes && /(?:^|[ \t])#/m.test(ysrc)) { const Y = await loadYaml(); let prev = ''; for (const t of new Y.Lexer().lex(ysrc)) { if (t[0] === '#' && prev !== '\x1f') { comments = true; break; } prev = t; } } /* (asked by Export only -- jq's reads did it too; a '#' after a space or at a line's start only -- a URL's lexed 10 MB, 3.3 s; a block scalar's line, after the scalar mark, no comment) */ about = { documents: ylast?.documents ?? 1, comments };
+        // (what a YAML 1.1 tool reads otherwise -- "enabled: yes" -- and a !!binary: read from the text as it is now,
+        // converted again only where a plain scalar may be one -- a line's "yes", "0644", "1_000", "22:30" -- or a !!binary is)
+        if (e.data.notes && (MAY11.test(ysrc) || ysrc.includes('!!binary'))) { try { const c = yamlDocument(await loadYaml(), ysrc, MAX_TEXT, { minSpan: Infinity }); about.y11 = c.y11 ?? null; about.binary = !!c.binary; } catch { /* (not said) */ } } }
       send({ id, text: flat(), ...about });
     } else if (cmd === 'yamlClean') {
       // (the hint's "reads as YAML" proven: a first line alone hinted `items: [], other: {}` and JSON's tail, which as YAML had problems)
@@ -1077,9 +1083,9 @@ const handle = async (e) => {
       if ((e.data.depth || 0) > 500) { try { yamlDocument(await loadYaml(), text, MAX_TEXT); } catch { reopens = false; } }
       send({ id, text, reopens });
     } else if (cmd === 'csv') {
-      defusedCount.n = 0; dupCount.n = 0;
+      defusedCount.n = 0; dupCount.n = 0; jsonTextCount.n = 0; missingCount.n = 0;
       const text = compact ? (flat(), csvC(compact, resolveC(compact, e.data.parts))) : toCSV(resolve(e.data.parts, { all: true }));
-      send({ id, text, defused: defusedCount.n, dups: dupCount.n });
+      send({ id, text, defused: defusedCount.n, dups: dupCount.n, jsonText: jsonTextCount.n, missing: missingCount.n });
     } else if (cmd === 'table') {
       const { parts, from, count } = e.data;
       send({ id, ...(compact ? tableWindowC(compact, parts, from, count) : tableWindow(root, parts, from, count)) });

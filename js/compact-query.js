@@ -8,7 +8,7 @@
 import { OBJ, ARR, STR, NUM, TRUE, FALSE, NUL, ERR, lineCol, settle, startC, endC, keyStartC } from './json-compact.js';
 import { partsKey, placeIn } from './path.js';
 import { fuzzyScorer, topMatches, fold, isMark, matchPreview } from './fuzzy.js';
-import { csvCell, csvString, csvHeader, dupCount } from './csv.js';
+import { csvCell, csvString, csvHeader, dupCount, missingCount } from './csv.js';
 import { yamlString, yamlNumber, LONG_KEY } from './yaml.js';
 import { setMember, numberOf, graphWalk, descOf } from './tree-query.js';
 import { pickHint, HINT_SCAN } from './hint.js';
@@ -142,7 +142,7 @@ export function csvC(c, id) {
   if (objectItems && scalars && !col.has('value')) { col.set('value', cols.length); cols.push('value'); } // (csv.js: items no object, among objects)
   const columns = objectItems ? cols : ['value'];
   const out = [columns.map(csvHeader).join(',')];
-  const cell = new Array(columns.length);
+  const cell = new Array(columns.length), seen = new Int32Array(columns.length).fill(-1);
   const text = c.text;
   // items of one shape: member p's key is usually the previous item's member
   // p's -- the same key text there gives its column without decoding the key
@@ -160,15 +160,17 @@ export function csvC(c, id) {
   for (const el of items) {
     cell.fill('');
     if (c.type[el] === OBJ) {
-      let p = 0;
+      let p = 0, filled = 0;
       // (a repeated key's cell: its last member's, as JSON.parse keeps)
       for (let k = c.first[el]; k >= 0; k = c.next[k], p++) {
         // (no object in the sample: the one column is "value" -- an object past it fills it with its member "value", as toCSV)
         const j = objectItems ? columnOf(k, p) : keyOf(c, k) === 'value' ? 0 : undefined;
         if (j === undefined) continue;
         const t = c.type[k];
+        if (seen[j] !== el) { seen[j] = el; filled++; }
         cell[j] = t === OBJ || t === ARR ? csvCell(nestedJSONC(c, k)) : scalarCell(k);
       }
+      if (objectItems) missingCount.n += columns.length - filled; // (as csv.js counts: each column a row has no key for)
     } else {
       // an item that is no object fills the "value" column ('' for a container)
       const j = objectItems ? col.get('value') : 0;
