@@ -329,7 +329,7 @@ async function toggleEdit(ev) {
     $('code').replaceChildren();
     let ed;
     let edErr = null;
-    try { ed = await createEditor($('code'), { language: state.kind, onLoadError: (err) => { edErr = err; }, onChange: scheduleEdit, onCaret, onUndoPast: () => undoPast() || undoEnd(), onRedoPast: () => (doRedo(), true), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } finally { entering = false; }
+    try { ed = await createEditor($('code'), { language: state.kind, onLoadError: (err) => { edErr = err; }, onChange: scheduleEdit, onCaret, onBusy: () => tell('the text is still going in — Undo and Redo once it is in', 2500), onUndoPast: () => undoPast() || undoEnd(), onRedoPast: () => (doRedo(), true), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } finally { entering = false; }
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); const keptEd = navigator.onLine === false && self.caches ? await caches.match(new URL('vendor/codemirror.mjs', location.href).href).catch(() => null) : null; /* (kept, and still failing: damaged -- "not kept" was untrue) */ tell(keptEd ? 'the editor\'s files kept for offline use did not run (damaged?) — online, a reload fetches them again; read-only here' : navigator.onLine === false ? 'the editor is not available offline — it was not kept from an online visit; read-only here' : edErr && /\(HTTP \d+|not a script/.test(edErr.message) ? `${edErr.message.replace(/ — try again$/, '')} — read-only here` : 'the editor could not be loaded — try Edit again'); editLoadFailed = true; return; } // (fetch-deps.sh: the developer's words, not a visitor's)
     editLoadFailed = false; mark('jp:edit-created');
     // (a YAML past the limit opened while the editor loaded -- not asked for
@@ -1630,7 +1630,14 @@ function haveDoc() { if (state.rootDesc || state.len || (code && code.isEditor &
 // file's name as it is -- "report #3.json")
 function docName() {
   let n = state.name || '';
-  if (state.nameUrl) { n = n.split(/[?#]/)[0].split('/').pop() || ''; try { n = decodeURIComponent(n); } catch { /* (as written) */ } }
+  // (the path's last part, without its ;parameters -- then decoded, and cut again: a
+  // part that is itself an address (a redirect's %3F, %2F) or a ;jsessionid=…
+  // put its token in the file name and the title)
+  if (state.nameUrl) {
+    n = (n.split(/[?#]/)[0].split('/').pop() || '').split(';')[0];
+    try { n = decodeURIComponent(n); } catch { /* (as written) */ }
+    n = n.split(/[?#;]/)[0].split(/[/\\]/).pop() || '';
+  }
   return n;
 }
 // the title's name: a URL's file name and its host, beside it -- the link's
@@ -1704,8 +1711,8 @@ function docTitle() {
 function docBase() {
   let n = docName();
   // (a bare .gz too: "data.gz" downloaded as data.gz.json)
-  n = n.replace(/[.\s]+$/, '').replace(/\.gz$/i, '').replace(/\.txt$/i, '').replace(/\.(json|jsonc|json5|geojson|ndjson|jsonl|ya?ml|csv|tsv|psv|tab|txt)$/i, '') /* (x.psv: x.psv.json) */ // (x.json.txt: x, not x.json.json)
-.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
+  n = n.replace(/[.\s]+$/, '').replace(/\.gz$/i, '').replace(/\.txt$/i, '').replace(/\.gz$/i, '').replace(/\.(json|jsonc|json5|geojson|ndjson|jsonl|ya?ml|csv|tsv|psv|tab|txt)$/i, '') /* (x.psv: x.psv.json) */ // (x.json.txt: x, not x.json.json)
+.replace(/[\\/:*?"<>|\u0000-\u001f\u007f-\u009f]/g, '_') // (DEL and the C1 controls too: the browser made them "_" on disk, the name asked for held them)
     .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/[\u034f\u2060-\u2065\u200b\ufeff\u115f\u1160\u3164\uffa0]/g, '') // (invisible: the title drops them too; a ZWJ as there -- direction controls: "photo\u202Egpj.json" read as another extension)
     .replace(/^[.\s]+/, '').trim(); // (leading dots: a hidden file, or "..")
@@ -2393,7 +2400,8 @@ function doUndo() { if (code && code.undo) { if (!code.undo() && !undoPast()) un
 // editor keeps 100 steps; past them Undo did nothing, unsaid, the original out of reach)
 const undoPast = () => (preRepair ? (undoRepair(), true) : false);
 function undoEnd() { const t = currentText(); const say = (m) => { if ($('tell').hidden || $('tell').textContent !== m) tell(m); }; /* (once while shown: Ctrl+Z held said it 15 times) */ if (state.orig != null && t != null && t !== state.orig && !sameButCR(t, state.orig)) say('nothing older to undo — the editor’s history starts at its last Edit, Back or reload, and keeps 100 steps; the document as opened is past it (open the file again for it)'); else say('nothing to undo'); return true; } /* (Done then Edit, Back: a new editor -- "100 steps" alone blamed the cap for one edit) (nothing changed: the button did nothing, unsaid) */
-function doRedo() { if (code && code.redo && code.redo()) { repairUndone = false; return; } if (repairUndone) { repairUndone = false; tell('Redo cannot bring back a Repair or Replace that was undone — run it again'); } else if ($('tell').hidden || $('tell').textContent !== 'nothing to redo') tell('nothing to redo'); } /* (once while shown, as undoEnd: Ctrl+Y held said it 7 times) */ // (the button pressed with nothing undone: it did nothing, unsaid)
+// (while the text goes in: said, and nothing else -- a Repair's "Redo cannot bring back" note was dropped)
+function doRedo() { if (code && code.isFilling && code.isFilling()) { code.redo(); return; } if (code && code.redo && code.redo()) { repairUndone = false; return; } if (repairUndone) { repairUndone = false; tell('Redo cannot bring back a Repair or Replace that was undone — run it again'); } else if ($('tell').hidden || $('tell').textContent !== 'nothing to redo') tell('nothing to redo'); } /* (once while shown, as undoEnd: Ctrl+Y held said it 7 times) */ // (the button pressed with nothing undone: it did nothing, unsaid)
 // (read-only, a repair's original is kept: Ctrl+Z puts it back -- a repair
 // can guess wrong, and the read-only view has no undo of its own)
 let preRepair = null;
@@ -3334,8 +3342,9 @@ window.addEventListener('paste', (e) => {
   // replaced the document with one of 5 B and "2 problems", unsaid. Gone to;
   // a query, or a place it has not, said and the document kept)
   const one = text ? text.trim() : '';
-  // (not a YAML line -- "$.a: 1", "$[1]: x" are documents: a ":" outside a bracketed key)
-  if (state.rootDesc && !one.includes('\n') && /^\$(?:[.[]|$)/.test(one) && !one.replace(/\[(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\]]*)\]/g, '').includes(':')) {
+  // (not a YAML line -- "$.a: 1", "$[1]: x" are documents: ": " or a ":" at the end, outside a
+  // bracketed key; "$.a:b", "$.time:12:30" are paths still)
+  if (state.rootDesc && !one.includes('\n') && /^\$(?:[.[]|$)/.test(one) && !one.replace(/\[(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\]]*)\]/g, '').match(/:(?:[ \t]|$)/)) {
     e.preventDefault();
     let p = null;
     try { p = parsePath(one); } catch { /* a query, or not a path */ }

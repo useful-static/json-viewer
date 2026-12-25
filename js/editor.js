@@ -365,8 +365,8 @@ export async function createEditor(container, opts = {}) {
   function redoAll(v) { if (redoN > redoFloor) return redo(v) || redoBig(); return redoBig(); }
   // (not while a big step's text is still going in: the swap landed under it --
   // its span written at the other text's places, the page holding a third, valid)
-  function undoBig() { if (filling) return true; if (!bigUndo.length) return false; const s0 = bigUndo.pop(); bigRedo.push(swapBig(s0)); return true; }
-  function redoBig() { if (filling) return true; if (!bigRedo.length) return false; const s0 = bigRedo.pop(); bigUndo.push(swapBig(s0)); return true; }
+  function undoBig() { if (filling) { if (opts.onBusy) opts.onBusy(); return true; } if (!bigUndo.length) return false; const s0 = bigUndo.pop(); bigRedo.push(swapBig(s0)); return true; }
+  function redoBig() { if (filling) { if (opts.onBusy) opts.onBusy(); return true; } if (!bigRedo.length) return false; const s0 = bigRedo.pop(); bigUndo.push(swapBig(s0)); return true; }
   const clamp = (n) => Math.max(0, Math.min(n, view.state.doc.length));
   const applyDiags = (errors) => {
     // (a warning too -- a repeated key -- as the read-only view and Problems mark it)
@@ -399,7 +399,9 @@ export async function createEditor(container, opts = {}) {
         view.setState(EditorState.create({ doc: head, extensions: [extensions(), EditorState.readOnly.of(true), EditorView.editable.of(false)] }));
         mark('jp:edit-first');
       }
-      const doc = head ? await restOf(head, text, cut + 1, () => my === gen) : await toText(text, () => my === gen);
+      let doc;
+      // (a throw while it is split -- out of memory: filling left on, and Undo and Redo taken by it for good)
+      try { doc = head ? await restOf(head, text, cut + 1, () => my === gen) : await toText(text, () => my === gen); } catch (err) { if (my === gen) { suppress = false; filling = false; pending = null; if (undoable) lock(false); } throw err; }
       if (my !== gen) return false;
       mark('jp:edit-fill-split');
       try {
@@ -420,7 +422,8 @@ export async function createEditor(container, opts = {}) {
     async replaceRange(from, to, insert) {
       const my = ++gen;
       suppress = true; filling = true; pending = null; lock(true);
-      const doc = await toText(insert, () => my === gen);
+      let doc;
+      try { doc = await toText(insert, () => my === gen); } catch (err) { if (my === gen) { suppress = false; filling = false; pending = null; lock(false); } throw err; }
       if (my !== gen) return false;
       // its own Undo step: a change with no user event joins the typing before it
       try { if (to - from === doc.length && view.state.doc.sliceString(from, to) === doc.toString()) { /* (the same text: no step) */ } else if (view.state.doc.length > BIG_STEP || doc.length > BIG_STEP) { const st = view.state; bigStep(st.doc.replace(from, to, doc)); } else view.dispatch({ changes: { from, to, insert: doc }, userEvent: 'format' }); }
