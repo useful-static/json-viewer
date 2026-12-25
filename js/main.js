@@ -133,11 +133,13 @@ const table = createTable($('tablepane'), { query, onClose: () => { if (state.ta
   const json = (p) => ask('nodeJson', { parts: p }).then((r) => (r && r.text != null ? r.text : null));
   c.want.then(json).then((j) => (j == null && itself ? json(c.item) : j)).then((j) => {
     if (gen !== loadGen) return;
-    if (j == null) { tell('copied cell'); return; }
+    // (an unpaired surrogate: the clipboard holds U+FFFD for it -- "copied cell" said nothing of it)
+    const copied = (s) => (typeof s === 'string' && typeof s.isWellFormed === 'function' && !s.isWellFormed() ? 'copied cell — an unpaired surrogate in it is U+FFFD on the clipboard (Copy the document keeps it as an escape)' : 'copied cell');
+    if (j == null) { tell(copied(cell.text)); return; }
     let v = j; if (j[0] === '"') { try { v = JSON.parse(j); } catch {} }
     // (said on success too, as before: a copy that worked was silent)
-    if (v === cell.text) { tell('copied cell'); return; }
-    navigator.clipboard.writeText(v).then(() => tell('copied cell'), () => tell('copied the cell as shown — the clipboard did not take its whole value'));
+    if (v === cell.text) { tell(copied(v)); return; }
+    navigator.clipboard.writeText(v).then(() => tell(copied(v)), () => tell('copied the cell as shown — the clipboard did not take its whole value'));
   }, () => {});
 }, onPick: (cell) => {
   const { item, at, want } = cellNode(cell);
@@ -1711,7 +1713,7 @@ function saveAs(text, type, name, note, ms, json) {
   const t0 = tellCount, blob = new Blob([wellFormed(text, type, json)], { type }), told = tellCount !== t0;
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name; a.click();
-  if (note) tell(note, ms); else if (!told) tell('saved as ' + name); // (said, as Copy and Share are: a download, YAML or CSV said nothing; a note of the text's -- unpaired surrogates -- not replaced)
+  if (note) tell(told ? `${note}; ${$('tell').textContent}` : note, told ? Math.max(ms || 0, 10000) : ms); /* (both: the export's note took the surrogates' place on screen) */ else if (!told) tell('saved as ' + name); // (said, as Copy and Share are: a download, YAML or CSV said nothing; a note of the text's -- unpaired surrogates -- not replaced)
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 // (the file's own line breaks: the editor holds \n only -- a CRLF file came
@@ -1788,7 +1790,7 @@ function editedLines(t) {
   }
   return jsonlBack(state.crlf && !t.includes('\r') ? t.replace(/\n/g, '\r\n') : t, state.jsonlFrom.endNl);
 }
-function doDownload() { if (!haveDoc()) return; keptText = currentText(); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs))) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + jsonlBack(state.jsonlAs, state.jsonlFrom.endNl), 'application/x-ndjson', `${docBase()}.${ext}`); return; } { const l = state.jsonlAs != null && state.kind !== 'yaml' ? editedLines(currentText()) : null; if (l != null) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + l, 'application/x-ndjson', `${docBase()}.${ext}`); return; } } if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + (/\.yml(?:\.gz)?$/i.test(docName() || '') ? '.yml' : '.yaml')); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else { const ext = (/\.(jsonc|json5|jsonl|ndjson)(\.gz)?$/i.exec(docName() || '') || [])[1]; /* (a .jsonl not read as lines -- too many broken -- its own text: as .json it was misnamed; one read as lines is an array here, .json) */ if (ext && /^(jsonl|ndjson)$/i.test(ext) && state.jsonlAs != null) { saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.json'); return; } { const keep = ext && state.hasError; saveAs(asLoaded(currentText(), { bom: true }), keep && /^json[c5]$/i.test(ext) ? 'text/plain' : 'application/json', docBase() + '.' + (keep ? ext.toLowerCase() : 'json'), undefined, undefined, true); } /* (a .jsonc kept with its comments is no JSON: not typed as it) */ } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
+function doDownload() { if (!haveDoc()) return; keptText = currentText(); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs))) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + jsonlBack(state.jsonlAs, state.jsonlFrom.endNl), 'application/x-ndjson', `${docBase()}.${ext}`); return; } { const l = state.jsonlAs != null && state.kind !== 'yaml' ? editedLines(currentText()) : null; if (l != null) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + l, 'application/x-ndjson', `${docBase()}.${ext}`); return; } } if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + (/\.yml(?:\.gz)?$/i.test(docName() || '') ? '.yml' : '.yaml')); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else { const ext = (/\.(jsonc|json5|jsonl|ndjson)(\.gz)?$/i.exec(docName() || '') || [])[1]; /* (a .jsonl not read as lines -- too many broken -- its own text: as .json it was misnamed; one read as lines is an array here, .json) */ if (ext && /^(jsonl|ndjson)$/i.test(ext) && state.jsonlAs != null) { saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.json'); return; } { const keep = ext && state.hasError, name = docBase() + '.' + (keep ? ext.toLowerCase() : 'json'), seq = state.jsonlFrom && state.jsonlFrom.kind === 'JSON text sequence'; /* (a JSON text sequence read as an array: written as the array, said -- "saved as s1.json-seq.json" alone, its records' marks gone unsaid) */ saveAs(asLoaded(currentText(), { bom: true }), keep && /^json[c5]$/i.test(ext) ? 'text/plain' : 'application/json', name, seq ? `saved as ${name} — the JSON text sequence as the JSON array it was read as (its record marks left out)` : undefined, seq ? 8000 : undefined, true); } /* (a .jsonc kept with its comments is no JSON: not typed as it) */ } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
 // the document in the other language: a JSON one as YAML (worker: yaml.js
 // jsonToYaml; numbers as written, an exponent as YAML 1.1 reads it too), a YAML one as the JSON it converts to
 async function doExportYaml() {
@@ -1811,14 +1813,13 @@ async function doExportYaml() {
     return;
   }
   try { res = await work('writing YAML…', 'yaml', { depth: state.depth }); } catch (err) { tell(err.message); return; }
-  saveAs(res.text, 'application/yaml', asExt('yaml'));
   // (written, but deeper than YAML is read here: its own file would not open again, unsaid)
-  // (both said, in one: the second tell took the first's place)
+  // (both said, in one: the second tell took the first's place -- and "saved as" once, said by saveAs with the notes)
   const notes = [];
   if (res.reopens === false) notes.push(`nested ${state.depth.toLocaleString('en-US')} levels deep, it is deeper than json.place reads YAML, so it will not open here again (other YAML readers may)`);
   // (written as they are: YAML readers refuse a repeated key)
   if ((state.errors || []).some((e) => /^duplicate key/.test(e.message))) notes.push('the document repeats keys — the YAML keeps each key’s last member, as JSON reads it; the earlier ones are left out');
-  if (notes.length) tell(`saved as ${asExt('yaml')} — ${notes.join('; ')}`, 8000);
+  saveAs(res.text, 'application/yaml', asExt('yaml'), notes.length ? `saved as ${asExt('yaml')} — ${notes.join('; ')}` : undefined, 8000);
   document.documentElement.dataset.yamlOut = res.text.length <= 1 << 16 ? res.text : ''; // for the tests (a 100 MB one stayed held on <html>)
 }
 async function doShare() {
@@ -2569,6 +2570,8 @@ async function runJq(retried = null) {
   // (env, $ENV, input_filename: the engine's own stand-ins -- USER web_user, HOME /home/web_user -- read as real, unsaid)
   // (the builtins only: strings and comments out, and not a key -- .env, {env: 1}, "env" were said)
   if (usesEnv(filter)) box.append(fineLi('env, $ENV and input_filename are stand-ins here: the page has no environment and no file name'));
+  // (a repeated key: jq's input has its last member only -- a result of the whole document, copied or downloaded, lost the others unsaid, as Export YAML and CSV say it)
+  if ((state.errors || []).some((e) => /^duplicate key/.test(e.message))) box.append(fineLi('the document repeats keys — jq reads each key’s last member; the earlier ones are not in its input'));
   // (jq writes a number with an exponent its own way -- 1e5 as 1E+5 -- the same value, in the result and in a Replace, unsaid)
   // (a number of the document's spelled another way -- not one jq computed, 1e300*10 --; numbers only, outside strings, and whole: "1E+5" in a string, raw text, and 1e5 beside a 21E+5 in the document were taken for it)
   // (raw output: the lines that are a number alone -- the text of a string is not one; a document number written
