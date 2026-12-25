@@ -16,7 +16,12 @@ export const LINE_CAP = 10000;
 // token over 10,000 chars of 1500-key rows was a second a frame)
 const HL_CAP = 1500;
 
-const TOKEN = /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|\b(true|false|null)\b|([{}\[\],:])/g;
+const TOKEN = /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|\b(true|false|null)\b|([{}\[\],:])|(\/\/.*|\/\*.*?(?:\*\/|$))/g; // (6: a JSONC comment on its line -- its words were keys and numbers)
+// (the colouring's end not inside a string: a string cut there went plain, the numbers in it coloured)
+function capAt(line) { let q = -1; for (let i = 0; i < HL_CAP; i++) { const c = line.charCodeAt(i); if (q >= 0) { if (c === 92) i++; else if (c === 34) q = -1; } else if (c === 34) q = i; } return q > 0 ? q : HL_CAP; }
+// (past the colouring: plain, its strings each isolated where the line has right-to-left text -- an Hebrew key drawn after its value)
+const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
+function plainTail(s) { if (!RTL.test(s)) return esc(s); let out = '', last = 0; for (const m of s.matchAll(/"(?:[^"\\]|\\.)*"/g)) { out += esc(s.slice(last, m.index)) + `<span>${esc(m[0])}</span>`; last = m.index + m[0].length; } return out + esc(s.slice(last)); }
 
 // (a direction control or an invisible character marked, as the tree and the
 // editor mark them: "abc\u202Edef" drew as "abc"fed, a closed string and a
@@ -96,6 +101,7 @@ export function highlightLine(line, top = true) {
     else if (m[3] !== undefined) out += `<span class="tk-num">${esc(m[3])}</span>`;
     else if (m[4] !== undefined) out += `<span class="tk-lit">${esc(m[4])}</span>`;
     else if (m[5] !== undefined) out += `<span class="tk-punc">${esc(m[5])}</span>`;
+    else if (m[6] !== undefined) out += `<span class="tk-com">${esc(m[6])}</span>`;
     last = m.index + m[0].length;
   }
   out += esc(line.slice(last));
@@ -109,7 +115,8 @@ export function highlightLine(line, top = true) {
 // split plain scalars at commas.
 // a plain YAML scalar's token class (the editor's YAML highlighting uses it too)
 export const yamlScalarClass = (word) => (YNUM.test(word) ? 'tk-num' : YLIT.test(word) ? 'tk-lit' : 'tk-str');
-const YNUM = /^(?:[-+]?(?:0|[1-9][\d_]*)(?:\.[\d_]*)?(?:[eE][-+]?\d+)?|[-+]?\.\d+(?:[eE][-+]?\d+)?|0x[\da-fA-F_]+|0o[0-7_]+|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
+// (the reader's own numbers, yaml-fast.js CORE_NUM: 012 a number, 1_000 and 0x1_F strings -- coloured the other way round)
+const YNUM = /^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+|[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
 const YLIT = /^(?:true|True|TRUE|false|False|FALSE|null|Null|NULL|~)$/;
 export function highlightYamlLine(line, top = true) {
   if (top) hidLeft = HID_MAX;
@@ -119,7 +126,7 @@ export function highlightYamlLine(line, top = true) {
   const sep = (k) => k >= n || line[k] === ' ' || line[k] === '\t';
   let out = '', i = 0, flow = 0;
   // a scalar followed by ": " (or ":" at the end, or in a flow ":," etc.) is a key
-  const keyAfter = (k) => { let j = k; while (j < n && line[j] === ' ') j++; return line[j] === ':' && (sep(j + 1) || (flow && ',]}'.includes(line[j + 1]))); };
+  const keyAfter = (k) => { let j = k; while (j < n && (line[j] === ' ' || line[j] === '\t')) j++; return line[j] === ':' && (sep(j + 1) || (flow && ',]}'.includes(line[j + 1]))); };
   if (/^(---|\.\.\.)(\s|$)/.test(line)) { out += span('tk-punc', line.slice(0, 3)); i = 3; }
   while (i < n) {
     const ch = line[i];
@@ -218,6 +225,9 @@ export function createCode(container, opts = {}) {
   // redraw stayed, one per New or Done)
   const ac = new AbortController(), live = { signal: ac.signal };
   container.addEventListener('scroll', () => requestAnimationFrame(render), live);
+  // (a taller pane, unscrolled -- the window made larger: its new space drawn; 404 px stayed blank)
+  const resized = typeof ResizeObserver === 'function' ? new ResizeObserver(() => requestAnimationFrame(render)) : null;
+  if (resized) { resized.observe(container); ac.signal.addEventListener('abort', () => resized.disconnect()); }
   // (more lines than a browser lets an element be tall: tall-scroll.js)
   const tall = tallScroll(container, spacer);
   const sizeSpacer = () => tall.size(lineCount * ROW_H);
@@ -228,6 +238,16 @@ export function createCode(container, opts = {}) {
   // label not the character, a cut line's tail missing. Ctrl+A: all of it
   // (it selected the page's buttons and the rows on screen).
   let selectAll = false;
+  // (the selection's start kept by its place in the text: Shift+click after a scroll -- its row out of view, hidden --
+  // and the browser took the first row drawn as the start: 401 characters copied of 12,243)
+  let anchorOff = null, extendFrom = null;
+  document.addEventListener('selectionchange', () => {
+    if (extendFrom != null) return;
+    const sel = document.getSelection(); if (!sel || !sel.rangeCount || !layer.contains(sel.anchorNode)) return;
+    const el = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement, row = el && el.closest && el.closest('.code-row');
+    if (row && row.style.visibility !== 'hidden') anchorOff = offsetAt(sel.anchorNode, sel.anchorOffset);
+  }, live);
+  container.addEventListener('pointerdown', (e) => { extendFrom = e.shiftKey && e.button === 0 && anchorOff != null ? anchorOff : null; }, { capture: true, signal: ac.signal });
   const offsetAt = (node, off) => {
     const el = node && (node.nodeType === 1 ? node : node.parentElement);
     const row = el && el.closest && el.closest('.code-row');
@@ -238,7 +258,7 @@ export function createCode(container, opts = {}) {
     // (in the text: to there; in the "… more characters" tail: the whole line;
     // on the row itself, before its text -- a drag ending in the gutter -- its
     // start: taken as its end, a line not shown selected was copied)
-    if (text && text.contains(node)) { const r = document.createRange(); r.setStart(text, 0); try { r.setEnd(node, off); col = r.toString().length; } catch { col = 0; } return lineStarts[i] + (col >= LINE_CAP ? lineAt(i).length : Math.min(col, len)); /* (past the cap -- the tail is in the text: the line, not its break) */ }
+    if (text && text.contains(node)) { const r = document.createRange(); r.setStart(text, 0); try { r.setEnd(node, off); col = r.toString().length; } catch { col = 0; } return lineStarts[i] + (col >= LINE_CAP ? lineAt(i).length : Math.min(col, lineAt(i).length)); /* (in the text, never past its break: an empty line's &nbsp; took its \n, a CRLF's \r alone) */ /* (past the cap -- the tail is in the text: the line, not its break) */ }
     const more = row.querySelector('.code-more');
     if (more && more.contains(node)) return lineStarts[i] + lineAt(i).length; // (the line, not its break: a drag into the tail copied the \n too)
     if (node === row) { const kid = row.childNodes[off]; return lineStarts[i] + (kid && (kid === text || kid.classList && kid.classList.contains('code-gutter')) ? 0 : len); }
@@ -254,7 +274,7 @@ export function createCode(container, opts = {}) {
     if (selectAll && r0 && r0.startContainer === layer && r0.endContainer === layer) text = src;
     else if (selectAll) selectAll = false;
     if (text == null && sel && sel.rangeCount && !sel.isCollapsed) {
-      const a = offsetAt(sel.anchorNode, sel.anchorOffset), b = offsetAt(sel.focusNode, sel.focusOffset);
+      const a = extendFrom ?? offsetAt(sel.anchorNode, sel.anchorOffset), b = offsetAt(sel.focusNode, sel.focusOffset);
       if (a != null && b != null) text = src.slice(Math.min(a, b), Math.max(a, b));
     }
     if (text == null || !e.clipboardData) return;
@@ -393,8 +413,9 @@ export function createCode(container, opts = {}) {
       if (probs) { gut.title = shown.join('\n'); gut.classList.add('err'); }
       const code = document.createElement('span');
       code.className = 'code-text';
-      code.innerHTML = highlight(line.length > HL_CAP ? line.slice(0, HL_CAP) : line) || '&nbsp;';
-      if (line.length > HL_CAP) code.insertAdjacentHTML('beforeend', esc(line.slice(HL_CAP, LINE_CAP))); // (escaped and marked too: an RLO past the colouring turned the rest of the row around)
+      const cut = line.length > HL_CAP ? capAt(line) : line.length;
+      code.innerHTML = highlight(line.slice(0, cut)) || '&nbsp;';
+      if (line.length > HL_CAP) code.insertAdjacentHTML('beforeend', plainTail(line.slice(cut, LINE_CAP))); // (escaped and marked too: an RLO past the colouring turned the rest of the row around)
       el.append(gut, code);
       if (line.length > LINE_CAP) {
         const more = document.createElement('span');
