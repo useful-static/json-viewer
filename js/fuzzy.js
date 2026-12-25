@@ -26,7 +26,7 @@ export function fold(x) {
   if (x.indexOf('ς') >= 0) x = x.replace(/ς/g, 'σ');
   if (x.indexOf('ß') >= 0) x = x.replace(/ß/g, 'ss');
   if (x.indexOf('ı') >= 0) x = x.replace(/ı/g, 'i'); // (dotless ı as i: ILIK, lower case "ilik", did not find "ılık")
-  if (MARK.test(x)) x = x.normalize('NFC');
+  if (MARK.test(x)) { x = x.normalize('NFC'); if (x.indexOf('i\u0307') >= 0) x = x.replace(/i\u0307/g, 'i'); } // (İ typed as I + its dot: no one character, it did not find İstanbul)
   // (a letter with an accent as the letter, one for one -- "cafe" did not find
   // "café" -- and any space as a space: "new york" did not find a no-break
   // space, a tab, a line break between them. Lengths kept: a match's place in

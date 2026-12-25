@@ -217,8 +217,22 @@ async function flushOnce() {
   mark('jp:reparse-parsed');
   if (gen !== newGen) return; // (New since: the empty page stays empty -- the old document came back on it)
   if (res.editMs) { const d = document.documentElement.dataset; d.editMs = (d.editMs ? d.editMs.split(';').slice(-19).join(';') + ';' : '') + JSON.stringify({ ...res.editMs, ...(res.yamlMs ? { yaml: res.yamlMs, spliced: res.yamlSpliced } : null) }); } // (the perf probe)
+  const selD = state.selectedDesc, selP = state.selectedParts;
   applyParsed(res, null, { fromEdit: true, keepTree: true, len: delta.len });
   mark('jp:reparse-applied');
+  // (the selected node followed by its text: "new" put in before $[2] "c" left $[2] selected, now "b" -- its start
+  // moved by the changes before it; one inside it or around it leaves the path as it is)
+  if (selD && typeof selD.start === 'number' && typeof selD.end === 'number' && selP && selP.length) {
+    let shift = 0, touched = false;
+    for (const [from, to, ins] of delta.changes) { if (to <= selD.start) shift += ins.length - (to - from); else if (from < selD.end) touched = true; }
+    if (!touched && shift) {
+      const want = selD.start + shift, at = selP;
+      ask('atOffset', { offset: want }).then((h) => {
+        if (gen !== newGen || partsKey(state.selectedParts || []) !== partsKey(at) || !code.isEditor || code.hasChanges() || !h || !h.hit || !h.hit.desc || h.hit.desc.start !== want) return;
+        if (partsKey(h.hit.parts) !== partsKey(at)) caretNode(h);
+      }, () => {});
+    }
+  }
 }
 // A new document is going to the worker: the edits not yet sent are to the
 // one it replaces -- sent after its parse they would land on the new text
@@ -1923,7 +1937,7 @@ async function runSearch(q) {
   else if (res.matches.length > 200) box.append(fineLi(`the best 200 matches shown${res.matches.length >= 500 ? ' (of 500 or more)' : ` of ${res.matches.length}`} — a longer query narrows them`));
   // (after the list's own note: prepended, the note above was taken by its else)
   if (state.hasError) box.prepend(fineLi('the document has syntax errors — these results are from a guess at what was meant'));
-  announce(res.matches.length > 200 ? box.lastChild.textContent : res.matches.length ? `${res.matches.length} match${res.matches.length === 1 ? '' : 'es'}` : 'no match', { key: 'search', ms: 900 }); // (the list's own words when it is cut)
+  if (!$('search').hidden) announce(res.matches.length > 200 ? box.lastChild.textContent : res.matches.length ? `${res.matches.length} match${res.matches.length === 1 ? '' : 'es'}` : 'no match', { key: 'search', ms: 900 }); // (the list's own words when it is cut)
 }
 
 // -- M2 insight / table / schema / export ----------------------------------
