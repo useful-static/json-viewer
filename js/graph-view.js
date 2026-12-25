@@ -114,7 +114,8 @@ export function createGraph(container, opts = {}) {
   const ctrls = document.createElement('div'); ctrls.className = 'graph-ctrls';
   // (each said: a screen reader heard nothing of a zoom or a Fit)
   // (through the page's own announce when given: written straight, a "copied" just after was cut short)
-  const said = (s) => { if (opts.announce) { opts.announce(s); return; } const a = document.getElementById('announce'); if (a) { a.textContent = ''; requestAnimationFrame(() => { a.textContent = s; }); } };
+  const said = (s) => { if (opts.announce) { opts.announce(s, { key: 'graphzoom' }); return; } // (keyed: five clicks said the last zoom, not all five joined)
+    const a = document.getElementById('announce'); if (a) { a.textContent = ''; requestAnimationFrame(() => { a.textContent = s; }); } };
   const zoomSaid = () => said(`zoom ${Math.round(zoom * 100)}%`);
   ctrls.append(zb('Zoom out', '−', () => { zoomTo(zoom / 1.25); zoomSaid(); }), zb('Zoom in', '+', () => { zoomTo(zoom * 1.25); zoomSaid(); }), zb('Fit the graph to the pane', 'Fit', () => { fit(); said(`fitted to the pane — zoom ${Math.round(zoom * 100)}%`); }));
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

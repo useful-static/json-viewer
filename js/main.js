@@ -144,7 +144,7 @@ const table = createTable($('tablepane'), { query, onClose: () => { if (state.ta
   tablePick = { arr: cell.parts, row: cell.row };
   want.then((p) => tree.select(p)).then((d) => (d || at === item ? d : tree.select(item))).then((d) => { if (!d) tablePick = null; }, () => { tablePick = null; }); // (nothing selected: not left for the next selection to take)
 } });
-const graph = createGraph($('graphpane'), { announce: (s) => announce(s), onSelect: (parts) => tree.select(parts), onClose: () => { if (state.graphView) toggleGraph(); } });
+const graph = createGraph($('graphpane'), { announce: (s, o) => announce(s, o), onSelect: (parts) => tree.select(parts), onClose: () => { if (state.graphView) toggleGraph(); } });
 
 // A document up to EDIT_DEFAULT_MAX opens in the CodeMirror editor; a larger
 // one opens in the fast read-only virtualized view, and editing it is opt-in
@@ -2530,9 +2530,11 @@ async function runJq(retried = null) {
     if (outEx.length) { const srcNums = strip(ranOn || '').match(NUM) || [], spelt = new Set(srcNums), vals = new Set(srcNums.map(Number)); if (outEx.slice(0, 2000).some((x) => !spelt.has(x) && vals.has(Number(x)))) box.append(fineLi('numbers with an exponent are written as jq writes them (1e5 as 1E+5): the same values')); } }
   // (jq computes in doubles: .big+1 on 9007199254740993 gave 9007199254740992, unsaid -- an integer of 16 digits or
   // more in the output that the document does not have)
-  { const strip = (s) => s.slice(0, 1 << 20).replace(/"(?:[^"\\]|\\.)*"/g, '""'), LONG = /-?(?<![\w.])\d{16,}(?![\d.eE])/g;
-    const outL = raw ? (text.slice(0, 1 << 20).match(/^-?\d{16,}$/gm) || []) : (strip(text).match(LONG) || []);
-    if (outL.length) { const src = new Set(strip(ranOn || '').match(LONG) || []); if (outL.slice(0, 2000).some((x) => !src.has(x) && Math.abs(Number(x)) >= 2 ** 53)) box.append(fineLi('jq computes in doubles: an integer from 9,007,199,254,740,992 up that it worked out may be rounded')); } }
+  // (strings too, both sides: an id written as a string, copied out by -r or tonumber, is the document's digits; a
+  // tostring of a rounded number is not)
+  { const LONG = /-?(?<![\w.])\d{16,}(?![\d.eE])/g;
+    const outL = text.slice(0, 1 << 20).match(LONG) || [];
+    if (outL.length) { const src = new Set((ranOn || '').match(LONG) || []); if (outL.slice(0, 2000).some((x) => !src.has(x) && Math.abs(Number(x)) >= 2 ** 53)) box.append(fineLi('jq computes in doubles: an integer from 9,007,199,254,740,992 up that it worked out may be rounded')); } }
   // (typed into while it ran: its result is of the text before -- said, as an
   // edit after it says)
   // (ranOn null: a Format meanwhile reset it)
@@ -2546,7 +2548,7 @@ async function runJq(retried = null) {
   pre.textContent = jsonShown(shown.length < text.length ? shown + '\n…' : text); box.append(pre.parentNode); // (its hidden characters as JSON escapes, as JSONPath's results: keys of U+202E drawn raw turned them around)
   // (said, as JSONPath's count is: a short result itself, a long one by its size)
   // (outputs counted, not lines: .arr[] and one pretty object both read "3 lines")
-  { const one = text.trim(); announce(one.length <= 120 && !one.includes('\n') ? `jq result: ${jsonShown(one)}` : (() => { const k = !raw && text.length <= 1 << 20 ? collectTexts(text).length : 0; if (k > 1) return `jq result: ${k.toLocaleString('en-US')} outputs`; if (k === 1) return `jq result: one value, ${fmtBytes(text.length)}`; const n = (text.replace(/\n+$/, '').match(/\n/g) || []).length + 1; return `jq result: ${n.toLocaleString('en-US')} line${n === 1 ? '' : 's'}`; })()); }
+  { const one = text.trim(); announce(one.length <= 120 && !one.includes('\n') ? `jq result: ${jsonShown(one)}` : (() => { const k = !raw && text.length <= 1 << 20 ? collectTexts(text).length : 0; if (k > 1) return `jq result: ${k.toLocaleString('en-US')} outputs`; if (k === 1) return `jq result: one value, ${fmtBytes(text.length)}`; if (text.length > 1 << 20) return `jq result: ${fmtBytes(text.length)}`; /* (not counted past 1 MB: "120,002 lines" for one value) */ const n = (text.replace(/\n+$/, '').match(/\n/g) || []).length + 1; return `jq result: ${n.toLocaleString('en-US')} line${n === 1 ? '' : 's'}`; })()); }
   if (shown.length < text.length) box.append(fineLi(`the first ${shown.length.toLocaleString()} of ${text.length.toLocaleString()} characters shown — Replace document opens all of it`));
   const apply = document.createElement('button'); apply.textContent = 'Replace document with result';
   apply.addEventListener('click', () => {

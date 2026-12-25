@@ -118,12 +118,13 @@ export function stripStrayBom(text) {
 }
 // (the line's last " before i not a string's close: nothing after it -- "a" # b" -- or a word, not , : ] } --
 // ["say "hi 1 # there" -- a stray quote's string runs on to the " in the cut; "a": 1 # 5" screen is a comment's)
-function strayBefore(text, i) {
+function strayBefore(text, i, inObject) {
   let s = i; while (s > 0 && text[s - 1] !== '\n' && text[s - 1] !== '\r') s--;
   const q = text.lastIndexOf('"', i - 1);
   if (q < s) return false;
   // (a value after it -- "a" 1 # 5" screen, a colon missing -- a key's close: only a word, "say "hi 1, is a string's)
-  return !/^\s*(?:[,:\]}[{"]|-?\d|(?:true|false|null)\b)/.test(text.slice(q + 1, i));
+  // (in an object only -- in an array, ["it was "true # y" and ["pick "[1] # u" are a stray quote's string)
+  return !(inObject ? /^\s*(?:[,:\]}[{"]|-?\d|(?:true|false|null)\b)/ : /^\s*[,:\]}]/).test(text.slice(q + 1, i));
 }
 // What the repairer reads wrongly, put right first (tried first; if that
 // text will not repair, the text as it was is):
@@ -145,8 +146,10 @@ export function jsonishFixes(text, hashes = false) {
   let out = '', i = 0, last = 0, esc = 0, hash = 0, other = 0; const len = text.length;
   const put = (from, to, s) => { out += text.slice(last, from) + s; last = to; };
   let start = true; // (at a value's start: after [ { , : ( or a line start)
+  const open = []; // (the brackets open outside strings: an object's or an array's)
   while (i < len) {
     const c = text[i];
+    if (c === '[' || c === '{') open.push(c); else if ((c === ']' || c === '}') && open.length) open.pop();
     if (c === '"') {
       let j = i + 1;
       for (; j < len && text[j] !== '"'; j++) {
@@ -174,7 +177,7 @@ export function jsonishFixes(text, hashes = false) {
       // and a space: not a cut holding JSON's shape -- a ", or ": or a " and a closer -- that is a stray quote's string,
       // "it"s 5 # y z", "b": [1, 2]} lost "b"; a comment's own quotes, "# the \"a\" field", are words)
       const line = b < 0 || p === '\n' || p === '\r', cut = text.slice(i, e);
-      const ok = line || ('[{,'.includes(p) ? !(e === len && /[\]}]\s*$/.test(cut)) : b < i - 1 && (hashes === 2 ? !/"\s*:/.test(cut) : !/"\s*[,:\]}]/.test(cut) && (!strayBefore(text, i) || (cut.split('"').length - 1) % 2 === 0))); // (an odd number of " after a string -- "a" # b": a stray quote's string; after 1 or true, '# 5" screen' is a comment's, its closer on the next line -- "a" # b"\n}; hashes 2, when that will not repair: those too but a ": -- "# was \"a\", now \"b\"" is a comment's, "# inch\", \"w\": 60" a key lost)
+      const ok = line || ('[{,'.includes(p) ? !(e === len && /[\]}]\s*$/.test(cut)) : b < i - 1 && (hashes === 2 ? !/"\s*:/.test(cut) : !/"\s*[,:\]}]/.test(cut) && (!strayBefore(text, i, open[open.length - 1] === '{') || (cut.split('"').length - 1) % 2 === 0))); // (an odd number of " after a string -- "a" # b": a stray quote's string; after 1 or true, '# 5" screen' is a comment's, its closer on the next line -- "a" # b"\n}; hashes 2, when that will not repair: those too but a ": -- "# was \"a\", now \"b\"" is a comment's, "# inch\", \"w\": 60" a key lost)
       // (a closer at the text's end only: "# TODO: fix [3]" is a comment)
       if (after && ok) { put(i, e, ''); hash++; i = e; continue; }
     }

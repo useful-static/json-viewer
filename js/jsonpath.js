@@ -82,7 +82,7 @@ function parse(expr) {
   let off = raw.length - raw.trimStart().length;
   // ("@.id", "'a'", "1" whole: "a name after . at character 1" named a "." not typed)
   if (s[0] === '@') throw new Syntax('JSONPath: a query starts with $ — @ is the current node, inside a filter [?…] only');
-  if (s[0] !== '$' && s[0] !== '.' && s[0] !== '[' && !nameFirst(s[0])) throw new Syntax(`JSONPath: a query starts with $ (or a name, as $.name) — not ${JSON.stringify(s[0])}`);
+  if (s[0] !== '$' && s[0] !== '.' && s[0] !== '[' && s[0] !== '*' && !nameFirst(s[0])) throw new Syntax(`JSONPath: a query starts with $ (or a name, as $.name) — not ${JSON.stringify(s[0])}`);
   if (s[0] !== '$') { const pre = '$' + (s[0] === '.' || s[0] === '[' ? '' : '.'); off -= pre.length; s = pre + s; } // (lenient: "a.b", ".a")
   const p = { s, i: 1, off };
   const segs = segments(p);

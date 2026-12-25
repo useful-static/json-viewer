@@ -236,7 +236,7 @@ export async function runValidate(schemaText, doc, ready) {
   // (the generated statements only -- outside its string literals: a key "errors++;" was rewritten with them, its verdict changed)
   // (each error past MAX_ERRORS pushed as HOLE: a contains over a million items, an anyOf whose first branch failed 100,001
   // times, kept their verdict -- a cap that stopped them said a valid document invalid)
-  const capErrors = (src) => outsideStrings(src, (code) => code.replace(/\bvErrors\.push\((err\d+)\);/g, `vErrors.push(errors < ${MAX_ERRORS} ? $1 : globalThis.jpPast($1));`).replace(/\bvErrors = vErrors === null \? ([\w$]+)\.errors : vErrors\.concat\(\1\.errors\);/g, 'vErrors = globalThis.jpJoin(vErrors, $1.errors);').replace(/\berrors\+\+;/g, `errors++;if(errors>${HARD_ERRORS})throw {jpCap:vErrors};`).replace(/\berrors = vErrors\.length;/g, `errors = vErrors.length;if(errors>${HARD_ERRORS})throw {jpCap:vErrors};`));
+  const capErrors = (src) => outsideStrings(src, (code) => code.replace(/\bvErrors\.push\((err\d+)\);/g, `vErrors.push(errors < ${MAX_ERRORS} ? $1 : globalThis.jpPast($1));`).replace(/\bvErrors = vErrors === null \? ([\w$]+(?:\.validate)?)\.errors : vErrors\.concat\(\1\.errors\);/g, 'vErrors = globalThis.jpJoin(vErrors, $1.errors);').replace(/\berrors\+\+;/g, `errors++;if(errors>${HARD_ERRORS})throw {jpCap:vErrors};`).replace(/\berrors = vErrors\.length;/g, `errors = vErrors.length;if(errors>${HARD_ERRORS})throw {jpCap:vErrors};`));
   const makeAjv = () => {
     const ajv = new Ajv({ allErrors: true, strict: false, ownProperties: true, validateFormats: false, code: { process: capErrors } });
     // (multipleOf exact, by the numbers' decimals: Ajv's multipleOfPrecision 12
