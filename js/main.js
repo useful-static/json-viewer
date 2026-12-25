@@ -2344,7 +2344,8 @@ async function doRepair() {
   const caret0 = caretInNode(); // (to pendingCaret where the repair is applied: one stopped or failed left it)
   let res, rep;
   if (repairStop) { tell('a repair is running — Esc stops it'); return; }
-  try { rep = await repairText(state.jsonlAs != null ? linesForRepair(orig0) : orig0, gen); } catch (err) {
+  const sentOrig = state.jsonlAs == null;
+  try { rep = await repairText(sentOrig ? orig0 : linesForRepair(orig0), gen); } catch (err) {
     // (the repairer slows with size squared: "worker timeout" said nothing of why)
     if (gen !== loadGen) return;
     tell(err.message === 'timeout' ? 'repair did not finish in 2 minutes — it slows sharply with size (about 10 s for 1 MB with many problems): repair a smaller part' : err.message === 'stopped' ? 'repair stopped — the document is as it was' : /^the repairer/.test(err.message) ? err.message : 'repair failed: ' + err.message);
@@ -2370,7 +2371,7 @@ async function doRepair() {
   if (!code.isEditor) typedDoc = true; // (read-only, the repaired text is nowhere else: leaving asks, as in the editor -- Ctrl+Z's reload clears it)
   setPre(before); if (before) before.after = currentText();
   // (said by the text before and after: limits.js repairNote)
-  const bare = repairNote(orig0, currentText()); // (walks, not replaces -- that overflowed on a 10 M string)
+  const bare = sentOrig && rep.note && rep.text === currentText() ? rep.note : repairNote(orig0, currentText()); /* (the repairer's own reading when it read this text and its result is the one shown) */ // (walks, not replaces -- that overflowed on a 10 M string)
   // (an empty element: said where, after -- the repairer may have read it as a new array, [1,2,3,,4] as [[1,2,3],4])
   let emptyNote = '';
   if (rep.emptyAt != null) { const b0 = orig0.slice(0, rep.emptyAt); emptyNote = `; check the empty element (,,) that was at line ${b0.split('\n').length}, column ${rep.emptyAt - b0.lastIndexOf('\n')}: the repairer may read it as a new array`; }

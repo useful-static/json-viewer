@@ -7,6 +7,7 @@
 // page parses it when it takes it.
 // in:  { id, text }   out: { id, text, emptyAt } | { id, error }
 import { loadLib } from './lib-load.js';
+import { repairNote } from './limits.js';
 
 // An empty element -- "[1,2,3,,4]", "[,1]", "{,"a":1}": jsonrepair reads its
 // second comma as the start of a new array, [[1,2,3],4], and says nothing.
@@ -261,7 +262,8 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     try { [out, docs, hex, fix] = run(src); } catch (err) {
       // (nested past the stack: said as Format says it -- "Maximum call stack size exceeded" was the repairer's)
       if (err instanceof RangeError || (err && err.name === 'InternalError')) throw new Error('the document nests too deeply to repair here'); const msg0 = String(err && err.message || err), m = /position (\d+)/.exec(msg0), b = text.slice(0, at); const msg = m ? msg0.replace(/at position \d+/, () => { const p = back(+m[1]), q = text.slice(0, p); return `at ${lineCol(q)}`; }) : msg0; /* (a character count said as the Problems list says places) */ throw new Error(msg + (at >= 0 && (!m || back(+m[1]) >= at) ? ` — perhaps the empty element (,,) at ${lineCol(b)}: remove it, then Repair` : '')); }
-    self.postMessage({ id, text: out, ...(at >= 0 ? { emptyAt: at } : null), ...(docs > 1 ? { docs } : null), ...(hex ? { hex } : null), ...(bom ? { bom } : null), ...(fix && fix.esc ? { escapes: fix.esc } : null), ...(fix && fix.hash ? { hashes: fix.hash } : null) });
+    // (what it did, read here: on the page's thread, a 95 MB text's scan held it 3 s)
+    self.postMessage({ id, text: out, note: repairNote(text, out), ...(at >= 0 ? { emptyAt: at } : null), ...(docs > 1 ? { docs } : null), ...(hex ? { hex } : null), ...(bom ? { bom } : null), ...(fix && fix.esc ? { escapes: fix.esc } : null), ...(fix && fix.hash ? { hashes: fix.hash } : null) });
   } catch (err) {
     self.postMessage({ id, error: String(err && err.message || err) });
   }
