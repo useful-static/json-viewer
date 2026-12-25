@@ -197,7 +197,7 @@ function placed(e, doc) {
   // (an item past what "items": false or "unevaluatedItems": false allows: placed at that item -- at the array, Show selected the whole of it)
   if ((e.keyword === 'items' || e.keyword === 'unevaluatedItems') && Number.isInteger(p.limit) && Array.isArray(valueAt(doc, e.instancePath))) return { message: e.message, path: `${e.instancePath}/${p.limit}` };
   // (a limit past every double -- the schema's 1e400 -- "must be >= Infinity" said a word the schema never wrote)
-  if (typeof p.limit === 'number' && !Number.isFinite(p.limit) && !Number.isNaN(p.limit)) return { message: e.message.replace(/-?Infinity\b/, (w) => `the schema's ${w[0] === '-' ? 'negative ' : ''}limit (beyond the largest double)`), path: e.instancePath };
+  if (typeof p.limit === 'number' && !Number.isFinite(p.limit) && !Number.isNaN(p.limit)) return { message: e.message.replace(/-?Infinity\b/, (w) => `the schema's limit (${w[0] === '-' ? 'below the most negative' : 'beyond the largest'} double)`), path: e.instancePath };
   if (e.keyword === 'multipleOf' && p.multipleOf === Infinity) return { message: e.message.replace(/Infinity\b/, "the schema's number (beyond the largest double)"), path: e.instancePath };
   return { message: e.message, path: e.instancePath };
 }

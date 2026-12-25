@@ -258,30 +258,52 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     // item stood in an empty one. Our own reading of strings and comments, tried four ways, missed "[don't, 1,/**/,2]" and
     // refused "{"a":"x,,y"}\n{"b":1}". Seen in any text tried: refused, whatever a later try made of it)
     let emptySeen = null;
-    const holes = (t1) => {
-      const at = [];
+    // (the places: after a , or a [, white space and /* */ or // comments aside, a , -- not #: the repairer reads "#fff" as
+    // a value, and the # comments taken out are gone from the text it is given. Each comment's end found once: a long
+    // line of ", /*" in strings, every one looked for to the end, took 40 s for 16 MB)
+    const places = (t1) => {
+      const at = [], next = { '*/': [-2, 0], '\n': [-2, 0] };
+      const find1 = (s, j) => { const c = next[s]; if (c[0] === -1 && j >= c[1]) return -1; if (c[0] >= j && c[1] <= j) return c[0]; c[1] = j; c[0] = t1.indexOf(s, j); return c[0]; };
+      // (past 8,000,000 characters, a "…" string closed on its own line passed over: 50 MB of ,, in strings, the marked
+      // copy repaired too, peaked at 3 GB -- below that, every place is the repairer's to read)
+      const big = t1.length > 8e6;
       for (let i = 0; i < t1.length; i++) {
-        const c = t1.charCodeAt(i); if (c !== 44 && c !== 91) continue;
+        const c = t1.charCodeAt(i);
+        if (big && c === 34) { let j = i + 1; while (j < t1.length) { const d = t1.charCodeAt(j); if (d === 92) j += 2; else if (d === 34 || d === 10 || d === 13) break; else j++; } if (t1.charCodeAt(j) === 34) i = j; continue; }
+        if (c !== 44 && c !== 91) continue;
         let j = i + 1;
         for (;;) {
           while (j < t1.length && /\s/.test(t1[j])) j++;
-          if (t1.startsWith('/*', j)) { const k = t1.indexOf('*/', j + 2); j = k < 0 ? t1.length : k + 2; continue; }
-          if (t1.startsWith('//', j) || t1[j] === '#') { const k = t1.indexOf('\n', j); j = k < 0 ? t1.length : k + 1; continue; }
+          if (t1.startsWith('/*', j)) { const k = find1('*/', j + 2); j = k < 0 ? t1.length : k + 2; continue; }
+          if (t1.startsWith('//', j)) { const k = find1('\n', j); j = k < 0 ? t1.length : k + 1; continue; }
           break;
         }
         if (t1[j] === ',' && at[at.length - 1] !== j) at.push(j);
       }
-      if (!at.length) return at;
-      let tag = 'zqjpe'; while (t1.includes(tag)) tag += 'q';
-      const find = (ks) => { let m = '', last = 0; ks.forEach((k, n) => { m += t1.slice(last, at[k]) + ` ${tag}${n}x `; last = at[k]; }); m += t1.slice(last);
-        const o = repairSideBySide(jsonrepair, m)[0], seen = new Set(), re = new RegExp(`[\\[,]\\s*"${tag}(\\d+)x"\\s*[,\\]]`, 'g'); let r;
-        while ((r = re.exec(o))) { seen.add(ks[+r[1]]); re.lastIndex = r.index + 1; } return seen; };
-      // (all at once; if the marked text will not repair, each alone, to 32 -- one that will not is not read as an item)
-      let seen; try { seen = find(at.map((_, k) => k)); } catch { seen = new Set(); for (let k = 0; k < Math.min(at.length, 32); k++) { try { for (const x of find([k])) seen.add(x); } catch { /* not read as an item */ } } }
-      return [...seen].sort((x, y) => x - y).map((k) => at[k]);
+      return at;
     };
-    const check = (t1, t0) => { const h = holes(t1); if (h.length) { emptySeen ??= { t: t0, at: t1 === t0 ? h[0] : -1 }; throw new Error('an empty element in an array'); } };
-    const run1 = (t0) => { const hx = hexToDecimal(t0); if (hx.n) { let r = null; try { const [o, d] = repairSideBySide(jsonrepair, hx.text); r = [o, d, hx.n]; } catch { /* the text as it was */ } if (r) { check(hx.text, t0); return r; } } const [o, d] = repairSideBySide(jsonrepair, t0); check(t0, t0); return [o, d, 0]; };
+    // (a word at each place, the marked text repaired: the places whose word came back as an array's item, and that
+    // output with every word taken out -- to be set beside the text's own repair: the same, and no word did harm ("x", "a,,
+    // cut off: the word a string's, read again as an item). A word the text spells, joined with + too, made longer)
+    const holes = (t1) => {
+      const at = places(t1);
+      if (!at.length) return null;
+      let tag = 'zqjpe'; const plain = t1.replace(/["'`]\s*\+\s*["'`]/g, ''); while (plain.includes(tag)) tag += 'q';
+      const find = (ks) => { let m = '', last = 0; ks.forEach((k, n) => { m += t1.slice(last, at[k]) + ` ${tag}${n}x `; last = at[k]; }); m += t1.slice(last);
+        const o = repairSideBySide(jsonrepair, m)[0]; m = ''; const seen = new Set(), re = new RegExp(`[\\[,]\\s*"${tag}(\\d+)x"\\s*[,\\]]`, 'g'); let r;
+        while ((r = re.exec(o))) { seen.add(ks[+r[1]]); re.lastIndex = r.index + 1; }
+        return { seen, o: seen.size ? o.replace(new RegExp(`,\\s*"${tag}\\d+x"`, 'g'), '').replace(new RegExp(`"${tag}\\d+x"\\s*,?`, 'g'), '').replace(new RegExp(` ${tag}\\d+x `, 'g'), '').replace(/\s+/g, '') : null }; };
+      // (all at once; if the marked text will not repair, each alone -- to 32, and to 2,000,000 characters in all: a failing
+      // 8 MB text repaired 33 times took 56 s)
+      try { const r = find(at.map((_, k) => k)); return r.seen.size ? { at: [...r.seen].sort((x, y) => x - y).map((k) => at[k]), o: r.o } : null; } catch { /* each alone */ }
+      const n = Math.min(at.length, 32, Math.floor(2e6 / Math.max(1, t1.length)));
+      for (let k = 0; k < n; k++) { try { const r = find([k]); if (r.seen.size) return { at: [at[k]], o: r.o }; } catch { /* not read as an item */ } }
+      return null;
+    };
+    // (before its repair, the marked one: the two outputs not held at once when no word came back -- a 50 MB text of ,,
+    // in strings peaked at 3 GB)
+    const repair1 = (t1, t0) => { const h = holes(t1); const r = repairSideBySide(jsonrepair, t1); if (h && h.o !== r[0].replace(/\s+/g, '')) { emptySeen ??= { t: t0, at: t1 === t0 ? h.at[0] : -1 }; throw new Error('an empty element in an array'); } return r; };
+    const run1 = (t0) => { const hx = hexToDecimal(t0); if (hx.n) { let r = null; try { const [o, d] = repair1(hx.text, t0); r = [o, d, hx.n]; } catch (e) { if (emptySeen) throw e; /* the text as it was */ } if (r) return r; } const [o, d] = repair1(t0, t0); return [o, d, 0]; };
     // (taken out first, as before: tried as it was, the repairer kept each as a value's -- [1,\ufeff2] became [1,"\ufeff2"], two documents joined three -- and a failing text was repaired twice. Not when nothing else is left)
     const s0 = stripStrayBom(text); let src = s0.n && s0.text.trim() ? s0.text : text; if (src !== text) bom = s0.n;
     // (a Markdown code fence around the whole text -- \`\`\`json … \`\`\` -- "Unexpected character \"\`\"": its two lines blanked,
@@ -294,12 +316,13 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     const lineCol = (q) => { const ls = q.split(/\r\n|\r|\n/); return `line ${ls.length}, column ${ls[ls.length - 1].length + 1}`; };
     const back = (p) => { if (src === text) return p; for (const r of s0.at) { if (r <= p) p++; else break; } return p; };
     // (its place in the document: the text tried may be one with fixes made, \q or .5, whose places are not the document's)
-    const emptyRefusal = () => { const at = emptySeen.t === src && emptySeen.at >= 0 ? emptySeen.at : (() => { try { const h = holes(src); return h.length ? h[0] : -1; } catch { return -1; } })(); return `an empty element (,,) in an array${at >= 0 ? ` at ${lineCol(text.slice(0, back(at)))}` : ''}: Repair would put the items before it in an array of their own — write null there, or take the comma out, then Repair`; };
+    // (a failing text's: the repairer fails on it, nothing nested -- "1,,2" has no array to say)
+    const emptyRefusal = () => { const at = emptySeen.t === src && emptySeen.at >= 0 ? emptySeen.at : (() => { try { const h = holes(src); return h ? h.at[0] : -1; } catch { return -1; } })(), where = at >= 0 ? ` at ${lineCol(text.slice(0, back(at)))}` : ''; return emptySeen.fail ? `an empty element (,,)${where} stops Repair — write null there, or take the comma out, then Repair` : `an empty element (,,) in an array${where}: Repair would put the items before it in an array of their own — write null there, or take the comma out, then Repair`; };
     let fix = null;
     try { [out, docs, hex, fix] = run(src); if (emptySeen) { self.postMessage({ id, error: emptyRefusal() }); return; } if (fence) out = out.replace(/^[ \t]*\r?\n/, '').replace(/(?:\r?\n[ \t]*)+$/, ''); /* (the blanked fence lines only: trimmed whole, the first line lost its indent) */ } catch (err) {
       // (every try failed: one for an array's ,,, or the document's own -- {"k": [1,,2]} the repairer fails on, the marked
       // text it reads -- that said)
-      if (!emptySeen && !(err instanceof RangeError)) { try { const h = holes(src); if (h.length) emptySeen = { t: src, at: h[0] }; } catch { /* not said */ } }
+      if (!emptySeen && !(err instanceof RangeError)) { try { const h = holes(src); if (h) emptySeen = { t: src, at: h.at[0], fail: true }; } catch { /* not said */ } }
       if (emptySeen) { self.postMessage({ id, error: emptyRefusal() }); return; }
       // (nested past the stack: said as Format says it -- "Maximum call stack size exceeded" was the repairer's)
       if (err instanceof RangeError || (err && err.name === 'InternalError')) throw new Error('the document nests too deeply to repair here'); const msg0 = String(err && err.message || err), m = /position (\d+)/.exec(msg0), b = text.slice(0, at); const msg = m ? msg0.replace(/at position \d+/, () => { const p = back(+m[1]), q = text.slice(0, p); return `at ${lineCol(q)}`; }) : msg0; /* (a character count said as the Problems list says places) */ throw new Error(msg + (at >= 0 && (!m || back(+m[1]) >= at) ? ` — perhaps the empty element (,,) at ${lineCol(b)}: remove it, then Repair` : '')); }
