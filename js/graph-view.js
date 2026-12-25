@@ -208,8 +208,8 @@ export function createGraph(container, opts = {}) {
         v.setAttribute('class', 'graph-val');
         const full = n.type === 'string' ? shownStr(n.preview) : String(n.preview), cut = cutCells(full, MAX_CHARS - cellsOf(head) - 1);
         v.textContent = ' ' + cut;
-        if (cut === full || cut !== '…') text.append(v); // (cut to nothing -- a mark cut through -- not shown; a value that is "…" itself, shown) // (a mark cut back to nothing -- "<U+0000>" -- left a bare "…": not shown)
-      }
+        if (cut === full || cut !== '…') text.append(v); else { v.textContent = ' …'; text.append(v); } // (cut to nothing -- a mark cut through -- not shown; a value that is "…" itself, shown) // (a mark cut back to nothing -- "<U+0000>" -- left a bare "…": not shown)
+      } else if (n.preview !== undefined) { if (!size && cellsOf(head) > MAX_CHARS - 2) k.textContent = cutCells(label, MAX_CHARS - 2); const v = document.createElementNS('http://www.w3.org/2000/svg', 'tspan'); v.setAttribute('class', 'graph-val'); v.textContent = ' …'; text.append(v); } /* (the key cut to leave its room: past the box's edge) */ // (a key filling the box: its value left out said by a mark -- it read as a node with none)
       const tip = document.createElementNS('http://www.w3.org/2000/svg', 'title');
       // (its type said: "s: 1" and "n: 1" were one to a reader; children not drawn said)
       const drawn = (children.get(n.id) || []).length, hidden = (n.type === 'object' || n.type === 'array') ? n.size - drawn : 0;

@@ -2695,7 +2695,7 @@ async function runJq(retried = null) {
     // (typed into since jq ran: the result is the old text's -- applied, the
     // typing went, silently)
     if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { tell('the document changed since — run it again'); return; }
-    const before = { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind, unsaved: docUnsaved(), orig: state.orig, origSeq }; // (orig: the text as opened, before this load makes the result it -- its Undo puts it back)
+    const before = { text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind, unsaved: docUnsaved(), ...(preRepair && preRepair.orig !== undefined ? { orig: preRepair.orig, origSeq: preRepair.origSeq } : { orig: state.orig, origSeq }) }; // (orig: the text as opened, before this load makes the result it -- its Undo puts it back; a Replace after a Replace: the first one's, not its result)
     // (the document's name and line ends: saved as "jq result.json", LF, from a CRLF file; and the result is nowhere else -- leaving asks)
     const crlf = state.crlf && before.kind !== 'yaml', out = resultDocument(vals);
     // (named as a result: it kept "ryd.yaml" -- Download then saved ryd.json, a

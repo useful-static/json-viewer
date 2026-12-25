@@ -118,7 +118,7 @@ let T = '', N = 0, NLS = 0, NEXT = -1, DOC = -1;
 function note11(s, off) {
   // (by its first character first: y, n, o, a digit or a sign -- every scalar tested took 9% onto 19 MB)
   // (a digit first: only 0.., or one with _ : e E -- 123 and 1.5 are the same to both; D11 on each took 8% onto 20 MB)
-  if ((H11 < 0 || off < H11) && s.length < 48) { const c = s.charCodeAt(0); if (c === 48 ? s.length > 1 : c > 48 && c <= 57 ? MAYNUM11.test(s)   : c === 43 || c === 45 || (c === 46 && s.length > 1) /* (.5e5) */ || (s.length <= 3 && (c === 121 || c === 110 || c === 111 || c === 89 || c === 78 || c === 79)) /* (y yes on off n no: 3 letters at most -- "name", "nginx" not tested) */) { const d = differs11(s); if (d) { H11 = off; H11M = msg11(s, d); } } }
+  if ((H11 < 0 || off < H11) && s.length < 128) { const c = s.charCodeAt(0); if (c === 48 ? s.length > 1 : c > 48 && c <= 57 ? MAYNUM11.test(s)   : c === 43 || c === 45 || (c === 46 && s.length > 1) /* (.5e5) */ || (s.length <= 3 && (c === 121 || c === 110 || c === 111 || c === 89 || c === 78 || c === 79)) /* (y yes on off n no: 3 letters at most -- "name", "nginx" not tested) */) { const d = differs11(s); if (d) { H11 = off; H11M = msg11(s, d); } } }
 }
 function plain(s, key) {
   if (V11) return plain11(s, key);
@@ -153,28 +153,57 @@ let V11 = false;
 // "enabled: yes" was a problem. The first in the text, as yaml.js says it
 // (a flow's key is read after its value); its offset, -1 none)
 let H11 = -1, H11M = '';
-const D11 = /^(?:[-+]?0[0-7_]+|0o[0-7]+|[-+]?0b[01_]+|[-+]?0x[0-9a-fA-F]*_[0-9a-fA-F_]*|[-+]?[0-9][0-9_]*_[0-9_]*(?:\.[0-9_]*)?|[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+(?:\.[0-9_]*)?)$/;
-// a plain scalar -> [as YAML 1.2 reads it, as YAML 1.1 does], or null: the same
 const MAYNUM11 = /[_:eE]/;
 // (a number here PyYAML's 1.1 reads as a string: no int, no float of its resolver -- 08, 09, 1e5, 1.5e5, 1e+5, .5e5, -.5)
 const PY_INT = /^(?:[-+]?0b[0-1_]+|[-+]?0[0-7_]+|[-+]?(?:0|[1-9][0-9_]*)|[-+]?0x[0-9a-fA-F_]+|[-+]?[1-9][0-9_]*(?::[0-5]?[0-9])+)$/;
 const PY_FLOAT = /^(?:[-+]?(?:[0-9][0-9_]*)\.[0-9_]*(?:[eE][-+][0-9]+)?|\.[0-9][0-9_]*(?:[eE][-+][0-9]+)?|[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+\.[0-9_]*|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
+// (each scalar read as each version reads it -- 1.2's core schema here, PyYAML's resolver for 1.1 -- and the two
+// values compared exactly: an integer by its digits (BigInt -- 0b and 60 ones was 1152921504606847000), a float by
+// its double. A pattern per form missed +0x1F, 1.5_5, and took 0:30 for 30. null: a string)
+const intText = (neg, digits, base) => { let v = 0n; const B = BigInt(base); for (const ch of digits) v = v * B + BigInt(parseInt(ch, base)); return (neg && v ? '-' : '') + v; };
+function read11(s) {
+  if (s.length > 1 && TRUE11.has(s)) return 'true'; // (y, n, Y, N: strings to PyYAML)
+  if (s.length > 1 && FALSE11.has(s)) return 'false';
+  if (NULLS.has(s)) return 'null';
+  if (PY_INT.test(s)) {
+    const neg = s[0] === '-', b = s.replace(/^[-+]/, '').replace(/_/g, '');
+    if (b.includes(':')) { let v = 0n; for (const x of b.split(':')) v = v * 60n + BigInt(x); return (neg && v ? '-' : '') + v; }
+    if (b[1] === 'b') return intText(neg, b.slice(2), 2);
+    if (b[1] === 'x') return intText(neg, b.slice(2), 16);
+    if (b.length > 1 && b[0] === '0') return intText(neg, b.slice(1), 8);
+    return intText(neg, b, 10);
+  }
+  if (PY_FLOAT.test(s)) {
+    const neg = s[0] === '-', b = s.replace(/^[-+]/, '').replace(/_/g, '');
+    if (/^\.inf$/i.test(b)) return neg ? '-Infinity' : 'Infinity';
+    if (/^\.nan$/i.test(b)) return 'NaN';
+    const v = b.includes(':') ? b.split(':').reduce((a, x) => a * 60 + Number(x), 0) : Number(b);
+    return String(neg ? -v : v);
+  }
+  return null;
+}
+function read12(s) {
+  if (TRUES.has(s)) return 'true';
+  if (FALSES.has(s)) return 'false';
+  if (NULLS.has(s)) return 'null';
+  if (!CORE_NUM.test(s)) return null;
+  if (INT.test(s) || (s[0] === '0' && (s[1] === 'o' || s[1] === 'x'))) return BigInt(s).toString();
+  if (/^[-+]?\.inf$/i.test(s)) return s[0] === '-' ? '-Infinity' : 'Infinity';
+  if (/^\.nan$/i.test(s)) return 'NaN';
+  return String(Number(s));
+}
+const INT_TEXT = /^-?\d+$/;
+// a plain scalar -> [as YAML 1.2 reads it, as YAML 1.1 does], or null: the same (128 characters at most: both readers alike)
+// (first, cheaply: a number written alike in both -- 12, -0.5, 1.5e-3 --, and a text no version reads as a number:
+// each scalar read both ways took 20 MB of ".x", "1.xe-3" from 3.4 s to 5.2)
+const SAME_NUM = /^(?:[-+]?(?:0|[1-9][0-9]*)(?:\.[0-9]+(?:[eE][-+][0-9]+)?)?|\.[0-9]+(?:[eE][-+][0-9]+)?)$/; // (.5 too; -.5 not: a string to PyYAML)
+const ANY_NUM = new RegExp([CORE_NUM, PY_INT, PY_FLOAT].map((r) => r.source).join('|'));
 export function differs11(s) {
-  const c = s.charCodeAt(0);
-  if (c <= 57 && CORE_NUM.test(s) && !PY_INT.test(s) && !PY_FLOAT.test(s)) return [s[0] === '0' && s[1] === 'o' ? String(parseInt(s.slice(2), 8)) : String(Number(s)), JSON.stringify(s)];
-  // (y, n, Y, N: bools to the 1.1 spec and go-yaml, strings to PyYAML -- "read true" was wrong there; an answers: [y, n] noted)
-  if (c > 57) return s.length < 2 || TRUES.has(s) || FALSES.has(s) ? null : TRUE11.has(s) ? [JSON.stringify(s), 'true'] : FALSE11.has(s) ? [JSON.stringify(s), 'false'] : null;
-  if (c < 43 || !D11.test(s)) return null;
-  const b = s.replace(/^[-+]/, '').replace(/_/g, '');
-  let v;
-  if (b[0] === '0' && b[1] === 'o') return [String(parseInt(b.slice(2), 8)), JSON.stringify(s)];
-  if (b[0] === '0' && b[1] === 'b') v = parseInt(b.slice(2), 2);
-  else if (b[0] === '0' && b[1] === 'x') v = parseInt(b.slice(2), 16);
-  else if (b.includes(':')) v = b.split(':').reduce((a, x) => a * 60 + Number(x), 0);
-  else if (/^0[0-7]+$/.test(b)) { v = parseInt(b, 8); if (v === parseInt(b, 10) && !s.includes('_')) return null; }
-  else v = Number(b);
-  if (s[0] === '-') v = -v;
-  return [CORE_NUM.test(s) ? String(Number(s)) : JSON.stringify(s), String(v)];
+  if (s.length >= 128 || SAME_NUM.test(s)) return null;
+  if (s.charCodeAt(0) <= 57 && !ANY_NUM.test(s)) return null;
+  const a = read12(s), b = read11(s);
+  if (a === b || (a !== null && b !== null && !(INT_TEXT.test(a) && INT_TEXT.test(b)) && !/[a-z]/.test(a + b) && Number(a) === Number(b))) return null;
+  return [a ?? JSON.stringify(s), b ?? JSON.stringify(s)];
 }
 export const msg11 = (s, [v12, v11]) => `plain ${s.length > 40 ? s.slice(0, 39) + '…' : s} is ${v12} here, as YAML 1.2 reads it — YAML 1.1 tools (PyYAML, many Kubernetes and Ansible ones) read ${v11}, and so other plain yes, no, on, off, 0644, 1_000 and 22:30; quote such a value to mean the same to both, or begin the text with the lines "%YAML 1.1" and "---" to read it as 1.1 here`;
 export const TRUE11 = new Set(['y', 'Y', 'yes', 'Yes', 'YES', 'on', 'On', 'ON', ...TRUES]);

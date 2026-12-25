@@ -27,9 +27,11 @@ export function detectKind(value) {
     return { kind: 'url', href: v };
   }
   // (#123, #1234 -- digits alone: an issue or an item number, not a colour; one digit repeated -- #000, #333, #999 -- a grey)
-  if ((HEX_RE.test(v) && !/^#(?!(\d)\1{2,3}$)\d{3,4}$/.test(v)) || FUNC_RE.test(v) || NAMED.has(v.toLowerCase())) return { kind: 'color', color: v };
-  const date = isoDate(v);
-  if (date) return { kind: 'date', iso: v, ...date };
+  // (a colour and a date as written, not trimmed -- " 2024-01-01" showed "2024-01-01 (Monday)", its space gone, unsaid; a name
+  // in lower case only -- "Gold", "Olive" a tier or a name, drawn as a swatch)
+  if ((HEX_RE.test(value) && !/^#(?!(\d)\1{2,3}$)\d{3,4}$/.test(value)) || FUNC_RE.test(value) || NAMED.has(value)) return { kind: 'color', color: value };
+  const date = isoDate(value);
+  if (date) return { kind: 'date', iso: value, ...date };
   const jwt = tryJwt(v);
   if (jwt) return { kind: 'jwt', ...jwt };
   return { kind: 'none' };
