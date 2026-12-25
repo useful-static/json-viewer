@@ -1194,7 +1194,7 @@ function loadUrl(url, selectPath = null, fromLink = false) {
     // (none of the link's words: a sentence after the address, quoted and cut
     // to 80, still read as this page telling you something -- a quote in it
     // closed ours)
-    { const s = shownUrl(url, 80), w = s.split(/\s/)[0]; shareFail(`could not fetch ${w}${w.length < s.length && !w.endsWith('…') ? '…' : ''}: that is not a web address — nothing was fetched`); } /* (to its first space: the words after it a sentence of the link's, read as the page's) */ /* (its password masked, cut to 80: a link's words, a whole sentence, read as the page's) */ return; // (the start page's card, as every other failed link: a toast at boot went unseen -- ?src=example.com:99999 said nothing)
+    { const s = shownUrl(url, 80), w = s.split(/[\s\u2800\u3164\u115F\u1160\uFFA0]/)[0]; /* (and the blanks that are no space: braille, Hangul fillers) */ shareFail(`could not fetch ${w}${w.length < s.length && !w.endsWith('…') ? '…' : ''}: that is not a web address — nothing was fetched`); } /* (to its first space: the words after it a sentence of the link's, read as the page's) */ /* (its password masked, cut to 80: a link's words, a whole sentence, read as the page's) */ return; // (the start page's card, as every other failed link: a toast at boot went unseen -- ?src=example.com:99999 said nothing)
   }
   // (a data: link is the document itself, in the address: ?src=data:... sent it to the page's server on every open -- refused, as a share link keeps it in the fragment)
   if (/^data:/i.test(abs)) { navLoad = false; if (nav && state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); } shareFail('a data: link is not opened here — it puts the document in the address, which goes to the server; Share makes a link that keeps it in the #fragment'); return; }
@@ -1225,6 +1225,7 @@ function loadUrl(url, selectPath = null, fromLink = false) {
 // empty page's card. (Opened unasked, a link made the visitor's browser send a
 // GET to their own router or intranet; the Load URL box, typed here, is not a link.)
 function openSrc(url, selectPath = null) {
+  if (!String(url).trim()) { navLoad = false; shareFail('the link’s address (?src=) is empty — nothing was fetched'); return Promise.resolve(false); } // (?src=%20%20%20: the start page, nothing said)
   url = withScheme(String(url).trim(), false); // (?src=127.0.0.1:8080/x.json: a host, as the box reads it -- it was this site's path, HTTP 404; a bare domain stays a path here: a link's my.data/x.json was this site's)
   const host = localTarget(url, location.href);
   if (!host) return loadUrl(url, selectPath, true);
@@ -1402,7 +1403,7 @@ async function boot() {
   };
   if (frag) { const ok = await openShare(frag, kept ? null : frag.path ?? own.get('path')); if (ok) { shownEntry = nextEntry(); history.replaceState(hstate(), '', fragOnly(frag, own)); } viewBack(ok); return; }
   // src is the name, as on cad.place. url still opens a link already shared.
-  const url = (params.get('src') || params.get('url') || '').trim(); // (spaces alone: no address -- "   " resolved to this page, "the server sent a web page")
+  const url = params.get('src') || params.get('url') || ''; // (spaces alone: openSrc says the address is empty -- trimmed here, the start page said nothing)
   if (url) { Promise.resolve(openSrc(url, kept ? null : params.get('path'))).then(viewBack, () => {}); return; }
   $('empty').hidden = false;
   if (history.state && history.state.jp) notKeptOrShelf(history.state.jp, history.state, viewBack); // (reloaded on a document's entry: said, as Back to one says -- an empty page, no word)
