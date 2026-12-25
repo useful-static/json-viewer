@@ -1639,7 +1639,7 @@ function docBase() {
   return n || 'document';
 }
 // a converted copy's name: conv.json.yaml as JSON is conv.json, not conv.json.json
-function asExt(ext) { const b = docBase(), m = (ext === 'yaml' ? /\.ya?ml$/i : /\.json$/i).exec(b); return m && m.index ? b.slice(0, m.index) + (ext === 'yaml' ? m[0].toLowerCase() : '.json') : (m ? 'document' : b) + '.' + ext; } /* (x.yml.json: x.yml) */
+function asExt(ext) { const b = docBase(), m = (ext === 'yaml' ? /\.ya?ml$/i : /\.json$/i).exec(b); return m && m.index ? b.slice(0, m.index) + (ext === 'yaml' ? m[0].toLowerCase() : '.json') : (m ? 'document' : ext === 'yaml' ? (b.replace(/\.json$/i, '').replace(/[.\s]+$/, '') || 'document') : b) + '.' + ext; } /* (x.yml.json: x.yml; dd2.json.json: dd2.yaml, data..json.json: data.yaml -- as csvName) */
 // the JSON Lines file's own lines, as Download writes them (no BOM), or null
 // when the document is not lines read as an array, or was edited out of them
 function jsonlText() {
@@ -2871,7 +2871,8 @@ async function doShelfSave() {
     const kept = currentText(), text = asJsonl ? jsonlBack(state.jsonlAs, state.jsonlFrom.endNl) : asLoaded(kept), kind = asJsonl ? 'jsonl' : state.kind, bom = asJsonl ? !!state.jsonlFrom.bom : !!state.bom;
     // (saved again unchanged, under its name: the row dated now, not a second
     // one -- two identical rows; another text under the name is another row)
-    const { replaced } = await shelfSaveReplacing(name, text, kind, { bom, same: (a, b) => plainName(a) === plainName(b) });
+    const { id, replaced } = await shelfSaveReplacing(name, text, kind, { bom, same: (a, b) => plainName(a) === plainName(b) });
+    if (currentText() === kept) history.replaceState({ ...history.state, shelf: id }, ''); // (the entry is on the shelf now: a reload reopens it -- it said "kept only until the page was reloaded")
     keptText = kept; tell(replaced ? 'saved to shelf (in place of the same document)' : `saved to shelf as “${plainName(name).length > 60 ? cutText(plainName(name), 59) + '…' : plainName(name)}”`); /* (a new name: a new entry, said by its name -- read as a rename) */ refreshShelf();
   } catch (err) { tell('shelf: ' + shelfError(err)); }
 }

@@ -106,16 +106,25 @@ export async function shelfSaveReplacing(name, text, kind = 'json', { bom = fals
   await tx('readwrite', ([d, m]) => {
     const all = m.getAll();
     all.onsuccess = () => {
-      for (const it of all.result || []) {
-        if (!same(it.name, doc.name) || (it.kind || 'json') !== kind || (it.size !== size && it.size !== text.length)) continue;
+      // (the copy it replaces keeps its id -- a page entry, a reload, another tab holding it: a new id
+      // said "deleted since" of a document still there); written once every candidate is read
+      const cands = (all.result || []).filter((it) => same(it.name, doc.name) && (it.kind || 'json') === kind && (it.size === size || it.size === text.length));
+      let left = cands.length;
+      const done = () => { m.put(metaOf(doc)); d.put(doc); };
+      if (!left) { done(); return; }
+      for (const it of cands) {
         const g = d.get(it.id);
-        g.onsuccess = () => { const r = g.result; if (r && r.text === text && !!r.bom === !!bom) { d.delete(it.id); m.delete(it.id); replaced++; } };
+        g.onsuccess = () => {
+          const r = g.result;
+          if (r && r.text === text && !!r.bom === !!bom) { if (!replaced) doc.id = it.id; else { d.delete(it.id); m.delete(it.id); } replaced++; }
+          if (--left === 0) done();
+        };
+        g.onerror = (e) => { e.preventDefault(); if (--left === 0) done(); };
       }
-      m.put(metaOf(doc)); d.put(doc);
     };
   }, [STORE, META]);
   changed(); askPersist();
-  return { id, replaced };
+  return { id: doc.id, replaced };
 }
 // (names, kinds, dates: no text read)
 export async function shelfList() {
