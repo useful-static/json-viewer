@@ -4,7 +4,7 @@
 // gutter marks lint errors; clicking a line reports its source offset.
 import { tallScroll } from './tall-scroll.js';
 import { hiddenRe } from './hidden.js';
-import { NUM11, DIRECTIVE } from './yaml-fast.js'; // (the reader's: a "%YAML 1.1" text's numbers -- 1_000, 0x1_F)
+import { NUM11, DIRECTIVE, TRUE11, FALSE11 } from './yaml-fast.js'; // (the reader's: a "%YAML 1.1" text's numbers -- 1_000, 0x1_F)
 
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 const ROW_H = COARSE ? 44 : 20;
@@ -116,7 +116,8 @@ export function highlightLine(line, top = true) {
 // split plain scalars at commas.
 // a plain YAML scalar's token class (the editor's YAML highlighting uses it too)
 let yaml11 = false; // (the view drawing now: its text's "%YAML 1.1")
-export const yamlScalarClass = (word, v11 = false) => ((v11 ? NUM11 : YNUM).test(word) ? 'tk-num' : YLIT.test(word) ? 'tk-lit' : 'tk-str');
+// (1.1: its yes/no/on/off words and "." as the reader reads them -- literals; a date a string, not a number)
+export const yamlScalarClass = (word, v11 = false) => (v11 && (TRUE11.has(word) || FALSE11.has(word) || word === '.') ? 'tk-lit' : (v11 ? NUM11.test(word) && !/^\d{4}-/.test(word) : YNUM.test(word)) ? 'tk-num' : YLIT.test(word) ? 'tk-lit' : 'tk-str');
 // (the reader's own numbers, yaml-fast.js CORE_NUM: 012 a number, 1_000 and 0x1_F strings -- coloured the other way round)
 const YNUM = /^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+|[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
 const YLIT = /^(?:true|True|TRUE|false|False|FALSE|null|Null|NULL|~)$/;
@@ -331,7 +332,7 @@ export function createCode(container, opts = {}) {
   // the scroll and the selection stay)
   function setSource(text, errors, { keep = false } = {}) {
     if (!keep) selectAll = false; // (Ctrl+A was the text before: a Copy took the new one whole)
-    isY11 = (DIRECTIVE.exec(text.slice(0, 4096).replace(/\r\n?/g, '\n')) || [])[2] === '1';
+    isY11 = (DIRECTIVE.exec(text.slice(0, 4096).replace(/\r\n?/g, '\n').replace(/^\ufeff?(?:[ \t]*(?:#[^\n]*)?\n)*/, '')) || [])[2] === '1'; // (comment lines before it, tab-indented too: the library reads it there)
     if (!keep || text !== src) { anchorOff = null; extendFrom = null; extAt = null; } // (offsets into the text before)
     const same = keep && text === src;
     src = text;

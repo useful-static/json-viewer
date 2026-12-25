@@ -140,8 +140,8 @@ function plain(s, key) {
 // booleans, 010 octal, 1_000 and 1:20 numbers, a date a Date -- read here
 // only the words and the numbers already in JSON form
 let V11 = false;
-const TRUE11 = new Set(['y', 'Y', 'yes', 'Yes', 'YES', 'on', 'On', 'ON', ...TRUES]);
-const FALSE11 = new Set(['n', 'N', 'no', 'No', 'NO', 'off', 'Off', 'OFF', ...FALSES]);
+export const TRUE11 = new Set(['y', 'Y', 'yes', 'Yes', 'YES', 'on', 'On', 'ON', ...TRUES]);
+export const FALSE11 = new Set(['n', 'N', 'no', 'No', 'NO', 'off', 'Off', 'OFF', ...FALSES]);
 function plain11(s, key) {
   const c = s.charCodeAt(0);
   if ((c >= 97 && c <= 122) || (c >= 65 && c <= 90)) {
