@@ -185,11 +185,11 @@ async function sendEdits() {
 }
 async function flushOnce() {
   if (!code || !code.isEditor) return;
+  if (followP) { await followP; if (!code || !code.isEditor) return; } // (first: a load, a Format or a composition begun while it was asked is checked after it)
   if (loading) { dropEdits(); return; }
   if (formatHold) return; // (held in the editor while the worker formats: doFormat sends them)
   // (a composition under way: its text is not typed yet -- sent, the worker read "にほ" before the commit; its end sends, as onChange waits for it)
   if (code.composing) { clearTimeout(editTimer); editTimer = setTimeout(sendEdits, 300); return; }
-  if (followP) await followP; // (the selection followed first: the next edit's own follow reads where it now is)
   const delta = code.takeChanges();
   if (!delta) return;
   editsSent++;
@@ -2261,11 +2261,13 @@ async function doCSV() {
   if (/^[^\n]*\n?$/.test(r.text)) { tell('nothing to export as CSV: the array is empty'); return; } // (a header alone: [] gave a file of "value")
   // (a BOM: Excel reads UTF-8 without one as its own code page -- Ünïcödé as
   // mojibake; and "ID" first read as SYLK. json.place drops it on import)
-  const defusedNote = r.defused ? `saved as ${docBase()}.csv — ${r.defused.toLocaleString()} cell${r.defused === 1 ? '' : 's'} starting with = + - @, a tab or a carriage return ${r.defused === 1 ? 'has' : 'have'} a ' put first, so a spreadsheet does not run ${r.defused === 1 ? 'it' : 'them'} as a formula` : undefined;
+  // (the name saved and the name said: data.csv.json saved data.csv, said data.csv.csv; data..json.json no "data..csv")
+  const csvName = (docBase().replace(/\.(?:json|ya?ml|csv)$/i, '').replace(/[.\s]+$/, '') || 'document') + '.csv';
+  const defusedNote = r.defused ? `saved as ${csvName} — ${r.defused.toLocaleString()} cell${r.defused === 1 ? '' : 's'} starting with = + - @, a tab or a carriage return ${r.defused === 1 ? 'has' : 'have'} a ' put first, so a spreadsheet does not run ${r.defused === 1 ? 'it' : 'them'} as a formula` : undefined;
   // (a repeated key -- a warning, no error -- said as YAML's export says it: {"a":1,"a":2} wrote a=2, unsaid)
-  const dupNote = !state.hasError && r.dups ? `${defusedNote || `saved as ${docBase()}.csv`} — ${r.dups === 1 ? 'a row repeats a key' : `${r.dups.toLocaleString()} rows repeat keys`}: its column has the key’s last member, as JSON reads it; the earlier ones are left out` : null;
-  const csvNote = state.hasError ? `${defusedNote || `saved as ${docBase()}.csv`} (a value JSON cannot hold — .inf, .nan, an alias to no anchor — is an empty cell, a repeated key its last value)` : dupNote || defusedNote; // ("null" said; the cell is empty)
-  saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', ((b) => (b.replace(/\.(?:json|ya?ml|csv)$/i, '') || 'document') + '.csv')(docBase()), csvNote, 8000); /* (data.csv.json: data.csv, not data.csv.csv) */ // (one message: two tells at once were said joined, "saved as x.csv — saved as x.csv — 6 cells…")
+  const dupNote = !state.hasError && r.dups ? `${defusedNote || `saved as ${csvName}`} — ${r.dups === 1 ? 'a row repeats a key' : `${r.dups.toLocaleString()} rows repeat keys`}: its column has the key’s last member, as JSON reads it; the earlier ones are left out` : null;
+  const csvNote = state.hasError ? `${defusedNote || `saved as ${csvName}`} (a value JSON cannot hold — .inf, .nan, an alias to no anchor — is an empty cell, a repeated key its last value)` : dupNote || defusedNote; // ("null" said; the cell is empty)
+  saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', csvName, csvNote, 8000); /* (data.csv.json: data.csv, not data.csv.csv) */ // (one message: two tells at once were said joined, "saved as x.csv — saved as x.csv — 6 cells…")
 }
 
 // -- M3 workbench: edit / repair / transform / diff / graph / shelf ---------
