@@ -212,6 +212,5 @@ export function looksLikeCsv(text, pipe = false) {
   const delim = sniffDelimiter(s, pipe); // (| in an opened file: a .txt, a .psv, a URL -- not a paste)
   let rows;
   try { rows = readRows(s, delim, 20); } catch { return false; }
-  // (the last row short -- a paste cut off -- a table too, as the same bytes as a .csv open with "1 row shorter"; the last only, the text read to its end: prose has commas)
-  return rows.length >= 2 && rows[0].length >= 2 && rows.every((r, i) => r.length === rows[0].length || (i >= 2 && i === rows.length - 1 && r.length < rows[0].length && readRows(s, delim, 21).length === rows.length));
+  return rows.length >= 2 && rows[0].length >= 2 && rows.every((r) => r.length === rows[0].length);
 }

@@ -42,8 +42,11 @@ const quoted = (k, strict) => {
   // shownKey to show the same way: the header said "a\u202eb" over a cell's a<U+202E>b)
   const one = new RegExp(re.source, re.flags.replace('g', '')), hid = new RegExp(HIDDEN.source, HIDDEN.flags.replace('g', ''));
   // (look-alikes told apart -- strict -- a line break as its escape: "a\rb" and "a\nb" were both a⏎b)
-  const nfd = strict && k.normalize('NFC') !== k; // (and a character composing otherwise -- "\u0958" is "\u0915\u093c" composed: alike, unmarked)
-  return '"' + [...k].map((ch) => (/[\n\r\t]/.test(ch) ? (strict ? null : ch) : hid.test(ch) ? ch : null) ?? ( ch === '"' || ch === '\\' ? '\\' + ch : one.test(ch) || (nfd && ch.normalize('NFC') !== ch) ? ch.split('').map((u) => SHORT[u] || '\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join('') : ch)).join('') + '"';
+  // (and a character composing otherwise -- "\u0958" is "\u0915\u093c" composed: alike, unmarked; by the cluster, not the
+  // character: "\u1100\u1161" composes to "\uac00" though neither jamo alone changes -- all but its first escaped)
+  const esc = new Set();
+  if (strict && k.normalize('NFC') !== k) { let at = 0; for (const { segment: g } of new Intl.Segmenter().segment(k)) { const cs = [...g]; if (g.normalize('NFC') !== g) for (let j = cs.length > 1 ? 1 : 0; j < cs.length; j++) esc.add(at + j); at += cs.length; } }
+  return '"' + [...k].map((ch, ci) => (/[\n\r\t]/.test(ch) ? (strict ? null : ch) : hid.test(ch) ? ch : null) ?? ( ch === '"' || ch === '\\' ? '\\' + ch : one.test(ch) || esc.has(ci) ? ch.split('').map((u) => SHORT[u] || '\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join('') : ch)).join('') + '"';
 };
 const shownKey = (k0, strict) => ((k) => (k.length > 200 ? cutText(String(k), 200) + '…' : String(k)).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>'))(quoted(String(k0), strict));
 const NOT_ARRAY = 'Not an array. Select an array (in the tree or the code) to see it as a table.';
@@ -303,7 +306,9 @@ export function createTable(container, opts = {}) {
     const y = r * ROW_H, t = tall.top(), h = body.clientHeight;
     if (y < t || y + ROW_H > t + h) tall.scrollTo(Math.max(0, y - Math.floor(h / 3)));
   }
+  let staleW = false;
   function render() {
+    if (staleW && body.scrollLeft === 0 && columns.length) { staleW = false; sizeColumns(); } // (sized here: no fetch comes to size them) // (an edit made while scrolled sideways: its widths, back at the start -- a narrowed column stayed 320 px)
     if (tall.k !== 1) tall.size(total * ROW_H); // (the view's height is in k)
     const top = tall.top(), h = body.clientHeight, shift = body.scrollTop - top;
     const first = Math.max(0, Math.floor(top / ROW_H) - 4);
@@ -372,7 +377,7 @@ export function createTable(container, opts = {}) {
     // (setTarget starts it over at the top)
     refresh(p) {
       if (JSON.stringify(p) !== JSON.stringify(parts)) { this.setTarget(p); return; }
-      generation++; cache.clear(); if (body.scrollLeft === 0) { template = ''; colW = null; } // (scrolled sideways: kept -- sized again, the columns in view moved)
+      generation++; cache.clear(); if (body.scrollLeft === 0) { template = ''; colW = null; } else staleW = true; // (scrolled sideways: kept -- sized again, the columns in view moved -- until back at the left edge)
       // (sized again: an edit's narrower values kept the old text's widths, 320 px for "b")
       fetchWindow(Math.floor(tall.top() / ROW_H / WINDOW) * WINDOW);
     },

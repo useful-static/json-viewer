@@ -306,7 +306,7 @@ async function toggleEdit(ev) {
     if (code && code.destroy) code.destroy(); // (the read-only view: its listeners on #code)
     $('code').replaceChildren();
     let ed;
-    try { ed = await createEditor($('code'), { language: state.kind, onChange: scheduleEdit, onCaret, onUndoPast: () => (preRepair ? (undoRepair(), true) : false), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } finally { entering = false; }
+    try { ed = await createEditor($('code'), { language: state.kind, onChange: scheduleEdit, onCaret, onUndoPast: () => undoPast() || undoEnd(), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } finally { entering = false; }
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); const keptEd = navigator.onLine === false && self.caches ? await caches.match(new URL('vendor/codemirror.mjs', location.href).href).catch(() => null) : null; /* (kept, and still failing: damaged -- "not kept" was untrue) */ tell(keptEd ? 'the editor\'s files kept for offline use did not run (damaged?) — online, a reload fetches them again; read-only here' : navigator.onLine === false ? 'the editor is not available offline — it was not kept from an online visit; read-only here' : 'the editor could not be loaded — try Edit again'); return; } // (fetch-deps.sh: the developer's words, not a visitor's)
     mark('jp:edit-created');
     // (a YAML past the limit opened while the editor loaded -- not asked for
@@ -2193,7 +2193,7 @@ async function validateRun() {
   finally { clearTimeout(stopT); onStoppable = null; const had = document.activeElement === stop; stopLi.remove(); if (had) $('validatebtn').focus(); } // (its focus not dropped to the page)
   // (what the validator does not check, said beside its verdict)
   const notes = () => {
-    if (r.capped) box.append(fineLi('the validator stopped past 100,000 errors, counting the branches it tried — all of them would not fit in memory'));
+    if (r.capped) box.append(fineLi('past 100,000 errors, the others are counted, not kept — all of them would not fit in memory'));
     if (r.inexact) box.append(fineLi('numbers of 16 digits or more are compared as doubles here: maximum, minimum, const, enum and uniqueItems on them may be wrong'));
     if (r.formats) box.append(fineLi('"format" is not checked — draft 2020-12 makes it an annotation'));
     if (r.unknown && r.unknown.length) box.append(fineLi(`not keywords of draft 2020-12, so not checked: ${r.unknown.map((k) => JSON.stringify(k)).join(', ')}${r.unknownMore ? ` and ${r.unknownMore.toLocaleString()} more` : ''} — a misspelling?`));
@@ -2205,8 +2205,8 @@ async function validateRun() {
   // (keyed: two runs close together said as one -- "1 error — valid"; the verdict scrolled into sight -- on a phone it was under the panel's edge)
   if (r.valid) { box.append(fineLi('✓ valid against the schema')); notes(); announce('valid against the schema', { key: 'validate' }); box.firstElementChild.scrollIntoView({ block: 'nearest' }); return; }
   // (no verdict: even its first error past the cap -- said as such, not as invalid)
-  if (r.unchecked) { const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = 'not checked: the schema tries over 100,000 failing branches on this document — too many to hold here, and no verdict'; box.append(li); announce(li.textContent); return; }
-  if (r.capped) box.append(fineLi('invalid — the first error is listed')); else box.append(fineLi(`${r.total.toLocaleString()} error${r.total === 1 ? '' : 's'}${r.total > r.errors.length ? (r.errors.length < 200 ? ` (${r.errors.length.toLocaleString()} listed — the others repeat a place and message)` : ` (the first ${r.errors.length} shown)`) : ''}`)); announce(box.lastChild.textContent, { key: 'validate' }); /* (a repeat not listed again: "65,536 errors (the first 1 shown)" read as one of many found) */ box.lastChild.scrollIntoView({ block: 'nearest' });
+  if (r.unchecked) { const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = 'not checked: the validator counted over 2,000,000 errors, with the branches it tried — it stopped there, and gives no verdict'; box.append(li); announce(li.textContent); return; }
+  box.append(fineLi(`${r.total.toLocaleString()} error${r.total === 1 ? '' : 's'}${r.total > r.errors.length ? (r.errors.length < 200 ? ` (${r.errors.length.toLocaleString()} listed — the others repeat a place and message)` : ` (the first ${r.errors.length} shown)`) : ''}`)); announce(box.lastChild.textContent, { key: 'validate' }); /* (a repeat not listed again: "65,536 errors (the first 1 shown)" read as one of many found) */ box.lastChild.scrollIntoView({ block: 'nearest' });
   for (const e of r.errors) {
     const li = document.createElement('li'); li.className = 'lint-error';
     li.textContent = `${jsonPath(e.parts)} ${shownText(e.message)}`;
@@ -2230,14 +2230,20 @@ async function doCSV() {
   // (a BOM: Excel reads UTF-8 without one as its own code page -- Ünïcödé as
   // mojibake; and "ID" first read as SYLK. json.place drops it on import)
   const defusedNote = r.defused ? `saved as ${docBase()}.csv — ${r.defused.toLocaleString()} cell${r.defused === 1 ? '' : 's'} starting with = + - @, a tab or a carriage return ${r.defused === 1 ? 'has' : 'have'} a ' put first, so a spreadsheet does not run ${r.defused === 1 ? 'it' : 'them'} as a formula` : undefined;
-  const csvNote = state.hasError ? `${defusedNote || `saved as ${docBase()}.csv`} (a value JSON cannot hold — .inf, .nan, an alias to no anchor — is an empty cell, a repeated key its last value)` : defusedNote; // ("null" said; the cell is empty)
+  // (a repeated key -- a warning, no error -- said as YAML's export says it: {"a":1,"a":2} wrote a=2, unsaid)
+  const dupNote = !state.hasError && (state.errors || []).some((e) => /^duplicate key/.test(e.message)) ? `${defusedNote || `saved as ${docBase()}.csv`} — the document repeats keys: each column has a key’s last member, as JSON reads it; the earlier ones are left out` : null;
+  const csvNote = state.hasError ? `${defusedNote || `saved as ${docBase()}.csv`} (a value JSON cannot hold — .inf, .nan, an alias to no anchor — is an empty cell, a repeated key its last value)` : dupNote || defusedNote; // ("null" said; the cell is empty)
   saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', docBase() + '.csv', csvNote, 8000); // (one message: two tells at once were said joined, "saved as x.csv — saved as x.csv — 6 cells…")
 }
 
 // -- M3 workbench: edit / repair / transform / diff / graph / shelf ---------
 // (the editor's own first; past its history, a document a jq Replace or a
 // read-only Repair replaced)
-function doUndo() { if (code && code.undo) { if (!code.undo() && preRepair) undoRepair(); } else undoRepair(); }
+function doUndo() { if (code && code.undo) { if (!code.undo() && !undoPast()) undoEnd(); } else undoRepair(); }
+// (nothing older in the editor's history, and no Repair to put back: said when the text is not the one opened -- the
+// editor keeps 100 steps; past them Undo did nothing, unsaid, the original out of reach)
+const undoPast = () => (preRepair ? (undoRepair(), true) : false);
+function undoEnd() { const t = currentText(); if (state.orig != null && t != null && t !== state.orig && !sameButCR(t, state.orig)) tell('nothing older to undo — the editor keeps its last 100 steps; the document as opened is past them (open the file again for it)'); return true; }
 function doRedo() { if (code && code.redo && code.redo()) { repairUndone = false; return; } if (repairUndone) { repairUndone = false; tell('Redo cannot bring back a Repair or Replace that was undone — run it again'); } }
 // (read-only, a repair's original is kept: Ctrl+Z puts it back -- a repair
 // can guess wrong, and the read-only view has no undo of its own)
