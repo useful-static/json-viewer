@@ -55,6 +55,7 @@ export function createMenus(root) {
     btn.addEventListener('keydown', (e) => {
       if (folded(m)) return;
       if (e.key === 'ArrowDown') { e.preventDefault(); open(m, true); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); open(m, false); const l = items(panel); if (l.length) l[l.length - 1].focus(); } // (opened on its last item, as a menu button's)
     });
     panel.addEventListener('click', (e) => {
       if (folded(m) || !e.target.closest('button')) return;
@@ -65,7 +66,20 @@ export function createMenus(root) {
       if (stranded) btn.focus({ preventScroll: true });
     });
     panel.addEventListener('keydown', (e) => {
-      if (folded(m) || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return; // (Home and End too, as a menu's)
+      if (folded(m)) return;
+      // (Left and Right: the next menu in the bar, open on its first item -- a menubar's keys)
+      if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        const bar = menus.filter((x) => !folded(x)); const k = bar.indexOf(m);
+        if (bar.length > 1 && k >= 0) { e.preventDefault(); const nx = bar[(k + (e.key === 'ArrowRight' ? 1 : -1) + bar.length) % bar.length]; open(nx, true); }
+        return;
+      }
+      // (a letter: the next item whose name starts with it, as a menu's type-ahead)
+      if (e.key.length === 1 && /\S/.test(e.key) && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        const list = items(panel), i = list.indexOf(document.activeElement), ch = e.key.toLocaleLowerCase();
+        for (let s = 1; s <= list.length; s++) { const c = list[(i + s) % list.length]; if ((c.textContent || '').trim().toLocaleLowerCase().startsWith(ch)) { e.preventDefault(); c.focus(); break; } }
+        return;
+      }
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return; // (Home and End too, as a menu's)
       e.preventDefault();
       const list = items(panel);
       const i = list.indexOf(document.activeElement);

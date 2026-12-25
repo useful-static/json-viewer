@@ -3005,7 +3005,7 @@ $('help').addEventListener('click', () => { if ($('helpbox').hidden) { $('helpbo
 $('helpclose').addEventListener('click', () => closePanel('helpbox'));
 // (open again over the list it had: expanded again -- closing said it collapsed, nothing said it was back)
 const searchShown = () => $('searchinput').setAttribute('aria-expanded', String($('searchresults').dataset.q === $('searchinput').value.trim() && [...$('searchresults').children].some((li) => li.tagName === 'LI' && !li.classList.contains('sr-none'))));
-$('searchtoggle').addEventListener('click', () => { const p = $('search'); p.hidden = !p.hidden; if (!p.hidden) { if (matchMedia('(max-width: 700px)').matches && !$('shelfpanel').hidden) closePanel('shelfpanel'); /* (a phone: one panel, either way) */ searchShown(); $('searchinput').focus(); const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q); } syncPressed(); });
+$('searchtoggle').addEventListener('click', () => { const p = $('search'); if (p.hidden && !state.rootDesc && !state.len) { tell('open a document first — Search looks through it'); return; } /* (an empty panel opened, as Ctrl+F does not) */ p.hidden = !p.hidden; if (!p.hidden) { if (matchMedia('(max-width: 700px)').matches && !$('shelfpanel').hidden) closePanel('shelfpanel'); /* (a phone: one panel, either way) */ searchShown(); $('searchinput').focus(); const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q); } syncPressed(); });
 $('searchclose').addEventListener('click', () => closePanel('search'));
 // (a repeated key's path reads its last member -- as JSON readers keep it --
 // said when the key is one the document repeats: the earlier one selected,
@@ -3270,7 +3270,7 @@ window.addEventListener('keydown', (e) => {
     if (inPanel) $(inPanel).hidden = true, syncPressed(); else closePanels(); // (the panel the focus is in; from outside them, all)
     if (inPanel === 'search') { $('searchinput').setAttribute('aria-expanded', 'false'); $('searchinput').removeAttribute('aria-activedescendant'); } // (collapsed with its panel, as closePanel does)
     if (back && back.isConnected && back.getClientRects().length > 0) back.focus(); // (shown: offsetParent is null for a fixed one too)
-    else if (inPanel) $('tree').focus();
+    else if (inPanel) focusShownView(); // (the view on screen: the tree is hidden under Table and Graph -- focus fell to the page)
   }
   // (? presses the ? button: the family's theme.js owns that key on every site)
 });
