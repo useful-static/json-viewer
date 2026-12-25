@@ -121,8 +121,9 @@ export function csvCell(v) {
   const s = String(v ?? '');
   for (let i = 0; i < s.length; i++) {
     const ch = s.charCodeAt(i);
-    // (; and TAB too: unquoted in a header, csv-import's sniff reads them as the delimiter)
-    if (ch === 34 || ch === 44 || ch === 10 || ch === 13 || ch === 59 || ch === 9) return '"' + s.replace(/"/g, '""') + '"';
+    // (; and TAB too: unquoted in a header, csv-import's sniff reads them as the delimiter; | as well -- a one-column
+    // export, "a|b" its header, opened again as two columns)
+    if (ch === 34 || ch === 44 || ch === 10 || ch === 13 || ch === 59 || ch === 9 || ch === 124) return '"' + s.replace(/"/g, '""') + '"';
   }
   return s;
 }

@@ -31,7 +31,7 @@ export function sniffDelimiter(text, pipe = false) {
   // (a quote opens one at a field's start only, as readRows reads it: na"me;b;c
   // was a quote never closed -- nothing counted, one column; "" in one is a quote)
   let q = false, start = true;
-  for (let i = 0; i < text.length; i++) {
+  for (let i = text.charCodeAt(0) === 0xfeff ? 1 : 0; i < text.length; i++) { // (a BOM first is no field's text: \uFEFF"x;y;z",c read ; as the delimiter)
     const ch = text[i];
     if (q) { if (ch === '"') { if (text[i + 1] === '"') i++; else q = false; } continue; }
     if (ch === '"' && start) { q = true; start = false; }

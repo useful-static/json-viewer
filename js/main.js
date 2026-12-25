@@ -2263,7 +2263,7 @@ async function doCSV() {
   // (a repeated key -- a warning, no error -- said as YAML's export says it: {"a":1,"a":2} wrote a=2, unsaid)
   const dupNote = !state.hasError && r.dups ? `${defusedNote || `saved as ${docBase()}.csv`} — ${r.dups === 1 ? 'a row repeats a key' : `${r.dups.toLocaleString()} rows repeat keys`}: its column has the key’s last member, as JSON reads it; the earlier ones are left out` : null;
   const csvNote = state.hasError ? `${defusedNote || `saved as ${docBase()}.csv`} (a value JSON cannot hold — .inf, .nan, an alias to no anchor — is an empty cell, a repeated key its last value)` : dupNote || defusedNote; // ("null" said; the cell is empty)
-  saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', docBase() + '.csv', csvNote, 8000); // (one message: two tells at once were said joined, "saved as x.csv — saved as x.csv — 6 cells…")
+  saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', ((b) => (b.replace(/\.(?:json|ya?ml|csv)$/i, '') || 'document') + '.csv')(docBase()), csvNote, 8000); /* (data.csv.json: data.csv, not data.csv.csv) */ // (one message: two tells at once were said joined, "saved as x.csv — saved as x.csv — 6 cells…")
 }
 
 // -- M3 workbench: edit / repair / transform / diff / graph / shelf ---------
