@@ -1493,7 +1493,7 @@ async function formatOnce(minify) {
   const wasTyped = typedDoc; // (a typed paste formatted read-only: still nowhere else -- leaving asked no more)
   pendingCaret = caret0;
   applyParsed(res, res.text, { keepTree: true, parts: keepParts, undoable: true, keepCrlf: true });
-  if (wasTyped) typedDoc = true;
+  if (wasTyped || (before && before.unsaved)) typedDoc = true; // (and edits not yet saved, formatted read-only after Done: the formatted text became the saved one, leaving asked no more -- a reload lost them)
   // (a Repair's or a Format's before it kept: the oldest -- Repair then Format, Ctrl+Z gave the repaired text)
   // (a second change: Ctrl+Z gives the text before the first -- said so; "undoes it" promised one step)
   const second = before && preRepair;
@@ -2297,8 +2297,8 @@ function doUndo() { if (code && code.undo) { if (!code.undo() && !undoPast()) un
 // (nothing older in the editor's history, and no Repair to put back: said when the text is not the one opened -- the
 // editor keeps 100 steps; past them Undo did nothing, unsaid, the original out of reach)
 const undoPast = () => (preRepair ? (undoRepair(), true) : false);
-function undoEnd() { const t = currentText(); if (state.orig != null && t != null && t !== state.orig && !sameButCR(t, state.orig)) tell('nothing older to undo — the editor keeps its last 100 steps; the document as opened is past them (open the file again for it)'); return true; }
-function doRedo() { if (code && code.redo && code.redo()) { repairUndone = false; return; } if (repairUndone) { repairUndone = false; tell('Redo cannot bring back a Repair or Replace that was undone — run it again'); } }
+function undoEnd() { const t = currentText(); if (state.orig != null && t != null && t !== state.orig && !sameButCR(t, state.orig)) tell('nothing older to undo — the editor’s history starts at its last Edit, Back or reload, and keeps 100 steps; the document as opened is past it (open the file again for it)'); else tell('nothing to undo'); return true; } /* (Done then Edit, Back: a new editor -- "100 steps" alone blamed the cap for one edit) (nothing changed: the button did nothing, unsaid) */
+function doRedo() { if (code && code.redo && code.redo()) { repairUndone = false; return; } if (repairUndone) { repairUndone = false; tell('Redo cannot bring back a Repair or Replace that was undone — run it again'); } else tell('nothing to redo'); } // (the button pressed with nothing undone: it did nothing, unsaid)
 // (read-only, a repair's original is kept: Ctrl+Z puts it back -- a repair
 // can guess wrong, and the read-only view has no undo of its own)
 let preRepair = null;
@@ -2427,6 +2427,7 @@ function undoRepair() {
   // after the Undo, and after New -- and the text back is as unsaved as it was)
   if (p) typedDoc = false;
   // (said: 30 MB put back in silence, the "formatted" message still up)
+  if (p) navLoad = true; // (in this entry: an Undo is no new page -- it pushed one, Back then showed the change undone)
   if (p) Promise.resolve(loadText(p.text, { name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml', bom: p.bom, parts: state.selectedPath !== null ? state.selectedParts : undefined })).then((ok) => { if (ok) { repairUndone = true; if (p.unsaved) typedDoc = true; tell('undone — the document as it was before'); } }); // (a YAML document back as YAML)
   return !!p;
 }
