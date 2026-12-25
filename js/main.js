@@ -507,9 +507,11 @@ function showPath(parts) {
   const el = $('selpath');
   el.textContent = sp.length > 160 ? '…' + sp.slice(-159) : sp; el.dataset.path = sp;
   // (cut further from its start to fit: the bar's own end-ellipsis then hid the leaf too)
-  if (el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0) {
+  // (by the text's own width: scrollWidth rounds -- 296.2 px of text in 296 read as fitting, the bar's ellipsis then cut the leaf, "…xxxx_de…")
+  const over = () => { const rg = document.createRange(); rg.selectNodeContents(el); return rg.getBoundingClientRect().width > el.clientWidth + 0.01; };
+  if (el.clientWidth > 0 && over()) {
     let lo = 1, hi = Math.min(sp.length, 159);
-    while (lo < hi) { const mid = (lo + hi + 1) >> 1; el.textContent = '…' + tail(sp, mid); if (el.scrollWidth > el.clientWidth + 1) hi = mid - 1; else lo = mid; }
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; el.textContent = '…' + tail(sp, mid); if (over()) hi = mid - 1; else lo = mid; }
     el.textContent = '…' + tail(sp, lo);
   }
   $('selpath').title = 'Copy this path: ' + sp;
@@ -2911,7 +2913,7 @@ function tell(msg, ms0 = /^(could not|fix |bad |no |the |not |wait |repair faile
   const el = $('tell'); el.textContent = msg; el.hidden = false; clearTimeout(tellTimer); tellMs = ms; tellAt = Date.now(); announce(msg);
   if (ms && !tellHeld) tellTimer = setTimeout(() => { if (workerDead && msg !== WORKER_DEAD) tell(WORKER_DEAD, 0); else el.hidden = true; }, ms); // (one coming while the pointer is over it: held too)
 }
-$('tell').addEventListener('pointerenter', () => { tellHeld = true; clearTimeout(tellTimer); });
+$('tell').addEventListener('pointerenter', (e) => { if (e.pointerType === 'touch') return; /* (a tap: no hover to hold for) */ tellHeld = true; clearTimeout(tellTimer); });
 $('tell').addEventListener('pointerleave', () => { tellHeld = false; if (tellMs && !$('tell').hidden) tellTimer = setTimeout(() => { if (workerDead && $('tell').textContent !== WORKER_DEAD) tell(WORKER_DEAD, 0); else $('tell').hidden = true; }, 2000); }); // (the worker failed: that comes back)
 function hideTell(msg) { const el = $('tell'); if (el.textContent === msg) el.hidden = true; }
 // (in the digits of the counts beside it -- en-US, the page's -- as one: once "67.0 KB · ١٢٬٥٢٠
@@ -3067,7 +3069,7 @@ $('lintlist').addEventListener('keydown', (e) => {
   for (const li of l) li.tabIndex = li === l[n] ? 0 : -1;
   l[n].focus();
 });
-$('linttoggle').addEventListener('click', () => { if ($('lint').hidden) { tell('no problems in this document'); return; } /* (none: nothing to fold -- a press then hid the list the next problem made) */ $('lintlist').hidden = !$('lintlist').hidden; $('linttoggle').setAttribute('aria-expanded', String(!$('lintlist').hidden)); $('lint').classList.toggle('editing', !!state.editMode && !$('lintlist').hidden); if (!$('lintlist').children.length) renderLint(); /* (opened after a fix: its "no problems" row, empty until the next edit; rows already there kept, and the one Tab stop with them) */ }); // (as shown: no problems, nothing expanded)
+$('linttoggle').addEventListener('click', () => { if ($('lint').hidden) { tell('no problems in this document', 4000); return; } /* (an all-clear: not an error's 10 s) */ /* (none: nothing to fold -- a press then hid the list the next problem made) */ $('lintlist').hidden = !$('lintlist').hidden; $('linttoggle').setAttribute('aria-expanded', String(!$('lintlist').hidden)); $('lint').classList.toggle('editing', !!state.editMode && !$('lintlist').hidden); if (!$('lintlist').children.length) renderLint(); /* (opened after a fix: its "no problems" row, empty until the next edit; rows already there kept, and the one Tab stop with them) */ }); // (as shown: no problems, nothing expanded)
 $('emptyopen').addEventListener('click', () => $('file').click());
 $('emptyurl').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('emptyurlgo').click(); } }); // (Enter in the box: it did nothing)
 $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sample.json' }));

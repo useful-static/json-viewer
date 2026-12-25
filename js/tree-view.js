@@ -64,6 +64,8 @@ export function createTree(container, opts = {}) {
   layer.className = 'tree-layer';
   container.append(spacer, layer);
   container.tabIndex = 0;
+  // a row's room past its indent: 240 px, less on a narrow pane (60% of it, at least 120)
+  const room = () => Math.min(240, Math.max(120, Math.round((container.clientWidth || 400) * 0.6)));
   container.setAttribute('role', 'tree');
   const idBase = 'jp-tree-row-';
   container.addEventListener('scroll', () => requestAnimationFrame(render));
@@ -167,7 +169,7 @@ export function createTree(container, opts = {}) {
       el.style.paddingLeft = 8 + depth * 14 + 'px';
       // (room past its indent: 100 levels in, the row's box was the pane's
       // width, its highlight left of its content, the key cut to "l…")
-      el.style.minWidth = 8 + depth * 14 + 240 + 'px';
+      el.style.minWidth = 8 + depth * 14 + room() + 'px'; // (on a phone less: 240 past a 9-level indent put the value off a 320 px pane)
       el.setAttribute('role', 'treeitem');
       el.id = idBase + row;
       el.setAttribute('aria-level', String(depth + 1));
@@ -239,7 +241,7 @@ export function createTree(container, opts = {}) {
     requestAnimationFrame(() => {
       const el = document.getElementById(idBase + row); if (!el) return;
       const x = parseFloat(el.style.paddingLeft) || 0, w = container.clientWidth;
-      if (x < container.scrollLeft || x + 80 > container.scrollLeft + w) container.scrollLeft = Math.max(0, x - Math.min(40, w / 4));
+      if (x < container.scrollLeft || x + Math.min(room(), w - 40) > container.scrollLeft + w) container.scrollLeft = Math.max(0, x - Math.min(40, w / 4));
     });
   }
 
