@@ -2662,7 +2662,7 @@ async function runDiff() {
   if (r.changes.length > 300) box.append(fineLi(`the first 300 listed`));
   // (arrays by position, as diff.js compares them: one item put in read as every one after it changed)
   if (r.changes.some((c) => c.parts.some((p) => p.index !== undefined))) box.append( // (an item's key too: $[0].a)
-    fineLi(r.positional ? 'arrays too long or too unalike to align here are compared item by item, by position' : /* ("too unalike" was said of 300,000 items 99% alike: the alignment's work ran out) */ 'arrays are aligned by their items: one put in or taken out is one change (an added item numbered as in the second document)'));
+    fineLi(r.positional ? 'arrays too long or too unalike to align here are compared item by item, by position' : /* ("too unalike" was said of 300,000 items 99% alike: the alignment's work ran out) */ 'arrays are aligned by their items: one put in or taken out is one change (an added item\'s own number counted in the second document, the path to it in this one)'));
   // (a value that looks the same on both sides -- é composed and not, a
   // no-break space -- shown by its escapes: "café" → "café" said nothing)
   // (the preview's own cut mark, …, kept: "…xxx" read as in the value; a
@@ -2679,14 +2679,16 @@ async function runDiff() {
     // (and alike as shown: a "<U+200B>" typed and a real U+200B both read <U+200B>)
     // (both cut: alike as far as the shorter goes -- an 8-character mark and the 1 character it marks are cut at different places)
     const so = shownText(String(o)), sn = shownText(String(n)), m = Math.min(so.length, sn.length) - 1;
-    if (c.kind === 'changed' && (looks(o) === looks(n) || so === sn || (so.endsWith('…') && sn.endsWith('…') && so.slice(0, m) === sn.slice(0, m) && (so.includes('<U+') || sn.includes('<U+'))))) { o = esc(o); n = esc(n); } // (a mark in it only: Arabic cut alike read as \u0645\u0631…)
+    if (c.kind === 'changed' && (looks(o) === looks(n) || so === sn || (so.endsWith('…') && sn.endsWith('…') && so.slice(0, m) === sn.slice(0, m) && (so.includes('<U+') || sn.includes('<U+'))) || (so.endsWith('…') && sn.endsWith('…') && (looks(so.slice(0, -1)).startsWith(looks(sn.slice(0, -1))) || looks(sn.slice(0, -1)).startsWith(looks(so.slice(0, -1))))))) { o = esc(o); n = esc(n); } // (a mark in it only: Arabic cut alike read as \u0645\u0631…)
     const value = c.kind === 'changed' ? `${shownText(String(o))} → ${shownText(String(n))}` : shownText(String(c.kind === 'added' ? n : o));
     // (the path's hidden characters shown -- a zero-width key read as "" -- and cut, as its values are)
     // (escaped as the path's own JSON string escapes, \u200b, as the worker writes \u202e: as <U+200B> it read as a key of that text)
     const alike = shownPaths.get(looksPath(c.path)).size > 1;
     // (a space not U+0020 alone escaped where none look alike: one no-break space escaped every letter of "日本 語")
     const path = ((s, k) => (s.length > k ? '…' + tail(s, k - 1) : s))((alike ? c.path.replace(/[^\x20-\x7e]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')) : c.path.replace(LOOK_SPACE, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'))).replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')), alike ? 4000 : 300); /* (cut from the start, as Search's: at 300 from the end the changed key was the part cut) */ // (escaped: cut far later -- at 300 the difference, at the end, was cut off)
-    li.textContent = `${c.kind === 'added' ? '+' : c.kind === 'removed' ? '−' : '~'}\u00a0${path}: ${value}`; // (no break after the glyph: a long path wrapped, leaving it alone)
+    // (path and values each isolated: an Arabic or Hebrew value drew "2 → 1" for 1 → 2, the arrow's sides swapped by the bidi algorithm)
+    const bdi = (s, dir) => { const b = document.createElement('bdi'); b.textContent = s; if (dir) b.dir = dir; return b; }; // (the path left to right: $["مرحبا"] drew as ["مرحبا"]$)
+    li.append(`${c.kind === 'added' ? '+' : c.kind === 'removed' ? '−' : '~'}\u00a0`, bdi(path, 'ltr'), ': ', ...(c.kind === 'changed' ? [bdi(shownText(String(o))), ' → ', bdi(shownText(String(n)))] : [bdi(value)])); // (no break after the glyph: a long path wrapped, leaving it alone)
     li.setAttribute('aria-label', `${c.kind} ${path}: ${value}`); // (the kind in words, not a glyph)
     // to the node (an added one is not in this document: to its parent)
     const at = c.kind === 'added' ? c.parts.slice(0, -1) : c.parts;

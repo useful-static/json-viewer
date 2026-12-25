@@ -69,8 +69,12 @@ export function diffPreviewPair(a, b) {
   // (or both cut, one the other's start: cut at different places -- a mark
   // kept whole on one side -- the difference past both cuts, not seen)
   const cutAlike = pa.endsWith('…') && pb.endsWith('…') && (pa.slice(0, -1).startsWith(pb.slice(0, -1)) || pb.slice(0, -1).startsWith(pa.slice(0, -1)));
-  if (pa !== pb && !cutAlike) return [pa, pb];
-  const full = (v) => { const k = kind(v); return k === 'bigint' ? String(v) : k === 'decimal' ? plainDecimal(v) : JSON.stringify(v); }; // (as diffPreview writes it: an exponent form not in the document)
+  // (two integers, one cut: both written out and shown at the first difference -- 10…0001 against 1e1000 read
+  // "1000000…→ 1e1000", the changed last digit cut off, two notations)
+  const intK = (v) => kind(v) === 'bigint' || (typeof v === 'number' && Number.isInteger(v)) || (kind(v) === 'decimal' && typeof v.e === 'number' && v.e >= 0 && v.e < 1e5);
+  const ints = intK(a) && intK(b) && (pa.endsWith('…') || pb.endsWith('…'));
+  if (pa !== pb && !cutAlike && !ints) return [pa, pb];
+  const full = (v) => { const k = kind(v); return k === 'bigint' ? String(v) : k === 'decimal' ? (ints ? (v.neg ? '-' : '') + v.digits + '0'.repeat(v.e) : plainDecimal(v)) : ints && typeof v === 'number' ? BigInt(v).toString() : JSON.stringify(v); }; // (two integers: in digits both, 1e1000 too) // (as diffPreview writes it: an exponent form not in the document)
   // (two strings: compared as written, not as their JSON -- a window opened
   // inside an escape, "00" shown that is not in the string)
   if (typeof a === 'string' && typeof b === 'string') {
