@@ -30,6 +30,9 @@ function privateName(h) {
   }
   return !h.includes('.') || /(?:^|\.)(?:localhost|localdomain|local|internal|lan|home\.arpa)$/.test(h);
 }
+// an address as a message shows it: its password masked, cut to n
+export const shownUrl = (url, n = 200) => short(String(url).replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#@:]*):[^/?#@]*@/i, '$1:…@'), n);
+
 export function localTarget(url, pageHref) {
   let u, page;
   try { u = new URL(url, pageHref); page = new URL(pageHref); } catch { return null; }
@@ -42,7 +45,7 @@ export async function urlFailText(url, err, env = globalThis) {
   const net = msg === 'Failed to fetch' || /NetworkError|Load failed/i.test(msg);
   const full = url;
   // (a password in it not shown: the card read "could not fetch http://user:pw@…", as Insight masks it)
-  url = short(String(url).replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#@:]*):[^/?#@]*@/i, '$1:…@'));
+  url = shownUrl(url);
   // (fetched, then not opened -- its gzip damaged, its size past the limit:
   // "could not fetch" said the server failed)
   if (/^(not a gzip|the gzip file|document is too large|not a text file|the server sent a web page)/.test(msg)) return `fetched ${url}, but could not open it: ${short(msg, 300)}`;
