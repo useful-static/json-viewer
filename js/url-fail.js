@@ -31,7 +31,7 @@ function privateName(h) {
   return !h.includes('.') || /(?:^|\.)(?:localhost|localdomain|local|internal|lan|home\.arpa)$/.test(h);
 }
 // an address as a message shows it: its password masked, cut to n
-export const shownUrl = (url, n = 200) => short(String(url).replace(/^((?:[a-z][a-z0-9+.-]*:\/\/)?[^/?#@:]*):[^/?#@]*@/i, '$1:…@') /* (with no scheme too: a link's user:pw@host) */, n);
+export const shownUrl = (url, n = 200) => short(String(url).replace(/^((?:(?:[a-z][a-z0-9+.-]*:)?\/\/)?[^/?#@:]*):[^/?#@]*@/i, '$1:…@') /* (with no scheme too: a link's user:pw@host) */, n);
 
 export function localTarget(url, pageHref) {
   let u, page;

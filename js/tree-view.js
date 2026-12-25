@@ -18,7 +18,8 @@ export const showHidden = (t) => (HIDDEN.test(t) ? (HIDDEN.lastIndex = 0, t.repl
 
 // (a text all right-to-left -- Arabic, Hebrew, no left-to-right letter -- laid out as one: cut at its own end, its
 // first words kept. A mixed one stays in the row's direction: "שלום https://…" so cut lost the address's start)
-const RTL_L = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u, LTR_L = /(?![\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}])\p{L}/u;
+// (by the right-to-left ranges, not a list of scripts: Adlam, Mandaic, Samaritan were read as left to right)
+const RTL_L = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u, LTR_L = /(?![\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}])\p{L}/u;
 const rtlOnly = (el) => { const s = el.textContent.slice(0, 2000); if (RTL_L.test(s) && !LTR_L.test(s)) el.dir = 'rtl'; };
 
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
@@ -246,7 +247,7 @@ export function createTree(container, opts = {}) {
     requestAnimationFrame(() => {
       const el = document.getElementById(idBase + row); if (!el) return;
       const x = parseFloat(el.style.paddingLeft) || 0, w = container.clientWidth;
-      if (x < container.scrollLeft || x + (w < 480 ? Math.min(240, w - 40) : 80) > container.scrollLeft + w) container.scrollLeft = Math.max(0, x - Math.min(40, w / 4));
+      if (x < container.scrollLeft || x + Math.min(240, w - 40) > container.scrollLeft + w) /* (its value too, on any pane: past 80 only, a 481 px pane kept the value off it) */ container.scrollLeft = Math.max(0, x - Math.min(40, w / 4));
     });
   }
 
