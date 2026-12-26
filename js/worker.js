@@ -720,6 +720,7 @@ const FAN_MB_IN_PLACE = 500;
 let vWorker = null; // (kept between validations: a new one and its validator loaded each time cost 60 ms)
 let fetchGen = 0, fetchWhy = null;
 let abortGen = 0; // (a validation asked before a new load: not run on the document gone)
+let diffGen = 0; // (the same for a Diff)
 let validating = null; // (the running one's stop: a new load ends it)
 let notifyStop = false; // (the request asked to be told when it can be stopped)
 let validatedApart = false; // (the last validate() went to its own worker: its answer is sent when it comes, the queue goes on)
@@ -820,7 +821,8 @@ self.onmessage = (e) => {
   // that this worker is alive, and a new load cancelling a fetch)
   if (e.data.cmd === 'ping') { send({ id: e.data.id, pong: true }); return; }
   if (e.data.cmd === 'abortFetch') { fetchGen++; fetchWhy = e.data.why; if (fetching) { fetching.why = e.data.why; fetching.abort(); } return; }
-  if (e.data.cmd === 'abortValidate') { abortGen++; if (validating) validating(e.data.why); return; } // (why: Stop pressed -- else a new document)
+  if (e.data.cmd === 'abortValidate') { abortGen++; if (!e.data.why) diffGen++; if (validating) validating(e.data.why); return; } // (why: Stop pressed -- else a new document)
+  if (e.data.cmd === 'diff') e.data.dg = diffGen; // (a Diff running: a new load ends it at its next step -- 90 MB held the file opened over it 14 s)
   if (e.data.cmd === 'load') e.data.fg = fetchGen; // (one not yet begun -- behind this worker's own start -- stopped too: Stop did nothing, the address was fetched after it)
   if (e.data.cmd === 'validate') e.data.ag = abortGen; // (a validation running: a new load ends it, not waits it out)
   // (New: the document let go -- a 100 MB one stayed held, 300 MB, until the
@@ -1195,7 +1197,10 @@ const handle = async (e) => {
       // capped at 1000 by its parse, so the second is named, as the slow path names it)
       const tooDeep = (v) => { const st = [[v, 1]]; while (st.length) { const [x, d] = st.pop(); if (d > 1000) return true; if (x && typeof x === 'object') for (const y of Array.isArray(x) ? x : Object.values(x)) if (y && typeof y === 'object') st.push([y, d + 1]); } return false; };
       if (otherOk && tooDeep(otherPlain)) { /* (one that failed already: its parser's message, with its line, stands) */ send({ id, changes: [], more: false, positional: false, otherOk: false, otherWhy: 'nesting deeper than 1000 levels', otherDup: null, otherDupUnnamed: false, otherGuess: false }); return; }
-      const all = diff(plainDoc(true), otherPlain);
+      // (a moment for the messages waiting: another document asked for meanwhile, this one's Diff is not gone on with)
+      const goOn = async () => { await new Promise((r) => { setTimeout(r, 0); }); if (e.data.dg !== diffGen) throw new Error('the diff was stopped — another document'); };
+      await goOn(); const mine = plainDoc(true); await goOn();
+      const all = diff(mine, otherPlain);
       const changes = all.map((c) => ({
         kind: c.kind, path: c.path, parts: c.kind === 'added' ? [...lastOfDoc(c.parts.slice(0, -1)), ...c.parts.slice(-1)] : lastOfDoc(c.parts), // (this document's node, or an added one's parent: a repeated key's last)
         ...('old' in c && 'new' in c ? (([o, n]) => ({ old: o, new: n }))(diffPreviewPair(c.old, c.new)) : 'old' in c ? { old: diffPreview(c.old) } : 'new' in c ? { new: diffPreview(c.new) } : {}),

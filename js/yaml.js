@@ -133,8 +133,8 @@ function aliasesPast(Y, text, maxLen) {
     while (open.length) { const o = open[open.length - 1]; if (o.ls === ls || col > o.col || (col === o.col && dash && !o.dash)) break; close(open.pop()); }
     if (m[1] === '&') {
       // (a scalar's, a key's: one node -- 60,000 of them on a line, each open to its first use, were guessed at any size)
-      let e = ALIAS_TOKEN.lastIndex; while (text.charCodeAt(e) === 32) e++;
-      if (e < text.length && !'[{!#\n'.includes(text[e])) { named.delete(m[2]); size.set(m[2], 1); continue; }
+      let e = ALIAS_TOKEN.lastIndex; while (text.charCodeAt(e) === 32 || text.charCodeAt(e) === 9) e++;
+      if (e < text.length && !'[{!#\r\n'.includes(text[e])) { named.delete(m[2]); size.set(m[2], 1); continue; }
       const o = { name: m[2], ls, col, dash, w }; open.push(o); named.set(m[2], o); continue;
     }
     // (one still open by this guess: it ended before its first use)

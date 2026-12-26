@@ -422,6 +422,12 @@ export async function createEditor(container, opts = {}) {
   // (the text did not go in: filling stays on -- the page's own copy is the document, Download gives it whole -- and
   // what the view holds takes no typing, which would be lost; the next setText that goes in clears both)
   let bad = false;
+  // (land(doc): what is left of a fill once its text is split -- run by it, or at once by finish(). True once run)
+  let finishing = null;
+  const landing = (text, land) => {
+    const f = { landed: false, land(doc) { if (f.landed) return; f.landed = true; if (finishing === f) finishing = null; land(doc); }, now() { f.land(Text.of(text.split(/\r\n?|\n/))); } };
+    return (finishing = f);
+  };
   const broke = () => { bad = true; try { lock(true); } catch { /* (it holds nothing to lock) */ } held = null; }; // (typing refused, not kept for later)
   return {
     isEditor: true,
@@ -442,6 +448,7 @@ export async function createEditor(container, opts = {}) {
       // goes in as the editor's state (the shown lines' tree, appended to)
       const cut = !undoable && text.length >= SLICE_MIN && !text.includes('\r') ? text.indexOf('\n', FIRST_CHARS) : -1;
       if (undoable) lock(true);
+      const fill = landing(text, land);
       let head = null;
       if (cut > 0) {
         head = Text.of(text.slice(0, cut).split('\n'));
@@ -450,9 +457,12 @@ export async function createEditor(container, opts = {}) {
       }
       // (a throw while it is split -- out of memory: filling stays on, so the page reads its own whole
       // text, not the part shown -- set off, Download saved the first 64 KB; the page says it)
-      let doc; try { doc = head ? await restOf(head, text, cut + 1, () => my === gen) : await toText(text, () => my === gen); } catch (err) { if (my === gen) broke(); throw err; }
-      if (my !== gen) return false;
+      let doc; try { doc = head ? await restOf(head, text, cut + 1, () => my === gen && !fill.landed) : await toText(text, () => my === gen && !fill.landed); } catch (err) { if (my === gen && !fill.landed) broke(); throw err; }
+      if (my !== gen || fill.landed) return fill.landed;
       mark('jp:edit-fill-split');
+      fill.land(doc);
+      return true;
+      function land(doc) {
       try {
         // (the same text: no step at all -- a Format of a formatted text took an Undo to pass, and its Redo away)
         if (undoable && doc.length === view.state.doc.length && doc.eq(view.state.doc)) { /* unchanged */ }
@@ -469,7 +479,7 @@ export async function createEditor(container, opts = {}) {
       if (wantDiags) { applyDiags(wantDiags); wantDiags = null; }
       if (wantSel) { applySel(wantSel); wantSel = null; }
       typeHeld(ops);
-      return true;
+      }
     },
     // [from, to) of the text replaced by insert, as one step Undo takes back
     // (Format of a mostly formatted text: only what it changed goes in).
@@ -478,8 +488,12 @@ export async function createEditor(container, opts = {}) {
     async replaceRange(from, to, insert) {
       const my = ++gen;
       suppress = true; filling = true; pending = null; lock(true);
-      let doc; try { doc = await toText(insert, () => my === gen); } catch (err) { if (my === gen) broke(); throw err; }
-      if (my !== gen) return false;
+      const fill = landing(insert, land);
+      let doc; try { doc = await toText(insert, () => my === gen && !fill.landed); } catch (err) { if (my === gen && !fill.landed) broke(); throw err; }
+      if (my !== gen || fill.landed) return fill.landed;
+      fill.land(doc);
+      return true;
+      function land(doc) {
       // its own Undo step: a change with no user event joins the typing before it
       try { if (to - from === doc.length && view.state.doc.sliceString(from, to) === doc.toString()) { /* (the same text: no step) */ } else { const st = view.state, selection = caretAfter(from, to, insert); if (st.doc.length > BIG_STEP || doc.length > BIG_STEP) bigStep(st.doc.replace(from, to, doc), selection); else formatStep({ from, to, insert: doc }, selection); } }
       catch (err) { broke(); throw err; }
@@ -489,13 +503,16 @@ export async function createEditor(container, opts = {}) {
       if (wantDiags) { applyDiags(wantDiags); wantDiags = null; }
       if (wantSel) { applySel(wantSel); wantSel = null; }
       typeHeld(ops);
-      return true;
+      }
     },
     getText() { return view.state.doc.toString(); },
     // true until the first setText, and while one is still splitting: the editor does not yet hold
     // the text the caller handed over, so the caller's copy is the document
     isFilling() { return filling; },
-    holdsKeys() { return !!(held && held.length); }, // (typed while a Format's text goes in: put in after it)
+    // (keys typed while a Format's text goes in wait for it: finish() puts the text in now, and them after it -- the page
+    // reads the document whole as it leaves it, by New, another file, Back or Done. A split under way counts for nothing)
+    holdsKeys() { return !!(held && held.length); },
+    finish() { if (held && held.length && finishing) finishing.now(); },
     hasChanges() { return !!pending; },
     get composing() { return !!view.composing; }, // (an IME composition under way: its text not yet typed)
     length() { return view.state.doc.length; },
@@ -543,7 +560,7 @@ export async function createEditor(container, opts = {}) {
     redo() { return redoAll(view); },
     focus() { view.focus(); },
     clear() { this.setText(''); },
-    destroy() { gen++; if (resizeObs) resizeObs.disconnect(); view.destroy(); },
+    destroy() { gen++; finishing = null; if (resizeObs) resizeObs.disconnect(); view.destroy(); },
   };
 
   // text -> CodeMirror Text. Small texts, and any with '\r' (CodeMirror's own

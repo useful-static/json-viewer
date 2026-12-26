@@ -11,6 +11,12 @@ test('a YAML alias bomb is refused at once', () => {
   assert.throws(() => yamlDocument(Y, bomb(9, 9), 100 * 1048576, {}), /too large/);
   assert.ok(performance.now() - t0 < 1000);
 });
+test('... with any line end, a tab after the anchor, anchors over blocks', () => {
+  for (const e of ['\n', '\r\n', '\r']) for (const tab of ['', '\t']) {
+    let t = `a0: &a0${tab}${e}  - lol${e}`; for (let i = 0; i < 9; i++) t += `a${i + 1}: &a${i + 1}${tab}${e}` + `  - *a${i}${e}`.repeat(9);
+    const t0 = performance.now(); assert.throws(() => yamlDocument(Y, t, 100 * 1048576, {}), /too large/); assert.ok(performance.now() - t0 < 1000);
+  }
+});
 test('aliases that fit are read as before', () => {
   const r = yamlDocument(Y, bomb(3, 4), 100 * 1048576, {}); assert.ok(r);
   let t = 'base: &b {x: 1, y: [1, 2, 3]}\nlist:\n'; for (let i = 0; i < 5000; i++) t += '  - *b\n';

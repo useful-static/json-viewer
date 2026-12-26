@@ -204,7 +204,7 @@ async function flushOnce() {
   let wholeLen = null;
   const delta = code.takeChanges();
   if (!delta) { if ($('insightbody').classList.contains('insight-stale')) insightFollows(); return; } // (nothing changed after all: the mark put at the key taken off -- only then: every JSONPath run re-read the panel)
-  editsSent++;
+  editsSent++; sentNow = delta.changes; for (const l of copyLogs) l.push(delta.changes);
   const gen = newGen;
   mark('jp:reparse-start');
   let res;
@@ -225,7 +225,7 @@ async function flushOnce() {
       // sent again after it, they were applied twice)
       // (Done pressed since, or Edit again: the text held has this edit in it -- let go here, the worker never had it,
       // and the Format waiting on it wrote the text from before it over the typing)
-      if (code.isEditor) code.takeChanges();
+      if (code.isEditor) { const more = code.takeChanges(); if (more) for (const l of copyLogs) l.push(more.changes); }
       const held = currentText(), whole = code.isEditor ? toLF(held) : held;
       count('reparseFull'); wholeLen = whole.length; res = await reparse(whole);
     }
@@ -303,6 +303,8 @@ let docSeq = 0, origSeq = 0, shelfOrigSeq = -1; // (a load's text, numbered: the
 let keptIn = new Kept(), shelfIds = null, pasteTyped = false;
 const isKept = (ids) => ids.some((id) => id === null || !shelfIds || shelfIds.has(id));
 const keepOnShelf = (k, text, id) => { k.add(text, id); if (shelfIds) shelfIds.add(id); };
+// (keys waiting for a Format's text to go in: both in now, the document about to be left -- they were lost, unsaid)
+function finishFill() { if (code && code.finish) { try { code.finish(); } catch (err) { editorFailed(err); } } }
 function currentText() { return code && code.isEditor && !code.isFilling() ? code.getText() : state.text; }
 // (a tap in the code answered after another choice -- a tree row, another tap: the later one stands)
 // (numbered when made, not when answered: a Search result picked, then a tap -- the result's answer came first, and the
@@ -417,8 +419,7 @@ async function toggleEdit(ev) {
     // leaving: the editor's text becomes the loaded text now; unsent edits
     // re-parse from it in the background (the switch does not wait)
     clearTimeout(editTimer);
-    // (keys typed while a Format's text goes in: Done after them -- they were dropped, unsaid)
-    for (const ed = code; ed.holdsKeys && ed.holdsKeys();) { await new Promise((r) => { setTimeout(r, 30); }); if (code !== ed || !state.editMode) return; }
+    finishFill();
     const top = code.topOffset ? code.topOffset() : 0; // (where the editor was: Done after typing, or with the selected node deleted, went to line 1)
     const caret = code.cursorOffset ? code.cursorOffset() : 0;
     const unsent = code.takeChanges();
@@ -1014,6 +1015,7 @@ const heldDropped = new Set(); // (entries let go by the total: Back to one says
 let droppedSay = null; // (said after a Back or Forward has loaded: the load's "fetching…" stood over it at once)
 function keepShown(keep = null) { // keep: the entry a Back or Forward goes to -- never the one let go
   flushView();
+  finishFill();
   if (!shownEntry || !docOpen()) return; // (comments alone, or emptied, too: New then Back lost the notes typed over a document)
   const text = String(asLoaded(currentText() ?? '')); // (its line ends as it came: Back gave its \n copy)
   entryDocs.delete(shownEntry);
@@ -1759,6 +1761,16 @@ const isNodeSelection = (sel) => {
 // (a: at the path now, b: at it before the edits. By its kind, length and value as shown; or it starts where it did and
 // has grown by what the document has -- the edit was inside it)
 const sameNode = (a, b, grown) => a.type === b.type && ((a.end - a.start === b.end - b.start && a.preview === b.preview) || (grown !== 0 && a.start === b.start && (a.end - a.start) - (b.end - b.start) === grown));
+// (or every edit since the press was inside it, and the node now fills just that room: the text before and after it is as it
+// was, so what is there is what replaced it -- 100 made 777, then Ctrl+C and Down at once, was "nothing copied".
+// copyLogs: the edits sent while a Copy waits, one list each; sentNow: the last ones sent)
+const copyLogs = new Set(); let sentNow = null;
+function filledSame(log, a, b, len0) {
+  if (!log || !log.length) return false;
+  let end = b.end, len = len0;
+  for (const changes of log) { let grew = 0; for (const [from, to, ins] of changes) { if (from < b.start || to > end) return false; grew += ins.length - (to - from); } end += grew; len += grew; }
+  return a.start === b.start && a.end === end && state.len === len;
+}
 function copyNode() {
   const d0 = state.selectedDesc;
   if (!d0) return false;
@@ -1766,6 +1778,8 @@ function copyNode() {
   if (!loading && !flushing && !formatRun && !followP && !descAsked && !(code && code.isEditor && (code.hasChanges() || code.isFilling()))) { copyNodeAt(d0); return true; }
   let parts = state.selectedParts || []; const pick = picks, len0 = state.len; // (the node of this press: an arrow key at once after it copied the next one. While nothing else is chosen, an edit that moves it takes the selection with it)
   const seq = copySeq; // (another copy asked meanwhile -- the path's button: that one stays on the clipboard)
+  const log = loading || formatRun || followP || descAsked ? null : flushing && sentNow ? [sentNow] : []; // (null: d0's place is of a text already gone)
+  if (log) copyLogs.add(log);
   (async () => {
     for (let i = 0; loading && i < 100; i++) await new Promise((r) => { setTimeout(r, 50); }); // (an Undo of a Repair, read-only: a load)
     if (loading) { tell(WAIT_LOAD); return; }
@@ -1779,8 +1793,8 @@ function copyNode() {
       if (!(code && code.isEditor && code.hasChanges())) break; // (typed since: again)
     }
     if (seq !== copySeq) return;
-    if (loc && pick !== picks && !sameNode(loc.desc, d0, state.len - len0)) tell('nothing copied — an edit was moving the selected node; press it again'); else if (loc) copyNodeAt(loc.desc, parts); else tell('nothing copied — the selected node is no longer in the document');
-  })().catch(() => { if (state.selectedDesc === d0 && !(code && code.isEditor)) copyNodeAt(d0); else tell('nothing copied — the document could not be read'); }); // (the worker gone: read-only, the text has not changed)
+    if (loc && pick !== picks && !sameNode(loc.desc, d0, state.len - len0) && !filledSame(log, loc.desc, d0, len0)) tell('nothing copied — an edit was moving the selected node; press it again'); else if (loc) copyNodeAt(loc.desc, parts); else tell('nothing copied — the selected node is no longer in the document');
+  })().catch(() => { if (state.selectedDesc === d0 && !(code && code.isEditor)) copyNodeAt(d0); else tell('nothing copied — the document could not be read'); }).finally(() => copyLogs.delete(log)); // (the worker gone: read-only, the text has not changed)
   return true;
 }
 function copyNodeAt(d, parts = state.selectedParts) {
@@ -1985,6 +1999,7 @@ function unsaved() {
   return docUnsaved();
 }
 function docUnsaved() {
+  if (code && code.holdsKeys && code.holdsKeys()) return true;
   const t = currentText();
   return !!t && !isKept(keptIn.where(t));
 }
@@ -2095,7 +2110,7 @@ async function doExportYaml() {
   await flushEdits(); // export the text as typed
   if (noValue()) return;
   if (state.hasError && !yamlInfOnly()) { tell('fix the problems listed before exporting'); return; } // (a YAML .inf: exported as null, said with the notes)
-  let res;
+  let res; const fname = asExt(state.kind === 'yaml' ? 'json' : 'yaml'); // (at the press: New while it is written, and it was "document")
   if (state.kind === 'yaml') {
     try { res = await work('writing JSON…', 'json', { notes: true }); } catch (err) { tell(err.message); return; }
     // (said as it is saved: three documents became one array, comments and the Problems' warnings -- an unresolved tag, a "<<" kept as a key -- silent before)
@@ -2107,7 +2122,7 @@ async function doExportYaml() {
     if (state.hasError) notes.push('.inf and .nan are written as null (JSON has no infinity or NaN)'); // (exported now, not refused: said)
     const warns = (state.errors || []).filter((e) => e.severity === 'warning').length;
     if (warns) notes.push(warns === 1 ? 'a warning in Problems applies to it' : `${warns.toLocaleString('en-US')} warnings in Problems apply to it`);
-    saveAs(res.text, 'application/json', asExt('json'), notes.length ? `saved as ${asExt('json')} — ${notes.join('; ')}` : undefined, 8000); // (one message: "saved as x.json — saved as x.json — …")
+    saveAs(res.text, 'application/json', fname, notes.length ? `saved as ${fname} — ${notes.join('; ')}` : undefined, 8000); // (one message: "saved as x.json — saved as x.json — …")
     document.documentElement.dataset.jsonOut = res.text.length <= 1 << 16 ? res.text : ''; // for the tests (a 100 MB one stayed held on <html>)
     return;
   }
@@ -2120,7 +2135,7 @@ async function doExportYaml() {
   else if (state.depth >= 500) notes.push(`nested ${state.depth.toLocaleString('en-US')} levels deep — some YAML readers, PyYAML among them, stop near 500 levels`);
   // (written as they are: YAML readers refuse a repeated key)
   if ((state.errors || []).some((e) => /^duplicate key/.test(e.message))) notes.push('the document repeats keys — the YAML keeps each key’s last member, as JSON reads it; the earlier ones are left out');
-  saveAs(res.text, 'application/yaml', asExt('yaml'), notes.length ? `saved as ${asExt('yaml')} — ${notes.join('; ')}` : undefined, 8000);
+  saveAs(res.text, 'application/yaml', fname, notes.length ? `saved as ${fname} — ${notes.join('; ')}` : undefined, 8000);
   document.documentElement.dataset.yamlOut = res.text.length <= 1 << 16 ? res.text : ''; // for the tests (a 100 MB one stayed held on <html>)
 }
 async function doShare() {
@@ -2627,6 +2642,9 @@ async function doCSV() {
   await flushEdits(); // (the worker writes its copy)
   if (noValue()) return;
   if (state.hasError && !yamlValuesOnly()) { tell('fix the problems listed before exporting'); return; } // (a recovered tree: keys made up, members lost; a YAML .inf read as the table and jq read it: said)
+  // (named at the press: New while a large one was written, and it was saved as "document.csv")
+  // (the name saved and the name said: data.csv.json saved data.csv, said data.csv.csv; data..json.json no "data..csv")
+  const csvName = (docBase().replace(/\.(?:json|ya?ml|csv)$/i, '').replace(/[.\s]+$/, '') || 'document') + '.csv';
   let r;
   try { r = await work('writing CSV…', 'csv', { parts: state.tableView ? tableArr(state.selectedParts || []) : nearestArray(state.selectedParts) }); } catch (err) { tell(err.message); return; }
   // ([{}, {}]: no column -- blank lines, read back as no rows)
@@ -2634,8 +2652,6 @@ async function doCSV() {
   if (/^[^\n]*\n?$/.test(r.text)) { tell('nothing to export as CSV: the array is empty'); return; } // (a header alone: [] gave a file of "value")
   // (a BOM: Excel reads UTF-8 without one as its own code page -- Ünïcödé as
   // mojibake; and "ID" first read as SYLK. json.place drops it on import)
-  // (the name saved and the name said: data.csv.json saved data.csv, said data.csv.csv; data..json.json no "data..csv")
-  const csvName = (docBase().replace(/\.(?:json|ya?ml|csv)$/i, '').replace(/[.\s]+$/, '') || 'document') + '.csv';
   const defusedNote = r.defused ? `saved as ${csvName} — ${r.defused.toLocaleString('en-US')} cell${r.defused === 1 ? '' : 's'} starting with = + - @, a tab or a carriage return ${r.defused === 1 ? 'has' : 'have'} a ' put first, so a spreadsheet does not run ${r.defused === 1 ? 'it' : 'them'} as a formula` : undefined;
   // (a repeated key -- a warning, no error -- said as YAML's export says it: {"a":1,"a":2} wrote a=2, unsaid)
   const dupNote = !state.hasError && r.dups ? `${defusedNote || `saved as ${csvName}`} — ${r.dups === 1 ? 'a row repeats a key' : `${r.dups.toLocaleString('en-US')} rows repeat keys`}: its column has the key’s last member, as JSON reads it; the earlier ones are left out` : null;
@@ -3390,8 +3406,7 @@ function fmtBytes(n) { return n < 1024 ? n.toLocaleString('en-US') + ' B' : n < 
 document.addEventListener('mousedown', (e) => { const dlg = [...document.querySelectorAll('body > .dialog')].find((d) => !d.hidden); if (dlg && !dlg.contains(e.target) && !(e.target.closest && e.target.closest('.dialog'))) e.preventDefault(); }, true);
 $('open').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', (e) => { picked = true; openFile(e.target.files[0]); e.target.value = ''; });
-// (keys typed while a Format's text goes in: New after them, as Done -- they were dropped, unsaid, from what Back brings too)
-$('new').addEventListener('click', async () => { for (const ed = code; ed && ed.holdsKeys && ed.holdsKeys();) { await new Promise((r) => { setTimeout(r, 30); }); if (code !== ed) return; } newDoc(); if (!$('empty').hidden) { $('emptyopen').focus(); announce('new document — open, paste or drop one'); } }); // (said: focus on Open alone did not say the document was gone) // (focus on the start page, not the body -- its Open button: in the paste box, a Ctrl+V went into the box, not opened)
+$('new').addEventListener('click', () => { newDoc(); if (!$('empty').hidden) { $('emptyopen').focus(); announce('new document — open, paste or drop one'); } }); // (said: focus on Open alone did not say the document was gone) // (focus on the start page, not the body -- its Open button: in the paste box, a Ctrl+V went into the box, not opened)
 $('format').addEventListener('click', () => { if (loading || haveDoc()) doFormat(false); }); // (loading: doFormat says to wait) // (no document: said, as Download says it -- it did nothing)
 function doMinify() {
   if (state.kind === 'yaml' && !loading) tell('Minify is for JSON documents — export this one as JSON first'); // (a YAML document: nothing happened, unsaid)
