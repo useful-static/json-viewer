@@ -139,5 +139,9 @@ test('secretHints: shapes and token-like values named; names alone, labels and s
   assert.deepEqual(secretHints('{"k":"AKIAIOSFODNN7EXAMPLE"}'), ['an AWS access key']);
   assert.deepEqual(secretHints('{"db":"postgres://admin:hunter2@192.0.2.5/db"}'), ['a password in a URL']);
   for (const t of ['{"dependencies":{"cookie":"^0.5.0"}}', '{"properties":{"password":{"type":"string"}}}', '{"password":"Password"}', 'a: |\n  password: must be 8 chars\n', '{"token_url":"https://example.com/oauth2/token1234"}']) assert.deepEqual(secretHints(t), [], t);
-  const t0 = Date.now(); secretHints('a: |\n  ' + '-'.repeat(200000) + 'x\n'); assert.ok(Date.now() - t0 < 500);
+  for (const t of ['"jwt_eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc"', '"%3DeyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc"', 'x eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0.']) assert.deepEqual(secretHints(t), ['a JWT'], t);
+  for (const t of ['hockeyJersey12345.eyJunkFood12345.v2', 'song.heyJude_remastered.eyJudeLyricsText.txt', 'version.eyJ1']) assert.deepEqual(secretHints(t), [], t);
+  for (const k of ['basicAuth', 'oauth', 'homepage_token', 'tokenizer_secret']) assert.equal(secretHints(JSON.stringify({ [k]: 'Zx9kQ2mP8vL4nR7tAb' })).length, 1, k);
+  for (const k of ['authDomain', 'prevPageToken', 'page_token', 'tokenizer_config', 'isAuth', 'max_tokens']) assert.deepEqual(secretHints(JSON.stringify({ [k]: 'Zx9kQ2mP8vL4nR7tAb' })), [], k);
+  const t0 = Date.now(); secretHints('a: |\n  ' + '-'.repeat(200000) + 'x\n'); secretHints(('eyJ'.repeat(341) + '.eyJhIjoxfQ').repeat(2000)); assert.ok(Date.now() - t0 < 1000);
   });

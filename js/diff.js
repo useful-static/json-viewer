@@ -12,7 +12,8 @@ const PREVIEW = 60;
 // (past cap: the first cap, and out.truncated -- there are more)
 export function diff(a, b, cap = CAP) {
   const out = [];
-  walk(a, b, [], out, cap + 1);
+  costAligned = new Map();
+  try { walk(a, b, [], out, cap + 1); } finally { costAligned = null; }
   if (out.length > cap) { const pos = out.positional; out.length = cap; out.truncated = true; if (pos) out.positional = true; }
   return out;
 }
@@ -108,6 +109,15 @@ export function diffPreviewPair(a, b) {
 // again: nested arrays 10 deep took 60 s where 0.15; by position from the first, an inner array with one item put in
 // at its start cost all of its items, and ['U',A] against ['V','U',[0,...A]] said 304 changes for 3)
 let flat = 0;
+// (alignments made inside a cost walk, by the pair: one there depends on its two arrays alone --
+// its own pairs weighed by position, a level further in -- and the next level's walk asks again)
+let costAligned = null;
+function alignKept(a, b, out) {
+  let m = costAligned.get(a); if (!m) costAligned.set(a, m = new Map());
+  let r = m.get(b); if (!r) { const o = []; r = { pairs: align(a, b, o), pos: !!o.positional }; m.set(b, r); }
+  if (r.pos) out.positional = true;
+  return r.pairs;
+}
 const byPosition = (n, m) => { const r = []; for (let k = 0; k < Math.max(n, m); k++) r.push(k < n && k < m ? [k, k] : k < n ? [k, -1] : [-1, k]); return r; };
 function walk(a, b, parts, out, cap) {
   if (out.length >= cap) return;
@@ -132,19 +142,16 @@ function walk(a, b, parts, out, cap) {
     // changes, every item after it "changed". Between two matched items the
     // rest pair up by position -- a changed item walked into, its own change
     // said -- and the extra ones are added or removed)
-    const pairs = flat > 1 ? byPosition(a.length, b.length) : align(a, b, out);
-    // (a cost walk: this array aligned, those in its items by position, as said above -- the walk
-    // went on at the same depth, aligning every array under it: two-item arrays 400 deep, 14.7 s)
-    const deeper = flat === 1; if (deeper) flat++;
-    try {
-      for (const [i, j] of pairs) {
-        if (j < 0) { parts.push({ index: i }); push(out, flat ? 0 : { parts: parts.slice(), kind: 'removed', old: a[i] }, cap); }
-        else if (i < 0) { parts.push({ index: j }); push(out, flat ? 0 : { parts: parts.slice(), kind: 'added', new: b[j] }, cap); }
-        else { parts.push({ index: i }); walk(a[i], b[j], parts, out, cap); }
-        parts.pop();
-        if (out.length >= cap) return;
-      }
-    } finally { if (deeper) flat--; }
+    // (in a cost walk, an alignment kept for the diff: each level's walk aligned every array
+    // under it again -- two-item arrays 400 deep, 14.7 s; by position below the first level
+    // instead, a front insert two levels down cost all its items: 52 changes for 2)
+    for (const [i, j] of flat > 1 ? byPosition(a.length, b.length) : flat === 1 && costAligned ? alignKept(a, b, out) : align(a, b, out)) {
+      if (j < 0) { parts.push({ index: i }); push(out, flat ? 0 : { parts: parts.slice(), kind: 'removed', old: a[i] }, cap); }
+      else if (i < 0) { parts.push({ index: j }); push(out, flat ? 0 : { parts: parts.slice(), kind: 'added', new: b[j] }, cap); }
+      else { parts.push({ index: i }); walk(a[i], b[j], parts, out, cap); }
+      parts.pop();
+      if (out.length >= cap) return;
+    }
   } else if (!deepEqual(a, b)) {
     push(out, flat ? 0 : { parts: parts.slice(), kind: 'changed', old: a, new: b }, cap);
   }

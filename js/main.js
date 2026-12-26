@@ -2565,7 +2565,8 @@ function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden
 // reordered): named by code point and place, as a key's are
 const QUERY_HIDDEN = hiddenRe('g');
 function queryHiddenLi(q) {
-  const at = []; for (const m of q.matchAll(QUERY_HIDDEN)) { if (at.length < 3) at.push(`U+${m[0].codePointAt(0).toString(16).toUpperCase().padStart(4, '0')} at ${m.index + 1}`); else { at.push('…'); break; } }
+  // (its place by character, in the box as typed: an emoji before it counted 2, the spaces before it trimmed)
+  const at = []; for (const m of q.matchAll(QUERY_HIDDEN)) { if (at.length < 3) at.push(`U+${m[0].codePointAt(0).toString(16).toUpperCase().padStart(4, '0')} at ${[...q.slice(0, m.index)].length + 1}`); else { at.push('…'); break; } }
   return at.length ? fineLi(`the query holds a character not seen: ${at.join(', ')}`) : null;
 }
 async function runJsonPath() {
@@ -2581,12 +2582,12 @@ async function runJsonPath() {
   // (a broken document's tree is a guess: "$.b = null" was invented, a comment read as a key -- refused, as Diff does)
   if (state.hasError && !yamlValuesOnly()) { box.append(errLi(queryGuess())); return; } /* (the alert says it: announced too, twice) */ // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
   const gen = loadGen; // (another document since -- New, a paste -- its answer dropped)
-  let r; try { r = await work('querying…', 'jsonpath', { expr }); } catch (err) { if (my === transformSeq && gen === loadGen) { const li = errLi(err.message); box.append(li); markInvalid($('jpathinput'), li); } return; }
+  let r; try { r = await work('querying…', 'jsonpath', { expr }); } catch (err) { if (my === transformSeq && gen === loadGen) { const li = errLi(err.message); box.append(li); markInvalid($('jpathinput'), li); const h = queryHiddenLi($('jpathinput').value); if (h) box.append(h); } return; } /* (an error at an unseen character: named too) */
   if (my !== transformSeq || gen !== loadGen) return;
   box.replaceChildren();
   box.append(fineLi(r.more ? `more than ${r.total.toLocaleString('en-US')} matches (the first ${Math.min(200, r.total)} shown)` : `${r.total.toLocaleString('en-US')} match${r.total === 1 ? '' : 'es'}${r.total > 200 ? ' (the first 200 shown)' : ''}`));
   announce(box.lastChild.textContent);
-  { const h = queryHiddenLi(expr); if (h) box.append(h); }
+  { const h = queryHiddenLi($('jpathinput').value); if (h) box.append(h); }
   if (state.hasError) box.append(fineLi(YAML_GUESS));
   // (as jq's result says it: {"a":1,"a":2} $.a gave the 2 alone, unsaid)
   if ((state.errors || []).some((e) => /^duplicate key/.test(e.message))) box.append(fineLi('the document repeats keys — a name selects the last member of its key'));

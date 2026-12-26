@@ -256,22 +256,30 @@ export function readShareFragment(hash) {
 // space, letters and digits. Key names alone said "cookie" for a
 // package.json dependency and "password" for an OpenAPI property or a
 // form's label. Every pattern bounded: one line of 40,000 "-" took 2 s.
-// ("auth" whole only -- author_id, authDomain, authority were named; a page token and a tokenizer are no secrets)
-const SECRET_KEY = /pass(?:word|wd)|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|credential|authorization|(?:^|[_.-])auth(?:[_.-]?(?:token|key))?(?:$|[_.-])|auth(?:Token|Key)\b/i;
-const NOT_SECRET_KEY = /(?:^|[_-]|next)page[_-]?token$|^tokeni[sz]er$/i; // (whole: tokenizer_secret, homepage_token are)
-// (camelCase and whole: basicAuth, proxyAuth, authHeader, OAuth -- the word, not author or authority)
-const AUTH_KEY = /[a-z0-9]Auth(?:$|[A-Z_.-])|^auth(?:Header|Secret)$/; // (basicAuth, proxyAuth, bearerAuth; not authDomain)
-const AUTH_WORD = /^o?auth$/i;
+// A key that names a secret: a strong word (password, secret, an API, access or private key,
+// a credential) always; "token" or "auth" only where they are not a page token, a tokenizer, a
+// count or a flag -- prevPageToken, tokenizer_config, max_tokens, isAuth were named
+const STRONG_KEY = /pass(?:word|wd)|secret|api[-_]?key|access[-_]?key|private[-_]?key|credential/i;
+const TOKEN_KEY = /token|authorization|(?:^|[_.-])auth(?:[_.-]?(?:token|key))?(?:$|[_.-])|auth(?:Token|Key)\b|^o?auth$/i;
+const AUTH_CAMEL = /[a-z0-9]Auth(?:$|[A-Z_.-])|^auth(?:Header|Secret)$/; // (basicAuth, proxyAuth, bearerAuth; not authDomain)
+const NOT_SECRET_KEY = /tokeni[sz]|tokens?[_-]?(?:count|type|limit|usage)|max[_-]?tokens|^(?:is|has|needs?|requires?|use|skip|no|with|enable|disable)[_-]?auth/i;
+const PAGE_TOKEN = /(?:^|[_-])[Pp]age[_-]?[Tt]oken|[a-z]Page[_-]?Token|(?:^|_)PAGE_TOKEN/; // (a page's token, not homepage_token's)
+const secretKey = (k) => STRONG_KEY.test(k) || ((TOKEN_KEY.test(k) || AUTH_CAMEL.test(k)) && !NOT_SECRET_KEY.test(k) && !PAGE_TOKEN.test(k));
 // (a JWT: found at ".eyJ", where its payload starts, then checked out from there -- "\beyJ" left
-// "xeyJ…", "%3DeyJ…", a "\neyJ…" in a JSON string unsaid; a pattern from every "eyJ" took 10 s on 10 MB of them)
+// "xeyJ…", "%3DeyJ…", a "\neyJ…" in a JSON string unsaid; a pattern from every "eyJ" took 10 s on
+// 10 MB of them. Header and payload each read as the start of a JSON object -- {"key": --
+// "hockeyJersey12345.eyJunkFood12345.v2" was one; a short or unsigned one is one too)
 const W = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 45;
+const jsonStart = (seg) => { try { const s = seg.slice(0, 64).replace(/-/g, '+').replace(/_/g, '/'); const d = atob(s.slice(0, s.length - (s.length % 4))); return /^\{\s*"[^"]{1,40}"\s*:/.test(d); } catch { return false; } };
 function hasJwt(t) {
   for (let i = t.indexOf('.eyJ'); i >= 0; i = t.indexOf('.eyJ', i + 1)) {
-    let s = i; while (s > 0 && i - s < 256 && W(t.charCodeAt(s - 1))) s--;
-    const h = t.slice(s, i).indexOf('eyJ'); if (h < 0 || i - (s + h) < 11) continue;
-    let e = i + 1; while (e < t.length && e - i < 4096 && W(t.charCodeAt(e))) e++;
-    if (e - i - 1 < 11 || t[e] !== '.' || !W(t.charCodeAt(e + 1) || 0)) continue;
-    return true;
+    let s = i; while (s > 0 && i - s < 1024 && W(t.charCodeAt(s - 1))) s--;
+    let e = i + 1; while (e < t.length && e - i < 8192 && W(t.charCodeAt(e))) e++;
+    const pay = t.slice(i + 1, e); if (pay.length < 8 || !jsonStart(pay)) continue;
+    if (e < t.length && t[e] !== '.' ) continue; // (header.payload. -- its signature may be empty)
+    const run = t.slice(s, i);
+    // (glued to anything -- jwt_eyJ… -- its decoding the test; the first 4 "eyJ" of the run tried, a run of them bounded)
+    for (let h = run.indexOf('eyJ'), n = 0; h >= 0 && n < 4; h = run.indexOf('eyJ', h + 1), n++) if (run.length - h >= 8 && jsonStart(run.slice(h))) return true;
   }
   return false;
 }
@@ -286,7 +294,7 @@ export function secretHints(t, max = 4) {
   for (const m of t.matchAll(re)) {
     if (found.length >= max) break;
     const key = m[1] || m[3], v = m[2] || m[4];
-    if ((SECRET_KEY.test(key) || AUTH_KEY.test(key) || AUTH_WORD.test(key)) && !NOT_SECRET_KEY.test(key) && /[A-Za-z]/.test(v) && /\d/.test(v) && !v.includes('://')) add(JSON.stringify(key.length > 40 ? key.slice(0, 40) + '…' : key));
+    if (secretKey(key) && /[A-Za-z]/.test(v) && /\d/.test(v) && !v.includes('://')) add(JSON.stringify(key.length > 40 ? key.slice(0, 40) + '…' : key));
   }
   return found;
 }
