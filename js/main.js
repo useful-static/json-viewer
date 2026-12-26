@@ -1193,7 +1193,7 @@ if ('launchQueue' in window) window.launchQueue.setConsumer(async (p) => { if (!
    if (p.files.length > 1) tell(`${p.files.length} files opened: ${f.name} shown (one at a time)`, 8000); openFile(f); }); // (the rest went unsaid)
 function openFile(file) {
   if (!file) return;
-  if (file.size > MAX_TEXT) { tell(tooLarge(file.size)); return; }
+  if (file.size > MAX_TEXT) { shareFail(`could not open ${plainName(file.name) || 'the file'}: ${tooLarge(file.size)}`); return; } // (on the card with no document open: an earlier file's failure stood there)
   const nm = file.name.replace(/\.gz$/i, ''); // (x.json.gz: unpacked in the worker, read as x.json)
   const yaml = isYamlName(nm) || /yaml/i.test(file.type);
   const csv = !yaml && (csvDelimiterOfName(nm) || /^text\/(csv|tab-separated-values)$/i.test(file.type));
@@ -2968,14 +2968,17 @@ async function refreshShelf() {
   // (named, with its count: focused after a delete, a reader heard all its rows as its name)
   box.setAttribute('aria-label', `Saved documents: ${items.length}`);
   // (the last one deleted, put back by Undo: a slip of × lost a document)
-  if (shelfUndos.length) {
-    const li = document.createElement('li'), u = document.createElement('button'), rec = shelfUndos[shelfUndos.length - 1];
-    u.textContent = `Undo delete of ${plainName(rec.name) || 'document'}`; u.dataset.id = 'undo';
+  // (and each that could not be put back, its own: told to delete another for room, that one's Undo hid it -- out of reach)
+  const last = shelfUndos[shelfUndos.length - 1];
+  for (const rec of shelfUndos.filter((r) => r === last || r.stuck).reverse()) {
+    const li = document.createElement('li'), u = document.createElement('button');
+    u.textContent = `Undo delete of ${plainName(rec.name) || 'document'}`; u.dataset.id = rec === last ? 'undo' : 'undo ' + rec.id;
     u.addEventListener('click', async () => {
-      if (shelfUndos[shelfUndos.length - 1] === rec) shelfUndos.pop();
+      const at = shelfUndos.indexOf(rec); if (at < 0) return; // (a second click while the first is under way)
+      shelfUndos.splice(at, 1);
       // (under its own id: another tab's Undo of the same delete writes the same record, not a second)
       // (saved again since, the same bytes under its name: not a second row)
-      try { const dup = await shelfSame(rec.name, rec.text, rec.kind || 'json', rec.bom, rec.id); if (dup.length) { shelfFocusId = dup[0]; tell(`${plainName(rec.name) || 'document'} is on the shelf already`); } else { shelfFocusId = await shelfSave(rec.name, rec.text, rec.kind || 'json', { bom: !!rec.bom, savedAt: rec.savedAt, id: rec.id }); tell(`put back ${plainName(rec.name) || 'document'}`); } } catch (err) { if (!shelfUndos.includes(rec)) shelfUndos.push(rec); tell(err && err.name === 'QuotaExceededError' ? `not put back: the browser’s storage for this site is full — free some room (delete another document), then Undo again` : `not put back: ${(err && err.message) || 'the browser refused it'} — Undo again to retry`); } // (not put back: kept to try again -- taken first, a full storage lost it, said as "shelf: ")
+      try { const dup = await shelfSame(rec.name, rec.text, rec.kind || 'json', rec.bom, rec.id); if (dup.length) { shelfFocusId = dup[0]; tell(`${plainName(rec.name) || 'document'} is on the shelf already`); } else { shelfFocusId = await shelfSave(rec.name, rec.text, rec.kind || 'json', { bom: !!rec.bom, savedAt: rec.savedAt, id: rec.id }); tell(`put back ${plainName(rec.name) || 'document'}`); } } catch (err) { rec.stuck = true; shelfUndos.splice(at, 0, rec); const nm = plainName(rec.name) || 'document'; tell(err && err.name === 'QuotaExceededError' ? `${nm} not put back: the browser’s storage for this site is full — free some room (delete another document), then Undo its delete again` : `${nm} not put back: ${(err && err.message) || 'the browser refused it'} — Undo again to retry`); } // (not put back: kept to try again -- taken first, a full storage lost it, said as "shelf: ")
       await refreshShelf();
     });
     li.append(u); box.append(li);
@@ -2995,7 +2998,7 @@ async function refreshShelf() {
       if (await openShelfEntry(it.id)) { $('shelfpanel').hidden = true; syncPressed(); $('tree').focus(); }
     });
     const del = document.createElement('button'); del.dataset.id = it.id; del.textContent = '×'; del.className = 'x'; del.setAttribute('aria-label', 'Delete ' + (plainName(it.name) || 'document'));
-    del.addEventListener('click', async () => { const sib = (el) => el && el.querySelector('button.shelf-open') && el.querySelector('button.shelf-open').dataset.id, nextId = sib(li.nextElementSibling) || '', prevId = sib(li.previousElementSibling) || ''; try { const rec = await shelfLoad(it.id).catch(() => null); await shelfDelete(it.id); const ok = rec && typeof rec.text === 'string'; let dropped = 0, big = false; if (ok) { shelfUndos.push(rec); let held = 0; for (const r of shelfUndos) held += r.text.length; while (shelfUndos.length > 1 && (shelfUndos.length > 20 || held > UNDO_CHARS)) { big = big || shelfUndos.length <= 20; held -= shelfUndos.shift().text.length; dropped++; } } tell(`deleted ${plainName(it.name) || 'document'} from the shelf${ok ? ' — Undo at the top of the list' : ''}${dropped ? ` (the oldest ${dropped === 1 ? 'delete' : dropped + ' deletes'} can no longer be undone: ${big ? 'too much to hold' : 'the last 20 are kept'})` : ''}`); /* (an Undo dropped was not said: a large document lost with no word) */ } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); const box = $('shelflist'); box.dataset.next = nextId; box.dataset.prev = prevId; /* (set after the list is redrawn: any other redraw clears them) */ if (box.querySelector('button')) { box.tabIndex = -1; box.focus(); } else $('shelfname').focus(); }); // (none left: the name field, not an empty list; the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
+    del.addEventListener('click', async () => { const sib = (el) => el && el.querySelector('button.shelf-open') && el.querySelector('button.shelf-open').dataset.id, nextId = sib(li.nextElementSibling) || '', prevId = sib(li.previousElementSibling) || ''; try { const rec = await shelfLoad(it.id).catch(() => null); await shelfDelete(it.id); const ok = rec && typeof rec.text === 'string'; let dropped = 0, big = false; if (ok) { shelfUndos.push(rec); let held = 0; for (const r of shelfUndos) held += r.text.length; while (shelfUndos.length > 1 && (shelfUndos.length > 20 || held > UNDO_CHARS)) { big = big || shelfUndos.length <= 20; held -= shelfUndos.splice(Math.max(0, shelfUndos.findIndex((r, i) => !r.stuck && i < shelfUndos.length - 1)), 1)[0].text.length; dropped++; } } tell(`deleted ${plainName(it.name) || 'document'} from the shelf${ok ? ' — Undo at the top of the list' : ''}${dropped ? ` (the oldest ${dropped === 1 ? 'delete' : dropped + ' deletes'} can no longer be undone: ${big ? 'too much to hold' : 'the last 20 are kept'})` : ''}`); /* (an Undo dropped was not said: a large document lost with no word) */ } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); const box = $('shelflist'); box.dataset.next = nextId; box.dataset.prev = prevId; /* (set after the list is redrawn: any other redraw clears them) */ if (box.querySelector('button')) { box.tabIndex = -1; box.focus(); } else $('shelfname').focus(); }); // (none left: the name field, not an empty list; the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
     li.append(load, del); box.append(li);
   }
 }

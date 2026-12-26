@@ -268,9 +268,16 @@ const PAGE_TOKEN = /(?:^|[_.-]|next|prev(?:ious)?|last|first|cur(?:rent)?)page[_
 // (a key that names a secret, not one that holds it: secretName, credentialId, secret_version, passwordPolicy -- a
 // Kubernetes secretName was warned of)
 // (as a word of the key's own: after a _ . -, or a capital after a small letter -- ANDROID was read as ending in "id";
-// and a key for one kept elsewhere, existingSecret, or for its scheme, password_hasher)
+// and a key for one kept elsewhere, existingSecret -- not existingPassword -- or for its scheme, password_hasher; ID, URL
+// in capitals too, accessKeyID, and the compounds written small, secretname)
 const NAME_WORDS = 'name|ref|id|version|url|uri|policy|path|file|arn|type|label|length|ttl|hint|field|prompt|algorithm|hasher|regex|pattern|format';
-const NAMES_SECRET = new RegExp(`(?:(?:^|[_.-])(?:${NAME_WORDS})|(?:^|[_.-])(?:${NAME_WORDS.toUpperCase()})|(?<=[a-z0-9])(?:${NAME_WORDS.split('|').map((w) => w[0].toUpperCase() + w.slice(1)).join('|')}))$|^existing`);
+const NAMES_SECRET = new RegExp(`(?:(?:^|[_.-])(?:${NAME_WORDS})|(?:^|[_.-]|(?<=[a-z0-9]))(?:${NAME_WORDS.toUpperCase()})|(?<=[a-z0-9])(?:${NAME_WORDS.split('|').map((w) => w[0].toUpperCase() + w.slice(1)).join('|')})|(?:secret|password|passwd|credentials?|key)(?:name|file|path|id|url|uri|ref|arn))s?$|^existing[\\w.-]*[sS]ecret`);
+// (a placeholder, whole or in parts -- ${DB_PASSWORD}, {{ .pw }}, <password>, %(pw)s, $DB_PASS_2 -- is no secret; a default
+// written in it is one: ${DB_PASSWORD:-Xk29dk3kd93k} is read as its default; nor is the bare word, a fixture's "password123")
+// (each character read one way only: a "_" the name's or the separator's hung on "$A_$A_…!")
+const PLACEHOLDER = /^(?:(?:\$\{[^{}]*\}|\$?\{\{[^{}]*\}\}|<[^<>]*>|%\([^()]*\)s)[-_.:\/@]*|\$[A-Z_][A-Z0-9_]*[-.:\/@]*)+$/;
+const WITH_DEFAULT = /^\$\{(?:\w+:-|[A-Z_][A-Z0-9_]*(?:-|:(?![?+=-])))(.*)\}$/;
+const BARE_WORD = /^(?:my|your|the)?[_-]?(?:password|passwd|secret)[_-]?\d{0,4}$/i;
 const secretKey = (k) => !NAMES_SECRET.test(k.replace(/[_.-]+$/, '')) && (STRONG_KEY.test(k) || ((TOKEN_KEY.test(k) || AUTH_CAMEL.test(k)) && !NOT_SECRET_KEY.test(k) && !PAGE_TOKEN.test(k)));
 // (a JWT: found at ".eyJ", where its payload starts, then checked out from there -- "\beyJ" left
 // "xeyJ…", "%3DeyJ…", a "\neyJ…" in a JSON string unsaid; a pattern from every "eyJ" took 10 s on
@@ -302,14 +309,15 @@ export function secretHints(t, max = 4) {
   if (/:\\?\/\\?\/[^/\s:@"'\\]{1,256}:[^/\s@"'\\]{1,256}@/.test(t)) add('a password in a URL');
   // (a value with its JSON escapes -- "Xk29dk3kd93kd\/k3k" was passed over; 8 characters where the key is a password's or a
   // secret's, as people's passwords are -- "S3cret!pw9" was; 16 where it is a token's or auth's)
-  const re = /"([A-Za-z0-9_.-]{1,64})"[ \t]*:[ \t]*"((?:[^"\\\s]|\\[^\s]){8,512})"|^[ \t]*(?:-[ \t]+)?([A-Za-z0-9_.-]{1,64})[ \t]*:[ \t]+["']?([^"'\s]{8,512})/gm;
+  // (and KEY=value, an environment's: compose's "- POSTGRES_PASSWORD=…", docker inspect's "Env")
+  const re = /"([A-Za-z0-9_.-]{1,64})"[ \t]*:[ \t]*"((?:[^"\\\s]|\\[^\s]){8,512})"|^[ \t]*(?:-[ \t]+)?([A-Za-z0-9_.-]{1,64})[ \t]*:[ \t]+["']?([^"'\s]{8,512})|(?:"|^[ \t]*-[ \t]+["']?)([A-Za-z0-9_.-]{1,64})=([^"'\\\s]{8,512})/gm;
   for (const m of t.matchAll(re)) {
     if (found.length >= max) break;
-    const key = m[1] || m[3]; let v = m[2] || m[4];
-    // (decoded: "Contrase\u00f1a" had a letter and digits in its escape; a placeholder -- ${DB_PASSWORD}, {{ .pw }}, <password>,
-    // %(pw)s -- is none; nor a value that is its key's own word, a fixture's "password123")
+    const key = m[1] || m[3] || m[5]; let v = m[2] || m[4] || m[6];
+    // (decoded: "Contrase\u00f1a" had a letter and digits in its escape)
     if (m[2] && v.includes('\\')) { try { v = JSON.parse('"' + v + '"'); } catch { /* as written */ } }
-    if (/^(?:\$\{.*\}|\{\{.*\}\}|<.*>|%\(.*\)s)$/.test(v) || /password|secret|passwd/i.test(v)) continue;
+    for (let d, n = 0; n < 3 && (d = WITH_DEFAULT.exec(v)); n++) v = d[1];
+    if (PLACEHOLDER.test(v) || BARE_WORD.test(v)) continue;
     if (secretKey(key) && v.length >= (STRONG_KEY.test(key) ? 8 : 16) && /[A-Za-z]/.test(v) && /\d/.test(v) && !/:\\?\/\\?\//.test(v)) add(JSON.stringify(key.length > 40 ? key.slice(0, 40) + '…' : key));
   }
   return found;

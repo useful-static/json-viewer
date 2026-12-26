@@ -160,3 +160,14 @@ test('secretHints: decoded values, placeholders, a name word as a word, existing
   for (const s of ['{"password": "Contrase\\u00f1a"}', '    DB2_PASSWORD: ${DB2_PASSWORD}', '  existingSecret: pg-auth-v2', '{"password_hasher":"argon2id"}', '{"password": "password123"}', '{"tokenSecretName": "gitlab-runner-token-v2"}']) assert.equal(said(s), false, s);
   for (const s of ['{"GOOGLE_API_KEY_ANDROID": "AIzaSyA1b2C3d4E5f6G7h8I9j0"}', '{"secret":"k\\u0041b9c8d7e6"}']) assert.equal(said(s), true, s);
 });
+
+test('secretHints: a secret with the word in it, a default in a placeholder, KEY=value; ID and URL keys not', () => {
+  const said = (s) => secretHints(s).length > 0;
+  for (const s of ['{"password":"MySecretPass99!"}', '{"password":"Password!2024x"}', '{"db_password":"prodSecret-8fK2x9Lq"}', '{"client_secret":"secret_4f9aK2mN8pQ1rT6v"}', '{"notion_token":"secret_4f9aK2mN8pQ1rT6v"}',
+    'db_password: ${DB_PASSWORD:-Xk29dk3kd93k}', 'db_password: ${DB_PASSWORD:Xk29dk3kd93k}', '{"password":"${A}Xk29dk3kd93k${B}"}', '{"existingPassword":"Xk29dk3kd93k"}',
+    '      - POSTGRES_PASSWORD=Xk29dk3kd93k', '{"Env":["PATH=/usr/bin","POSTGRES_PASSWORD=Xk29dk3kd93k"]}']) assert.equal(said(s), true, s);
+  for (const k of ['secretARN', 'accessKeyID', 'secretID', 'apiKeyID', 'secretKeyID', 'credentialsURL', 'passwordURI', 'secretname', 'credentialsfile', 'passwordfile', 'secretNames', 'existingSecretKey']) assert.equal(said(JSON.stringify({ [k]: 'prod-db-creds-01' })), false, k);
+  for (const s of ['db_password: ${DB_PASSWORD_2:-changeme}', 'db_password: ${DB_PASSWORD_2:-${OTHER_PASS_2}}', '{"password":"$DB_PASS_2024"}', '{"password":"${env:DB_PASSWORD_2}"}', '{"password":"${USER_1}:${PASS_2}"}', '{"password":"${{secrets.DB2_PASS}}"}',
+    '      - POSTGRES_PASSWORD=${DB2_PASSWORD}', '      - POSTGRES_PASSWORD_FILE=/run/secrets/pg1', '{"password":"my_password_1"}']) assert.equal(said(s), false, s);
+  const t0 = Date.now(); for (const v of ['$A_', '${A}_', '<a>_', '${A:-']) secretHints(('"password":"' + v.repeat(80) + '!",').repeat(200)); assert.ok(Date.now() - t0 < 1000);
+});

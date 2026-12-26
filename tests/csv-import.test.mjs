@@ -210,3 +210,16 @@ test('csvToJson: a first row of numbers and dates is said as read for the header
   assert.equal(csvToJson('12:00:00,3\n12:00:01,4\n', ',').numHeader, true);
   assert.equal(csvToJson('date,3\n2024-01-02,4\n', ',').numHeader, false);
 });
+
+test('looksLikeCsvLoosely: whole and other languages\' month names start a log line; an English word is a header', () => {
+  const rg = (h) => h + '\n1,2\n3,4,5';
+  for (const m of ['Oktober', 'Dezember', 'März', 'Juni', 'Juli', 'janvier', 'février', 'octubre', 'dicembre', 'sept.', 'paź', 'gru', 'maj', 'Eki', 'loka', 'mrz', 'Okt']) assert.equal(looksLikeCsvLoosely(rg(`${m} 25 12:00:00 host a, b`)), false, m);
+  for (const h of ['25 Okt 12:00:00 host a, b', '12:00:00| INFO | a, b']) assert.equal(looksLikeCsvLoosely(rg(h)), false, h);
+  for (const w of ['Race', 'Set', 'Gen', 'Out', 'Lane', 'Room']) assert.equal(looksLikeCsvLoosely(rg(`${w} 1 10:00:00 Heat A, Lane 4, 52.31`)), true, w);
+});
+
+test('csvToJson: a first row of dates is a data row only when the row under it has dates there too', () => {
+  const h = (t) => csvToJson(t, ',').numHeader;
+  for (const t of ['2024-01-01,2024-01-02\n3,4\n', '08:00,09:00,10:00\n1,2,3\n', '1.2.10,1.2.11\nyes,no\n']) assert.equal(h(t), false, t);
+  for (const t of ['2024-01-01,3\n2024-01-02,4\n', '2024-01-01,3\n,4\n', '2024-01-01,3\n', '2024,2025\n1,2\n']) assert.equal(h(t), true, t);
+});
