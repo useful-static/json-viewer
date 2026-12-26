@@ -174,10 +174,11 @@ export function jsonishFixes(text, hashes = false) {
       i = j + 1; start = false; continue;
     }
     if (CLOSE[c]) {
-      const q = CLOSE[c]; let j = i + 1; const five = [];
+      const q = CLOSE[c]; let j = i + 1; const five = [], drive = /^[A-Za-z]:\\(?!\\)/.test(text.slice(i + 1, i + 5)); // (a Windows path, its backslashes single: 'C:\x86\vendor' is no U+0086)
       for (; j < len && !q.includes(text[j]); j++) if (text[j] === '\\') {
         const e = text[j + 1];
         if (c === "'" && start) {
+          if (drive && e && !/["'\\/bfnrtu\r\n]/.test(e)) { five.push([j, j + 1, '\\\\']); continue; }
           if (e === 'x' && /^[0-9a-fA-F]{2}$/.test(text.slice(j + 2, j + 4))) five.push([j, j + 4, '\\u00' + text.slice(j + 2, j + 4)]);
           else if (e === 'v') five.push([j, j + 2, '\\u000b']);
           else if (e === '0' && !/\d/.test(text[j + 2] || '')) five.push([j, j + 2, '\\u0000']);
@@ -186,7 +187,7 @@ export function jsonishFixes(text, hashes = false) {
         j++;
       }
       // (closed, and as a value or a key is: an apostrophe's text is not one)
-      if (five.length && j < len && /^\s*(?:[,:\]}]|\/[/*]|$)/.test(text.slice(j + 1, j + 200))) for (const [a, b, s] of five) { put(a, b, s); other++; }
+      if (five.length && j < len && /^(?:[ \t]*[\r\n]|\s*(?:[,:\]})+;#'"]|\/[/*]|$))/.test(text.slice(j + 1, j + 200))) for (const [a, b, s] of five) { put(a, b, s); other++; }
       if (j < len || c === '`') { i = j + 1; start = false; continue; }
     }
     if (c === '/' && text[i + 1] === '/') { const e = text.indexOf('\n', i); i = e < 0 ? len : e; continue; }

@@ -495,6 +495,7 @@ export async function createEditor(container, opts = {}) {
     // true until the first setText, and while one is still splitting: the editor does not yet hold
     // the text the caller handed over, so the caller's copy is the document
     isFilling() { return filling; },
+    holdsKeys() { return !!(held && held.length); }, // (typed while a Format's text goes in: put in after it)
     hasChanges() { return !!pending; },
     get composing() { return !!view.composing; }, // (an IME composition under way: its text not yet typed)
     length() { return view.state.doc.length; },

@@ -63,7 +63,7 @@ export function createTree(container, opts = {}) {
     cursorRow = best != null ? best : Math.min(cursorRow, Math.max(0, model.totalRows - 1)); // (inside a folded container)
   }
   let pendingRow = null; // the keyboard cursor's row, not yet fetched: selected when its window arrives
-  let generation = 0;
+  let generation = 0, docs = 0; // (docs: the documents shown, an edit of one not counted)
 
   const spacer = document.createElement('div');
   spacer.className = 'tree-spacer';
@@ -365,7 +365,7 @@ export function createTree(container, opts = {}) {
 
   return {
     setRoot(desc) {
-      generation++; rootDesc = desc; expanded = new Map(); cache.clear(); selectedPath = null; selAt = null; cursorRow = 0; pendingRow = null; tall.reset(); // (a new document starts at its top)
+      generation++; docs++; rootDesc = desc; expanded = new Map(); cache.clear(); selectedPath = null; selAt = null; cursorRow = 0; pendingRow = null; tall.reset(); // (a new document starts at its top)
       if (desc && (desc.type === 'object' || desc.type === 'array')) {
         expanded.set('', entryFor([], desc, 0, null));
         rebuild();
@@ -413,9 +413,9 @@ export function createTree(container, opts = {}) {
     // (quiet: the tree marks it, no onSelect -- an edit renamed the selected key, the caret stays where it is typed)
     // (stay: the view is not scrolled to it)
     async select(parts, { quiet = false, stay = false } = {}) {
-      const moves0 = moves;
+      const moves0 = moves, doc = docs;
       const loc = await query.locate(parts);
-      if (!loc) return null;
+      if (!loc || doc !== docs) return null; // (another document since, or New: the last one's node was marked in the new tree, or drawn behind the start page)
       // (the user moved while it was looked for -- End pressed as a 10M-item
       // array showed, the load's selection of the top came after and undid it:
       // theirs stands)
@@ -441,6 +441,6 @@ export function createTree(container, opts = {}) {
       if (!quiet) onSelect(parts, loc.desc);
       return loc.desc;
     },
-    clear() { generation++; rootDesc = null; expanded = new Map(); cache.clear(); model = { segments: [], totalRows: 0, childRowStart: new Map() }; selectedPath = null; selAt = null; pendingRow = null; tall.reset(); tall.size(0); layer.replaceChildren(); },
+    clear() { generation++; docs++; rootDesc = null; expanded = new Map(); cache.clear(); model = { segments: [], totalRows: 0, childRowStart: new Map() }; selectedPath = null; selAt = null; pendingRow = null; tall.reset(); tall.size(0); layer.replaceChildren(); },
   };
 }
