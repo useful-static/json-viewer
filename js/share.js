@@ -258,11 +258,27 @@ export function readShareFragment(hash) {
 // form's label. Every pattern bounded: one line of 40,000 "-" took 2 s.
 // ("auth" whole only -- author_id, authDomain, authority were named; a page token and a tokenizer are no secrets)
 const SECRET_KEY = /pass(?:word|wd)|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|credential|authorization|(?:^|[_.-])auth(?:[_.-]?(?:token|key))?(?:$|[_.-])|auth(?:Token|Key)\b/i;
-const NOT_SECRET_KEY = /page[_-]?token|tokeni[sz]er/i;
+const NOT_SECRET_KEY = /(?:^|[_-]|next)page[_-]?token$|^tokeni[sz]er$/i; // (whole: tokenizer_secret, homepage_token are)
+// (camelCase and whole: basicAuth, proxyAuth, authHeader, OAuth -- the word, not author or authority)
+const AUTH_KEY = /[a-z0-9]Auth(?:$|[A-Z_.-])|^auth(?:Header|Secret)$/; // (basicAuth, proxyAuth, bearerAuth; not authDomain)
+const AUTH_WORD = /^o?auth$/i;
+// (a JWT: found at ".eyJ", where its payload starts, then checked out from there -- "\beyJ" left
+// "xeyJ…", "%3DeyJ…", a "\neyJ…" in a JSON string unsaid; a pattern from every "eyJ" took 10 s on 10 MB of them)
+const W = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 45;
+function hasJwt(t) {
+  for (let i = t.indexOf('.eyJ'); i >= 0; i = t.indexOf('.eyJ', i + 1)) {
+    let s = i; while (s > 0 && i - s < 256 && W(t.charCodeAt(s - 1))) s--;
+    const h = t.slice(s, i).indexOf('eyJ'); if (h < 0 || i - (s + h) < 11) continue;
+    let e = i + 1; while (e < t.length && e - i < 4096 && W(t.charCodeAt(e))) e++;
+    if (e - i - 1 < 11 || t[e] !== '.' || !W(t.charCodeAt(e + 1) || 0)) continue;
+    return true;
+  }
+  return false;
+}
 export function secretHints(t, max = 4) {
   const found = [];
   const add = (s) => { if (found.length < max && !found.includes(s)) found.push(s); };
-  if (/\beyJ[\w-]{8,256}\.eyJ[\w-]{8,4096}\.[\w-]{1,1024}/.test(t)) add('a JWT');
+  if (hasJwt(t)) add('a JWT');
   if (/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/.test(t)) add('an AWS access key');
   if (/-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/.test(t)) add('a private key');
   if (/:\/\/[^/\s:@"'\\]{1,256}:[^/\s@"'\\]{1,256}@/.test(t)) add('a password in a URL');
@@ -270,7 +286,7 @@ export function secretHints(t, max = 4) {
   for (const m of t.matchAll(re)) {
     if (found.length >= max) break;
     const key = m[1] || m[3], v = m[2] || m[4];
-    if (SECRET_KEY.test(key) && !NOT_SECRET_KEY.test(key) && /[A-Za-z]/.test(v) && /\d/.test(v) && !v.includes('://')) add(JSON.stringify(key.length > 40 ? key.slice(0, 40) + '…' : key));
+    if ((SECRET_KEY.test(key) || AUTH_KEY.test(key) || AUTH_WORD.test(key)) && !NOT_SECRET_KEY.test(key) && /[A-Za-z]/.test(v) && /\d/.test(v) && !v.includes('://')) add(JSON.stringify(key.length > 40 ? key.slice(0, 40) + '…' : key));
   }
   return found;
 }

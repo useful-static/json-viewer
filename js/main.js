@@ -2561,6 +2561,13 @@ function undoRepair() {
   return !!p;
 }
 function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden; if (!p.hidden) focusPanel('transformpanel'); else if (jqStop) jqStop(); syncPressed(); } // (closed: its jq run stopped, as Escape stops it -- its Stop was in the closed panel) // (as every panel: on touch the keyboard raised as it opened)
+// (a query with a character not seen -- "$.s" and a U+200B: "0 matches", unsaid; a U+202E drew it
+// reordered): named by code point and place, as a key's are
+const QUERY_HIDDEN = hiddenRe('g');
+function queryHiddenLi(q) {
+  const at = []; for (const m of q.matchAll(QUERY_HIDDEN)) { if (at.length < 3) at.push(`U+${m[0].codePointAt(0).toString(16).toUpperCase().padStart(4, '0')} at ${m.index + 1}`); else { at.push('…'); break; } }
+  return at.length ? fineLi(`the query holds a character not seen: ${at.join(', ')}`) : null;
+}
 async function runJsonPath() {
   const box = $('transformresults'); box.replaceChildren();
   box.setAttribute('role', 'listbox'); box.setAttribute('aria-label', 'JSONPath results'); // (matches are options)
@@ -2579,6 +2586,7 @@ async function runJsonPath() {
   box.replaceChildren();
   box.append(fineLi(r.more ? `more than ${r.total.toLocaleString('en-US')} matches (the first ${Math.min(200, r.total)} shown)` : `${r.total.toLocaleString('en-US')} match${r.total === 1 ? '' : 'es'}${r.total > 200 ? ' (the first 200 shown)' : ''}`));
   announce(box.lastChild.textContent);
+  { const h = queryHiddenLi(expr); if (h) box.append(h); }
   if (state.hasError) box.append(fineLi(YAML_GUESS));
   // (as jq's result says it: {"a":1,"a":2} $.a gave the 2 alone, unsaid)
   if ((state.errors || []).some((e) => /^duplicate key/.test(e.message))) box.append(fineLi('the document repeats keys — a name selects the last member of its key'));
@@ -2691,7 +2699,7 @@ async function runJq(retried = null) {
     // the run did not finish)
     if (r.out) { const pre = jqPre(); pre.textContent = jsonShown(r.out.length > JQ_SHOWN ? cutText(r.out, JQ_SHOWN) + '\n…' : r.out); box.append(pre.parentNode); } // (escaped as a full result is: a raw U+202E turned them around)
     jqStderr(box, r); // (the run's debug output up to its error too)
-    { const li = errLi('jq: ' + r.error); box.append(li); markInvalid($('jqinput'), li); }
+    { const li = errLi('jq: ' + r.error); box.append(li); markInvalid($('jqinput'), li); const h = queryHiddenLi(filter); if (h) box.append(h); }
     if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { const li = fineLi('the document changed since — run it again'); li.classList.add('stale'); box.append(li); } // (an error of the text before too)
     // (said: the last run's "jq result" stood for a screen reader)
     announce(''); // (the alert says it -- said twice, with this; the last result's words cleared)
@@ -2705,6 +2713,7 @@ async function runJq(retried = null) {
   if (!text.trim()) { box.append(fineLi('jq: no output')); announce('jq: no output'); return; } // (`empty`, `select(false)`)
   // (env, $ENV, input_filename: the engine's own stand-ins -- USER web_user, HOME /home/web_user -- read as real, unsaid)
   // (the builtins only: strings and comments out, and not a key -- .env, {env: 1}, "env" were said)
+  { const h = queryHiddenLi(filter); if (h) box.append(h); }
   if (usesEnv(filter)) box.append(fineLi('env, $ENV and input_filename are stand-ins here: the page has no environment and no file name'));
   // (a repeated key: jq's input has its last member only -- a result of the whole document, copied or downloaded, lost the others unsaid, as Export YAML and CSV say it)
   if ((state.errors || []).some((e) => /^duplicate key/.test(e.message))) box.append(fineLi('the document repeats keys — jq reads each key’s last member; the earlier ones are not in its input'));
