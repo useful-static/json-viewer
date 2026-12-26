@@ -223,3 +223,9 @@ test('csvToJson: a first row of dates is a data row only when the row under it h
   for (const t of ['2024-01-01,2024-01-02\n3,4\n', '08:00,09:00,10:00\n1,2,3\n', '1.2.10,1.2.11\nyes,no\n']) assert.equal(h(t), false, t);
   for (const t of ['2024-01-01,3\n2024-01-02,4\n', '2024-01-01,3\n,4\n', '2024-01-01,3\n', '2024,2025\n1,2\n']) assert.equal(h(t), true, t);
 });
+
+test('a log of "set 25", "gen 3" is no table; an N/A under a first row of dates leaves its note', () => {
+  for (const w of ['set', 'out', 'gen', 'mag']) assert.equal(looksLikeCsvLoosely(`${w} 25 12:00:00 host started, ok\n1,2\n3,4,5`), false, w);
+  assert.equal(csvToJson('2024-01-01,3\nN/A,4\n2024-01-03,5\n', ',').numHeader, true);
+  assert.equal(csvToJson('2024-01-01,2024-01-02\n-,\n3,4\n', ',').numHeader, false);
+});

@@ -171,3 +171,9 @@ test('secretHints: a secret with the word in it, a default in a placeholder, KEY
     '      - POSTGRES_PASSWORD=${DB2_PASSWORD}', '      - POSTGRES_PASSWORD_FILE=/run/secrets/pg1', '{"password":"my_password_1"}']) assert.equal(said(s), false, s);
   const t0 = Date.now(); for (const v of ['$A_', '${A}_', '<a>_', '${A:-']) secretHints(('"password":"' + v.repeat(80) + '!",').repeat(200)); assert.ok(Date.now() - t0 < 1000);
 });
+
+test('secretHints: names, routes and references with "password" or "secret" in them are no secrets', () => {
+  for (const [k, v] of [['password', '$db_password1'], ['password', 'var.db_password1'], ['secret', 'arn:aws:secretsmanager:us-east-1:123456789012:secret:db'], ['password', 'vault:secret/data/app1#password'], ['password', 'form.password.label2'], ['password', 'ERR_PASSWORD_001'], ['password', 'auth/invalid-password-1'], ['resetPassword', '/v1/reset-password'], ['password-hash', 'npm:password-hash@1.2.2'], ['secret-lib', 'file:../secret-lib2']]) assert.deepEqual(secretHints(JSON.stringify({ [k]: v })), [], v);
+  assert.deepEqual(secretHints('environment:\n  - SECRET_KEY=${SECRET_KEY1:?must be set}\n'), []);
+  for (const v of ['MyPassword-x9k2', 'Summer-Password-2024', 'secret-7fk29dk3kd93', 'password8842xk', 'my_secret_99812']) assert.equal(secretHints(JSON.stringify({ password: v })).length, 1, v);
+});

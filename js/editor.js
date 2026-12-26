@@ -1,6 +1,6 @@
 import { loadLib } from './lib-load.js';
 import { yamlScalarClass, yamlIs11 } from './code-view.js';
-import { mapCaret } from './caret-map.js';
+import { mapCaret, mapRepairedRange } from './caret-map.js';
 let look = null; // (the editor's theme and highlighting: one for every editor -- the library is one)
 // (kept once by name, the last: main.js mark)
 const mark = (name) => { performance.clearMarks(name); performance.mark(name); };
@@ -375,8 +375,10 @@ export async function createEditor(container, opts = {}) {
   const formatStep = (changes, selection) => { view.dispatch({ changes, userEvent: 'format', ...(selection ? { selection, scrollIntoView: true } : null) }); if (selection) view.dispatch({ selection }); };
   // (the selection as it will be once [from, to) is insert, only its white space another: read when the change goes in,
   // not when it was asked for -- the caret may have moved since. More changed, as a YAML Format may: its line and column)
-  function caretAfter(from, to, insert) {
+  // (repaired: a Repair's text, the whole of it -- not white space only)
+  function caretAfter(from, to, insert, repaired = false) {
     const st = view.state, m = st.selection.main, old = st.doc.sliceString(from, to), prev = from ? st.doc.sliceString(from - 1, from) : '';
+    if (repaired) { const r = mapRepairedRange(old, insert, m.from, m.to); if (r) return m.anchor <= m.head ? { anchor: r[0], head: r[1] } : { anchor: r[1], head: r[0] }; }
     const go = (p) => {
       if (p < from) return p;
       if (p > to) return p + insert.length - (to - from);
@@ -401,7 +403,7 @@ export async function createEditor(container, opts = {}) {
     // previous text is not kept alive in the history. { undoable: true } (Format,
     // Repair) replaces the text as one step Undo can take back. Resolves true
     // once the text is in, false if a newer setText overtook it.
-    // (caret: a Format's -- the caret kept at its place in the text)
+    // (caret: a Format's, or 'repair' -- the caret kept at its place in the text)
     async setText(text, { undoable = false, caret = false } = {}) {
       const my = ++gen;
       { const p = isPlain(text); if (p !== plain) { plain = p; view.dispatch({ effects: lang.reconfigure(langExt()) }); } }
@@ -427,7 +429,7 @@ export async function createEditor(container, opts = {}) {
         // (the same text: no step at all -- a Format of a formatted text took an Undo to pass, and its Redo away)
         if (undoable && doc.length === view.state.doc.length && doc.eq(view.state.doc)) { /* unchanged */ }
         else if (undoable) {
-          const len = view.state.doc.length, selection = caret ? caretAfter(0, len, text) : null;
+          const len = view.state.doc.length, selection = caret ? caretAfter(0, len, text.includes('\r') ? text.replace(/\r\n?/g, '\n') : text, caret === 'repair') : null;
           if (doc.length > BIG_STEP || len > BIG_STEP) bigStep(doc, selection);
           else formatStep({ from: 0, to: len, insert: doc }, selection);
         }

@@ -16,6 +16,7 @@
 // repeated key). Pure.
 
 const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+const NONE = /^(?:|n\/?a|nan|null|none|nil|unknown|tbd|[-?.]+)$/i;
 const DATEISH = /^(?:\d{4}-\d{1,2}-\d{1,2}(?:[T ]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?|\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/;
 
 // a file name's table kind: TAB for .tsv/.tab, | for .psv, true (sniff it: a
@@ -216,7 +217,8 @@ export function csvToJson(text, delim, pipe = false, max = Infinity) {
       return true;
     }
     if (over) return false;
-    if (dateCols) { if (dateCols.some((i) => row[i] && row[i].v !== '' && !DATEISH.test(row[i].v))) numHeader = false; dateCols = null; }
+    // (a row with none there -- blank, N/A -- says nothing: the next one is asked)
+    if (dateCols) { const c = dateCols.filter((i) => row[i] && !NONE.test(row[i].v)); if (c.length) { if (c.some((i) => !DATEISH.test(row[i].v))) numHeader = false; dateCols = null; } }
     emit(row);
     return !over;
   }, () => {
@@ -263,6 +265,8 @@ export function looksTabular(text) {
 }
 // (month names, short and whole, as the browser's own locale data has them -- a list by hand had "okt", not "Oktober"; not those
 // that are an English word too: "Set 1 10:00:00" is a header)
+// (and those in small letters, as logs write them -- "Set 1 10:00:00 Heat A" is a header -- by a day and a time with a message after it: "set 25 12:00:00 host started, ok")
+const ALSO_WORDS = new Set(['set', 'out', 'gen', 'mag', 'led', 'pro']);
 let monthNames = null;
 function isMonth(w) {
   if (!monthNames) {
@@ -271,7 +275,7 @@ function isMonth(w) {
       try { const f = new Intl.DateTimeFormat(l, { ...o, timeZone: 'UTC' }); for (let i = 0; i < 12; i++) monthNames.add(f.formatToParts(Date.UTC(2026, i, 15)).find((p) => p.type === 'month').value.toLowerCase().replace(/\.$/, '')); } catch { /* (a locale it has not) */ }
     }
     for (const w of ['mrz', 'fevr', 'aout']) monthNames.add(w);
-    for (const w of ['set', 'out', 'gen', 'mag', 'led', 'pro']) monthNames.delete(w);
+    for (const w of ALSO_WORDS) monthNames.delete(w);
   }
   return monthNames.has(w.toLowerCase());
 }
@@ -294,7 +298,7 @@ export function looksLikeCsvLoosely(text) {
   // (a log line's start: a time first, or after a date, a month and day, or a "name |" prefix -- "12:00:00 INFO start, a",
   // "dec 25 12:00:00 host", "12-25 12:00:00.123  1234", "web_1  | 12:00:00" -- not a header's word before it, "Start
   // 09:00:00 ,End"; a syslog tag after its host, "host sshd[42]:" -- not "ref[12]: total"; Python's "case "a", "b":")
-  if (/^\s*(?:(?:if|for|while|elif|switch|def)\b[^,;\t]*[:{]\s*$|case\b.*:\s*$|(?:if|for|while|switch|return)\s*\(|[-*+]\s|\d+[.)]\s)/.test(head) || /^[ ]*(?:<\d+>[ ]*)?(?:(?:\d{1,4}[-/.]\d{1,2}(?:[-/.]\d{1,4})?|\d{1,4}|(?:mon|tue|wed|thu|fri|sat|sun)(?:[a-z]*day)?,?|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)|(?:info|warn|warning|error|err|debug|trace|fatal|notice|crit|critical)\b:?|[IWEF]\d{4}|[\w.-]+[ ]+\|)[ ]+){0,4}T?\d\d:\d\d:\d\d(?:[.,]\d+)?(?:[ ]*\||[ ]+[^,;\t|\s]+)(?:[ ]|[,;][ ])/i.test(head.slice(0, 200).replace(/(\p{L}{3,12})\.?(?=[ ]+\d{1,2}[ ])|(?<=\d\.?[ ])(\p{L}{3,12})\.?(?=[ ]+(?:\d{4}[ ]|\d\d:))/gu, (m, a, b) => (isMonth(a || b) ? 'jan' : m))) || /^\S+\s+[\w.-]+\[\d+\]:\s/.test(head) || /^\d{1,3}(?:\.\d{1,3}){3}\s/.test(head)) return false;
+  if (/^\s*(?:(?:if|for|while|elif|switch|def)\b[^,;\t]*[:{]\s*$|case\b.*:\s*$|(?:if|for|while|switch|return)\s*\(|[-*+]\s|\d+[.)]\s)/.test(head) || /^[ ]*(?:<\d+>[ ]*)?(?:(?:\d{1,4}[-/.]\d{1,2}(?:[-/.]\d{1,4})?|\d{1,4}|(?:mon|tue|wed|thu|fri|sat|sun)(?:[a-z]*day)?,?|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)|(?:info|warn|warning|error|err|debug|trace|fatal|notice|crit|critical)\b:?|[IWEF]\d{4}|[\w.-]+[ ]+\|)[ ]+){0,4}T?\d\d:\d\d:\d\d(?:[.,]\d+)?(?:[ ]*\||[ ]+[^,;\t|\s]+)(?:[ ]|[,;][ ])/i.test(head.slice(0, 200).replace(/(\p{L}{3,12})\.?(?=[ ]+\d{1,2}[ ])|(?<=\d\.?[ ])(\p{L}{3,12})\.?(?=[ ]+(?:\d{4}[ ]|\d\d:))/gu, (m, a, b, at, all) => (isMonth(a || b) || (ALSO_WORDS.has(m) && /^[ ]+\d{1,2}[ ]+\d\d:\d\d:\d\d[ ]+[^,;\t|\s]+[ ]/.test(all.slice(at + m.length))) ? 'jan' : m))) || /^\S+\s+[\w.-]+\[\d+\]:\s/.test(head) || /^\d{1,3}(?:\.\d{1,3}){3}\s/.test(head)) return false;
   const delim = sniffDelimiter(s, false);
   let rows; try { rows = readRows(s, delim, 20); } catch { return /^[^\n,;\t]*[,;\t]/.test(s); } // (a quote never closed, after a header with a delimiter)
   if (rows.length < 2 || rows[0].length < 2) return false;
