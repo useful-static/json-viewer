@@ -196,7 +196,7 @@ async function flushOnce() {
   // (a composition under way: its text is not typed yet -- sent, the worker read "にほ" before the commit; its end sends, as onChange waits for it)
   if (code.composing) { clearTimeout(editTimer); editTimer = setTimeout(sendEdits, 300); return; }
   const delta = code.takeChanges();
-  if (!delta) { insightFollows(); return; } // (nothing changed after all: the mark put at the key taken off)
+  if (!delta) { if ($('insightbody').classList.contains('insight-stale')) insightFollows(); return; } // (nothing changed after all: the mark put at the key taken off -- only then: every JSONPath run re-read the panel)
   editsSent++;
   const gen = newGen;
   mark('jp:reparse-start');
@@ -1899,7 +1899,9 @@ async function doExportYaml() {
   // (written, but deeper than YAML is read here: its own file would not open again, unsaid)
   // (both said, in one: the second tell took the first's place -- and "saved as" once, said by saveAs with the notes)
   const notes = [];
-  if (res.reopens === false) notes.push(`nested ${state.depth.toLocaleString('en-US')} levels deep, it is deeper than json.place reads YAML, so it will not open here again (other YAML readers may)`);
+  // (PyYAML stops at about 500 levels: below json.place's own limit nothing was said, past it "other YAML readers may")
+  if (res.reopens === false) notes.push(`nested ${state.depth.toLocaleString('en-US')} levels deep, it is deeper than json.place reads YAML, so it will not open here again — common readers such as PyYAML stop near 500 levels too`);
+  else if (state.depth >= 500) notes.push(`nested ${state.depth.toLocaleString('en-US')} levels deep — some YAML readers, PyYAML among them, stop near 500 levels`);
   // (written as they are: YAML readers refuse a repeated key)
   if ((state.errors || []).some((e) => /^duplicate key/.test(e.message))) notes.push('the document repeats keys — the YAML keeps each key’s last member, as JSON reads it; the earlier ones are left out');
   saveAs(res.text, 'application/yaml', asExt('yaml'), notes.length ? `saved as ${asExt('yaml')} — ${notes.join('; ')}` : undefined, 8000);

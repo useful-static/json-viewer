@@ -265,9 +265,11 @@ export function looksLikeCsvLoosely(text) {
   // end, or a date and a time first -- "const a = [1, 2];" and "2024-01-01 12:00:00,123 INFO …" were said tables;
   // "price (USD)", "2024,2025", "temp [C]" are headers)
   const head = s.slice(0, Math.min(4096, (s.search(/[\r\n]/) + 1 || s.length + 1) - 1)), bare = head.replace(/"(?:[^"]|"")*"/g, '""');
-  if (/[={}]|[A-Za-z_$][([]|;\s*$/.test(bare) || /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d/.test(head)) return false;
+  if (/[={}]|[A-Za-z_$]\(|;\s*$/.test(bare) || /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d/.test(head)) return false; // ("Data[0]", "temp[C]": flattened columns, headers)
   // (nor code, a list or a log's line: "if (a, b):", "- one, two", "1. First, second", "Jan 01 12:00:00 host …", "127.0.0.1 - - […")
-  if (/^\s*(?:(?:if|for|while|elif|else|switch|return|def|case)\b|[-*+]\s|\d+[.)]\s)/.test(head) || /^(?:\S+\s+){0,2}\d\d:\d\d:\d\d/.test(head) || /^\d{1,3}(?:\.\d{1,3}){3}\s/.test(head)) return false;
+  // (a keyword then a space or ( -- "case,status" is a header; a syslog line's month, day and time, not a time anywhere --
+  // "Shift A, 09:00:00" is a header too)
+  if (/^\s*(?:(?:if|for|while|elif|else|switch|return|def|case)[ (]|[-*+]\s|\d+[.)]\s)/.test(head) || /^[A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d /.test(head) || /^\d{1,3}(?:\.\d{1,3}){3}\s/.test(head)) return false;
   const delim = sniffDelimiter(s, false);
   let rows; try { rows = readRows(s, delim, 20); } catch { return /^[^\n,;\t]*[,;\t]/.test(s); } // (a quote never closed, after a header with a delimiter)
   if (rows.length < 2 || rows[0].length < 2) return false;

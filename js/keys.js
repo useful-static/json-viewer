@@ -9,7 +9,7 @@ const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(naviga
 // they opened Search and the file picker)
 export function modKey(e) {
   if (e.altKey) return false;
-  return IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  return IS_MAC ? !!e.metaKey && !e.ctrlKey : !!e.ctrlKey && !e.metaKey;
 }
 
 // the letter a shortcut names: the key's own when it is a Latin letter (a
@@ -17,7 +17,9 @@ export function modKey(e) {
 // layout is key "а" at KeyF: none of the page's shortcuts answered it
 export function keyLetter(e) {
   const k = e.key || '';
-  if (/^[a-z]$/i.test(k)) return k.toLowerCase();
+  // (only for a letter of another script: a punctuation key keeps its own -- Dvorak's ";" sits at KeyZ, AZERTY's "," at
+  // KeyM: Ctrl+; undid, Ctrl+Shift+? minified)
+  if (/^[a-z]$/i.test(k) || !/^\p{L}$/u.test(k)) return k.toLowerCase();
   const m = /^Key([A-Z])$/.exec(e.code || '');
   return m ? m[1].toLowerCase() : k.toLowerCase();
 }

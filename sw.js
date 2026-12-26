@@ -205,6 +205,8 @@ self.addEventListener('fetch', (e) => {
     } catch (err) {
       const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); /* (the live copy only, never an install's staging) */
       if (hit) return hit;
+      // (a help page not kept, offline: the help index -- the browser's network-error page was all there was)
+      if (req.mode === 'navigate' && /\/help\//.test(new URL(req.url).pathname)) { const idx = await (await caches.open(CACHE)).match(keyOf(new URL('help/index.html', self.location.href))); if (idx) return idx; }
       return Response.error(); // (the page's own fetch fails as before; rethrown, an uncaught TypeError in the worker's console each time)
     }
   })());
