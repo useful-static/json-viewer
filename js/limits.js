@@ -88,8 +88,9 @@ export function cutText(s, n) {
 // scan of the original alone was wrong both ways: a line break that ended a
 // string to the repairer, “say NaN” in curly quotes.)
 const CLOSE = { 34: 34, 39: 39, 96: 96, 0x201c: 0x201d, 0x2018: 0x2019 };
+const JSON_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 function scanRepair(t) {
-  let odd = 0, nulls = 0, undef = false;
+  let odd = 0, nulls = 0, undef = false, badNums = 0;
   const word = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36 || (c >= 0x80 && !/\s/.test(String.fromCharCode(c))); // (é before NaN: one word; a no-break space is none)
   for (let i = 0; i < t.length; i++) {
     const c = t.charCodeAt(i), q = CLOSE[c];
@@ -102,6 +103,12 @@ function scanRepair(t) {
     }
     if (c === 47 && t.charCodeAt(i + 1) === 47) { const e = t.indexOf('\n', i); i = e < 0 ? t.length : e; continue; }
     if (c === 47 && t.charCodeAt(i + 1) === 42) { const e = t.indexOf('*/', i + 2); i = e < 0 ? t.length : e + 1; continue; }
+    // (a number JSON has not -- 01234, a lone -, 2e, 1. -- the repairer writes as it reads it: "01234" a string, -0, 2e0, 1.0;
+    // counted, said: "repaired" alone hid a zip code become text and a value made up)
+    if ((c === 45 || (c >= 48 && c <= 57)) && !(i > 0 && (word(t.charCodeAt(i - 1)) || /[.+-]/.test(t[i - 1])))) {
+      let e = i + 1; while (e < t.length && /[0-9.eE+-]/.test(t[e])) e++;
+      if (e === t.length || (e - i === 1 && c === 45 ? /[,\]}]/ : /[\s,\]}:)]/).test(t[e])) { if (!JSON_NUMBER.test(t.slice(i, e))) badNums++; i = e - 1; continue; }
+    }
     if (!word(c) || (i > 0 && word(t.charCodeAt(i - 1)))) continue;
     let e = i; while (e < t.length && word(t.charCodeAt(e))) e++;
     const n = e - i;
@@ -109,7 +116,7 @@ function scanRepair(t) {
     else if (n === 9 && t.startsWith('undefined', i)) undef = true;
     i = e - 1;
   }
-  return { odd, nulls, undef };
+  return { odd, nulls, undef, badNums };
 }
 export function repairNote(before, after) {
   const a = scanRepair(before), b = scanRepair(after), e = endScan(before);
@@ -131,7 +138,7 @@ export function repairNote(before, after) {
   const jsonp = CALL.test(before) && !CALL.test(after) && !/^\s*(?:ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal|Timestamp|BinData|UUID|DBRef|MinKey|MaxKey)\s*\(/.test(before);
   const python = count(bare, /\b(?:True|False|None)\b/g) > count(after, /\b(?:True|False|None)\b/g) && count(after, LIT) > count(bare, LIT); // (the text without the comments taken out: "// or null" hid True's note)
   const ellipsis = count(bare, /\.\.\./g) > count(after, /\.\.\./g);
-  return { jsonp, python, ellipsis, mongo, nan: b.odd > a.odd, undef: a.undef && b.nulls > a.nulls, cut: (e.openDq && quoteAdded(before, after)) || closedMore(tail, after, closers), comments: e.comments && dropped }; // (a "…" string still open at the end: cut, whatever it ends in -- {"a":"x} read as closed)
+  return { jsonp, python, ellipsis, mongo, badNums: Math.max(0, a.badNums - b.badNums), nan: b.odd > a.odd, undef: a.undef && b.nulls > a.nulls, cut: (e.openDq && quoteAdded(before, after)) || closedMore(tail, after, closers), comments: e.comments && dropped }; // (a "…" string still open at the end: cut, whatever it ends in -- {"a":"x} read as closed)
 }
 // (cut off: Repair's text ends in more ] and } than the text did (its
 // comments after the value left out) -- from what it did, not a scan of what

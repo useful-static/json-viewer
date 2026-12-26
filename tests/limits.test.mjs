@@ -23,6 +23,11 @@ test('Repair note: said by the text before and after the repair', () => {
 });
 
 // (a cut-off text closed, and comments taken out: said -- Repair said only "repaired")
+// (a number JSON has not -- 01234, a lone -, 2e, 1. -- written as the repairer read it: said)
+test('Repair note: numbers JSON does not allow', () => {
+  for (const [s, n] of [['{"zip":01234,"b":1,}', 1], ['{"a":-,"b":2}', 1], ['[2e, 1.]', 2], ['{"a":-1.5e3,"b":0,}', 0], ['{"d":"01234",}', 0], ['// 007\n{"a":1,}', 0], ['[-Infinity,]', 0]]) assert.equal(repairNote(s, jsonrepair(s)).badNums, n, s);
+});
+
 test('Repair note: a text that ended early, and comments', () => {
   const pick = (t) => { const { cut, comments } = repairNote(t, jsonrepair(t)); return { cut, comments }; };
   assert.deepEqual(pick('{"a":[1,2,{"b":"hel'), { cut: true, comments: false });
