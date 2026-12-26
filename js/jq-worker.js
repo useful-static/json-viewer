@@ -30,7 +30,7 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { //
     // (jq's stderr on a run that succeeds -- debug, stderr -- the library
     // writes to the console only: kept, for the page to show)
     const out = await capture(() => jq.raw(text, /^-/.test(filter) ? ' ' + filter : filter, flags));
-    self.postMessage({ id, out: out.v === undefined ? '' : typeof out.v === 'string' ? out.v : JSON.stringify(out.v, null, 2), ...stderrOf(out.err) }); // (undefined: no output -- `empty` -- which threw on the page)
+    self.postMessage({ id, none: out.v === undefined, out: out.v === undefined ? '' : typeof out.v === 'string' ? out.v : JSON.stringify(out.v, null, 2), ...stderrOf(out.err) }); // (undefined: no output -- `empty` -- which threw on the page; none: said apart from an output that is "", raw)
   } catch (err) {
     const msg = String((err && err.message) || err);
     // (the engine itself failed -- a wasm trap: "null function", "memory
@@ -44,9 +44,9 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { //
     if (/expected magic word|CompileError/.test(msg)) { self.postMessage({ id, error: ENGINE_FAIL, loadFailed: true }); return; }
     // (an unpaired surrogate in a string, which JSON allows: jq refuses the document, said why)
     const why = /surrogate pair escape/i.test(msg) && /(?:^|[^\\])(?:\\\\)*\\u[dD][89abAB][0-9a-fA-F]{2}(?!\\u[dD][c-fC-F])/.test(text) ? ' — jq refuses a string holding an unpaired surrogate (\\ud800 alone), which this document has' : '';
-    // (`input` with no input left: the library said "break")
+    // (`input` with no input left: the library said "break", at no place -- error("break") has one)
     let said = jqMessage(msg);
-    if (said === 'break' && /\binputs?\b/.test(filter)) said = 'no more inputs — this document is the only input';
+    if (said === 'break' && /^jq: error \(at <unknown>\): break$/m.test(msg) && /\binputs?\b/.test(filter)) said = 'no more inputs — this document is the only input';
     self.postMessage({ id, error: said + why, ...(await partialOut(text, filter, msg, flags)) });
   } finally { if (running === id) running = null; } // (a rejection after the run is not its)
 };
@@ -79,15 +79,16 @@ function stderrOf(s) {
   return { stderr: s.slice(0, c), stderrCut: s.length };
 }
 async function partialOut(text, filter, msg, flags = []) {
-  if (!/^Non-zero exit code: 5\b/.test(msg)) return {};
+  // (any exit code but a compile error's: halt_error(1) lost its outputs, unsaid)
+  if (!/^Non-zero exit code: \d/.test(msg) || COMPILE.test(msg)) return {};
   if (text.length > PARTIAL_MAX) return { partialSkipped: true };
   try {
     const MARK = newMark(), mark = JSON.stringify(MARK);
+    // (halt_error as an error: try catches no halt)
     // (its debug output too: the run's own went into its error, the rest lost)
-    const got = await capture(() => jq.raw(text, `try (${filter}\n) catch ${mark}`, flags)), out = got.v;
-    const lines = (typeof out === 'string' ? out : '').split('\n').filter((l) => l !== mark && l.replace(/^\u0000/, '') !== MARK.slice(1)); // (-r: the marker out unquoted, its NUL dropped)
-    const s = lines.join('\n').replace(/\n+$/, '');
-    return { ...(s && { out: s }), ...stderrOf(got.err) };
+    const got = await capture(() => jq.raw(text, `def halt_error($c): error(${mark}); def halt_error: error(${mark}); try (${filter}\n) catch ${mark}`, flags)), out = got.v;
+    const lines = (typeof out === 'string' ? out.split('\n') : []).filter((l) => l !== mark && l.replace(/^\u0000/, '') !== MARK.slice(1)); // (-r: the marker out unquoted, its NUL dropped)
+    return { ...(lines.length && { out: lines.join('\n') }), ...stderrOf(got.err) }; // (as printed: raw, an output may be "")
   } catch { return {}; }
 }
 
@@ -95,16 +96,25 @@ async function partialOut(text, filter, msg, flags = []) {
 // unexpected end of file (Unix shell quoting issues?) at <top-level>, line 1:
 // \n.[\njq: 1 compile error" -> "syntax error, unexpected end of file at
 // line 1 (.[)" -- the page puts "jq: " before it
+const COMPILE = /^jq: \d+ compile errors?\s*$(?![^]*\S)/m; // (its last line)
+const RUN_ERROR = /^jq: (?:error(?: \(at [^)]*\))|parse error)/;
 export function jqMessage(s) {
-  const lines = s.split('\n').map((l) => l.trim()).filter((l) => l && !/^Non-zero exit code/.test(l));
+  let lines = s.split('\n').map((l) => l.trim()).filter((l) => l && !/^Non-zero exit code/.test(l));
+  // (a run's: no line of the filter is quoted. What debug and stderr wrote is not the error's -- shown as jq's stderr --
+  // and an error's other lines are: error("l1\nl2\nl3") was "l1 (l2)", "a"|debug|tonumber ended in (["DEBUG:","a"]))
+  if (/^Non-zero exit code/.test(s) && !COMPILE.test(s)) {
+    const own = lines.filter((l) => !l.startsWith('["DEBUG:",')), at = own.findIndex((l) => RUN_ERROR.test(l));
+    if (at < 0) { if (own.length) lines = own; }
+    else { lines = []; for (const l of own.slice(at)) { if (RUN_ERROR.test(l)) lines.push(l); else lines[lines.length - 1] += ' ' + l; } }
+  }
   const said = [];
   let quoted = null;
   for (const l of lines) {
-    if (/^jq: \d+ compile errors?$/.test(l)) continue;
+    if (/^jq: \d+ compile errors?$/.test(l) && COMPILE.test(s)) continue;
     // (error(null), error({..}): "error (at inputString:0) (not a string): null" -- the
     // library's own file name and the prefix were shown)
-    const m = /^jq: (?:error(?: \(at [^)]*\))?( \(not a string\))?: |parse error: )?(.*)$/.exec(l);
-    if (m && l.startsWith('jq:')) said.push((m[1] ? 'error with a value that is not a string: ' : '') + m[2].replace(' (Unix shell quoting issues?)', '').replace(/ at <top-level>, (line \d+):$/, ' at $1').replace(/ at <top-level>, (line \d+)$/, ' at $1'));
+    const m = /^jq: (?:error(?: \(at [^)]*\))?( \(not a string\))?:(?: |$)|parse error: )?(.*)$/.exec(l);
+    if (m && l.startsWith('jq:')) said.push((m[1] ? 'error with a value that is not a string: ' : '') + (m[2] || 'error with an empty message').replace(' (Unix shell quoting issues?)', '').replace(/ at <top-level>, (line \d+):$/, ' at $1').replace(/ at <top-level>, (line \d+)$/, ' at $1'));
     else if (quoted === null) quoted = l; // (the filter's line, quoted under an error)
   }
   // (halt_error of a non-string, nothing printed: "Non-zero exit code: 5" was the message)

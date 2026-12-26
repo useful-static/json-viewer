@@ -334,7 +334,7 @@ async function toggleEdit(ev) {
     $('code').replaceChildren();
     let ed;
     let edErr = null;
-    try { ed = await createEditor($('code'), { language: state.kind, onLoadError: (err) => { edErr = err; }, onChange: scheduleEdit, onCaret: () => { caretMoves++; onCaret(); }, onBusy: () => tell(editorBroke ? 'the editor could not take the text in — reload the page to edit again; Download and Copy still have all of it' : 'the text is still going in — Undo and Redo once it is in', 2500), onUndoPast: () => undoPast() || undoEnd(), onRedoPast: () => (doRedo(), true), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } finally { entering = false; }
+    try { ed = await createEditor($('code'), { language: state.kind, onLoadError: (err) => { edErr = err; }, onChange: scheduleEdit, onCaret, onMove: () => { caretMoves++; }, onBusy: () => tell(editorBroke ? 'the editor could not take the text in — reload the page to edit again; Download and Copy still have all of it' : 'the text is still going in — Undo and Redo once it is in', 2500), onUndoPast: () => undoPast() || undoEnd(), onRedoPast: () => (doRedo(), true), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } finally { entering = false; }
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); const keptEd = navigator.onLine === false && self.caches ? await caches.match(new URL('vendor/codemirror.mjs', location.href).href).catch(() => null) : null; /* (kept, and still failing: damaged -- "not kept" was untrue) */ tell(keptEd ? 'the editor\'s files kept for offline use did not run (damaged?) — online, a reload fetches them again; read-only here' : navigator.onLine === false ? 'the editor is not available offline — it was not kept from an online visit; read-only here' : edErr && /\(HTTP \d+|not a script/.test(edErr.message) ? `${edErr.message.replace(/ — try again$/, '')} — read-only here` : 'the editor could not be loaded — try Edit again'); editLoadFailed = true; return; } // (fetch-deps.sh: the developer's words, not a visitor's)
     editLoadFailed = false; mark('jp:edit-created');
     // (a YAML past the limit opened while the editor loaded -- not asked for
@@ -550,15 +550,23 @@ function showPath(parts) {
 // (the last n characters, a surrogate pair not split)
 function tail(s, n) { let i = s.length - n; if (i > 0 && s.charCodeAt(i) >= 0xdc00 && s.charCodeAt(i) < 0xe000) i++; return s.slice(Math.max(0, i)); }
 // (the node selected, still so after the editor's text was written again: its new place read, the caret left alone; gone, the caret's node)
-// (whole: the editor's text going in, where a Repair changed a node picked whole -- a broken text's node is less than its value, plain's
-// its p: all of the new one selected, unless a key or a click came since)
-let caretMoves = 0;
-function keepNode(p, whole = null) {
-  const at = caretMoves, e0 = searchEdit;
-  Promise.all([tree.select(p, { quiet: true }), whole]).then(([d]) => {
-    if (!d && p.length) onCaret();
-    else if (d && partsKey(p) === partsKey(state.selectedParts || [])) { state.selectedDesc = d; if (whole && p.length && code.isEditor && at === caretMoves && e0 === searchEdit && !code.isFilling()) code.selectRange(d.start, d.end); }
-  }, () => {});
+function keepNode(p) { tree.select(p, { quiet: true }).then((d) => { if (!d && p.length) onCaret(); else if (d && partsKey(p) === partsKey(state.selectedParts || [])) state.selectedDesc = d; }, () => {}); }
+// (a node picked whole, then repaired: the node now where it starts, all of it selected -- a broken text's node is less than its
+// value, plain's its p, and the next key replaced only that. By its place, not its path: several documents made one array, $[1] was
+// another's, and the key replaced it. Unless a key or a click came since: the caret's node then)
+let caretMoves = 0, filled = null; // (filled: the editor's text going in)
+async function pickWhole() {
+  const at = caretMoves, e0 = searchEdit, gen = loadGen, still = () => gen === loadGen && code.isEditor && at === caretMoves && e0 === searchEdit && !code.isFilling() && !code.hasChanges();
+  try {
+    await filled;
+    if (!still()) { onCaret(); return; }
+    const off = code.selectionFrom(), h = await ask('atOffset', { offset: off });
+    if (!still()) { onCaret(); return; }
+    caretNode(h);
+    const parts = state.selectedParts, d = parts.length ? await tree.select(parts, { quiet: true }) : null;
+    if (!still()) { onCaret(); return; }
+    if (d && partsKey(parts) === partsKey(state.selectedParts) && d.start === off) { state.selectedDesc = d; code.selectRange(d.start, d.end); }
+  } catch { /* (another document since) */ }
 }
 function selectNode(parts, desc) {
   state.selectedPath = formatPath(parts);
@@ -680,7 +688,6 @@ function applyParsed(res, text, opts = {}) {
     // (the load's own note -- JSON Lines read, a share's, a Replace's -- kept, as on a fresh open; the editor's focus to the tree)
     yamlNoted = loadGen; const yamlRo = res.kind === 'yaml'; setTimeout(() => { if ($('tell').hidden) tell(yamlRo ? yamlSlowText() : roNote(), 8000); if (hadFocus) focusLoaded(); }, 0);
   }
-  let filled = null;
   if (!opts.fromEdit) { if (code.isEditor) { editorBroke = false; filled = code.setText(text, { undoable: !!opts.undoable, caret: opts.caret }).catch(editorFailed); } else code.setSource(text, res.errors); }
   else if (!code.isEditor && state.text != null) code.setSource(state.text, res.errors, { keep: true }); // (after Done: its problems, the read-only view's -- its scroll kept)
   if (code.setDiagnostics) code.setDiagnostics(res.errors);
@@ -718,7 +725,7 @@ function applyParsed(res, text, opts = {}) {
     // read it: the first was selected, "$.a" one member here and the other there)
     const gen0 = loadGen;
     const want = !opts.parts && opts.path && sel.length ? heroParts(sel).then((s2) => ask('lastParts', { parts: s2 }).then((r) => (r && r.parts) || s2, () => s2)) : Promise.resolve(sel);
-    want.then((p) => { if (gen0 !== loadGen) return; if (opts.caret) { keepNode(p, opts.whole ? filled : null); return; } tree.select(p).then((d) => { if (!d && p.length) { tree.select([]); if (!opts.parts) tell(BAD_LINK_PATH); } }, () => {}); /* (a kept selection a Repair took away: $, not a link's message) */ });
+    want.then((p) => { if (gen0 !== loadGen) return; if (opts.caret) { keepNode(p); return; } tree.select(p).then((d) => { if (!d && p.length) { tree.select([]); if (!opts.parts) tell(BAD_LINK_PATH); } }, () => {}); /* (a kept selection a Repair took away: $, not a link's message) */ });
   }
   if (state.graphView) refreshGraph(opts.fromEdit || opts.caret ? null : []); else graph.clear(); // ([]: the last document's selection is not this one's; an edit's is) // (hidden: the last document's graph was shown on reopening, until this one's came)
   // (the search list is this document's: run again on a load or an edit --
@@ -2215,7 +2222,8 @@ function listKeys(input, list, { stale = () => false, refresh = null } = {}) {
 }
 // (a long label cut on a whole character, said with …)
 // (a line of code-like text with each quoted string and word in its own <bdi>: no characters added, a copy unchanged)
-function isoTokens(el, s) { const re = /"(?:[^"\\]|\\.)*"?|[^\s"{}[\],:.=$]+/g; let at = 0, m; el.replaceChildren(); while ((m = re.exec(s))) { if (m.index > at) el.append(s.slice(at, m.index)); const b = document.createElement('bdi'); b.textContent = m[0]; el.append(b); at = re.lastIndex; } if (at < s.length) el.append(s.slice(at)); }
+const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
+function isoTokens(el, s) { const re = /"(?:[^"\\]|\\.)*"?|[^\s"{}[\],:.=$]+/g; let at = 0, m; el.replaceChildren(); while ((m = re.exec(s))) { if (m.index > at) el.append(s.slice(at, m.index)); if (RTL.test(m[0])) { const b = document.createElement('bdi'); b.textContent = m[0]; el.append(b); } else el.append(m[0]); at = re.lastIndex; } if (at < s.length) el.append(s.slice(at)); }
 const cutLabel = (t, n) => (t.length > n ? cutText(t, n) + '…' : t);
 function fineLi(t) { const li = document.createElement('li'); li.className = 'sr-none'; li.setAttribute('role', 'none'); li.textContent = t; return li; } // (in a listbox: no option)
 // said to a screen reader (the focus stays on the button: a result's count,
@@ -2233,7 +2241,8 @@ function announce(t, { key = null, ms = 60 } = {}) {
   announceTimer = setTimeout(() => { el.textContent = ''; const all = [...announcing.values()]; announcing.clear(); setTimeout(() => { el.textContent = all.join(' — '); }, 30); }, Math.max(ms, key ? ms : 60));
 }
 // (an error in a panel's list: said by a screen reader as it comes)
-function errLi(t) { const li = fineLi(t); li.setAttribute('role', 'alert'); return li; }
+// (its hidden characters as escapes: jq's and JSONPath's errors quote the document and the query -- a raw U+202E turned them around)
+function errLi(t) { const li = fineLi(jsonShown(String(t))); li.setAttribute('role', 'alert'); return li; }
 // (the field whose text the error is about: invalid, described by it, until it is typed in or the error goes)
 let invalidSeq = 0;
 function markInvalid(input, li) {
@@ -2524,8 +2533,8 @@ async function doRepair() {
     return;
   }
   const whole = code.isEditor && rep.emptyAt == null && nodeWhole();
-  applyParsed(res, rep.text, { keepTree: true, undoable: true, caret: code.isEditor && 'repair', whole, parts: state.selectedPath !== null && rep.emptyAt == null ? state.selectedParts : null }); // (the parse's reply has no text: the repairer's) (an empty element (,,) put the items before it in an array of their own: the same path, another value -- $ then) (the selection kept, as Format keeps it: it went to $)
-  if (code.isEditor && !whole) onCaret(); // (the tree follows the caret, as after a Format: the node selected again moved the caret, or took the whole value for the next key to replace)
+  applyParsed(res, rep.text, { keepTree: true, undoable: true, caret: code.isEditor && 'repair', parts: state.selectedPath !== null && rep.emptyAt == null ? state.selectedParts : null }); // (the parse's reply has no text: the repairer's) (an empty element (,,) put the items before it in an array of their own: the same path, another value -- $ then) (the selection kept, as Format keeps it: it went to $)
+  if (code.isEditor) { if (whole && state.selectedParts.length) pickWhole(); else if (!whole) onCaret(); } // (the tree follows the caret, as after a Format: the node selected again moved the caret, or took the whole value for the next key to replace)
   if (!code.isEditor) typedDoc = true; // (read-only, the repaired text is nowhere else: leaving asks, as in the editor -- Ctrl+Z's reload clears it)
   // (the oldest kept, as Format's: a second Repair, the first one in part, made its Undo the half-repaired text)
   const second = before && preRepair;
@@ -2627,9 +2636,11 @@ async function runJsonPath() {
   // (as jq's result says it: {"a":1,"a":2} $.a gave the 2 alone, unsaid)
   if ((state.errors || []).some((e) => /^duplicate key/.test(e.message))) box.append(fineLi('the document repeats keys — a name selects the last member of its key'));
   if (r.badRegex != null) box.append(fineLi(`match() or search() was given ${jsonShown(JSON.stringify(r.badRegex).length > 40 ? cutText(JSON.stringify(r.badRegex), 39) + '…' : JSON.stringify(r.badRegex))}, not a regular expression JSONPath reads (I-Regexp, RFC 9485): it matches nothing`)); // ("0 matches" alone for match(@.a, '('))
+  // (nothing matched '^abc$': no anchors in I-Regexp, and unsaid)
+  else if (!r.total && /\b(?:match|search)\s*\([^'"]*,\s*(?:'(?:\^(?:[^'\\]|\\.)*|(?:[^'\\]|\\.)*\$)'|"(?:\^(?:[^"\\]|\\.)*|(?:[^"\\]|\\.)*\$)")\s*\)/.test(typed)) box.append(fineLi('^ and $ are ordinary characters in JSONPath\'s regular expressions (I-Regexp, RFC 9485): match() already asks for the whole string, search() for a part of it'));
   for (const m of r.matches.slice(0, 200)) {
     const li = document.createElement('li');
-    { const s = cutLabel(m.path, 1000) + ' = ' + jsonShown(m.preview); if (/[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/.test(s)) isoTokens(li, s); else li.textContent = s; } li.dir = 'ltr'; /* (isolated only with right-to-left letters in it: 1000 <bdi> doubled a list's time) */ /* (each string and word isolated: Hebrew keys and an Arabic value ran together, drawn right to left over the JSON's punctuation) */ // (worker: jsonpath.js previewJSON, a big integer as its digits; a path of 1 MiB keys froze the list)
+    { const s = cutLabel(m.path, 1000) + ' = ' + jsonShown(m.preview); if (RTL.test(s)) isoTokens(li, s); else li.textContent = s; } li.dir = 'ltr'; /* (isolated only with right-to-left letters in it: 1000 <bdi> doubled a list's time) */ /* (each string and word isolated: Hebrew keys and an Arabic value ran together, drawn right to left over the JSON's punctuation) */ // (worker: jsonpath.js previewJSON, a big integer as its digits; a path of 1 MiB keys froze the list)
     actionable(li, () => { if (box.dataset.stale || box.querySelector('.stale')) { tell('the document changed since — run it again'); return; } tree.select(m.parts || parsePath(m.path)); }); // (its path another value since: [{..},{..}] with one put in front)
     box.append(li);
   }
@@ -2733,7 +2744,7 @@ async function runJq(retried = null) {
   if (r.error != null) {
     // (the outputs before a runtime error, as jq prints them -- no Replace:
     // the run did not finish)
-    if (r.out) { const pre = jqPre(); pre.textContent = jsonShown(r.out.length > JQ_SHOWN ? cutText(r.out, JQ_SHOWN) + '\n…' : r.out); box.append(pre.parentNode); } // (escaped as a full result is: a raw U+202E turned them around)
+    if (r.out != null) { const pre = jqPre(), n = jqFill(pre, r.out, raw); box.append(pre.parentNode); if (n < r.out.length) box.append(fineLi(`the first ${n.toLocaleString('en-US')} of ${r.out.length.toLocaleString('en-US')} characters before the error shown`)); } // (escaped and cut as a full result is: 100,000 lines were laid out)
     jqStderr(box, r); // (the run's debug output up to its error too)
     { const li = errLi('jq: ' + r.error); box.append(li); markInvalid($('jqinput'), li); const h = queryHiddenLi(typed); if (h) box.append(h); }
     if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { const li = fineLi('the document changed since — run it again'); li.classList.add('stale'); box.append(li); } // (an error of the text before too)
@@ -2746,7 +2757,10 @@ async function runJq(retried = null) {
   if (state.hasError) box.append(fineLi(YAML_GUESS)); // (jq read the YAML's JSON: a .inf as null)
   // (debug and stderr: in the console only, as a worker's warning)
   jqStderr(box, r);
-  if (!text.trim()) { box.append(fineLi('jq: no output')); announce('jq: no output'); return; } // (`empty`, `select(false)`)
+  if (r.none) { box.append(fineLi('jq: no output')); announce('jq: no output'); return; } // (`empty`, `select(false)`)
+  // (raw: "" and blank strings are outputs, not "no output"; and its text ends no string at a NUL -- the engine leaves it out)
+  if (raw && !text.trim()) box.append(fineLi(text ? 'jq: the output is white space only' : 'jq: the output is an empty string'));
+  if (raw && /(?:^|[^\\])(?:\\\\)*\\u0000/.test((ranOn || '') + '\n' + filter)) box.append(fineLi('raw output leaves out the NUL character (\\u0000), which the document or the filter holds'));
   // (env, $ENV, input_filename: the engine's own stand-ins -- USER web_user, HOME /home/web_user -- read as real, unsaid)
   // (the builtins only: strings and comments out, and not a key -- .env, {env: 1}, "env" were said)
   { const h = queryHiddenLi(typed); if (h) box.append(h); }
@@ -2774,6 +2788,13 @@ async function runJq(retried = null) {
   { const LONG = /-?(?<![\w.])\d{16,}(?![\d.eE])/g, dbl = (x) => String(Number(x)).replace(/^(-?)(\d)(?:\.(\d+))?e\+(\d+)$/, (_, s, h, f = '', e) => s + h + f + '0'.repeat(+e - f.length)) === x; // (as a double prints: "99999999" + "99999999" is not one, 9999999999999999 reading 10000000000000000)
     const outL = (text.slice(0, 1 << 20).match(LONG) || []).filter(dbl);
     if (outL.length) { const src = new Set(((ranOn || '').match(/-?(?<![\d.])\d{16,}/g) || []).flatMap((x) => (x[0] === '-' ? [x, x.slice(1)] : [x]))); if (outL.slice(0, 2000).some((x) => !src.has(x) && Math.abs(Number(x)) >= 2 ** 53)) bigEx = true; }
+    // (a small result of large ones: .big%10 on 9007199254740993 is 2 -- a number the document has not, a sum or the like in the
+    // filter, and an integer in the document that a double does not hold)
+    if (!bigEx && jqReckons(filter)) {
+      const NUM = /-?(?<![\w.])\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, lost = (x) => { try { return BigInt(Number(x)) !== BigInt(x); } catch { return false; } };
+      const src = (ranOn || '').slice(0, 1 << 22);
+      if ((src.match(/(?<![\w.])\d{16,309}(?![\d.eE])/g) || []).some(lost)) { const has = new Set((src.match(NUM) || []).map(Number)); if ((text.slice(0, 1 << 18).match(NUM) || []).some((x) => !has.has(Number(x)))) box.append(fineLi('jq computes in doubles: the document holds integers past 9,007,199,254,740,992, and what is worked out from them may be off')); }
+    }
     if (bigEx) box.append(fineLi('jq computes in doubles: an integer from 9,007,199,254,740,992 up that it worked out may be rounded')); }
   // (infinite and nan: jq 1.7 writes the largest double and null -- a Replace kept them so, unsaid)
   if (!raw && /(?<![\w.])1\.7976931348623157e\+308/.test(text.slice(0, 1 << 20).replace(/"(?:[^"\\]|\\.)*"/g, '""') /* (in a string: no number) */)) box.append(fineLi('jq writes infinite as ±1.7976931348623157e+308, the largest number JSON here holds, and nan as null'));
@@ -2783,15 +2804,11 @@ async function runJq(retried = null) {
   if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { const li = fineLi('the document changed since — run it again'); li.classList.add('stale'); box.append(li); }
   // (the first JQ_SHOWN chars shown: a 20 MB result laid out in the page
   // froze it for 19 s; Replace document takes all of it)
-  const pre = jqPre();
-  // (and no more than JQ_LINES lines: 90,000 short lines laid out took 0.6 s)
-  let shown = text.length > JQ_SHOWN ? cutText(text, JQ_SHOWN) : text;
-  for (let i = 0, n = 0; (i = shown.indexOf('\n', i) + 1) > 0;) if (++n === JQ_LINES) { shown = shown.slice(0, i - 1); break; }
-  pre.textContent = jsonShown(shown.length < text.length ? shown + '\n…' : text); box.append(pre.parentNode); // (its hidden characters as JSON escapes, as JSONPath's results: keys of U+202E drawn raw turned them around)
+  const pre = jqPre(), shownLen = jqFill(pre, text, raw); box.append(pre.parentNode); // (its hidden characters as JSON escapes, as JSONPath's results: keys of U+202E drawn raw turned them around)
   // (said, as JSONPath's count is: a short result itself, a long one by its size)
   // (outputs counted, not lines: .arr[] and one pretty object both read "3 lines")
-  { const one = text.trim(); announce(one.length <= 120 && !one.includes('\n') ? `jq result: ${jsonShown(one)}` : (() => { const k = !raw && text.length <= 1 << 20 ? collectTexts(text).length : 0; if (k > 1) return `jq result: ${k.toLocaleString('en-US')} outputs`; if (k === 1) return `jq result: one value, ${fmtBytes(text.length)}`; if (text.length > 1 << 20) return `jq result: ${fmtBytes(text.length)}`; /* (not counted past 1 MB: "120,002 lines" for one value) */ const n = (text.replace(/\n+$/, '').match(/\n/g) || []).length + 1; return `jq result: ${n.toLocaleString('en-US')} line${n === 1 ? '' : 's'}`; })()); }
-  if (shown.length < text.length) box.append(fineLi(`the first ${shown.length.toLocaleString('en-US')} of ${text.length.toLocaleString('en-US')} characters shown — Replace document opens all of it`));
+  { const one = text.trim(); announce(!one ? (text ? 'jq result: white space only' : 'jq result: an empty string') : one.length <= 120 && !one.includes('\n') ? `jq result: ${jsonShown(one)}` : (() => { const k = !raw && text.length <= 1 << 20 ? collectTexts(text).length : 0; if (k > 1) return `jq result: ${k.toLocaleString('en-US')} outputs`; if (k === 1) return `jq result: one value, ${fmtBytes(text.length)}`; if (text.length > 1 << 20) return `jq result: ${fmtBytes(text.length)}`; /* (not counted past 1 MB: "120,002 lines" for one value) */ const n = (text.replace(/\n+$/, '').match(/\n/g) || []).length + 1; return `jq result: ${n.toLocaleString('en-US')} line${n === 1 ? '' : 's'}`; })()); }
+  if (shownLen < text.length) box.append(fineLi(`the first ${shownLen.toLocaleString('en-US')} of ${text.length.toLocaleString('en-US')} characters shown — ${raw ? 'Copy or Download result has all of it' : 'Replace document opens all of it'}`)); // (raw: Replace refuses it)
   const apply = document.createElement('button'); apply.textContent = 'Replace document with result';
   apply.addEventListener('click', () => {
     if (raw) { tell('Replace takes jq\'s JSON output — clear "raw" and run it again'); return; } // (a raw "1" read as the number 1)
@@ -2827,11 +2844,24 @@ async function runJq(retried = null) {
 // (debug and stderr: in the console only, as a worker's warning; a long one's cut said)
 function jqStderr(box, r) {
   if (!r.stderr) return;
-  const pre = jqPre(); pre.setAttribute('aria-label', 'jq stderr (debug)'); pre.classList.add('jq-stderr'); pre.textContent = jsonShown(r.stderr.replace(/\n+$/, '')) + (r.stderrCut ? '\n…' : '');
+  const pre = jqPre(); pre.setAttribute('aria-label', 'jq stderr (debug)'); pre.classList.add('jq-stderr'); jqText(pre, jsonShown(r.stderr.replace(/\n+$/, '')) + (r.stderrCut ? '\n…' : ''));
   box.append(fineLi(r.stderrCut ? `jq stderr (debug, stderr) — the first ${r.stderr.length.toLocaleString('en-US')} of ${r.stderrCut.toLocaleString('en-US')} characters:` : 'jq stderr (debug, stderr):'), pre.parentNode);
 }
 // (a jq result's name: the document's, its own .jq not doubled -- ry.jq.jq.json after a second Replace; a pasted one's "document", as Download names it)
 const jqBase = () => docBase().replace(/\.jq$/i, '');
+// (the text into its <pre>, no more than JQ_SHOWN characters and JQ_LINES lines -- 90,000 short lines laid out took 0.6 s --,
+// hidden characters as escapes; how much of it is shown)
+function jqFill(pre, text, raw) {
+  let shown = text.length > JQ_SHOWN ? cutText(text, JQ_SHOWN) : text;
+  for (let i = 0, n = 0; (i = shown.indexOf('\n', i) + 1) > 0;) if (++n === JQ_LINES) { shown = shown.slice(0, i - 1); break; }
+  jqText(pre, jsonShown(shown.length < text.length ? shown + '\n…' : text), raw);
+  return shown.length;
+}
+// (JSON with right-to-left strings: each isolated, as JSONPath's results -- a Hebrew value was drawn left of its key. Raw text
+// is no JSON: its lines as they are)
+function jqText(pre, s, raw = false) { pre.dir = 'ltr'; if (!raw && RTL.test(s)) isoTokens(pre, s); else pre.textContent = s; }
+// (does a filter reckon -- + - * / %, add, floor… outside its strings and comments; not //, the alternative)
+const jqReckons = (f) => /[+*/%]|-\s*[.\w$(]|\b(?:add|floor|ceil|round|sqrt|pow|log|exp|fabs|abs)\b/.test(f.replace(/"(?:[^"\\]|\\.)*"|#[^\n]*/g, ' ').replace(/\/\//g, ' '));
 function jqPre() { const li = document.createElement('li'); li.className = 'jqout'; const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.tabIndex = 0; pre.setAttribute('aria-label', 'jq output'); pre.setAttribute('role', 'group'); li.append(pre); return pre; } // (named: a plain pre may carry none)
 const LOOK_SPACE = /[\u00a0\u1680\u2000-\u200b\u202f\u205f\u3000]/g;
 const looksPath = (p) => p.normalize('NFC').replace(LOOK_SPACE, ' ');
@@ -2856,16 +2886,23 @@ async function diffDropped(my) {
   if (my === diffSeq) $('diffresults').replaceChildren(fineLi('the diff was dropped: a document was opened while it ran — Diff again')); // (the panel closed too: seen when it opens)
 }
 let diffSeq = 0, diffBusy = 0; // (diffBusy: the run going, its list emptied by another document's load said so)
+// (the blank lines before a text off, and what is no space or tab beside it -- a no-break space, a byte order mark copied with it --;
+// kept: its first line's indent (YAML indented throughout, trimmed, was "a problem"), its last line's tabs (a TSV's empty cell), and
+// its last line breaks (YAML's |+), the lines of spaces among them emptied)
+function endsTidied(t) {
+  const b = t.trimStart(), s = b.trimEnd(), head = t.slice(0, t.length - b.length), tail = b.slice(s.length), nl = tail.search(/[\r\n]/);
+  const own = (x) => x.replace(/[^ \t]/g, '');
+  return own(head.slice(Math.max(head.lastIndexOf('\n'), head.lastIndexOf('\r')) + 1)) + s + (nl < 0 ? own(tail) : own(tail.slice(0, nl)) + tail.slice(nl).replace(/[^\r\n]/g, ''));
+}
 async function runDiff() {
   const box = $('diffresults'); box.replaceChildren();
   const my = ++diffSeq; // (the last run's list only: two clicks appended both)
   // (a link typed in the box: not read from here -- "unexpected character h" said nothing of why)
   if (!diffOther && /^https?:\/\/\S+$/i.test($('difftext').value.trim())) { box.append(errLi('a link is not read here — open the second document as a file, or paste its text')); return; }
   const req = diffOther ? (diffOther.file ? { otherFile: diffOther.file } : { otherText: diffOther.text }) : { otherText: $('difftext').value };
-  // (as a paste on the page is read: its byte order mark off, a code fence or call around it left out, its spaces kept -- trimmed, a
-  // YAML text indented throughout lost its first line's indent and was "a problem")
+  // (a code fence or call around it left out, as on a paste on the page; its ends' blanks off but for what a text can mean by them)
   let unwrapped = null;
-  if (req.otherText) { req.otherText = req.otherText.replace(/^\uFEFF/, ''); unwrapped = unwrapPasted(req.otherText); if (unwrapped) req.otherText = unwrapped.text; }
+  if (req.otherText) { req.otherText = endsTidied(req.otherText); unwrapped = unwrapPasted(req.otherText); if (unwrapped) req.otherText = unwrapped.text; }
   const askedOther = diffOther, askedText = $('difftext').value; // (typed during the run: its list marked once shown)
   if (loading) { tell('wait for the document to load, then diff'); return; } // (it said "paste a second document")
   if ((!req.otherFile && !req.otherText.trim()) || !state.rootDesc) { tell('paste a second document to diff against'); return; }

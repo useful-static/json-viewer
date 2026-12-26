@@ -435,3 +435,14 @@ test('diff: a large array many arrays deep is compared once, not once a level', 
   assert.equal(r.length, 1); assert.equal(r[0].old, 1); assert.equal(r[0].new, 2);
   assert.ok(performance.now() - t < 1500, `${Math.round(performance.now() - t)} ms`);
 });
+
+test('jqMessage: a run\'s error has all its lines, and none of debug\'s or stderr\'s', () => {
+  const run = (s, n = 5) => jqMessage(`Non-zero exit code: ${n}\n${s}`), at = 'jq: error (at inputString:0): ';
+  assert.equal(run(`["DEBUG:","a"]\n${at}Invalid numeric literal (while parsing 'a')`), "Invalid numeric literal (while parsing 'a')");
+  assert.equal(run(`${at}l1\nl2\nl3`), 'l1 l2 l3');
+  assert.equal(run(`x\n${at}e`), 'e');
+  assert.equal(run('jq: error (at inputString:0):'), 'error with an empty message');
+  assert.equal(run(`${at}jq: 3 compile errors`), 'jq: 3 compile errors');
+  assert.equal(run('["DEBUG:","a"]\nbye\nyou', 3), 'bye you');
+  assert.equal(run(''), 'halt_error stopped the filter with exit code 5');
+});

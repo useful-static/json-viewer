@@ -275,7 +275,8 @@ export async function createEditor(container, opts = {}) {
       if (u.docChanged && !plain && u.state.doc.length > HIGHLIGHT_MAX) { clearTimeout(plainTimer); plainTimer = setTimeout(recheck, 0); }
       else if (u.docChanged && (plain || u.state.doc.length > LONG_LINE)) { clearTimeout(plainTimer); plainTimer = setTimeout(recheck, 500); }
       // (the caret moved by a click or a key: the page selects the node there)
-      if (!u.docChanged && u.selectionSet && !suppress && opts.onCaret && u.transactions.some((tr) => tr.isUserEvent('select'))) opts.onCaret();
+      // (onMove: while a text goes in too -- a click then was undone by a Repair selecting its node after)
+      if (!u.docChanged && u.selectionSet && u.transactions.some((tr) => tr.isUserEvent('select'))) { if (opts.onMove) opts.onMove(); if (!suppress && opts.onCaret) opts.onCaret(); }
       if (!u.docChanged || suppress) return;
       // (an edit after an Undo: no Redo, as the editor's own -- but not the editor's
       // own undo or redo: undoing the typing in a state put back emptied it, the
