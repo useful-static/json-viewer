@@ -346,7 +346,7 @@ export function csvShape(text, pipe = false) {
   let delim = sniffDelimiter(s, pipe); // (| in an opened file: a .txt, a .psv, a URL -- not a paste)
   // ("id;name;address (street, city, zip)": the commas of a note in brackets, two rows or more split by the ; as it is. Any
   // text whose rows another delimiter fits was prose and code too)
-  if (!sniffTie) { const d = outFit(s, delim), end = s.search(/[\r\n]/), bare = s.slice(0, end < 0 ? 0 : Math.min(end, 4096)).replace(/\s\([^()]*\)/g, ''); if (d !== delim && !bare.includes(delim)) { const top = readRows(s, d, 3); if (top.length > 2 && top[0].length > 2) delim = d; } } // (three columns: "foo (a, b); // one" has two)
+  if (!sniffTie) { const d = outFit(s, delim), end = s.search(/[\r\n]/), bare = s.slice(0, end < 0 ? 0 : Math.min(end, 4096)).replace(/\s\([^()]*\)/g, ''); if (d !== delim && !bare.includes(delim)) { const top = readRows(s, d, 3); if (top.length > 2 && (top[0].length > 2 || !top.some((r) => (r[1] && r[1].v ? /^(?:\s|\/[/*]|--|#)/.test(r[1].v) : d !== '\t')))) delim = d; } } // ("foo (a, b); // one" is code: a space, a comment or nothing after its ; -- "name;address (street, city)" a table's two columns, and a spreadsheet's cells by tabs)
   let rows;
   try { rows = readRows(s, delim, 20); } catch { return false; }
   return evenRows(rows) && { delim, rows };

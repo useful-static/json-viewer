@@ -52,12 +52,14 @@ export function createFold({ row, more, btn, panel }) {
   }
   function refold() {
     // (moving the focused button drops its focus: given back after)
-    const focused = row.contains(document.activeElement) || panel.contains(document.activeElement) ? document.activeElement : null;
+    const focused = row.contains(document.activeElement) || more.contains(document.activeElement) ? document.activeElement : null;
+    const seen = (el) => el.getClientRects().length > 0;
     try { fold(); } finally {
-      if (focused && document.activeElement !== focused && focused.isConnected) {
-        // (out of sight where it went -- folded into More, closed, or back into its closed menu: the button that opens it)
+      if (focused && focused.isConnected && (document.activeElement !== focused || (!seen(focused) && !focused.hidden))) {
+        // (out of sight where it went -- folded into More, closed, or back into its closed menu: the button that opens it;
+        // More itself gone, the window wide again: the bar's first)
         const menu = focused.closest('.menu');
-        for (const el of [focused, menu && menu.querySelector('.menu-btn'), !focused.hidden && btn]) { if (el) el.focus({ preventScroll: true }); if (el && document.activeElement === el) break; }
+        for (const el of [focused, menu && menu.querySelector('.menu-btn'), ...(focused.hidden ? [] : [btn, ...row.querySelectorAll('button')])]) { if (!el || !seen(el)) continue; el.focus({ preventScroll: true }); if (document.activeElement === el) break; }
       }
     }
   }

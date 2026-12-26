@@ -41,7 +41,7 @@ export function createMenus(root) {
     openMenu = hovered = null;
   }
   function open(m, focusFirst) {
-    if (openMenu === m) return;
+    if (openMenu === m) { if (focusFirst) { const f = items(parts(m).panel)[0]; if (f) f.focus(); } return; } // (opened by the mouse, then Down: the focus stayed on the button)
     close();
     const { btn, panel } = parts(m);
     panel.hidden = false;

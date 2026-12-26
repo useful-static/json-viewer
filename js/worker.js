@@ -552,10 +552,10 @@ function jsonlToJson(t) {
   // into it -- "4 lines read" over a tree of 2. In the text, not beside it:
   // every parse of it -- an edit, Back, a CR file's -- says it again; the
   // comma after it on the next line, not in it)
-  const out = t.split('\n'); let n = 0, last = -1, lastOpen = false, broken = 0;
+  const out = t.split('\n'); let n = 0, last = -1, lastOpen = false, broken = 0; const marks = [];
   for (let i = 0; i < out.length; i++) {
     if (!out[i].trim()) continue;
-    if (out[i].charCodeAt(0) === 0xfeff) out[i] = ' ' + out[i].slice(1); // (a BOM on each line -- files joined with cat: "unexpected character U+FEFF"; a space, its columns the file's)
+    if (out[i].charCodeAt(0) === 0xfeff) { out[i] = ' ' + out[i].slice(1); marks.push(i); } // (a BOM on each line -- files joined with cat: "unexpected character U+FEFF"; a space, its columns the file's)
     const cr = /\r$/.test(out[i]), body = cr ? out[i].slice(0, -1) : out[i];
     // (a comment alone on its line: kept as its text, as a broken line -- read raw,
     // "unexpected /" and a false "expected , or ]" after each; this parser takes no comments)
@@ -570,7 +570,7 @@ function jsonlToJson(t) {
   // (its line ends kept; a file ending in one: "]" on the line after, not after a blank line)
   const joined = out.join('\n');
   const text = /\n$/.test(joined) ? joined + ']' : joined + (t.includes('\r\n') && !lastOpen ? '\r\n]' : '\n]');
-  return { text, values: n, broken };
+  return { text, values: n, broken, marks: marks.length ? marks : null }; // (marks: Download writes them back)
 }
 // a JSON text sequence (RFC 7464) as one array: each record from its mark
 // to the next -- pretty-printed, a scalar -- the marks outside strings put as
@@ -685,7 +685,7 @@ async function convertIn(data, t) {
   if (data.jsonl && !data.csv && !data.yaml && looksLikeJsonl(t, !!data.jsonlHint)) {
     const bom = t.charCodeAt(0) === 0xfeff, c = jsonlToJson(bom ? t.slice(1) : t);
     if (c.text.length > MAX_TEXT) throw new Error(`JSON Lines: as JSON, ${tooLarge(c.text.length)}`);
-    return { text: c.text, from: { kind: 'JSON Lines', rows: c.values, bom, endNl: /\n$/.test(t), broken: c.broken } }; // (its BOM and final line end: Download writes it back as it was)
+    return { text: c.text, from: { kind: 'JSON Lines', rows: c.values, bom, endNl: /\n$/.test(t), broken: c.broken, marks: c.marks } }; // (its BOM and final line end: Download writes it back as it was)
   }
   if (seq) return { text: t, dropped: true }; // (its marks taken out: the page's text the parsed one -- a click selected one character off)
   if (data.csv) {

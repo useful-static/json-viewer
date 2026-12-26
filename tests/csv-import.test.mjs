@@ -265,6 +265,14 @@ test('CSV: the rows choose the delimiter of a table, not whether a text is one; 
   for (const [n, d] of [['list.csv?raw=true', true], ['Q#1.csv', true], ['a.tab#x', '\t'], ['https://example.com/x?f=a.csv', null]]) assert.equal(csvDelimiterOfName(n), d, n);
 });
 
+test('CSV: two columns, commas in the header\'s brackets: a table by tabs or ;, not code', () => {
+  for (const d of ['\t', ';']) {
+    assert.equal(looksLikeCsv(['name|address (street, city, zip)', 'Ann|Main 1', 'Bob|High 2', 'Cy|Low 3', ''].join('\n').replaceAll('|', d)), true, JSON.stringify(d));
+    assert.equal(looksLikeCsv(`foo (a, b, c);${d === ';' ? ' ' : d}// one\nbar ();${d === ';' ? ' ' : d}// two\nbaz ();${d === ';' ? ' ' : d}// three\n`), false, JSON.stringify(d));
+  }
+  assert.equal(looksLikeCsv('name\taddress (street, city)\nAnn\tMain 1\nBob\t\nCy\tLow 3\n'), true);
+  assert.equal(looksLikeCsv('foo (a, b);\nbar (c, d);\nbaz ();\n'), false);
+});
 test('CSV: commas in a header\'s brackets, rows split by ;', () => {
   const s = 'id;name;address (street, city, zip, country)\n1;Ann;Main\n2;Bob;High\n';
   assert.equal(looksLikeCsv(s), true);

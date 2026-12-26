@@ -650,7 +650,26 @@ let yamlHinted = -1;
 const YAML_HINT = 'this text reads as YAML — the document is JSON: copy it, New, then paste it to open it as YAML';
 let doneAt = null; // (Done's caret and top, for the Edit after it)
 let repairUndone = false; // (a Repair or Replace undone: its text is not in the editor's history -- Redo said so, not "undone" left standing)
+// (true once it is applied; for a text with \r going into the editor a
+// promise of it: its \n copy is parsed first, and nothing is changed until
+// then -- the new document's line ends and name were on the old text
+// meanwhile, and a load said it was done: a Back in that moment put one
+// document's text into another's entry, its edits lost)
+let applyTells = 0; // (tellCount as the last one began)
 function applyParsed(res, text, opts = {}) {
+  if (!opts.fromEdit && code.isEditor && text.includes('\r')) {
+    const lf = toLF(text), gen = loadGen;
+    // (a load still, to its end: an edit to the old text meanwhile is dropped,
+    // as during the load -- sent after, it would go whole over this one)
+    loading++;
+    return reparse(lf, res.kind).then((r) => (gen === loadGen ? applyParsed(r, lf, { ...opts, came: { text, bom: res.bom, from: res.from } }) : false), (err) => { droppedEdits = true; tell(err.message); return false; })
+      .finally(() => { if (--loading === 0) droppedEdits = false; });
+  }
+  applyTells = tellCount;
+  // (the document it replaces, as it is now: typed into while this one
+  // loaded, Back gave it as it was when the load began)
+  if (opts.load) keepShown(history.state && history.state.jp);
+  const came = opts.came || { text, bom: res.bom, from: res.from };
   // (the text as it came, its line ends -- CRLF, mixed, a lone CR -- and a
   // BOM: while it is unedited it is written back as it came; the editor holds
   // its \n copy, and one yes/no for CRLF rewrote mixed ones, dropped CRs, and
@@ -659,16 +678,7 @@ function applyParsed(res, text, opts = {}) {
   // Ctrl+Z -- comes as opts.bom)
   // (an undoable change in the editor -- Repair, Format -- keeps them: its own
   // Ctrl+Z gives back the original, which then went out as LF, no BOM)
-  if (!opts.fromEdit && !opts.lfCopy && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : text.includes('\r\n'); if (!opts.keepCrlf) state.crOnly = !state.crlf && text.includes('\r') && !text.includes('\n'); state.orig = opts.keepCrlf && state.crlf && !text.includes('\r') ? text.replace(/\n/g, '\r\n') : opts.keepCrlf && state.crOnly && !text.includes('\r') ? text.replace(/\n/g, '\r') : text; /* (CR alone too: read-only Format wrote LF) */ origSeq++; typedDoc = false; keptText = null; /* (pasteTyped kept: text typed into the box and not opened stays for New and Back -- it was cleared, unasked; unsaved() asks of it only while the box shows) */ state.bom = !!(res.bom || opts.bom || (opts.undoable && state.bom)) && !res.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
-  if (!opts.fromEdit && code.isEditor && text.includes('\r')) {
-    const lf = toLF(text);
-    // (a load still, to its end: an edit to the old text meanwhile is dropped,
-    // as during the load -- sent after, it would go whole over this one)
-    loading++;
-    reparse(lf, res.kind).then((r) => applyParsed(r, lf, { ...opts, lfCopy: true }), (err) => tell(err.message))
-      .finally(() => { if (--loading === 0) droppedEdits = false; });
-    return;
-  }
+  if (!opts.fromEdit && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : came.text.includes('\r\n'); if (!opts.keepCrlf) state.crOnly = !state.crlf && came.text.includes('\r') && !came.text.includes('\n'); state.orig = opts.keepCrlf && state.crlf && !came.text.includes('\r') ? came.text.replace(/\n/g, '\r\n') : opts.keepCrlf && state.crOnly && !came.text.includes('\r') ? came.text.replace(/\n/g, '\r') : came.text; /* (CR alone too: read-only Format wrote LF) */ origSeq++; typedDoc = false; keptText = null; /* (pasteTyped kept: text typed into the box and not opened stays for New and Back -- it was cleared, unasked; unsaved() asks of it only while the box shows) */ state.bom = !!(came.bom || opts.bom || (opts.undoable && state.bom)) && !came.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
   // (the editor holds this reply's text from here: an edit taken now is
   // against it -- the fill voids the ones before it)
   if (res.ver !== undefined) docVer = res.ver;
@@ -815,6 +825,7 @@ function applyParsed(res, text, opts = {}) {
   else if (!opts.fromEdit && !state.editMode && state.kind === 'yaml' && docBytes() > YAML_EDIT_DEFAULT_MAX && docBytes() <= EDIT_DEFAULT_MAX && editByDefault() && yamlNoted !== loadGen) { yamlNoted = loadGen; tell(yamlSlowText(), 8000); }
   // (JSON past the editor's size: read-only, said as YAML's is -- only the Edit button's tooltip said it; not over a load's own note)
   else if (!opts.fromEdit && !state.editMode && docBytes() > EDIT_DEFAULT_MAX && editByDefault() && yamlNoted !== loadGen && $('tell').hidden) /* (YAML past it too: a 20 MB YAML opened read-only, unsaid) */ { yamlNoted = loadGen; tell(roNote(), 6000); }
+  return true;
 }
 
 // a load's busy line: the status bar's, and the empty card's while it shows --
@@ -890,8 +901,8 @@ function leaving() {
   // (a load still going holds this entry -- Back's refetch: the next load is
   // a new entry, not this one's)
   // (nor the start page with text typed into its box: a file opened over it left no entry, the text lost)
-  if (!state.rootDesc && !pushFor && !loading && !(pasteTyped && $('paste').value.trim())) return;
-  if (state.rootDesc) keepShown();
+  if (!docOpen() && !pushFor && !loading && !(pasteTyped && $('paste').value.trim())) return;
+  if (docOpen()) keepShown();
   pushFor = loadGen + 1; // (this load's, asLoad's next)
 }
 // Back / Forward: each history entry is the document it showed -- a share
@@ -942,7 +953,7 @@ const heldDropped = new Set(); // (entries let go by the total: Back to one says
 let droppedSay = null; // (said after a Back or Forward has loaded: the load's "fetching…" stood over it at once)
 function keepShown(keep = null) { // keep: the entry a Back or Forward goes to -- never the one let go
   flushView();
-  if (!shownEntry || !state.rootDesc) return;
+  if (!shownEntry || !docOpen()) return; // (comments alone, or emptied, too: New then Back lost the notes typed over a document)
   const text = String(asLoaded(currentText() ?? '')); // (its line ends as it came: Back gave its \n copy)
   entryDocs.delete(shownEntry);
   // (its edits, if none is saved anywhere, kept as edits: Back brought the
@@ -950,7 +961,7 @@ function keepShown(keep = null) { // keep: the entry a Back or Forward goes to -
   const dirty = docUnsaved(), orig = dirty ? (typedDoc ? '' : state.orig ?? '') : undefined, asShelf = shelfOrigSeq === origSeq; // (asShelf: the text the shelf entry opened -- Back to it then read as another)
   // (an edited one kept whatever its size, and dropped last: a 9 MB edit, or
   // one under 8 pastes after it, went unasked)
-  if (text && (dirty || text.length <= ENTRY_MAX)) entryDocs.set(shownEntry, { text, bom: state.bom, kind: state.kind, name: state.name, nameUrl: state.nameUrl, parts: state.selectedParts ? [...state.selectedParts] : [], dirty, orig, asShelf, pos: posOf.get(shownEntry) ?? shownPos, jsonlAs: state.jsonlAs, jsonlFrom: state.jsonlFrom }); // (and the node selected; a JSON Lines file's lines, for Download)
+  if (dirty || text.length <= ENTRY_MAX) entryDocs.set(shownEntry, { text, bom: state.bom, kind: state.kind, name: state.name, nameUrl: state.nameUrl, parts: state.selectedParts ? [...state.selectedParts] : [], dirty, orig, asShelf, pos: posOf.get(shownEntry) ?? shownPos, jsonlAs: state.jsonlAs, jsonlFrom: state.jsonlFrom }); // (and the node selected; a JSON Lines file's lines, for Download)
   while (entryDocs.size > ENTRY_KEEP) {
     let drop = null;
     for (const [id, e] of entryDocs) if (!e.dirty && id !== keep) { drop = id; break; }
@@ -975,8 +986,12 @@ function keepShown(keep = null) { // keep: the entry a Back or Forward goes to -
 // (a web page pasted or opened -- an error page saved as .json -- said as one, as a fetched one is: it opened as "0 nodes · 2 problems", unsaid)
 const WEB_PAGE = /^\s*<(!doctype html|html[\s>])/i;
 const webPageSaid = (text, res) => { if (state.hasError && typeof text === 'string' && WEB_PAGE.test(text.slice(0, 1024))) { tell('this is a web page (HTML), not JSON — an error or sign-in page saved in its place?', 8000); return true; } return false; };
+// (the last load's failure: it stood over this one, and past its Stop. The
+// ask-first card is a question still open -- its button -- and stays till one is)
+function hideFailure() { if (!$('urlwarn').querySelector('button')) $('urlwarn').hidden = true; }
 async function loadText1(text, opts) {
   let res;
+  hideFailure();
   mark('jp:load-asked');
   const gen = loadGen; // (New since: this load is not wanted)
   const done = loadBusy(`reading ${fmtBytes(text.length)}…`);
@@ -986,7 +1001,7 @@ async function loadText1(text, opts) {
   mark('jp:load-parsed');
   // for the tests: which parser ran in the worker (wasm | js), and its ms
   Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps) });
-  applyParsed(res, res.from || res.dropped ? res.text : text, opts);
+  if (!(await applyParsed(res, res.from || res.dropped ? res.text : text, { ...opts, load: true }))) return;
   focusLoaded(text); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ // (Download writes it back as lines while unedited)
   if (webPageSaid(text, res)) { /* said */ } else if (res.from) toldFrom(res.from);
   // (with a fence's note, as toldFrom joins it -- the fence's alone was said over it; not again on Back, as JSON Lines)
@@ -1032,7 +1047,7 @@ function openOwnShare(text) {
   if (u.search === location.search && u.hash === location.hash) {
     // (edited: the link's own document on an entry of its own, the edits a Back
     // away -- "the one open" left no way to it but a reload)
-    if (state.rootDesc && docUnsaved()) { history.pushState(null, '', u.href); onNav(); return true; }
+    if (docOpen() && docUnsaved()) { history.pushState(null, '', u.href); onNav(); return true; }
     tell('that share link is the one open'); return true;
   }
   // (another query -- an old ?path=, or this page on a ?src= -- the link in
@@ -1173,12 +1188,13 @@ function renderLint() {
 // A file or a URL is read by the worker, as bytes (worker.js 'load'): the
 // parser takes them as they are, and the decoded text comes back with the tree.
 function loadBytes(src, opts, failed) { return asLoad(() => loadBytes1(src, opts, failed)); }
+let loadNote = ''; // (what the last file or address said of itself as it opened: openFile's words go after it)
 async function loadBytes1(src, opts, failed) {
   let res;
   mark('jp:load-asked');
   const gen = loadGen; // (New since: this load is not wanted)
   const what = src.file ? `opening ${saidName(src.file.name)} · ${fmtBytes(src.file.size)}…` : `fetching ${opts.name}…`;
-  $('urlwarn').hidden = true; // (the last load's failure: it stood over this one, and past its Stop)
+  hideFailure();
   const done = loadBusy(what, !src.file); // (a fetch: Stop beside it)
   try { res = await ask('load', src); } catch (err) {
     done();
@@ -1200,30 +1216,51 @@ async function loadBytes1(src, opts, failed) {
     const host = localTarget(res.finalUrl, location.href);
     if (host) { hideTell(FETCHING); askLocal(host, res.finalUrl, opts.path, true); return false; }
   }
-  applyParsed(res, res.text, opts);
+  if (!(await applyParsed(res, res.text, { ...opts, load: true }))) return;
   focusLoaded(); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ const encNote = res.encoding === 'utf-8' ? `not valid UTF-8: ${res.badBytes.toLocaleString('en-US')} bad byte${res.badBytes === 1 ? '' : 's'} shown as � (Download writes � in their place)` : res.encoding ? `not UTF-8: read as ${res.encoding}${res.maybe ? ` (if its letters look wrong: it reads as ${res.maybe.join(' or ')} too — open it from an address whose server names that charset)` : ''} — Download saves it as UTF-8` : res.notNamed ? `read as UTF-8, though the server named ${res.notNamed}: its bytes are valid UTF-8` : '';
   if (webPageSaid(res.text, res)) { /* said */ } else if (res.from) toldFrom(res.from, encNote);
   else if (res.documents > 1) tell(`YAML: ${res.documents.toLocaleString('en-US')} documents read as an array${encNote ? ` — ${encNote}` : ''}`, encNote ? 8000 : undefined); // (as JSON Lines says it: three documents became an array, unsaid)
   else if (encNote) tell(encNote, 8000);
+  loadNote = tellCount !== applyTells ? $('tell').textContent : '';
   mark('jp:load-applied');
   return true;
 }
 // (the installed app, opened on a file: manifest file_handlers)
-if ('launchQueue' in window) window.launchQueue.setConsumer(async (p) => { if (!p.files || !p.files.length) return; let f; try { f = await p.files[0].getFile(); } catch { tell(p.files[0].kind === 'directory' ? 'a folder cannot be opened — open a file' : 'could not read the file'); return; } // (a folder, or access refused: nothing was said)
-   openFile(f, { said: p.files.length > 1 ? (n) => `${p.files.length} files opened: ${n} shown (one at a time)` : null }); }); // (the rest went unsaid)
-// rest: the files dropped with it, tried in turn while each is refused as not
-// text (jq.wasm, then sample.json: neither opened); said: the words for the
-// one opened, of several -- once it is ("opened" was said of one refused)
-function openFile(file, { rest = [], said = null, first = null } = {}) {
+if ('launchQueue' in window) window.launchQueue.setConsumer(async (p) => {
+  if (!p.files || !p.files.length) return;
+  const files = [];
+  for (const h of p.files) { try { files.push(await h.getFile()); } catch { /* (a folder, or access refused) */ } }
+  if (!files.length) { tell(p.files[0].kind === 'directory' ? 'a folder cannot be opened — open a file' : 'could not read the file'); return; } // (nothing was said)
+  openFirst(files, p.files.length > 1 ? (n) => `${p.files.length} files opened: ${n} shown (one at a time)` : null); // (the rest went unsaid)
+});
+// of several files, the first that opens -- those that may be text first: an
+// image first was refused, the JSON after it not opened
+function openFirst(files, said) {
+  const notText = (f) => /^(image|video|audio|font)\/|^application\/wasm$/.test(f.type) || /\.(png|jpe?g|gif|webp|bmp|ico|zip|7z|rar|pdf|exe|wasm|mp[34]|wav)$/i.test(f.name);
+  const tries = [...files.filter((f) => !notText(f)), ...files.filter(notText)].slice(0, 5); // (five at most: each is read to be refused)
+  openFile(tries[0], { rest: tries.slice(1), said });
+}
+// a document on screen, one with no value in it too (comments only: the
+// start page's card was drawn beside it)
+const docOpen = () => !!state.rootDesc || !$('viewer').hidden;
+// rest: the files that came with it, tried in turn while each is refused
+// (jq.wasm, then sample.json: neither opened); said: the words for the one
+// opened, of several -- once it is ("opened" was said of one refused)
+// first: why the first was refused; lost: why those that are text were
+function openFile(file, { rest = [], said = null, first = null, lost = '' } = {}) {
   if (!file) return;
-  if (file.size > MAX_TEXT) { shareFail(`could not open ${saidName(file.name)}: ${tooLarge(file.size)}`); return; } // (on the card with no document open: an earlier file's failure stood there)
+  const refused = (failed) => {
+    const why = `${said || !docOpen() ? `could not open ${saidName(file.name)}: ` : ''}${failed}`;
+    if (rest.length) openFile(rest[0], { rest: rest.slice(1), said, first: first || why, lost: lost || (/^not a text file/.test(failed) ? '' : ` — ${why}`) });
+    else shareFail(first || why);
+  };
+  if (file.size > MAX_TEXT) { refused(tooLarge(file.size)); return; } // (on the card with no document open: an earlier file's failure stood there)
   const nm = file.name.replace(/\.gz$/i, ''); // (x.json.gz: unpacked in the worker, read as x.json)
   const yaml = isYamlName(nm) || /yaml/i.test(file.type);
   const csv = !yaml && (csvDelimiterOfName(nm) || /^text\/(csv|tab-separated-values)$/i.test(file.type));
   // (a name that says nothing of its kind -- no extension, .txt: its text tells, as a paste's)
   const sniff = !yaml && !csv && !/\.(json|jsonc|json5|geojson)$/i.test(nm);
   let failed = null;
-  const tells = tellCount;
   loadBytes({ file, yaml, csv, sniff }, { name: file.name }, (err) => { failed = /^(YAML|CSV|TSV|JSON Lines|not a text file)|too large|gzip|could not be loaded|nests too deeply/.test(err.message) ? err.message : 'could not read the file'; return ''; })
     // (no document open: the failure on the start page's card, as a link's is -- an earlier card, "opened before the page was
     // reloaded", stood as the alert, this one a passing toast. The card or the toast: both, it was heard twice)
@@ -1231,12 +1268,10 @@ function openFile(file, { rest = [], said = null, first = null } = {}) {
       if (ok) {
         pageUrl(null);
         // (after what the load itself said, if it did: a CSV's note, an encoding's)
-        if (said) { const el = $('tell'), own = tellCount !== tells && !el.hidden ? el.textContent + ' — ' : ''; tell(own + said(saidName(file.name)), own ? 10000 : 8000); }
+        if (said) tell((loadNote ? loadNote + ' — ' : '') + said(saidName(file.name)) + lost, loadNote || lost ? 10000 : 8000);
         return;
       }
-      if (!failed) return; // (another load since)
-      const why = first || `${said || !state.rootDesc ? `could not open ${saidName(file.name)}: ` : ''}${failed}`;
-      if (rest.length && /^not a text file/.test(failed)) openFile(rest[0], { rest: rest.slice(1), said, first: why }); else shareFail(why);
+      if (failed) refused(failed); // (else another load since)
     });
 }
 // selectPath: ?path=, the node to select once it is open
@@ -1273,7 +1308,7 @@ function loadUrl(url, selectPath = null, fromLink = false) {
     // (Back's, to an address no URL: the flag left set made the next load
     // Back's too, and the document shown -- another entry's -- stayed)
     navLoad = false;
-    if (nav && state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); }
+    if (nav && docOpen()) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); }
     // (none of the link's words: a sentence after the address, quoted and cut
     // to 80, still read as this page telling you something -- a quote in it
     // closed ours)
@@ -1281,7 +1316,7 @@ function loadUrl(url, selectPath = null, fromLink = false) {
     { const raw = maskUrl(url), w0 = raw.split(/[\s\p{Cf}\u2800\u3164\u115F\u1160\uFFA0]/u)[0], w = shownUrl(w0, 80); /* (cut before shown: at a space, or a blank that is none -- braille, Hangul fillers, zero-width; "http://[x\u200Byour\u200Bsession" read as one run) */ shareFail(`could not fetch ${w}${w0.length < raw.length && !w.endsWith('…') ? '…' : ''}: that is not a web address — nothing was fetched`); } /* (to its first space: the words after it a sentence of the link's, read as the page's) */ /* (its password masked, cut to 80: a link's words, a whole sentence, read as the page's) */ return; // (the start page's card, as every other failed link: a toast at boot went unseen -- ?src=example.com:99999 said nothing)
   }
   // (a data: link is the document itself, in the address: ?src=data:... sent it to the page's server on every open -- refused, as a share link keeps it in the fragment)
-  if (/^data:/i.test(abs)) { navLoad = false; if (nav && state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); } shareFail('a data: link is not opened here — it puts the document in the address, which goes to the server; Share makes a link that keeps it in the #fragment'); return; }
+  if (/^data:/i.test(abs)) { navLoad = false; if (nav && docOpen()) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); } shareFail('a data: link is not opened here — it puts the document in the address, which goes to the server; Share makes a link that keeps it in the #fragment'); return; }
   if ($('empty').hidden) tell(FETCHING); // (the start page says it beside Stop) (after the data: refusal: said, then left in the status region)
   const path = new URL(abs).pathname.replace(/\.gz$/i, ''), yaml = isYamlName(path), csv = !yaml && csvDelimiterOfName(path);
   // (a path that says nothing of its kind: the server's type, else the text)
@@ -1289,15 +1324,15 @@ function loadUrl(url, selectPath = null, fromLink = false) {
     if (/^cancelled:/.test(err.message)) { hideTell(FETCHING); return null; } // (another document opened: no failure card for this one -- nor its toast, 4 s over the file)
     scrubPassword(abs); scrubMasked(); /* (and one the card masks that no URL holds as a password -- "user:pw d@[x", a user: link) */ // (refused, a password in it: kept in the address bar and history -- taken out)
     // (Back to this address, stopped: another entry's document was left under it -- the start page, as a failed one leaves)
-    if (err.message === 'stopped') { hideTell(FETCHING); if (nav && state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); $('empty').hidden = false; } tell('stopped — nothing was opened'); return ''; } // (Stop pressed: no failure card)
-    if (/^not a text file/.test(err.message) && !state.rootDesc) { $('empty').hidden = false; $('urlwarn').hidden = false; $('urlwarn').textContent = `could not open ${abs}: ${err.message}`; hideTell(FETCHING); return ''; } // (on the start page's card, as a 404 is: a 10 s toast over an empty page, then nothing)
+    if (err.message === 'stopped') { hideTell(FETCHING); if (nav && docOpen()) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); $('empty').hidden = false; } tell('stopped — nothing was opened'); return ''; } // (Stop pressed: no failure card)
+    if (/^not a text file/.test(err.message) && !docOpen()) { $('empty').hidden = false; $('urlwarn').hidden = false; $('urlwarn').textContent = `could not open ${abs}: ${err.message}`; hideTell(FETCHING); return ''; } // (on the start page's card, as a 404 is: a 10 s toast over an empty page, then nothing)
     if (/^(YAML|CSV|TSV|JSON Lines|not a text file)/.test(err.message)) return err.message; // (TSV: its own word for its limit -- "could not read the file" said in its place)
     // A blocked read stays on the empty card. The status line hides after 4 s.
     // (a document open: asked for over it, it stays, and the failure is said;
     // Back to this address, it was another entry's -- the card alone, as the
     // address says: it was shown under the card)
-    if (state.rootDesc && !nav) { tell(await urlFailText(abs, err), 10000); return ''; }
-    if (state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); }
+    if (docOpen() && !nav) { tell(await urlFailText(abs, err), 10000); return ''; }
+    if (docOpen()) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); }
     $('empty').hidden = false;
     $('urlwarn').hidden = false;
     $('urlwarn').textContent = await urlFailText(abs, err);
@@ -1319,7 +1354,7 @@ function srcParam(params) {
   return null;
 }
 function openSrc(url, selectPath = null, pname = 'src') {
-  if (!trimLink(url)) { const nav = navLoad; navLoad = false; if (nav && state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); } /* (Back to it: the document shown was another entry's) */ shareFail(`the link’s address (?${pname}=) is empty — nothing was fetched`); return Promise.resolve(false); } // (?src=%20%20%20: the start page, nothing said)
+  if (!trimLink(url)) { const nav = navLoad; navLoad = false; if (nav && docOpen()) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); } /* (Back to it: the document shown was another entry's) */ shareFail(`the link’s address (?${pname}=) is empty — nothing was fetched`); return Promise.resolve(false); } // (?src=%20%20%20: the start page, nothing said)
   url = withScheme(trimLink(url), false); // (?src=127.0.0.1:8080/x.json: a host, as the box reads it -- it was this site's path, HTTP 404; a bare domain stays a path here: a link's my.data/x.json was this site's)
   const host = localTarget(url, location.href);
   if (!host) return loadUrl(url, selectPath, true);
@@ -1335,7 +1370,7 @@ function openSrc(url, selectPath = null, pname = 'src') {
 // entry's address kept)
 function askLocal(host, url, selectPath, redirected) {
   navLoad = false;
-  if (state.rootDesc) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); }
+  if (docOpen()) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); }
   $('empty').hidden = false;
   const card = $('urlwarn');
   card.textContent = redirected
@@ -1350,7 +1385,7 @@ function askLocal(host, url, selectPath, redirected) {
 // a shared document (#data=...): on opening the page, and when a share link
 // is pasted into this tab's address bar (only its fragment changes: no reload)
 // (on the start page too, as a failed URL's: the toast alone went, the plain page left)
-function shareFail(msg) { if (!state.rootDesc) { $('empty').hidden = false; $('urlwarn').textContent = msg; $('urlwarn').hidden = false; } else tell(msg); } // (the card or the toast: both, a screen reader heard it twice)
+function shareFail(msg) { if (!docOpen()) { $('empty').hidden = false; $('urlwarn').textContent = msg; $('urlwarn').hidden = false; } else tell(msg); } // (the card or the toast: both, a screen reader heard it twice)
 function openShare(frag, path) {
   // (a document open: kept, the card not drawn over it, and the Back flag cleared -- the next load was taken as Back's)
   if (!frag.payload) { navLoad = false; shareFail('bad share link: it holds no document — the link was cut short'); return Promise.resolve(false); }
@@ -1359,7 +1394,7 @@ function openShare(frag, path) {
       const gen = loadGen;
       const res = await work('opening the shared document…', 'parseShare', frag);
       if (gen !== loadGen) return false; // (New since)
-      applyParsed(res, res.text, { path });
+      if (!(await applyParsed(res, res.text, { path, load: true }))) return false;
       // (an older link has no check: one changed in transit opened as another document, "valid", unsaid)
       const notes = [res.badBytes && `not valid UTF-8: ${res.badBytes.toLocaleString('en-US')} bad byte${res.badBytes === 1 ? '' : 's'} shown as �`, res.unchecked && 'an older share link — it has no check for damage: if this is not the document meant, ask for the link again'].filter(Boolean);
       if (notes.length) tell(notes.join('; '), 10000); // (as a file's: a link's bad bytes opened unsaid)
@@ -1377,7 +1412,7 @@ addEventListener('hashchange', () => {
   const seen = navSeen === location.href; navSeen = null;
   if (seen) return;
   // (#notes, a link within the page: no document's -- it closed the one open)
-  if (!readShareFragment(location.hash) && state.rootDesc && !(history.state && history.state.jp)) { history.replaceState(hstate(), ''); return; }
+  if (!readShareFragment(location.hash) && docOpen() && !(history.state && history.state.jp)) { history.replaceState(hstate(), ''); return; }
   onNav();
 });
 // an entry's kept selection and view put back on its document, opened again
@@ -1397,7 +1432,7 @@ async function onNav1() {
   // on a new entry: the document stays, the entry its; it closed the
   // document, popstate coming before hashchange)
   // (a bare '#' too: location.hash is '' for it)
-  if (state.rootDesc && !(history.state && history.state.jp) && (location.hash || location.href.endsWith('#')) && !readShareFragment(location.hash)) {
+  if (docOpen() && !(history.state && history.state.jp) && (location.hash || location.href.endsWith('#')) && !readShareFragment(location.hash)) {
     keepShown(); pushed(); history.replaceState(hstate(), ''); return; // (a link within the page: an entry of its own, after the one left)
   }
   keepShown(history.state && history.state.jp);
@@ -1435,9 +1470,9 @@ async function onNav1() {
     // (a link that opened nothing, the document before still shown: the entry
     // made its -- left as "#data=", the Back from the next document landed on
     // it, that document still shown and the link refused again; A a Back later)
-    else if (state.rootDesc && shownEntry && entryDocs.has(shownEntry)) history.replaceState({ ...hstate(), dup: true }, '', location.pathname + location.search);
+    else if (docOpen() && shownEntry && entryDocs.has(shownEntry)) history.replaceState({ ...hstate(), dup: true }, '', location.pathname + location.search);
   } else if (srcParam(params)) { const sp = srcParam(params); navLoad = true; const keptSel = hs0 && Array.isArray(hs0.sel) && hs0.sel.length ? hs0.sel : null; if (await openSrc(sp.value, keptSel ? null : params.get('path'), sp.name)) entryViewBack(hs0, keptSel); }
-  else if (state.rootDesc || loading) {
+  else if (docOpen() || loading) {
     newDoc(); shownEntry = 0;
     { const a = document.activeElement; if (!$('empty').hidden && (!a || a === document.body || !a.isConnected || a.closest('[hidden]'))) $('emptyopen').focus(); } /* (not offsetParent: a fixed dialog's -- Help open -- has none, and the focus left it) */ // (Forward to the start page: the focus was left on the page, as New puts it on Open)
     // (an entry that had a document no longer kept -- past the last 8: said,
@@ -1507,13 +1542,13 @@ async function boot() {
 async function doFormat(minify) {
   // (a Format of a document as it came is no edit to keep: the page asked
   // before leaving after a Format alone)
-  const clean = !unsaved();
-  const run = formatOnce(minify).catch((err) => tell(err.message)).finally(() => {
+  const st = { clean: false };
+  const run = formatOnce(minify, st).catch((err) => tell(err.message)).finally(() => {
     if (code && code.isEditor && !code.isFilling() && code.hasChanges()) scheduleEdit(); // (typing held while it formatted)
   });
   formatRun = run;
   try { await run; } finally { if (formatRun === run) formatRun = null; }
-  if (clean && !(code && code.isEditor && code.hasChanges())) keptText = currentText();
+  if (st.clean && !(code && code.isEditor && code.hasChanges())) keptText = currentText();
 }
 // (a nesting past the parser's limit is no problem to fix: said as the limit)
 // (the limit, when it is the only error: a syntax one beside it is to fix)
@@ -1522,8 +1557,12 @@ function fixFirst() {
   const n = deepOnly() ? [String(deepOnly())] : null;
   return n ? `cannot format: the document nests deeper than ${n[0]} levels, the most this page reads` : 'fix the problems listed before formatting';
 }
-async function formatOnce(minify) {
+// (st.clean: the text it formats is saved, and nothing was typed since -- read
+// before the Format alone, words typed while it ran were taken as saved, and a
+// reload lost them unasked)
+async function formatOnce(minify, st = {}) {
   await sendEdits(); // format the text as typed, and judge its errors, not the last pause's
+  st.clean = !unsaved();
   // (a load under way: hasError is still the old document's, and the worker
   // would format the new one -- a text with syntax errors, its values lost)
   if (loading) { tell(WAIT_LOAD); return; }
@@ -1569,6 +1608,7 @@ async function formatOnce(minify) {
     res = null; // it does not: the whole formatted text
   }
   for (let tries = 0; res === null || typed(); tries++) {
+    if (typed()) st.clean = false;
     // (typing again each time: given up, the typing sent -- the worker then
     // holds the editor's text again)
     if (tries === 3) { tell('the text changed while formatting; format again'); await sendEdits(); return; }
@@ -1612,7 +1652,7 @@ function linesNote() {
 // as written (Ctrl/Cmd+C in the tree, when no text is selected)
 const copyText0 = (text, what) => copyText(text, what); // (copyNode's own copyText puts the file's line ends back, then this)
 async function copyText(text, what) {
-  try { await navigator.clipboard.writeText(text); tell(`copied ${what}`); }
+  try { const t0 = tellCount, out = what === 'value' ? wellFormed(text, state.kind === 'yaml' ? 'application/yaml' : 'application/json') : text; await navigator.clipboard.writeText(out); if (tellCount === t0) tell(`copied ${what}`); } // (a value's lone surrogate escaped, or said, as Copy's)
   catch { tell('clipboard blocked — select the text and copy manually'); }
 }
 // (or the tree has the focus, the selection not in it: a row reached by the
@@ -1782,7 +1822,7 @@ function asExt(ext) { const b = docBase(), m = (ext === 'yaml' ? /\.ya?ml$/i : /
 function jsonlText() {
   if (state.jsonlAs == null || state.kind === 'yaml') return null;
   const t = currentText();
-  if (t === state.jsonlAs || sameButCR(t, state.jsonlAs)) return jsonlBack(state.jsonlAs, state.jsonlFrom.endNl);
+  if (t === state.jsonlAs || sameButCR(t, state.jsonlAs)) return jsonlBack(state.jsonlAs, state.jsonlFrom.endNl, state.jsonlFrom.marks);
   return editedLines(t);
 }
 async function doCopy() {
@@ -1866,7 +1906,8 @@ function asLoaded(t, { bom = false } = {}) {
 // (each line end as it was; the "]" alone off the end, with the line end
 // added before it when the file had no final one -- "[1,2]\n[3,4]\n" lost
 // its last "]")
-function jsonlBack(t, endNl) {
+// (marks: the lines that began with a BOM of their own -- files joined with cat -- read as a space)
+function jsonlBack(t, endNl, marks = null) {
   t = t.replace(/\s*$/, '').slice(0, -1);
   if (!endNl) t = t.replace(/\r?\n$/, '');
   const parts = t.split(/(\r?\n)/); // (lines at even places, their ends between)
@@ -1883,6 +1924,7 @@ function jsonlBack(t, endNl) {
     if (open) { parts[i] = JSON.parse(parts[i] + '"'); if (/\r$/.test(parts[i]) && /^\r/.test(parts[i + 1] || '')) parts[i] = parts[i].slice(0, -1); } // (a line kept as its text: written back as it came -- its CR in it, once: the editor's line ends made CRLF again)
     last = i;
   }
+  if (marks) for (const l of marks) { const s = parts[l * 2]; if (s && s[0] === ' ') parts[l * 2] = '\ufeff' + s.slice(1); }
   return parts.join('');
 }
 const decodes = (l) => { try { JSON.parse(l + '"'); return true; } catch { return false; } };
@@ -1922,7 +1964,7 @@ function asLines(t) {
   }
   return jsonlBack(state.crlf && !t.includes('\r') ? t.replace(/\n/g, '\r\n') : t, state.jsonlFrom.endNl);
 }
-function doDownload() { if (!haveDoc()) return; keptText = currentText(); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs))) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + jsonlBack(state.jsonlAs, state.jsonlFrom.endNl), 'application/x-ndjson', `${docBase()}.${ext}`); return; } { const l = state.jsonlAs != null && state.kind !== 'yaml' ? editedLines(currentText()) : null; if (l != null) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + l, 'application/x-ndjson', `${docBase()}.${ext}`); return; } } if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + (/\.yml(?:\.gz)?$/i.test(docName() || '') ? '.yml' : '.yaml')); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else { const ext = (/\.(jsonc|json5|jsonl|ndjson)(\.gz)?$/i.exec(docName() || '') || [])[1]; /* (a .jsonl not read as lines -- too many broken -- its own text: as .json it was misnamed; one read as lines is an array here, .json) */ if (ext && /^(jsonl|ndjson)$/i.test(ext) && state.jsonlAs != null) { saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.json'); return; } { const keep = ext && state.hasError, name = docBase() + '.' + (keep ? ext.toLowerCase() : 'json'), seq = state.jsonlFrom && state.jsonlFrom.kind === 'JSON text sequence' && /^\s*\[/.test(currentText()); /* (still the array: edited into an object, said of it all the same) */ /* (a JSON text sequence read as an array: written as the array, said -- "saved as s1.json-seq.json" alone, its records' marks gone unsaid) */ saveAs(asLoaded(currentText(), { bom: true }), keep && /^json[c5]$/i.test(ext) ? 'text/plain' : 'application/json', name, seq ? `saved as ${name} — the JSON text sequence as the JSON array it was read as (its record marks left out)` : undefined, seq ? 8000 : undefined, true); } /* (a .jsonc kept with its comments is no JSON: not typed as it) */ } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
+function doDownload() { if (!haveDoc()) return; keptText = currentText(); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs))) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + jsonlBack(state.jsonlAs, state.jsonlFrom.endNl, state.jsonlFrom.marks), 'application/x-ndjson', `${docBase()}.${ext}`); return; } { const l = state.jsonlAs != null && state.kind !== 'yaml' ? editedLines(currentText()) : null; if (l != null) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + l, 'application/x-ndjson', `${docBase()}.${ext}`); return; } } if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + (/\.yml(?:\.gz)?$/i.test(docName() || '') ? '.yml' : '.yaml')); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else { const ext = (/\.(jsonc|json5|jsonl|ndjson)(\.gz)?$/i.exec(docName() || '') || [])[1]; /* (a .jsonl not read as lines -- too many broken -- its own text: as .json it was misnamed; one read as lines is an array here, .json) */ if (ext && /^(jsonl|ndjson)$/i.test(ext) && state.jsonlAs != null) { saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.json'); return; } { const keep = ext && state.hasError, name = docBase() + '.' + (keep ? ext.toLowerCase() : 'json'), seq = state.jsonlFrom && state.jsonlFrom.kind === 'JSON text sequence' && /^\s*\[/.test(currentText()); /* (still the array: edited into an object, said of it all the same) */ /* (a JSON text sequence read as an array: written as the array, said -- "saved as s1.json-seq.json" alone, its records' marks gone unsaid) */ saveAs(asLoaded(currentText(), { bom: true }), keep && /^json[c5]$/i.test(ext) ? 'text/plain' : 'application/json', name, seq ? `saved as ${name} — the JSON text sequence as the JSON array it was read as (its record marks left out)` : undefined, seq ? 8000 : undefined, true); } /* (a .jsonc kept with its comments is no JSON: not typed as it) */ } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
 // the document in the other language: a JSON one as YAML (worker: yaml.js
 // jsonToYaml; numbers as written, an exponent as YAML 1.1 reads it too), a YAML one as the JSON it converts to
 // (comments or white space only: an export did nothing, unsaid)
@@ -2021,7 +2063,7 @@ function newDoc() {
   $('urlwarn').hidden = true; // (a bad link's card stayed on New's start page; a card wanted after -- not kept, ask first -- is set after this)
   // (a Format or Repair still running is of the document cleared: it must not
   // put that document back; nor may Share/Schema/Validate read it)
-  const push = !navigating && !!state.rootDesc;
+  const push = !navigating && docOpen();
   if (push) keepShown(); // (Back brings it back)
   worker.postMessage({ cmd: 'abortFetch' }); worker.postMessage({ cmd: 'abortValidate' }); // (a fetch still going: its bar and its bytes stopped)
   worker.postMessage({ cmd: 'drop' });
@@ -3170,9 +3212,9 @@ async function doShelfSave() {
   // (as it is shown, and at most 200 characters: hidden characters kept made two names look one; a 200,000-character name was its id and its row's title)
   const name = cutText(plainName($('shelfname').value), 200).trim() || shelfDefaultName(); // (the box left empty -- the Shelf button opened it, not Save to shelf: "document" for rt05.csv)
   // (a JSON Lines file unedited: its lines, as Download writes them -- reopened it was a .json array)
-  const asJsonl = state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs));
+  // (an edited one's too: it came back a .json array)
   try {
-    const kept = currentText(), text = asJsonl ? jsonlBack(state.jsonlAs, state.jsonlFrom.endNl) : asLoaded(kept), kind = asJsonl ? 'jsonl' : state.kind, bom = asJsonl ? !!state.jsonlFrom.bom : !!state.bom;
+    const kept = currentText(), lines = jsonlText(), asJsonl = lines != null, text = asJsonl ? lines : asLoaded(kept), kind = asJsonl ? 'jsonl' : state.kind, bom = asJsonl ? !!state.jsonlFrom.bom : !!state.bom;
     // (saved again unchanged, under its name: the row dated now, not a second
     // one -- two identical rows; another text under the name is another row)
     const { id, replaced } = await shelfSaveReplacing(name, text, kind, { bom, same: (a, b) => plainName(a) === plainName(b) });
@@ -3253,7 +3295,7 @@ function schemaFromFile(f, more = 0) {
   // (said at the drop: Validate then said "not JSON" of what the drop had taken)
   if (isYamlName(f.name)) { tell(`${saidName(f.name)} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; }
   // (by its text too: a .json or a .txt of YAML, a type of application/yaml)
-  f.text().then((t) => { if (/yaml/i.test(f.type) || (!/^[{[]/.test(t.charAt(afterComments(t))) && looksLikeYaml(t))) { tell(`${saidName(f.name)} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; } sb.value = t; sb.dispatchEvent(new Event('input')); sb.focus(); tell('schema from ' + f.name + (more ? ` (the first of ${more + 1} files dropped)` : '')); }, () => tell('could not read ' + f.name));
+  f.text().then((t) => { if (/yaml/i.test(f.type) || (!/^[{[]/.test(t.charAt(afterComments(t))) && looksLikeYaml(t))) { tell(`${saidName(f.name)} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; } sb.value = t; sb.dispatchEvent(new Event('input')); sb.focus(); tell('schema from ' + saidName(f.name) + (more ? ` (the first of ${more + 1} files dropped)` : '')); }, () => tell('could not read ' + saidName(f.name)));
 }
 $('schemafile').addEventListener('click', () => $('schemafilein').click());
 // (the schema edited since its result: marked as a document edit marks it -- "$.a must be string" stood under another schema, unmarked)
@@ -3453,7 +3495,7 @@ window.addEventListener('drop', (e) => {
   if (db && !db.closest('[hidden]') && document.elementsFromPoint(e.clientX, e.clientY).includes(db)) {
     const f = firstFile(e.dataTransfer), dropped = e.dataTransfer.getData('text/plain');
     if (f === null) { tell('a folder cannot be read — drop a file'); return; } // ("Comparing against folder", then the browser's raw error)
-    if (f) { const more = otherFiles(e.dataTransfer); setDiffOther({ file: f }, `${plainName(f.name)} · ${fmtBytes(f.size)}`, true); if (more) tell(`compared with ${plainName(f.name)} — the first of ${more + 1} files dropped`); runDiff(); return; }
+    if (f) { const more = otherFiles(e.dataTransfer); setDiffOther({ file: f }, `${plainName(f.name)} · ${fmtBytes(f.size)}`, true); if (more) tell(`compared with ${saidName(f.name)} — the first of ${more + 1} files dropped`); runDiff(); return; }
     if (dropped) { db.value = dropped; db.dispatchEvent(new Event('input', { bubbles: true })); db.focus(); return; }
     tell('drop a file or text on the box to compare against it'); return;
   }
@@ -3492,10 +3534,7 @@ window.addEventListener('drop', (e) => {
   const isFile = [...files].map((f, i) => { const it = items.length === files.length && items[i], en = it && it.webkitGetAsEntry && it.webkitGetAsEntry(); return !en || en.isFile; });
   const real = [...files].filter((f, i) => isFile[i]);
   if (!real.length) { tell('a folder cannot be opened — drop a file'); return; }
-  // (and of several, those that may be text first: an image first was refused, the JSON after it not opened)
-  const notText = (f) => /^(image|video|audio|font)\/|^application\/wasm$/.test(f.type) || /\.(png|jpe?g|gif|webp|bmp|ico|zip|7z|rar|pdf|exe|wasm|mp[34]|wav)$/i.test(f.name);
-  const tries = [...real.filter((f) => !notText(f)), ...real.filter(notText)].slice(0, 5); // (five at most: each is read to be refused)
-  openFile(tries[0], { rest: tries.slice(1), said: files.length > 1 ? (n) => `${files.length} items dropped: ${n} opened (one at a time)` : null });
+  openFirst(real, files.length > 1 ? (n) => `${files.length} items dropped: ${n} opened (one at a time)` : null);
 });
 window.addEventListener('paste', (e) => {
   // (a paste into any text control is its own -- the editor's is a
@@ -3693,7 +3732,8 @@ addEventListener('beforeprint', () => {
   // (direction controls shown by code point, as the tree shows them: U+202E printed
   // the rest of the line backwards, "USD 0001" as 1000 -- the paper said another thing)
   const cut = PRINT_MAX - (t.length > PRINT_MAX && /[\ud800-\udbff]/.test(t[PRINT_MAX - 1]) ? 1 : 0); // (not half an emoji)
-  const p = (t.length > PRINT_MAX ? t.slice(0, cut) : t).replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
+  // (its line ends \n: a CR alone breaks no line there -- an old Mac file printed as one paragraph)
+  const p = toLF(t.length > PRINT_MAX ? t.slice(0, cut) : t).replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
   $('printdoc').textContent = t.length > PRINT_MAX ? p + `\n\n… (the first ${chars(t, cut).toLocaleString('en-US')} of ${chars(t, t.length).toLocaleString('en-US')} characters printed — Download for the whole document)` : p;
   document.documentElement.classList.add('printing-doc');
 });
