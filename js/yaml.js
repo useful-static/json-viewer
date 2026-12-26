@@ -113,27 +113,34 @@ const DEFAULT_MIN_SPAN = 16384;
 const FLOAT_TAG = { tag: 'tag:yaml.org,2002:float', default: true, test: /^[-+]?[0-9]+$/, resolve: (s) => Number(s) };
 // Whether a text's aliases expand past maxLen, counted with nothing expanded:
 // nine levels of nine took 2-5 s of writing JSON up to the limit. First by the
-// text's & and * alone, a guess (a "*x" in a string is counted): only past
-// 100,000 expansions, and 20 times the aliases written, is the text parsed and
-// each anchored node counted once -- never more than its JSON has, so what is
+// text's & and * alone, a guess (a "*x" in a string is counted): only past a
+// 40th of maxLen in expansions, and 20 times the aliases written, is the text
+// parsed (it takes as long as the conversion: 5,000 jobs of one 40-line base
+// opened in twice the time) and each anchored node counted once -- never more than its JSON has, so what is
 // refused is what the conversion refuses; anything unsure is left to it.
 const ALIAS_TOKEN = /(?:^|[\s[{,])([&*])([^\s[\]{},]+)/g;
 function aliasesPast(Y, text, maxLen) {
   if (!(maxLen < Infinity) || !text.includes('&') || !text.includes('*')) return false;
-  const size = new Map(), open = []; let w = 0, n = 0, ls = 0, nl = text.indexOf('\n'), hit = false;
-  const close = (o) => size.set(o.name, w - o.w + 1);
+  text = lfForCR(text); // (as it is read)
+  const size = new Map(), open = [], named = new Map(); let w = 0, n = 0, ls = 0, at0 = -1, i = 0, nl = text.indexOf('\n'), hit = false;
+  const close = (o) => { if (named.get(o.name) !== o) return; named.delete(o.name); size.set(o.name, w - o.w + 1); };
   ALIAS_TOKEN.lastIndex = 0;
   for (let m; (m = ALIAS_TOKEN.exec(text));) {
     const p = ALIAS_TOKEN.lastIndex - m[2].length - 1;
     while (nl >= 0 && nl < p) { ls = nl + 1; nl = text.indexOf('\n', ls); }
-    let i = ls; while (text.charCodeAt(i) === 32) i++;
+    if (at0 !== ls) { at0 = i = ls; while (text.charCodeAt(i) === 32) i++; }
     const col = i - ls, dash = text[i] === '-';
     while (open.length) { const o = open[open.length - 1]; if (o.ls === ls || col > o.col || (col === o.col && dash && !o.dash)) break; close(open.pop()); }
-    if (m[1] === '&') { open.push({ name: m[2], ls, col, dash, w }); continue; }
+    if (m[1] === '&') {
+      // (a scalar's, a key's: one node -- 60,000 of them on a line, each open to its first use, were guessed at any size)
+      let e = ALIAS_TOKEN.lastIndex; while (text.charCodeAt(e) === 32) e++;
+      if (e < text.length && !'[{!#\n'.includes(text[e])) { named.delete(m[2]); size.set(m[2], 1); continue; }
+      const o = { name: m[2], ls, col, dash, w }; open.push(o); named.set(m[2], o); continue;
+    }
     // (one still open by this guess: it ended before its first use)
-    const at = open.findIndex((o) => o.name === m[2]); if (at >= 0) close(open.splice(at, 1)[0]);
+    const at = named.get(m[2]); if (at) close(at);
     n++; w += size.get(m[2]) || 0;
-    if (w > 100000 && w > 20 * n) { hit = true; break; }
+    if (w > maxLen / 40 && w > 20 * n) { hit = true; break; }
   }
   if (!hit || nestBound(text) > YAML_NEST) return false;
   const docs = quiet(() => [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: false, customTags: [FLOAT_TAG], prettyErrors: false })]);
@@ -149,8 +156,8 @@ function aliasesPast(Y, text, maxLen) {
       if (known.has(x)) return known.get(x);
       if (busy.has(x)) { loop = true; return [1, 0]; }
       busy.add(x); let c = 2, lines = 0;
-      // (a merge: what it brings is not counted)
-      if (!x.items.some((it) => Y.isPair(it) && Y.isScalar(it.key) && (it.key.value === '<<' || typeof it.key.value === 'symbol'))) for (const it of x.items) { const [l, b] = count(Y.isPair(it) ? it.value : it); c += l + 2 * b + (Y.isPair(it) ? 7 : 3); lines += b + 1; }
+      // (a merge: what it brings is not counted; the map's own members are, they win over it)
+      for (const it of x.items) { if (Y.isPair(it) && Y.isScalar(it.key) && (it.key.value === '<<' || typeof it.key.value === 'symbol')) continue; const [l, b] = count(Y.isPair(it) ? it.value : it); c += l + 2 * b + (Y.isPair(it) ? 7 : 3); lines += b + 1; }
       busy.delete(x); const r = [c, lines]; known.set(x, r); return r;
     };
     total += count(d.contents)[0];
@@ -1247,26 +1254,53 @@ function duplicateKeys(Y, d, loose = false) {
 // and a directive is only after a document's end: "..." before it.
 class RawNumber { constructor(s) { this.s = s; } }
 const RAW_NUMBER = { identify: (v) => v instanceof RawNumber, default: true, tag: 'tag:json.place,2026:raw-number', stringify: ({ value }) => value.s };
-// A folded text (">", ">-") with the lines it was written in, indented as the library would: it wrote each paragraph as one
-// line. null: one the library writes (its own indent, "+", a comment, a tag, lines not simply indented)
-class RawFolded { constructor(head, lines, pad) { this.head = head; this.lines = lines; this.pad = pad; } }
-const RAW_FOLDED = { identify: (v) => v instanceof RawFolded, default: true, tag: 'tag:json.place,2026:raw-folded', stringify: ({ value }, ctx) => value.head + '\n' + value.lines.map((l) => (l ? (ctx.indent || (value.pad ? '  ' : '')) + l : '')).join('\n') };
-function foldedAsWritten(n) {
-  const t = n.srcToken; if (n.type !== 'BLOCK_FOLDED' || n.tag || n.comment || !t || t.type !== 'block-scalar' || !n.value.trim()) return null;
-  const head = (t.props || []).filter((p) => p.type === 'block-scalar-header').map((p) => p.source).join(''); if (head !== '>' && head !== '>-') return null;
+// A folded text (">", ">-", ">+", ">2", "> # note"), or a plain or quoted one written over several lines, with the lines it
+// was written in, indented as the library would: it wrote each paragraph as one line. Its tag (!!str, a !Sub) and a folded
+// one's comment are in the head. null: one the library writes (another tag, a key, in a [ ] or { }, lines not simply indented)
+class RawFolded { constructor(head, lines, pad, keep) { this.head = head; this.lines = lines; this.pad = pad; this.keep = keep; } }
+const RAW_FOLDED = { identify: (v) => v instanceof RawFolded, default: true, tag: 'tag:json.place,2026:raw-folded', stringify: ({ value }, ctx, _, onChompKeep) => { if (value.keep && onChompKeep) onChompKeep(); return value.head + '\n' + value.lines.map((l) => (l ? (ctx.indent || (value.pad ? '  ' : '')) + l : '')).join('\n'); } };
+function foldedAsWritten(n, key, path) {
+  const t = n.srcToken; if (!t || typeof n.value !== 'string' || !n.value.trim()) return null;
+  const tag = !n.tag ? '' : n.tag === 'tag:yaml.org,2002:str' ? '!!str ' : /^![\w-]+$/.test(n.tag) ? n.tag + ' ' : null; if (tag === null) return null;
+  const split = () => t.source.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
+  if (t.type === 'scalar' || t.type === 'double-quoted-scalar' || t.type === 'single-quoted-scalar') {
+    if (!t.source.includes('\n') || key === 'key' || path.some((p) => p.flow)) return null;
+    const [first, ...rest] = split(); // (the space a line starts with is no text in any of the three)
+    return new RawFolded(tag + first, rest.map((l) => l.replace(/^[ \t]+/, '')), rest.some((l) => /^[ \t]/.test(l)));
+  }
+  if (n.type !== 'BLOCK_FOLDED' || t.type !== 'block-scalar') return null;
+  const h = /^>(?:([1-9])([+-]?)|([+-])([1-9]?))?$/.exec((t.props || []).filter((p) => p.type === 'block-scalar-header').map((p) => p.source).join('')); if (!h) return null;
+  const own = +(h[1] || h[4] || 0), chomp = h[2] || h[3] || '', keep = chomp === '+'; if (own && !(t.indent >= 0)) return null;
   // (blank: spaces alone. The last line's own trailing space is text -- cut off with the line ends, the check below failed and
   // every folded text of the document was joined; and a pattern for them took 4 s on 40,000 blanks)
-  const blank = (l) => /^ *$/.test(l), lines = t.source.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
-  const pad = /^ */.exec(lines[0])[0]; if (blank(lines[0])) return null;
-  while (blank(lines[lines.length - 1])) { if (lines[lines.length - 1].length > pad.length) return null; lines.pop(); }
+  const blank = (l) => /^ *$/.test(l), lines = split();
+  const pad = own ? ' '.repeat(t.indent + own) : /^ */.exec(lines[0])[0]; if (blank(lines[0])) return null;
+  if (keep) { if (lines.pop() !== '' || lines.some((l) => blank(l) && l.length > pad.length)) return null; } // (its blank lines at the end are text)
+  else while (blank(lines[lines.length - 1])) { if (lines[lines.length - 1].length > pad.length) return null; lines.pop(); }
   if (!lines.every((l) => l.startsWith(pad) || blank(l))) return null;
-  return new RawFolded(head, lines.map((l) => l.slice(pad.length)), pad); // (pad: a whole document's, at the margin or not)
+  const text = lines.map((l) => l.slice(pad.length)), note = n.comment; n.comment = undefined;
+  return new RawFolded(tag + '>' + (text[0][0] === ' ' ? '2' : '') + chomp + (note ? ' #' + note : ''), text, pad, keep); // (pad: a whole document's, at the margin or not) (2: the indent it is written with)
+}
+// (a comment after the whole document's own anchor or tag -- "&a # note" over its first key: the library reads it as the
+// document's and writes it above the anchor, where it reads it as the first key's and writes it below: each Format moved it)
+function rootNote(Y, d) {
+  const c = d.contents; if (!c || !c.items || c.flow || !(c.anchor || c.tag) || !c.commentBefore || (d.directives && d.directives.docStart)) return;
+  const i = c.items[0], first = Y.isPair(i) ? i.key : i; if (!Y.isNode(first)) return;
+  first.commentBefore = c.commentBefore + (first.commentBefore ? '\n' + first.commentBefore : ''); c.commentBefore = undefined;
 }
 export function formatYaml(Y, text, indent = 2) { return formatYamlConverted(Y, text, indent).text; }
+// (a comment beside a bare "-", an anchor or a tag, or on the line under one: the library writes it at a place where it reads
+// it as another node's, and a second Format moved it again. Written until it stays: once more, mostly, and only where one is left so)
+const MOVING = /(?:^|[ \t])(?:-|\?|[&!]\S*)(?:[ \t]+#|[ \t]*\r?\n\s*#)/m;
+export function formatYamlConverted(Y, text, indent = 2, before = null, maxLen = Infinity) {
+  let r = formatYamlOnce(Y, text, indent, before, maxLen);
+  if (r.text !== text && MOVING.test(text)) for (let i = 0; i < 4 && MOVING.test(r.text); i++) { const last = r.text; r = formatYamlOnce(Y, last, indent, r.converted, maxLen); if (r.text === last) break; }
+  return r;
+}
 // (and the formatted text's conversion, made by its check: the worker holds
 // it as the new document's -- not converted again. before: the text's own,
 // when the caller holds it)
-export function formatYamlConverted(Y, text, indent = 2, before = null, maxLen = Infinity, folded = true) {
+function formatYamlOnce(Y, text, indent, before, maxLen, folded = true) {
   text = lfForCR(text); // (as it is read)
   const docs = quiet(() => [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: false, keepSourceTokens: true, customTags: [RAW_NUMBER, RAW_FOLDED], prettyErrors: false })]);
   // (comments alone: no document to write -- an empty text came back, "formatted")
@@ -1274,14 +1308,15 @@ export function formatYamlConverted(Y, text, indent = 2, before = null, maxLen =
   // (the library's own first error named: one the page's reading does not list -- 700 levels of maps -- left "fix the problems" over "no problems")
   { const bad = docs.find((d) => d.errors.length || duplicateKeys(Y, d)?.length !== 0); if (bad) { const m = bad.errors.length ? String(bad.errors[0].message).split('\n')[0] : ''; if (/call stack/i.test(m)) throw new Error('the YAML nests too deeply for the YAML writer to format it — Export JSON still works'); throw new Error('YAML: fix the problems before formatting' + (m ? ` — the YAML writer reads: ${m.length > 160 ? m.slice(0, 159) + '…' : m}` : '')); } }
   for (const d of docs) {
-    Y.visit(d, { Scalar: (_, n) => {
+    rootNote(Y, d);
+    Y.visit(d, { Scalar: (key, n, path) => {
       // (a plain scalar's own text; one with a tag, the tag's to write)
       // (a 1.1 timestamp too: the library wrote it again as UTC -- 2001-12-14t21:59:43.10-05:00 as 2001-12-15T02:59:43.100Z)
       if (!n.tag && (typeof n.value === 'number' || typeof n.value === 'bigint' || n.value instanceof Date) && n.srcToken && n.srcToken.type === 'scalar') n.value = new RawNumber(n.srcToken.source);
       // (!!timestamp too, its tag written with it: the library's own wrote
       // the date again as UTC; a !!float 1e3 as 1000, which the check below refused, the whole document with it)
       else { const tag = /^tag:yaml\.org,2002:(timestamp|int|float)$/.exec(n.tag || ''), src = n.srcToken; if (tag && (tag[1] === 'timestamp' ? n.value instanceof Date : typeof n.value === 'number' || typeof n.value === 'bigint') && src && (src.type === 'scalar' || (tag[1] !== 'timestamp' && /^(?:single|double)-quoted-scalar$/.test(src.type) && !src.source.includes('\n')))) { n.value = new RawNumber(`!!${tag[1]} ${src.source}`); n.tag = undefined; }
-        else if (folded) { const f = foldedAsWritten(n); if (f) n.value = f; } }
+        else if (folded) { const f = foldedAsWritten(n, key, path); if (f) { n.value = f; n.tag = undefined; } } }
     } });
   }
   let out = '';
@@ -1297,7 +1332,7 @@ export function formatYamlConverted(Y, text, indent = 2, before = null, maxLen =
   before ??= yamlDocument(Y, text, maxLen);
   const after = yamlDocument(Y, out, maxLen);
   const said = (r) => r.errors.map((e) => e.message).sort().join('\n');
-  if ((before.text !== after.text || said(before) !== said(after)) && folded && docs.some((d) => { let f = false; Y.visit(d, { Scalar: (_, n) => { if (n.value instanceof RawFolded) { f = true; return Y.visit.BREAK; } } }); return f; })) return formatYamlConverted(Y, text, indent, before, maxLen, false);
+  if ((before.text !== after.text || said(before) !== said(after)) && folded && docs.some((d) => { let f = false; Y.visit(d, { Scalar: (_, n) => { if (n.value instanceof RawFolded) { f = true; return Y.visit.BREAK; } } }); return f; })) return formatYamlOnce(Y, text, indent, before, maxLen, false);
   if (before.text !== after.text || said(before) !== said(after)) throw new Error('YAML: formatting would change this document (a construct the YAML library writes back wrong) — left as written');
   return { text: out, converted: after };
 }

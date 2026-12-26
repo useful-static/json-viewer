@@ -297,7 +297,7 @@ async function asLoad(fn) {
   return ok;
 }
 // The document as a string: the editor's when editing, else the loaded text.
-let origSeq = 0, shelfOrigSeq = -1; // (a load's text, numbered: the shelf entry shown is the one opened -- a Format since read as it)
+let docSeq = 0, origSeq = 0, shelfOrigSeq = -1; // (a load's text, numbered: the shelf entry shown is the one opened -- a Format since read as it)
 // (unsaved(): what the page asks about before it goes. keptIn: where the document's texts are kept; shelfIds: the shelf's
 // entries as last listed, null before)
 let keptIn = new Kept(), shelfIds = null, pasteTyped = false;
@@ -407,7 +407,7 @@ async function toggleEdit(ev) {
       const d = state.selectedDesc, back = doneAt && !hadCR && doneAt.text === text0 && doneAt.roTop === roTop && doneAt.caret <= state.text.length ? doneAt : null; doneAt = null;
       if (back) { code.selectRange(back.caret, back.caret); code.scrollTopTo(back.top); }
       else if (d && state.selectedParts.length && !hadCR) { code.selectRange(d.start, d.start); code.scrollToOffset(d.start); }
-      else if (roTop > 0 && code.scrollToOffset) { const o = hadCR ? toLF(text0.slice(0, roTop)).length : roTop; code.selectRange(o, o); code.scrollToOffset(o); } // (the caret there too: the first arrow took it to line 1's next)
+      else if (roTop > 0 && code.scrollToOffset) { const o = hadCR ? toLF(text0.slice(0, roTop)).length : roTop; code.selectRange(o, o); code.scrollTopTo(o); } // (the caret there too: the first arrow took it to line 1's next) (at the top, as it was: centred, it opened half a screen higher)
       // (not on a touch screen when a document opens: each raised its keyboard
       // over half of it; Edit pressed is asked for, and focused)
       if (!acted && (ev || !(document.activeElement && document.activeElement.closest('.panel:not([hidden])'))) && (ev || !matchMedia('(pointer: coarse)').matches)) code.focus(); // (not from an open panel: Search opened during the load, its next keys went into the document)
@@ -437,7 +437,7 @@ async function toggleEdit(ev) {
     // the caret at its top, line 2955 col 1 for 3000:7, and the view crept up a few lines each round)
     { const kept = { text: state.text, caret, top, roTop: null }; doneAt = kept; requestAnimationFrame(() => { if (doneAt === kept && code && !code.isEditor && code.topOffset) kept.roTop = code.topOffset(); }); }
     // (at the selected node: Done went back to line 1, the path bar naming a node at line 400,000)
-    { const d = state.selectedDesc; if (d && state.selectedParts.length && !unsent && d.end <= state.text.length && code.selectAndScroll) code.selectAndScroll(d.start, d.end); else if (top > 0 && code.scrollToOffset) code.scrollToOffset(top); }
+    { const d = state.selectedDesc; if (d && state.selectedParts.length && !unsent && d.end <= state.text.length && code.selectAndScroll) code.selectAndScroll(d.start, d.end); else if (top > 0 && code.scrollTopTo) code.scrollTopTo(top); }
   }
   $('edit').setAttribute('aria-pressed', String(state.editMode));
   setEditLabel();
@@ -715,7 +715,7 @@ function applyParsed(res, text, opts = {}) {
   // Ctrl+Z -- comes as opts.bom)
   // (an undoable change in the editor -- Repair, Format -- keeps them: its own
   // Ctrl+Z gives back the original, which then went out as LF, no BOM)
-  if (!opts.fromEdit && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : came.text.includes('\r\n'); if (!opts.keepCrlf) state.crOnly = !state.crlf && came.text.includes('\r') && !came.text.includes('\n'); state.orig = opts.keepCrlf && state.crlf && !came.text.includes('\r') ? came.text.replace(/\n/g, '\r\n') : opts.keepCrlf && state.crOnly && !came.text.includes('\r') ? came.text.replace(/\n/g, '\r') : came.text; /* (CR alone too: read-only Format wrote LF) */ origSeq++; if (!opts.undoable) { keptIn = new Kept(); keptIn.add(state.orig); } /* (undoable: a Format or a Repair, read-only -- the same document) */ /* (pasteTyped kept: text typed into the box and not opened stays for New and Back -- it was cleared, unasked; unsaved() asks of it only while the box shows) */ state.bom = !!(came.bom || opts.bom || (opts.undoable && state.bom)) && !came.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
+  if (!opts.fromEdit && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : came.text.includes('\r\n'); if (!opts.keepCrlf) state.crOnly = !state.crlf && came.text.includes('\r') && !came.text.includes('\n'); state.orig = opts.keepCrlf && state.crlf && !came.text.includes('\r') ? came.text.replace(/\n/g, '\r\n') : opts.keepCrlf && state.crOnly && !came.text.includes('\r') ? came.text.replace(/\n/g, '\r') : came.text; /* (CR alone too: read-only Format wrote LF) */ origSeq++; if (!opts.undoable && !opts.inPlace) docSeq++; if (!opts.undoable) { keptIn = new Kept(); keptIn.add(state.orig); } /* (undoable: a Format or a Repair, read-only -- the same document) */ /* (pasteTyped kept: text typed into the box and not opened stays for New and Back -- it was cleared, unasked; unsaved() asks of it only while the box shows) */ state.bom = !!(came.bom || opts.bom || (opts.undoable && state.bom)) && !came.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
   // (the editor holds this reply's text from here: an edit taken now is
   // against it -- the fill voids the ones before it)
   if (res.ver !== undefined) docVer = res.ver;
@@ -1732,7 +1732,7 @@ const COPY_WAIT = 'waiting for the browser to allow the copy…';
 let tellAt0 = 0; // (tellCount as the copy began)
 const waitedFor = (t0) => tellCount === t0 + 1 && $('tell').textContent === COPY_WAIT;
 let copySeq = 0;
-const shownDoc = () => `${origSeq}.${newGen}`; // (the document shown -- loadGen counts a load begun: "copied" pressed during one stood over what it opened)
+const shownDoc = () => `${docSeq}.${newGen}`; // (the document shown, not its text: a copy refused is said after a Format -- loadGen counts a load begun: "copied" pressed during one stood over what it opened)
 async function toClipboard(s) {
   copySeq++;
   const gen = shownDoc(), t0 = tellCount, note = $('tell').hidden ? '' : $('tell').textContent; let up = false;
@@ -3390,7 +3390,8 @@ function fmtBytes(n) { return n < 1024 ? n.toLocaleString('en-US') + ' B' : n < 
 document.addEventListener('mousedown', (e) => { const dlg = [...document.querySelectorAll('body > .dialog')].find((d) => !d.hidden); if (dlg && !dlg.contains(e.target) && !(e.target.closest && e.target.closest('.dialog'))) e.preventDefault(); }, true);
 $('open').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', (e) => { picked = true; openFile(e.target.files[0]); e.target.value = ''; });
-$('new').addEventListener('click', () => { newDoc(); if (!$('empty').hidden) { $('emptyopen').focus(); announce('new document — open, paste or drop one'); } }); // (said: focus on Open alone did not say the document was gone) // (focus on the start page, not the body -- its Open button: in the paste box, a Ctrl+V went into the box, not opened)
+// (keys typed while a Format's text goes in: New after them, as Done -- they were dropped, unsaid, from what Back brings too)
+$('new').addEventListener('click', async () => { for (const ed = code; ed && ed.holdsKeys && ed.holdsKeys();) { await new Promise((r) => { setTimeout(r, 30); }); if (code !== ed) return; } newDoc(); if (!$('empty').hidden) { $('emptyopen').focus(); announce('new document — open, paste or drop one'); } }); // (said: focus on Open alone did not say the document was gone) // (focus on the start page, not the body -- its Open button: in the paste box, a Ctrl+V went into the box, not opened)
 $('format').addEventListener('click', () => { if (loading || haveDoc()) doFormat(false); }); // (loading: doFormat says to wait) // (no document: said, as Download says it -- it did nothing)
 function doMinify() {
   if (state.kind === 'yaml' && !loading) tell('Minify is for JSON documents — export this one as JSON first'); // (a YAML document: nothing happened, unsaid)

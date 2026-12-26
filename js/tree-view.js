@@ -441,6 +441,6 @@ export function createTree(container, opts = {}) {
       if (!quiet) onSelect(parts, loc.desc);
       return loc.desc;
     },
-    clear() { generation++; docs++; rootDesc = null; expanded = new Map(); cache.clear(); model = { segments: [], totalRows: 0, childRowStart: new Map() }; selectedPath = null; selAt = null; pendingRow = null; tall.reset(); tall.size(0); layer.replaceChildren(); },
+    clear() { generation++; docs++; rootDesc = null; expanded = new Map(); cache.clear(); model = { segments: [], totalRows: 0, childRowStart: new Map() }; selectedPath = null; selAt = null; pendingRow = null; tall.reset(); tall.size(0); layer.replaceChildren(); container.removeAttribute('aria-activedescendant'); },
   };
 }

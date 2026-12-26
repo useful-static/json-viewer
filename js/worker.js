@@ -188,6 +188,12 @@ async function fetchBytes(url) {
       said = said.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\ufff9-\ufffb]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
       throw refuse(`HTTP ${res.status}${res.statusText ? ' ' + res.statusText : ''}${said ? ' — the server said: ' + (said.length > 200 ? said.slice(0, 199) + '…' : said) : ''}`);
     }
+    // (206: a part, never asked for -- it opened as the file, cut: "3 problems", or none in a CSV or JSON Lines. Taken only when its
+    // Content-Range says it is all of it; another site's is not shown to a page)
+    if (res.status === 206) {
+      const cr = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i.exec((res.headers.get('Content-Range') || '').trim()), n = (x) => Number(x).toLocaleString('en-US');
+      if (!cr || Number(cr[1]) !== 0 || Number(cr[2]) + 1 !== Number(cr[3])) throw refuse(`HTTP 206 — the server sent ${cr ? `bytes ${n(cr[1])} to ${n(cr[2])}${cr[3] === '*' ? '' : ' of ' + n(cr[3])}` : 'a part of the file'}, not the whole of it — download the file and drop it here`);
+    }
     const ct = /charset\s*=\s*"?([^";\s]+)/i.exec(res.headers.get('Content-Type') || '');
     fetchFinal = res.redirected && res.url ? res.url : null;
     fetchCharset = ct ? ct[1] : null; fetchType = (res.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();

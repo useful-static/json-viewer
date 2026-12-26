@@ -69,7 +69,8 @@ async function tx(mode, fn, stores = STORE) {
   const db = await open();
   try {
     return await new Promise((res, rej) => {
-      const t = db.transaction(stores, mode);
+      // (its database there, a store of it not: the browser's "Failed to execute 'transaction' …" said nothing to do)
+      let t; try { t = db.transaction(stores, mode); } catch (err) { rej(err && err.name === 'NotFoundError' ? new Error('the shelf’s storage on this device is damaged and cannot be read — viewing, editing and sharing still work') : err); return; }
       const out = fn(typeof stores === 'string' ? t.objectStore(stores) : stores.map((n) => t.objectStore(n)));
       t.oncomplete = () => res(out && out.result !== undefined ? out.result : undefined);
       // (a failed request: its error -- the transaction's is still null then,

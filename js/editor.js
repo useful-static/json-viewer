@@ -535,7 +535,7 @@ export async function createEditor(container, opts = {}) {
     },
     topOffset() { try { return view.lineBlockAtHeight(Math.max(0, view.scrollDOM.scrollTop)).from; } catch { return 0; } },
     scrollToOffset(off) { if (!filling) view.dispatch({ effects: EditorView.scrollIntoView(clamp(off), { y: 'center' }) }); },
-    scrollTopTo(off) { if (!filling) view.dispatch({ effects: EditorView.scrollIntoView(clamp(off), { y: 'start' }) }); }, // (a line at the top, as it was)
+    scrollTopTo(off) { if (!filling) view.dispatch({ effects: EditorView.scrollIntoView(clamp(off), { y: 'start', yMargin: 0 }) }); }, // (a line at the top, as it was) (no margin: 5 px of the line above showed, taken for the top line at Done -- the view went up a line each round)
     cursorOffset() { return view.state.selection.main.head; },
     selectionFrom() { return view.state.selection.main.from; },
     selectionTo() { return view.state.selection.main.to; }, // (a node's selection starts at it; its end is past it)

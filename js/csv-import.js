@@ -189,6 +189,15 @@ const SEP_LINE = /^\uFEFF?sep=([^\p{L}\p{N}\p{Z}\s"\u{10000}-\u{10FFFF}]|\t)(?:\
 export function csvToJson(text, delim, pipe = false, max = Infinity) {
   const sep = SEP_LINE.exec(text);
   if (sep) { text = text.slice(sep[0].length); delim = sep[1]; } // (over a .tsv's tab too: the file says it itself)
+  // (lines of spaces alone before the header: blank, no header -- the table was one column named "   ", the rest "column N")
+  let off = sep ? 1 : 0; // (the lines taken off)
+  const from = text.charCodeAt(0) === 0xfeff ? 1 : 0; let start = from;
+  for (;;) {
+    let j = start; while (text.charCodeAt(j) === 32) j++;
+    const c = text.charCodeAt(j); if (c !== 10 && c !== 13) break;
+    start = j + (c === 13 && text.charCodeAt(j + 1) === 10 ? 2 : 1); off++;
+  }
+  if (start > from) text = text.slice(start);
   let guessed = false;
   if (delim === undefined) { delim = sniffDelimiter(text, pipe); guessed = sniffTie; if (!guessed) delim = outFit(text, delim); }
   let keys = null, oneCol = false, rows = 0, renamed = 0, extraCols = 0, shortRows = 0, numHeader = false, dateCols = null, named = 0, blankRows = 0, blankSkipped = 0; // (named: up to the header's last named column -- "a,b," a trailing comma: rows of 2 are not short) // (short rows: keys left out, said; a header of numbers only: likely data, said)
@@ -209,7 +218,7 @@ export function csvToJson(text, delim, pipe = false, max = Infinity) {
     if (size + 4 > max) over = true; // (with the closing "}\n]\n": 1-4 over was refused the old way)
   };
   // (a sep= line taken off: the line of a quote never closed counted from the file's first, not the table's)
-  try { eachRowOf(); } catch (err) { if (sep) err.message = err.message.replace(/on line (\d+)/, (m, n) => `on line ${Number(n) + 1}`); throw err; }
+  try { eachRowOf(); } catch (err) { if (off) err.message = err.message.replace(/on line (\d+)/, (m, n) => `on line ${Number(n) + off}`); throw err; }
   function eachRowOf() {
   eachRow(text, delim, (row) => {
     if (!keys) {

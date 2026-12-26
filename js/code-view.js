@@ -538,6 +538,7 @@ export function createCode(container, opts = {}) {
       scrollToY(li * ROW_H - container.clientHeight / 3);
       render(); scrollToCol(li, offset);
     },
+    scrollTopTo(offset) { scrollToY(lineOfOffset(offset) * ROW_H); render(); }, // (a line at the top, as it was: the editor's)
     selectRange(start, end) {
       selRange = { startLine: lineOfOffset(start), endLine: lineOfOffset(Math.max(start, end - 1)) };
       cursorLine = selRange.startLine;
