@@ -24,7 +24,7 @@ if (typeof WebSocket === 'undefined') { console.error('PERF FAIL: no WebSocket (
 // (a profile of its own, removed after: without one the run used -- and
 // wrote to -- the user's default Chromium profile)
 const PROFILE = mkdtempSync(join(process.env.CDP_PROFILE_DIR || tmpdir(), 'jp-cdp-'));
-const chrome = spawn(CHROME, ['--headless', `--user-data-dir=${PROFILE}`, '--no-first-run', '--no-default-browser-check', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost', '--disable-gpu', '--no-sandbox', '--js-flags=--expose-gc', '--enable-precise-memory-info', `--remote-debugging-port=${PORT}`, 'about:blank'], { stdio: 'ignore' });
+const chrome = spawn(CHROME, ['--headless', `--user-data-dir=${PROFILE}`, '--no-first-run', '--no-default-browser-check', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost', '--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=127.0.0.1;localhost;[::1]', '--disable-gpu', '--no-sandbox', '--js-flags=--expose-gc', '--enable-precise-memory-info', `--remote-debugging-port=${PORT}`, 'about:blank'], { stdio: 'ignore' });
 const cleanup = () => { try { chrome.kill('SIGKILL'); } catch {} try { rmSync(PROFILE, { recursive: true, force: true, maxRetries: 3 }); } catch {} };
 process.on('exit', cleanup);
 // (the profile removed once Chromium has exited: removed while it still wrote

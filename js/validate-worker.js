@@ -299,6 +299,8 @@ export async function runValidate(schemaText, doc, ready) {
     while (st.length && !inner && n++ < 2000000) { const o = st.pop(); if (!o || typeof o !== 'object' || seen.has(o)) continue; seen.add(o);
       if (!Array.isArray(o) && o !== schema && typeof o.$id === 'string' && typeof o.$schema === 'string' && OTHER.test(o.$schema)) { inner = o; break; }
       for (const [, x, map] of childrenOf(o, false)) if (map !== 'definitions' && map !== 'dependencies') st.push(x); } // (2020-12's words only: "definitions" is no keyword of it, its contents never compiled)
+    // (and what a "$ref" reaches, "definitions" or not: compiled then -- a draft-07 resource there was checked as 2020-12, its $ref's siblings read)
+    if (!inner) subschemas(schema, true, (o) => { if (o !== schema && typeof o.$id === 'string' && typeof o.$schema === 'string' && OTHER.test(o.$schema)) { inner = o; return true; } return false; });
     if (inner) { const d = inner.$schema, name = /draft-0?(\d+)/.exec(d) ? `draft-${/draft-0?(\d+)/.exec(d)[1].padStart(2, '0')}` : 'draft 2019-09'; throw new Error(`the subschema "$id": ${JSON.stringify(inner.$id)} is ${name}: the validator here reads JSON Schema draft 2020-12 only, and would read it as 2020-12 — change its "$schema"`); } }
   // ("$async": the validator answers with a promise -- read as no verdict, "valid" {} -- not one this page checks)
   if (schema && typeof schema === 'object' && schema.$async === true) throw new Error('the schema is "$async": its checks run as promises, which this page does not wait on — remove "$async" to check it here');
@@ -329,7 +331,7 @@ export async function runValidate(schemaText, doc, ready) {
     if (!m) { const n = recNote(schema); if (n && err && err.message) throw new Error(err.message + n); if (err && err.constructor === Error && err.message && !/^(?:the )?schema is invalid/.test(err.message)) throw new Error('schema is invalid: ' + err.message); throw err; } // ("enum must have non-empty array" alone, said as the schema's)
     // (each part with its place from Ajv's error object when it has one -- the joined text split at " must " cut a key "a must b")
     const placeOf = new Map(); for (const e of Array.isArray(ajv.errors) ? ajv.errors : []) { if (e && typeof e.instancePath === 'string' && typeof e.message === 'string') placeOf.set(`data${e.instancePath} ${e.message}`, [e.instancePath, e.message]); }
-    const parts = [...new Set(m[1].split(/, (?=data)/))];
+    const parts = placeOf.size ? [...placeOf.keys()] : [...new Set(m[1].split(/, (?=data)/))]; // (Ajv's own errors when it kept them: a key with ", data" was cut by the split)
     const old = parts.some((p) => /items must be object,boolean/.test(p)) && /"items"\s*:\s*\[/.test(JSON.stringify(schema)); // (anywhere: under properties/a too)
     // (a misspelt type: Ajv's three lines named no value -- "data/type must be equal to one of the allowed values; …")
     // (the value Ajv named by its path -- data/properties/a/type -- not one

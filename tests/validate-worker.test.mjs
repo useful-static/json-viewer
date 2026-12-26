@@ -30,3 +30,8 @@ test('embedded resources: only another known draft refused; "definitions" not wa
   await assert.rejects(runValidate(JSON.stringify({ $defs: { x: { $id: 'https://example.com/x', $schema: 'https://json-schema.org/draft/2019-09/schema' } } }), 1), /is draft 2019-09/);
   await assert.rejects(runValidate('{"properties":{"a must b":{"minimum":"a"}}}', 1), /at properties\/a must b\/minimum, must be number/);
 });
+
+test('a draft-07 resource a $ref reaches under "definitions" is refused; a key with ", data" kept whole', async () => {
+  await assert.rejects(runValidate(JSON.stringify({ $ref: '#/definitions/x', definitions: { x: { $id: 'https://example.com/x', $schema: 'http://json-schema.org/draft-07/schema#', allOf: [{ $ref: '#/definitions/y' }], definitions: { y: { $ref: '#/definitions/z', minimum: 5 }, z: {} } } } }), 1), /is draft-07/);
+  await assert.rejects(runValidate('{"properties":{"x, data":{"minimum":"a"}}}', 1), /at properties\/"x, data"\/minimum, must be number/);
+});

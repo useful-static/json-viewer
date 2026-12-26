@@ -192,3 +192,9 @@ test('looksLikeCsvLoosely: a level, a host prefix, a weekday or a syslog priorit
     '2026 Dec 25 12:00:00 a, b', '<13>Dec 25 12:00:00 host app: a, b', 'app | 2024-01-01 12:00:00 a, b']) assert.equal(looksLikeCsvLoosely(rg(h)), false, h);
   for (const h of ['Room 101 12:00:00 slot,End', 'Market 09:00:00 open,close', 'Maybe 12:00:00 x,y', 'Item[1]: price,qty']) assert.equal(looksLikeCsvLoosely(rg(h)), true, h);
 });
+
+test('looksLikeCsvLoosely: a TSV with times, a time cell "09:00:00 AM," keep the hint; a localized month\'s log is refused', () => {
+  assert.equal(looksLikeCsvLoosely('1\t12:00:00\tstart\n2\t12:05:00\tstop\textra\n3\t12:10:00\tend'), true);
+  for (const h of ['Mon 09:00:00 AM,Open,Desk A', '101 12:00:00 slot,End,Room', 'Error 12:00:00 count,b,c']) assert.equal(looksLikeCsvLoosely(h + '\n1,2\n3,4,5'), true, h);
+  for (const h of ['Okt 25 12:00:00 host app: a, b', 'M\u00e4r. 25 12:00:00 host app: a, b']) assert.equal(looksLikeCsvLoosely(h + '\n1,2\n3,4,5'), false, h);
+});
