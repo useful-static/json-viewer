@@ -399,9 +399,9 @@ export async function createEditor(container, opts = {}) {
         view.setState(EditorState.create({ doc: head, extensions: [extensions(), EditorState.readOnly.of(true), EditorView.editable.of(false)] }));
         mark('jp:edit-first');
       }
-      let doc;
-      // (a throw while it is split -- out of memory: filling left on, and Undo and Redo taken by it for good)
-      try { doc = head ? await restOf(head, text, cut + 1, () => my === gen) : await toText(text, () => my === gen); } catch (err) { if (my === gen) { suppress = false; filling = false; pending = null; if (undoable) lock(false); } throw err; }
+      // (a throw while it is split -- out of memory: filling stays on, so the page reads its own whole
+      // text, not the part shown -- set off, Download saved the first 64 KB; the page says it)
+      const doc = head ? await restOf(head, text, cut + 1, () => my === gen) : await toText(text, () => my === gen);
       if (my !== gen) return false;
       mark('jp:edit-fill-split');
       try {
@@ -422,8 +422,7 @@ export async function createEditor(container, opts = {}) {
     async replaceRange(from, to, insert) {
       const my = ++gen;
       suppress = true; filling = true; pending = null; lock(true);
-      let doc;
-      try { doc = await toText(insert, () => my === gen); } catch (err) { if (my === gen) { suppress = false; filling = false; pending = null; lock(false); } throw err; }
+      const doc = await toText(insert, () => my === gen);
       if (my !== gen) return false;
       // its own Undo step: a change with no user event joins the typing before it
       try { if (to - from === doc.length && view.state.doc.sliceString(from, to) === doc.toString()) { /* (the same text: no step) */ } else if (view.state.doc.length > BIG_STEP || doc.length > BIG_STEP) { const st = view.state; bigStep(st.doc.replace(from, to, doc)); } else view.dispatch({ changes: { from, to, insert: doc }, userEvent: 'format' }); }

@@ -358,7 +358,7 @@ async function toggleEdit(ev) {
     // after it showed: Ctrl+F's "item" ended "m" typed into the document)
     let acted = false; const act = () => { acted = true; };
     document.addEventListener('keydown', act, true); document.addEventListener('pointerdown', act, true);
-    const filled = code.setText(state.text);
+    const filled = code.setText(state.text).catch((err) => { editorFailed(err); return false; });
     filled.finally(() => { document.removeEventListener('keydown', act, true); document.removeEventListener('pointerdown', act, true); });
     if (code.setDiagnostics) code.setDiagnostics(state.errors); // (marked from the start: a document opened with errors had none in the editor until a key was pressed)
     $('edit').setAttribute('aria-pressed', 'true');
@@ -677,7 +677,7 @@ function applyParsed(res, text, opts = {}) {
     // (the load's own note -- JSON Lines read, a share's, a Replace's -- kept, as on a fresh open; the editor's focus to the tree)
     yamlNoted = loadGen; const yamlRo = res.kind === 'yaml'; setTimeout(() => { if ($('tell').hidden) tell(yamlRo ? yamlSlowText() : roNote(), 8000); if (hadFocus) focusLoaded(); }, 0);
   }
-  if (!opts.fromEdit) { if (code.isEditor) code.setText(text, { undoable: !!opts.undoable }); else code.setSource(text, res.errors); }
+  if (!opts.fromEdit) { if (code.isEditor) code.setText(text, { undoable: !!opts.undoable }).catch(editorFailed); else code.setSource(text, res.errors); }
   else if (!code.isEditor && state.text != null) code.setSource(state.text, res.errors, { keep: true }); // (after Done: its problems, the read-only view's -- its scroll kept)
   if (code.setDiagnostics) code.setDiagnostics(res.errors);
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
@@ -1511,7 +1511,7 @@ async function formatOnce(minify) {
       const sameText = old.slice(res.from, res.to) === res.mid; // (nothing to format: no stale mark)
       const mixed = mixedNote(minify); // (the text as it came: before it is the formatted one)
       pendingCaret = caret0;
-      code.replaceRange(res.from, res.to, res.mid);
+      code.replaceRange(res.from, res.to, res.mid).catch(editorFailed);
       const d = document.documentElement.dataset; d.formatSpan = String(Number(d.formatSpan || 0) + 1); // for the tests
       applyParsed(res, null, { fromEdit: true, keepTree: true, len: res.len, sameText });
       if (code.isFilling()) state.text = old.slice(0, res.from) + res.mid + old.slice(res.to); // (a large span goes in by parts: Download and Copy read this meanwhile)
@@ -1636,7 +1636,9 @@ function docName() {
   if (state.nameUrl) {
     n = (n.split(/[?#]/)[0].split('/').pop() || '').split(';')[0];
     try { n = decodeURIComponent(n); } catch { /* (as written) */ }
-    n = n.split(/[?#;]/)[0].split(/[/\\]/).pop() || '';
+    // (an address inside it -- a %2F decoded: its own last part, without its query or ;parameters;
+    // a name alone keeps its ; -- "a%3Bb.json" was "a")
+    n = n.includes('/') ? n.split(/[?#]/)[0].split('/').pop().split(';')[0] : n.split(/[?#]/)[0];
   }
   return n;
 }
@@ -2400,6 +2402,10 @@ function doUndo() { if (code && code.undo) { if (!code.undo() && !undoPast()) un
 // editor keeps 100 steps; past them Undo did nothing, unsaid, the original out of reach)
 const undoPast = () => (preRepair ? (undoRepair(), true) : false);
 function undoEnd() { const t = currentText(); const say = (m) => { if ($('tell').hidden || $('tell').textContent !== m) tell(m); }; /* (once while shown: Ctrl+Z held said it 15 times) */ if (state.orig != null && t != null && t !== state.orig && !sameButCR(t, state.orig)) say('nothing older to undo — the editor’s history starts at its last Edit, Back or reload, and keeps 100 steps; the document as opened is past it (open the file again for it)'); else say('nothing to undo'); return true; } /* (Done then Edit, Back: a new editor -- "100 steps" alone blamed the cap for one edit) (nothing changed: the button did nothing, unsaid) */
+// The editor could not take a text in (out of memory, splitting it): the
+// page keeps the whole text -- Download and Copy read it -- and says so; it
+// was a rejection in the console only
+function editorFailed(err) { tell(`the editor could not take the text in (${err && err.message ? err.message : err}) — Download and Copy still have all of it; reload the page to edit again`, 12000); }
 // (while the text goes in: said, and nothing else -- a Repair's "Redo cannot bring back" note was dropped)
 function doRedo() { if (code && code.isFilling && code.isFilling()) { code.redo(); return; } if (code && code.redo && code.redo()) { repairUndone = false; return; } if (repairUndone) { repairUndone = false; tell('Redo cannot bring back a Repair or Replace that was undone — run it again'); } else if ($('tell').hidden || $('tell').textContent !== 'nothing to redo') tell('nothing to redo'); } /* (once while shown, as undoEnd: Ctrl+Y held said it 7 times) */ // (the button pressed with nothing undone: it did nothing, unsaid)
 // (read-only, a repair's original is kept: Ctrl+Z puts it back -- a repair
