@@ -269,12 +269,13 @@ export function looksLikeCsvLoosely(text) {
   // (nor code, a list or a log's line: "if (a, b):", "- one, two", "1. First, second", "Jan 01 12:00:00 host …", "127.0.0.1 - - […")
   // (a keyword then a space or ( -- "case,status" is a header; a syslog line's month, day and time, not a time anywhere --
   // "Shift A, 09:00:00" is a header too)
-  // (spaces between, not tabs -- a TSV's "1\t12:00:00\tstart" is a table; a month in any language before its day, "Okt 25";
+  // (spaces between, not tabs -- a TSV's "1\t12:00:00\tstart" is a table; a month's word in German, French, Spanish, Italian,
+  // Dutch or Portuguese before its day, "Okt 25" -- any word was, "Race 1"; a " | " after the time, a log's;
   // a log's message after the time, a word then a space -- not "09:00:00 AM,Open", a cell)
   // (a log line's start: a time first, or after a date, a month and day, or a "name |" prefix -- "12:00:00 INFO start, a",
   // "dec 25 12:00:00 host", "12-25 12:00:00.123  1234", "web_1  | 12:00:00" -- not a header's word before it, "Start
   // 09:00:00 ,End"; a syslog tag after its host, "host sshd[42]:" -- not "ref[12]: total"; Python's "case "a", "b":")
-  if (/^\s*(?:(?:if|for|while|elif|switch|def)\b[^,;\t]*[:{]\s*$|case\b.*:\s*$|(?:if|for|while|switch|return)\s*\(|[-*+]\s|\d+[.)]\s)/.test(head) || /^[ ]*(?:<\d+>[ ]*)?(?:(?:\d{1,4}[-/.]\d{1,2}(?:[-/.]\d{1,4})?|\d{1,4}|(?:mon|tue|wed|thu|fri|sat|sun)(?:[a-z]*day)?,?|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)|[a-z\u00c0-\u024f]{3,}\.?[ ]+\d{1,2}|(?:info|warn|warning|error|err|debug|trace|fatal|notice|crit|critical)\b:?|[IWEF]\d{4}|[\w.-]+[ ]+\|)[ ]+){0,4}T?\d\d:\d\d:\d\d(?:[.,]\d+)?[ ]+[^,;\t|\s]+(?:[ ]|[,;][ ])/i.test(head) || /^\S+\s+[\w.-]+\[\d+\]:\s/.test(head) || /^\d{1,3}(?:\.\d{1,3}){3}\s/.test(head)) return false;
+  if (/^\s*(?:(?:if|for|while|elif|switch|def)\b[^,;\t]*[:{]\s*$|case\b.*:\s*$|(?:if|for|while|switch|return)\s*\(|[-*+]\s|\d+[.)]\s)/.test(head) || /^[ ]*(?:<\d+>[ ]*)?(?:(?:\d{1,4}[-/.]\d{1,2}(?:[-/.]\d{1,4})?|\d{1,4}|(?:mon|tue|wed|thu|fri|sat|sun)(?:[a-z]*day)?,?|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)|(?:m\u00e4r|mrz|mai|okt|dez|janv|f\u00e9vr|fevr|avr|juin|juil|ao\u00fbt|aout|d\u00e9c|ene|abr|ago|dic|gen|mag|giu|lug|set|ott|mrt|mei|fev|out)\.?[ ]+\d{1,2}|(?:info|warn|warning|error|err|debug|trace|fatal|notice|crit|critical)\b:?|[IWEF]\d{4}|[\w.-]+[ ]+\|)[ ]+){0,4}T?\d\d:\d\d:\d\d(?:[.,]\d+)?[ ]+(?:\||[^,;\t|\s]+)(?:[ ]|[,;][ ])/i.test(head) || /^\S+\s+[\w.-]+\[\d+\]:\s/.test(head) || /^\d{1,3}(?:\.\d{1,3}){3}\s/.test(head)) return false;
   const delim = sniffDelimiter(s, false);
   let rows; try { rows = readRows(s, delim, 20); } catch { return /^[^\n,;\t]*[,;\t]/.test(s); } // (a quote never closed, after a header with a delimiter)
   if (rows.length < 2 || rows[0].length < 2) return false;

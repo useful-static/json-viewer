@@ -267,8 +267,11 @@ const NOT_SECRET_KEY = /tokeni[sz]|tokens?[_-]?(?:count|type|limit|usage|ids?)|m
 const PAGE_TOKEN = /(?:^|[_.-]|next|prev(?:ious)?|last|first|cur(?:rent)?)page[_-]?token|^(?:next|prev(?:ious)?|continuation|pagination|cursor)[_-]?token$/i; // (a page's token, not homepage_token's)
 // (a key that names a secret, not one that holds it: secretName, credentialId, secret_version, passwordPolicy -- a
 // Kubernetes secretName was warned of)
-const NAMES_SECRET = /(?:name|ref|id|version|url|uri|policy|path|file|arn|type|label|length|ttl|hint|field|prompt)$/i;
-const secretKey = (k) => !NAMES_SECRET.test(k.replace(/[_.-]+$/, '')) && STRONG_KEY.test(k) || ((TOKEN_KEY.test(k) || AUTH_CAMEL.test(k)) && !NOT_SECRET_KEY.test(k) && !PAGE_TOKEN.test(k));
+// (as a word of the key's own: after a _ . -, or a capital after a small letter -- ANDROID was read as ending in "id";
+// and a key for one kept elsewhere, existingSecret, or for its scheme, password_hasher)
+const NAME_WORDS = 'name|ref|id|version|url|uri|policy|path|file|arn|type|label|length|ttl|hint|field|prompt|algorithm|hasher|regex|pattern|format';
+const NAMES_SECRET = new RegExp(`(?:(?:^|[_.-])(?:${NAME_WORDS})|(?:^|[_.-])(?:${NAME_WORDS.toUpperCase()})|(?<=[a-z0-9])(?:${NAME_WORDS.split('|').map((w) => w[0].toUpperCase() + w.slice(1)).join('|')}))$|^existing`);
+const secretKey = (k) => !NAMES_SECRET.test(k.replace(/[_.-]+$/, '')) && (STRONG_KEY.test(k) || ((TOKEN_KEY.test(k) || AUTH_CAMEL.test(k)) && !NOT_SECRET_KEY.test(k) && !PAGE_TOKEN.test(k)));
 // (a JWT: found at ".eyJ", where its payload starts, then checked out from there -- "\beyJ" left
 // "xeyJ…", "%3DeyJ…", a "\neyJ…" in a JSON string unsaid; a pattern from every "eyJ" took 10 s on
 // 10 MB of them. Header and payload each read as the start of a JSON object -- {"key": --
@@ -302,7 +305,11 @@ export function secretHints(t, max = 4) {
   const re = /"([A-Za-z0-9_.-]{1,64})"[ \t]*:[ \t]*"((?:[^"\\\s]|\\[^\s]){8,512})"|^[ \t]*(?:-[ \t]+)?([A-Za-z0-9_.-]{1,64})[ \t]*:[ \t]+["']?([^"'\s]{8,512})/gm;
   for (const m of t.matchAll(re)) {
     if (found.length >= max) break;
-    const key = m[1] || m[3], v = m[2] || m[4];
+    const key = m[1] || m[3]; let v = m[2] || m[4];
+    // (decoded: "Contrase\u00f1a" had a letter and digits in its escape; a placeholder -- ${DB_PASSWORD}, {{ .pw }}, <password>,
+    // %(pw)s -- is none; nor a value that is its key's own word, a fixture's "password123")
+    if (m[2] && v.includes('\\')) { try { v = JSON.parse('"' + v + '"'); } catch { /* as written */ } }
+    if (/^(?:\$\{.*\}|\{\{.*\}\}|<.*>|%\(.*\)s)$/.test(v) || /password|secret|passwd/i.test(v)) continue;
     if (secretKey(key) && v.length >= (STRONG_KEY.test(key) ? 8 : 16) && /[A-Za-z]/.test(v) && /\d/.test(v) && !/:\\?\/\\?\//.test(v)) add(JSON.stringify(key.length > 40 ? key.slice(0, 40) + '…' : key));
   }
   return found;

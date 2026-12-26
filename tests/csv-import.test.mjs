@@ -198,3 +198,9 @@ test('looksLikeCsvLoosely: a TSV with times, a time cell "09:00:00 AM," keep the
   for (const h of ['Mon 09:00:00 AM,Open,Desk A', '101 12:00:00 slot,End,Room', 'Error 12:00:00 count,b,c']) assert.equal(looksLikeCsvLoosely(h + '\n1,2\n3,4,5'), true, h);
   for (const h of ['Okt 25 12:00:00 host app: a, b', 'M\u00e4r. 25 12:00:00 host app: a, b']) assert.equal(looksLikeCsvLoosely(h + '\n1,2\n3,4,5'), false, h);
 });
+
+test('looksLikeCsvLoosely: "Race 1 10:00:00" is no month and day; a " | " after the time is a log\'s', () => {
+  assert.equal(looksLikeCsvLoosely('Race 1 10:00:00 Heat A, Lane 4, 52.31\n1,2\n3,4,5'), true);
+  assert.equal(looksLikeCsvLoosely('12:00:00 | INFO | started, pid 4\n1,2\n3,4,5'), false);
+  assert.equal(looksLikeCsvLoosely('Dez. 25 12:00:00 host a, b\n1,2\n3,4,5'), false);
+});

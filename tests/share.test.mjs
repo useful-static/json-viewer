@@ -154,3 +154,9 @@ test('secretHints: a short password, escaped slashes, a key that names a secret'
   for (const s of ['{"password":"S3cret!pw9"}', '{"db":"postgres:\\/\\/user:hunter2abc@127.0.0.1\\/db"}', '{"password":"Xk29dk3kd93kd\\/k3k"}', '  password: hunter2x', '{"client_secret":"a1b2c3d4e5"}']) assert.equal(said(s), true, s);
   for (const s of ['secretName: app-db-credentials-v2', '{"secretVersion":"v2-abcdef0123456789"}', '{"credentialId":"abc123def456ghi789"}', '{"password":"Password"}', '{"token":"abc12345"}', '{"passwordPolicy":"min8chars1"}']) assert.equal(said(s), false, s);
 });
+
+test('secretHints: decoded values, placeholders, a name word as a word, existingSecret', () => {
+  const said = (s) => secretHints(s).length > 0;
+  for (const s of ['{"password": "Contrase\\u00f1a"}', '    DB2_PASSWORD: ${DB2_PASSWORD}', '  existingSecret: pg-auth-v2', '{"password_hasher":"argon2id"}', '{"password": "password123"}', '{"tokenSecretName": "gitlab-runner-token-v2"}']) assert.equal(said(s), false, s);
+  for (const s of ['{"GOOGLE_API_KEY_ANDROID": "AIzaSyA1b2C3d4E5f6G7h8I9j0"}', '{"secret":"k\\u0041b9c8d7e6"}']) assert.equal(said(s), true, s);
+});
