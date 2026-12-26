@@ -4,6 +4,7 @@
 // gutter marks lint errors; clicking a line reports its source offset.
 import { tallScroll } from './tall-scroll.js';
 import { hiddenRe } from './hidden.js';
+import { modKey, keyLetter } from './keys.js';
 import { NUM11, DIRECTIVE, TRUE11, FALSE11 } from './yaml-fast.js'; // (the reader's: a "%YAML 1.1" text's numbers -- 1_000, 0x1_F)
 
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
@@ -295,7 +296,7 @@ export function createCode(container, opts = {}) {
   }, live);
   container.addEventListener('pointerdown', (e) => { if (e.target !== container) selectAll = false; }, live); // (on the scrollbar -- the container itself: the selection stays, so does "all"; Ctrl+C copied the rows on screen)
   container.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'a') {
+    if (modKey(e) && keyLetter(e) === 'a') { // (keys.js: Ctrl+A on a Russian layout, key "ф")
       e.preventDefault(); selectAll = true;
       const r = document.createRange(); r.selectNodeContents(layer); const sel = document.getSelection(); sel.removeAllRanges(); sel.addRange(r);
       return;

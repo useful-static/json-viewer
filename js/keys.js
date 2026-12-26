@@ -1,0 +1,23 @@
+// The page's own shortcuts: which key, and whether its modifier is held --
+// one reading for every handler, as the editor (CodeMirror) reads them
+
+const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '');
+
+// the shortcut modifier alone: Cmd on a Mac, Ctrl elsewhere -- not Ctrl+Alt,
+// which is AltGr on Windows (Ctrl+Alt+S, a layout's character, downloaded),
+// and not a Mac's Ctrl (Ctrl+F and Ctrl+O move the caret in a text box there:
+// they opened Search and the file picker)
+export function modKey(e) {
+  if (e.altKey) return false;
+  return IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+}
+
+// the letter a shortcut names: the key's own when it is a Latin letter (a
+// Dvorak "o" is O), else its place on the keyboard -- Ctrl+F on a Russian
+// layout is key "а" at KeyF: none of the page's shortcuts answered it
+export function keyLetter(e) {
+  const k = e.key || '';
+  if (/^[a-z]$/i.test(k)) return k.toLowerCase();
+  const m = /^Key([A-Z])$/.exec(e.code || '');
+  return m ? m[1].toLowerCase() : k.toLowerCase();
+}

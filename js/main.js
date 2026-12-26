@@ -19,6 +19,7 @@ import { createMenus } from './menus.js';
 import { looksLikeYaml, sniffYaml, isYamlName } from './yaml.js';
 import { maybeStartYamlHelpers } from './yaml-helpers.js';
 import { looksLikeCsv, looksLikeCsvLoosely, csvDelimiterOfName, startsAsJson } from './csv-import.js';
+import { modKey, keyLetter } from './keys.js';
 import { separatorAt } from './jsonl-lines.js';
 import { busyAfter } from './busy.js';
 import { urlFailText, localTarget, shownUrl, maskUrl } from './url-fail.js';
@@ -3198,11 +3199,11 @@ $('selpath').addEventListener('click', async () => {
 // (the graph's node is the tree's selection: Ctrl+C copies it as the tree's does -- it did nothing)
 // (a selection elsewhere -- the editor's, left as it was -- is not the graph's: its copy went unsaid)
 const graphSel = () => { const s = getSelection(); return !!s && !s.isCollapsed && !!String(s) && ($('graphpane').contains(s.anchorNode) || s.containsNode($('graphpane'), true)); };
-$('graphpane').addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c' && !graphSel() && e.target.closest && !e.target.closest('.graph-head') && copyNode()) e.preventDefault(); });
+$('graphpane').addEventListener('keydown', (e) => { if (modKey(e) && !e.shiftKey && keyLetter(e) === 'c' && !graphSel() && e.target.closest && !e.target.closest('.graph-head') && copyNode()) e.preventDefault(); });
 $('tree').addEventListener('keydown', (e) => {
   // (a selection that is the selected node's own text -- the code view selects
   // it -- copies as the node: under a YAML alias that is its value, not "*b")
-  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'c' && isNodeSelection(String(getSelection())) && copyNode()) e.preventDefault();
+  if (modKey(e) && !e.shiftKey && keyLetter(e) === 'c' && isNodeSelection(String(getSelection())) && copyNode()) e.preventDefault();
 });
 // ('search' too: Esc in a type=search box empties it with no input event -- its old rows stood under the empty box)
 // (Escape closes the panel, the query kept, as × does: the box's own Escape emptied it first, and its list with it)
@@ -3426,27 +3427,28 @@ window.addEventListener('keydown', (e) => {
   // (its find box: Escape there is not marked taken, and the box is gone from
   // the page by now -- the target no longer inside #code)
   if (e.key === 'Escape' && e.target instanceof Element && (e.target.closest('.cm-panel') || ($('code').contains(e.target) && e.defaultPrevented))) return;
-  const mod = e.ctrlKey || e.metaKey;
-  if (mod && e.repeat && 'os'.includes(e.key.toLowerCase())) { e.preventDefault(); return; } // (held: one download, one picker -- 6 of each)
-  if (mod && e.key.toLowerCase() === 'o') { e.preventDefault(); $('file').click(); }
+  const mod = modKey(e), k = keyLetter(e); // (keys.js: Cmd on a Mac, Ctrl elsewhere, not AltGr; the letter by its place on a non-Latin layout)
+  const inDialog = () => !!document.querySelector('body > .panel.dialog:not([hidden])'); // (Ctrl+O and Ctrl+S under Diff's dialog: the document behind it opened over, downloaded)
+  if (mod && e.repeat && (k === 'o' || k === 's')) { e.preventDefault(); return; } // (held: one download, one picker -- 6 of each)
+  if (mod && k === 'o') { e.preventDefault(); if (!inDialog()) $('file').click(); }
   // (no document open: the browser's own find -- the page's words, the
   // questions; ours searched an empty document and said nothing)
   // (in a modal dialog -- Diff's -- the browser's own find: ours opened outside it, both open)
   // (a dialog open, wherever the focus -- a click on its text left it on the page: the search opened behind it, inert)
-  else if (mod && e.key.toLowerCase() === 'f' && (state.rootDesc || state.len) && !document.querySelector('body > .panel.dialog:not([hidden])')) {
+  else if (mod && k === 'f' && (state.rootDesc || state.len) && !document.querySelector('body > .panel.dialog:not([hidden])')) {
     e.preventDefault();
     if (document.activeElement && document.activeElement !== document.body && !$('search').contains(document.activeElement)) opener.set('search', document.activeElement);
     $('search').hidden = false; searchShown(); syncPressed(); $('searchinput').focus();
     // (results left out while it was closed: this document's, now)
     const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q);
   }
-  else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); doDownload(); }
-  else if (mod && !e.shiftKey && e.key.toLowerCase() === 'z' && code && preRepair && (code.isEditor ? $('code').contains(document.activeElement) || (!isTextControl(document.activeElement) && currentText() === preRepair.after) : !isTextControl(document.activeElement))) { e.preventDefault(); undoRepair(); } // (a box's own Ctrl+Z is its typing's; the editor's, past its own history -- it undid nothing, and let the key by)
+  else if (mod && k === 's') { e.preventDefault(); if (!inDialog()) doDownload(); }
+  else if (mod && !e.shiftKey && k === 'z' && code && preRepair && (code.isEditor ? $('code').contains(document.activeElement) || (!isTextControl(document.activeElement) && currentText() === preRepair.after) : !isTextControl(document.activeElement))) { e.preventDefault(); undoRepair(); } // (a box's own Ctrl+Z is its typing's; the editor's, past its own history -- it undid nothing, and let the key by)
   // (the editor's own Undo/Redo from the tree or a panel -- as the buttons: a Repair's Ctrl+Z did nothing unless the editor had the focus)
-  else if (mod && e.key.toLowerCase() === 'z' && code && code.isEditor && !$('code').contains(document.activeElement) && !isTextControl(document.activeElement)) { e.preventDefault(); if (e.shiftKey) doRedo(); else doUndo(); }
-  else if (mod && !e.shiftKey && e.key.toLowerCase() === 'y' && code && code.isEditor && !$('code').contains(document.activeElement) && !isTextControl(document.activeElement)) { e.preventDefault(); doRedo(); }
-  else if (mod && e.shiftKey && e.key.toLowerCase() === 'm') { e.preventDefault(); if ($('minify').disabled) tell('Minify is for JSON documents — export this one as JSON first'); /* (a YAML document: nothing happened, unsaid) */ else if (loading || haveDoc()) doFormat(true); }
-  else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); doCopy(); }
+  else if (mod && k === 'z' && code && code.isEditor && !$('code').contains(document.activeElement) && !isTextControl(document.activeElement)) { e.preventDefault(); if (e.shiftKey) doRedo(); else doUndo(); }
+  else if (mod && !e.shiftKey && k === 'y' && code && code.isEditor && !$('code').contains(document.activeElement) && !isTextControl(document.activeElement)) { e.preventDefault(); doRedo(); }
+  else if (mod && e.shiftKey && k === 'm') { e.preventDefault(); if ($('minify').disabled) tell('Minify is for JSON documents — export this one as JSON first'); /* (a YAML document: nothing happened, unsaid) */ else if (loading || haveDoc()) doFormat(true); }
+  else if (mod && e.shiftKey && k === 'c') { e.preventDefault(); doCopy(); }
   else if (e.key === 'Escape') {
     if (escMenu) return;
     // (the innermost first: Help over a panel closes alone, the focus back to
