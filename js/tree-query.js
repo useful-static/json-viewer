@@ -65,6 +65,21 @@ export function heroWalk(root, parts, dotted) {
   }
   return out;
 }
+// each of many nodes' descriptor and place in its parent, or null: { up, parts } -- parts from the item at up in the
+// list, an earlier one, or from the root (-1). (The tree's open containers after an edit: a locate each, 600 deep, took 6 s)
+export function locateAll(root, items) {
+  const at = [];
+  return items.map(({ up, parts }) => {
+    let node = up < 0 ? root : at[up], index = 0;
+    for (const p of parts) {
+      if (!node || node.type !== (p.index !== undefined ? 'array' : 'object')) { node = null; break; }
+      index = p.index !== undefined ? p.index : memberAt(node.children, p.key, p.nth || 0);
+      node = index < 0 || index >= node.size ? null : p.index !== undefined ? node.children[index] : node.children[index].node;
+    }
+    at.push(node || null);
+    return node ? { desc: descOf(node), index } : null;
+  });
+}
 export function locate(root, parts) {
   if (!root) return null;
   const ancestors = [];

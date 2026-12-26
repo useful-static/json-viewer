@@ -99,6 +99,7 @@ const state = { kind: 'json', text: '', rootDesc: null, errors: [], stats: null,
 const query = {
   children: (parts, from, count) => ask('children', { parts, from, count }),
   locate: (parts) => ask('locate', { parts }).then((r) => r.loc),
+  locateAll: (items) => ask('locateAll', { items }).then((r) => r.locs),
   table: (parts, from, count) => ask('table', { parts, from, count }),
 };
 let code = null;
@@ -550,7 +551,7 @@ function showPath(parts) {
 // (the last n characters, a surrogate pair not split)
 function tail(s, n) { let i = s.length - n; if (i > 0 && s.charCodeAt(i) >= 0xdc00 && s.charCodeAt(i) < 0xe000) i++; return s.slice(Math.max(0, i)); }
 // (the node selected, still so after the editor's text was written again: its new place read, the caret left alone; gone, the caret's node)
-function keepNode(p) { tree.select(p, { quiet: true }).then((d) => { if (!d && p.length) onCaret(); else if (d && partsKey(p) === partsKey(state.selectedParts || [])) state.selectedDesc = d; }, () => {}); }
+function keepNode(p, stay = false) { tree.select(p, { quiet: true, stay }).then((d) => { if (!d && p.length) onCaret(); else if (d && partsKey(p) === partsKey(state.selectedParts || [])) state.selectedDesc = d; }, () => {}); }
 // (a node picked whole, then repaired: the node now where it starts, all of it selected -- a broken text's node is less than its
 // value, plain's its p, and the next key replaced only that. By its place, not its path: several documents made one array, $[1] was
 // another's, and the key replaced it. Unless a key or a click came since: the caret's node then)
@@ -731,7 +732,7 @@ function applyParsed(res, text, opts = {}) {
     // read it: the first was selected, "$.a" one member here and the other there)
     const gen0 = loadGen;
     const want = !opts.parts && opts.path && sel.length ? heroParts(sel).then((s2) => ask('lastParts', { parts: s2 }).then((r) => (r && r.parts) || s2, () => s2)) : Promise.resolve(sel);
-    want.then((p) => { if (gen0 !== loadGen) return; if (opts.caret) { keepNode(p); return; } tree.select(p).then((d) => { if (!d && p.length) { tree.select([]); if (!opts.parts) tell(BAD_LINK_PATH); } }, () => {}); /* (a kept selection a Repair took away: $, not a link's message) */ });
+    want.then((p) => { if (gen0 !== loadGen) return; const stay = !!opts.keepTree; /* (Format: the rows are the same, the view stays where it was scrolled) */ if (opts.caret) { keepNode(p, stay); return; } tree.select(p, { stay }).then((d) => { if (!d && p.length) { tree.select([]); if (!opts.parts) tell(BAD_LINK_PATH); } }, () => {}); /* (a kept selection a Repair took away: $, not a link's message) */ });
   }
   if (state.graphView) refreshGraph(opts.fromEdit || opts.caret ? null : []); else graph.clear(); // ([]: the last document's selection is not this one's; an edit's is) // (hidden: the last document's graph was shown on reopening, until this one's came)
   // (the search list is this document's: run again on a load or an edit --
@@ -1216,7 +1217,7 @@ function openFile(file) {
   // (a name that says nothing of its kind -- no extension, .txt: its text tells, as a paste's)
   const sniff = !yaml && !csv && !/\.(json|jsonc|json5|geojson)$/i.test(nm);
   let failed = null;
-  loadBytes({ file, yaml, csv, sniff }, { name: file.name }, (err) => (failed = /^(YAML|CSV|TSV|JSON Lines|not a text file)|too large|gzip|could not be loaded/.test(err.message) ? err.message : 'could not read the file'))
+  loadBytes({ file, yaml, csv, sniff }, { name: file.name }, (err) => (failed = /^(YAML|CSV|TSV|JSON Lines|not a text file)|too large|gzip|could not be loaded|nests too deeply/.test(err.message) ? err.message : 'could not read the file'))
     // (no document open: the failure on the start page's card, as a link's is -- an earlier card, "opened before the page was
     // reloaded", stood as the alert, this one a passing toast)
     .then((ok) => { if (ok) pageUrl(null); else if (failed && !state.rootDesc) { $('empty').hidden = false; $('urlwarn').hidden = false; $('urlwarn').textContent = `could not open ${plainName(file.name) || 'the file'}: ${failed}`; } });

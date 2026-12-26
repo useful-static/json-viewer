@@ -215,3 +215,19 @@ test('table cells: quoted by the value\'s own ends, not the cut\'s', () => {
 test('depth: a key with no value counts as one with a gap for it, in both parsers', () => {
   for (const [t, d] of [['{"a"}', 1], ['{"a":}', 1], ['{"x": {"a"}}', 2], ['{"a": 1, "b"}', 1], ['{}', 0]]) { assert.equal(parse(t).stats.depth, d, t); assert.equal(parseLoose(t).depth, d, t); }
 });
+
+test('parseLoose: objects past the depth limit need no stack; locateAll is locate of each', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const src = `import { parseLoose } from ${JSON.stringify(new URL('../js/json-compact.js', import.meta.url).href)};
+    for (const [a, b] of [['{"a":', '}'], ['[', ']'], ['{a:', '}']]) { const c = parseLoose(a.repeat(5000) + '1' + b.repeat(5000)); if (!c.errors.some((e) => /deeper than 1000 levels/.test(e.message))) throw new Error(a); }`;
+  const r = spawnSync(process.execPath, ['--stack-size=120', '--input-type=module', '-e', src], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const Q = await import('../js/compact-query.js'), T = await import('../js/tree-query.js'), { parse } = await import('../js/json-parse.js');
+  const text = '{"a": [1, {"b": {"c": []}}], "a": {"x": 1}, "d": 2}', c = parseLoose(text), root = parse(text).root;
+  const parts = [[{ key: 'a' }], [{ key: 'a' }, { index: 1 }], [{ key: 'a' }, { index: 1 }, { key: 'b' }], [{ key: 'a', nth: 1 }], [{ key: 'a' }, { index: 7 }], [{ key: 'zz' }], [{ key: 'd' }, { key: 'x' }]];
+  const items = parts.map((p) => ({ up: -1, parts: p })); items.push({ up: 1, parts: [{ key: 'b' }] }, { up: 4, parts: [{ index: 0 }] });
+  const all = [...parts, parts[2], [...parts[4], { index: 0 }]];
+  const short = (l) => l && { desc: l.desc, index: l.index };
+  assert.deepEqual(Q.locateAllC(c, items), all.map((p) => short(Q.locateC(c, p))));
+  assert.deepEqual(T.locateAll(root, items), all.map((p) => short(T.locate(root, p))));
+});

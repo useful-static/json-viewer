@@ -17,6 +17,7 @@ const SPAN = Symbol('span');
 export const INVALID = Symbol('invalid');
 export const OBJ = 1, ARR = 2, STR = 3, NUM = 4, TRUE = 5, FALSE = 6, NUL = 7;
 const MAX_DEPTH = 1000;
+const READ = -2, DONE = -1; // (parseLoose: what an open container has next)
 const COMMENT_MSG = 'a comment: JSON has none (Repair takes them out)'; // (as json-parse.js / json-compact.js says it: the same words)
 const SMALL = 16; // keys an object compares in place before it takes a Set
 
@@ -841,7 +842,33 @@ export function parseLoose(text, range = null) {
     strClean = clean;
     return out;
   }
+  // (a value and all in it, the open containers in a list of our own: called from one another, objects ran out of the
+  // worker's stack at some 1,000 levels, the limit here -- "could not read the file" for a deeper one)
   function value(depth, close = 0) {
+    const up = [];
+    let f = null;
+    for (;;) {
+      let v = leaf(depth, close);
+      if (v < 0) {
+        const s = pos, obj = text.charCodeAt(pos) === 123, id = alloc(obj ? OBJ : ARR, s);
+        pos++; ws();
+        if (text.charCodeAt(pos) === (obj ? 125 : 93)) { pos++; end[id] = pos; nodes++; v = id; }
+        else { if (f) up.push(f); f = { id, s, obj, depth: depth + 1, close: obj ? 125 : 93, last: -1, cnt: 0, seen: null, only: null, ks: -1, key: null, keyClean: true }; }
+      }
+      for (;;) {
+        if (v >= 0 && !f) return v;
+        if (v < 0 || (f.obj ? tookMember(f, v) : tookItem(f, v))) {
+          v = f.obj ? nextKey(f) : nextItem(f);
+          if (v === READ) { depth = f.depth; close = f.close; break; }
+          if (v >= 0) continue; // (a key with no value: its error node)
+        }
+        count[f.id] = f.cnt; end[f.id] = pos; nodes++;
+        v = f.id; f = up.pop() || null;
+      }
+    }
+  }
+  // a value that is no container, or -1 with pos at the bracket of one
+  function leaf(depth, close) {
     if (depth > MAX_DEPTH) {
       error(`nesting deeper than ${MAX_DEPTH} levels`);
       resync(125);
@@ -852,8 +879,7 @@ export function parseLoose(text, range = null) {
     if (pos >= n) { error('unexpected end of input: a value was expected'); return errorNode(); }
     const s = pos;
     const c = text.charCodeAt(pos);
-    if (c === 123) return object(depth, s);
-    if (c === 91) return array(depth, s);
+    if (c === 123 || c === 91) return -1;
     if (c === 34) {
       const v = string(s);
       const id = alloc(STR, s); end[id] = pos; nodes++;
@@ -919,86 +945,73 @@ export function parseLoose(text, range = null) {
     const id = alloc(NUM, s); end[id] = pos; nodes++;
     return id;
   }
-  function object(depth, s) {
-    const id = alloc(OBJ, s);
-    pos++;
-    let last = -1, cnt = 0, seen = null, only = null;
-    const link = (v) => { if (last < 0) first[id] = v; else next[last] = v; last = v; cnt++; };
+  // an open container's next value: READ, at it; DONE, the container ended
+  function nextKey(f) {
     ws();
-    if (text.charCodeAt(pos) === 125) { pos++; end[id] = pos; nodes++; return id; }
-    for (;;) {
-      ws();
-      if (pos >= n) { error('unterminated object: missing }', s); break; }
-      if (text.charCodeAt(pos) === 125) { pos++; break; }
-      const ks = pos;
-      let key = null, keyClean = true;
-      if (text.charCodeAt(pos) === 34) {
-        key = string(ks); keyClean = strClean; nodes++;
-      } else {
-        const sq = text.charCodeAt(pos) === 39; // (named, as a single-quoted value is: a key error and an "unquoted key" warning both)
-        error(sq ? 'single-quoted key: JSON requires double quotes' : 'object key must be a double-quoted string');
-        let bare = '';
-        for (;;) { const ch = text.charCodeAt(pos); if (pos >= n || ch === 58 || ch === 44 || ch === 123 || ch === 125) break; bare += text[pos++]; }
-        key = bare.trim() || null;
-        keyClean = false;
-        if (sq && key !== null) key = key.replace(/^'|'$/g, '');
-        else if (key !== null) warn(`unquoted key "${showUnseen(bare.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ''))}"`, ks);
-      }
-      ws();
-      // (no ":" and no value -- {a,b}: the colon's error says it, as json-parse.js)
-      let v;
-      if (text.charCodeAt(pos) === 58) { pos++; v = value(depth + 1, 125); }
-      else { error('expected ":" after object key'); const ch = text.charCodeAt(pos); if (ch === 44 || ch === 125) { if (depth + 1 > maxDepth) maxDepth = depth + 1; v = errorNode(); } else v = value(depth + 1, 125); }
-      keyStart[v] = ks;
-      if (!keyClean) keys.set(v, key);
-      if (key !== null) {
-        if (only === null && !seen) only = key;
-        else {
-          if (!seen) { seen = new Set(); seen.add(only); }
-          if (seen.has(key)) warn(`duplicate key "${key}"`, ks, v, key); else seen.add(key);
-        }
-      }
-      link(v);
-      ws();
-      const ch = text.charCodeAt(pos);
-      if (ch === 44) { const cm = pos++; ws(); if (text.charCodeAt(pos) === 125) { error('trailing comma in object', cm); pos++; break; } continue; }
-      if (ch === 125) { pos++; break; }
-      if (pos >= n) { error('unterminated object: missing }', s); break; }
-      error('expected "," or "}" after object value');
-      resync(125);
-      if (text.charCodeAt(pos) === 44) { pos++; continue; }
-      if (text.charCodeAt(pos) === 125) { pos++; break; }
-      if (pos >= n) { error('unterminated object: missing }', s); break; }
+    if (pos >= n) { error('unterminated object: missing }', f.s); return DONE; }
+    if (text.charCodeAt(pos) === 125) { pos++; return DONE; }
+    const ks = pos;
+    let key = null, keyClean = true;
+    if (text.charCodeAt(pos) === 34) {
+      key = string(ks); keyClean = strClean; nodes++;
+    } else {
+      const sq = text.charCodeAt(pos) === 39; // (named, as a single-quoted value is: a key error and an "unquoted key" warning both)
+      error(sq ? 'single-quoted key: JSON requires double quotes' : 'object key must be a double-quoted string');
+      let bare = '';
+      for (;;) { const ch = text.charCodeAt(pos); if (pos >= n || ch === 58 || ch === 44 || ch === 123 || ch === 125) break; bare += text[pos++]; }
+      key = bare.trim() || null;
+      keyClean = false;
+      if (sq && key !== null) key = key.replace(/^'|'$/g, '');
+      else if (key !== null) warn(`unquoted key "${showUnseen(bare.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ''))}"`, ks);
     }
-    count[id] = cnt; end[id] = pos; nodes++;
-    return id;
+    ws();
+    f.ks = ks; f.key = key; f.keyClean = keyClean;
+    // (no ":" and no value -- {a,b}: the colon's error says it, as json-parse.js)
+    if (text.charCodeAt(pos) === 58) { pos++; return READ; }
+    error('expected ":" after object key');
+    const ch = text.charCodeAt(pos);
+    if (ch !== 44 && ch !== 125) return READ;
+    if (f.depth > maxDepth) maxDepth = f.depth;
+    return errorNode();
   }
-  function array(depth, s) {
-    const id = alloc(ARR, s);
-    pos++;
-    let last = -1, cnt = 0;
+  function nextItem(f) {
     ws();
-    if (text.charCodeAt(pos) === 93) { pos++; end[id] = pos; nodes++; return id; }
-    for (;;) {
-      ws();
-      if (pos >= n) { error('unterminated array: missing ]', s); break; }
-      if (text.charCodeAt(pos) === 93) { pos++; break; }
-      const v = value(depth + 1, 93);
-      if (last < 0) first[id] = v; else next[last] = v;
-      last = v; cnt++;
-      ws();
-      const ch = text.charCodeAt(pos);
-      if (ch === 44) { const cm = pos++; ws(); if (text.charCodeAt(pos) === 93) { error('trailing comma in array', cm); pos++; break; } continue; }
-      if (ch === 93) { pos++; break; }
-      if (pos >= n) { error('unterminated array: missing ]', s); break; }
-      error('expected "," or "]" after array value');
-      resync(93);
-      if (text.charCodeAt(pos) === 44) { pos++; continue; }
-      if (text.charCodeAt(pos) === 93) { pos++; break; }
-      if (pos >= n) { error('unterminated array: missing ]', s); break; }
+    if (pos >= n) { error('unterminated array: missing ]', f.s); return DONE; }
+    if (text.charCodeAt(pos) === 93) { pos++; return DONE; }
+    return READ;
+  }
+  // a value read, put in its container, and what follows it: true when another may come
+  function link(f, v) { if (f.last < 0) first[f.id] = v; else next[f.last] = v; f.last = v; f.cnt++; }
+  function tookMember(f, v) {
+    const { key, ks } = f;
+    keyStart[v] = ks;
+    if (!f.keyClean) keys.set(v, key);
+    if (key !== null) {
+      if (f.only === null && !f.seen) f.only = key;
+      else {
+        if (!f.seen) { f.seen = new Set(); f.seen.add(f.only); }
+        if (f.seen.has(key)) warn(`duplicate key "${key}"`, ks, v, key); else f.seen.add(key);
+      }
     }
-    count[id] = cnt; end[id] = pos; nodes++;
-    return id;
+    link(f, v);
+    return after(f, 'trailing comma in object', 'unterminated object: missing }', 'expected "," or "}" after object value');
+  }
+  function tookItem(f, v) {
+    link(f, v);
+    return after(f, 'trailing comma in array', 'unterminated array: missing ]', 'expected "," or "]" after array value');
+  }
+  function after(f, trailing, open, expected) {
+    ws();
+    const ch = text.charCodeAt(pos);
+    if (ch === 44) { const cm = pos++; ws(); if (text.charCodeAt(pos) === f.close) { error(trailing, cm); pos++; return false; } return true; }
+    if (ch === f.close) { pos++; return false; }
+    if (pos >= n) { error(open, f.s); return false; }
+    error(expected);
+    resync(f.close);
+    if (text.charCodeAt(pos) === 44) { pos++; return true; }
+    if (text.charCodeAt(pos) === f.close) { pos++; return false; }
+    if (pos >= n) { error(open, f.s); return false; }
+    return true;
   }
 
   try { return finish(); } finally { reach = pos; }

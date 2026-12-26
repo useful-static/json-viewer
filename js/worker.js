@@ -6,7 +6,7 @@ import { parse } from './json-parse.js';
 import { searchTree, jsonShown } from './fuzzy.js';
 import { format, formatParsed } from './format.js';
 import { encodeShare, decodeShare } from './share.js';
-import { descOf, childrenWindow, locate, heroWalk, atOffset, toPlain, tableWindow, graphModel, lastParts } from './tree-query.js';
+import { descOf, childrenWindow, locate, locateAll, heroWalk, atOffset, toPlain, tableWindow, graphModel, lastParts } from './tree-query.js';
 import { resolvePath, pointerParts, parsePath } from './path.js';
 import { inferSchema, inferDocumentSchema, refFanOut, REF_FANOUT } from './schema.js';
 import { relatedValues } from './census.js';
@@ -16,7 +16,7 @@ import { jsonPath, previewJSON } from './jsonpath.js';
 import { diff, diffPreview, diffPreviewPair } from './diff.js';
 import { MAX_TEXT, SHARE_HARD_CAP, SCHEMA_MAX, YAML_VALUE_ERR, YAML_FORMAT_MAX, tooLarge, firstProblems, cutText, inexactNumberIn } from './limits.js';
 import { parseCompact, parseLoose, editCompact, lineCol, settle, BAIL, INVALID, startC, endC } from './json-compact.js';
-import { view, descC, resolveC, childrenWindowC, locateC, heroWalkC, atOffsetC, tableWindowC, searchC, csvC, jsonToYamlC, plainC, lastPartsC, graphModelC, dropCaches } from './compact-query.js';
+import { view, descC, resolveC, childrenWindowC, locateC, locateAllC, heroWalkC, atOffsetC, tableWindowC, searchC, csvC, jsonToYamlC, plainC, lastPartsC, graphModelC, dropCaches } from './compact-query.js';
 import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
@@ -953,6 +953,8 @@ const handle = async (e) => {
       send({ id, parts: out });
     } else if (cmd === 'locate') {
       send({ id, loc: compact ? locateC(compact, e.data.parts) : locate(root, e.data.parts) });
+    } else if (cmd === 'locateAll') {
+      send({ id, locs: compact ? locateAllC(compact, e.data.items) : locateAll(root, e.data.items) });
     } else if (cmd === 'atOffset') {
       send({ id, hit: compact ? atOffsetC(compact, e.data.offset) : atOffset(root, e.data.offset) });
     } else if (cmd === 'search') {

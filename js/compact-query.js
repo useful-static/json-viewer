@@ -492,6 +492,19 @@ function lastIndexC(c, id, key) {
   for (let j = 0; j < ids.length; j++) if (memberKey(c, ids[j]) === key) i = j;
   return i;
 }
+export function locateAllC(c, items) { // (locateAll, on the compact tree)
+  const at = [];
+  return items.map(({ up, parts }) => {
+    let id = up < 0 ? 0 : at[up], index = 0;
+    for (const p of parts) {
+      if (id < 0 || c.type[id] !== (p.index !== undefined ? ARR : OBJ)) { id = -1; break; }
+      index = p.index !== undefined ? p.index : memberIndex(c, id, p.key, p.nth || 0);
+      id = index < 0 || index >= c.count[id] ? -1 : childIds(c, id)[index];
+    }
+    at.push(id);
+    return id < 0 ? null : { desc: descC(c, id), index };
+  });
+}
 export function locateC(c, parts) {
   const ancestors = [];
   let id = 0;

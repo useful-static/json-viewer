@@ -13,7 +13,8 @@ import { fold } from './fuzzy.js';
 // called k; the joiners an emoji is made of are left as they are)
 // ("{3}" and "[2]" too, as the table and graph have it: unquoted they read as an object's and an array's sizes)
 const LOOKS_TYPED = /^(?:|null|true|false|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?(?:NaN|Infinity)|\{\d+\}|\[\d+\])$/;
-const HIDDEN = hiddenRe(); // (hidden.js: the one list)
+const QUOTED = /^"[^]*"$/; // (a text that is itself in quotes: quoted again, told from the quotes put round "10" and " x")
+const HIDDEN = new RegExp(`${hiddenRe().source}|[\\ud800-\\udbff](?![\\udc00-\\udfff])|(?<![\\ud800-\\udbff])[\\udc00-\\udfff]`, 'g'); // (hidden.js: the one list; and half a surrogate pair -- "\ud800" and "\ud801" were one �)
 export const showHidden = (t) => (HIDDEN.test(t) ? (HIDDEN.lastIndex = 0, t.replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>')) : t);
 
 // (a text all right-to-left -- Arabic, Hebrew, no left-to-right letter -- laid out as one: cut at its own end, its
@@ -140,7 +141,7 @@ export function createTree(container, opts = {}) {
     // (a string that reads as another type -- "10", "true", "null", "" --
     // quoted, as in the table: "s 10" and "n 10" were the same row to a
     // reader, and apart only by colour on the screen)
-    if (desc.type === 'string') { const t = String(desc.preview); return LOOKS_TYPED.test((t.endsWith('…') ? t.slice(0, -1) : t).trim()) ? JSON.stringify(t) : t.replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥'); } // (a tab as the graph and table show it: whitespace that looked a space)
+    if (desc.type === 'string') { const t = String(desc.preview); return LOOKS_TYPED.test((t.endsWith('…') ? t.slice(0, -1) : t).trim()) || QUOTED.test(t) ? JSON.stringify(t) : t.replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥'); } // (a tab as the graph and table show it: whitespace that looked a space)
     return desc.preview;
   }
 
@@ -190,8 +191,8 @@ export function createTree(container, opts = {}) {
       toggle.className = 'tree-toggle' + (hasChildren ? '' : ' leaf');
       toggle.setAttribute('aria-hidden', 'true'); // (aria-expanded says it; "▸" was read in every name)
       toggle.textContent = hasChildren ? (isOpen ? '▾' : '▸') : '';
-      const key = document.createElement('span'); key.className = 'tree-key'; if (label === '') { key.classList.add('tree-empty'); label = '""'; } else if (label === '""') { key.classList.add('tree-empty'); label = '"\\"\\""'; } // (a key that is two quotes, told from the empty one) // (an empty key: nothing was shown before the value)
-      { const k = showHidden(capLabel(String(label)).replace(/\r\n|[\n\r\u2028\u2029]/g, '⏎').replace(/\t/g, '⇥')); key.textContent = typeof label === 'string' && /^\s|\s$/.test(label) ? '"' + k + '"' : k; } // (" lead" quoted, as the graph's: a leading space unseen) // (one line, as a value's; cut as a value is -- 8 keys of 1 MiB froze the page 4 s)
+      const key = document.createElement('span'); key.className = 'tree-key'; if (label === '') { key.classList.add('tree-empty'); label = '""'; } else if (typeof label === 'string' && QUOTED.test(label)) { if (label === '""') key.classList.add('tree-empty'); label = JSON.stringify(label.length > LABEL_MAX ? label.slice(0, LABEL_MAX) : label); } // (a key that is two quotes, told from the empty one) // (an empty key: nothing was shown before the value)
+      { const k = showHidden(capLabel(String(label)).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥')); key.textContent = typeof label === 'string' && /^\s|\s$/.test(label) ? '"' + k + '"' : k; } // (" lead" quoted, as the graph's: a leading space unseen) // (one line, as a value's; cut as a value is -- 8 keys of 1 MiB froze the page 4 s)
       if (typeof label === 'string') rtlOnly(key);
       const val = document.createElement('span'); val.className = 'tree-val t-' + (desc ? desc.type : 'pending'); val.textContent = desc && desc.type === 'string' ? showHidden(summary(desc)) : summary(desc); if (desc && desc.type === 'string') rtlOnly(val);
       el.append(toggle, key, val);
@@ -299,7 +300,7 @@ export function createTree(container, opts = {}) {
     if (/^\d+$/.test(typed)) {
       // (chosen at its first digit, kept for the rest: "15" from $.arr[0]
       // went to $.arr[1] on the "1", then looked in $.arr[1], 15 items long)
-      let holder = typed.length > 1 && typedIn ? expanded.get(typedIn) : null;
+      let holder = typed.length > 1 && typedIn !== null ? expanded.get(typedIn) : null;
       if (!holder) {
         const r0 = rowInfo(cursorRow);
         const own = r0 && r0.parts && expanded.get(partsKey(r0.parts));
@@ -308,7 +309,8 @@ export function createTree(container, opts = {}) {
       typedIn = holder ? holder.path : null;
       if (holder && holder.type === 'array') {
         const k = Number(typed);
-        if (k < holder.size) { const row = rowIndexForPath(model, holder.path, k); if (row != null) goTo(row); }
+        if (k < holder.size) { const row = rowIndexForPath(model, holder.path, k); if (row != null) { onNoMatch(null); goTo(row); } }
+        else onNoMatch(typed);
         return;
       }
     }
@@ -388,14 +390,17 @@ export function createTree(container, opts = {}) {
       const gen = ++generation; rootDesc = desc; cache.clear();
       const rootEntry = expanded.get('');
       if (rootEntry && desc) { rootEntry.desc = desc; rootEntry.size = desc.size ?? 0; rootEntry.type = desc.type; }
-      const open = [...expanded].filter(([p]) => p !== '');
+      const open = [...expanded].filter(([p]) => p !== '').sort((a, b) => a[1].parts.length - b[1].parts.length); // (a parent before what is in it)
       const sel = selAt && selAt.parentPath !== null ? selAt : null;
       if (!open.length && !sel) { rebuild(); return Promise.resolve(); }
       const selLoc = sel ? query.locate(sel.parts).catch(() => null) : Promise.resolve(null);
-      return Promise.all([selLoc, ...open.map(([p, e]) => query.locate(e.parts).then((loc) => [p, e, loc], () => [p, e, null]))]).then(([sl, ...rs]) => {
+      const nth = new Map(open.map(([p], i) => [p, i]));
+      const items = open.map(([, e]) => { const up = nth.get(e.parentPath) ?? -1; return { up, parts: up < 0 ? e.parts : e.parts.slice(-1) }; });
+      return Promise.all([selLoc, open.length ? query.locateAll(items).catch(() => []) : []]).then(([sl, locs]) => {
         if (gen !== generation) return;
         if (sel && selAt === sel) { if (sl) sel.index = sl.index; else selAt = null; } // (its place now: members may have come before it)
-        for (const [p, e, loc] of rs) {
+        for (const [i, [p, e]] of open.entries()) {
+          const loc = locs[i];
           if (!loc || !isOpenable(loc.desc)) { expanded.delete(p); continue; }
           Object.assign(e, { desc: loc.desc, size: loc.desc.size ?? 0, type: loc.desc.type, index: loc.index });
         }
@@ -403,7 +408,8 @@ export function createTree(container, opts = {}) {
       });
     },
     // (quiet: the tree marks it, no onSelect -- an edit renamed the selected key, the caret stays where it is typed)
-    async select(parts, { quiet = false } = {}) {
+    // (stay: the view is not scrolled to it)
+    async select(parts, { quiet = false, stay = false } = {}) {
       const moves0 = moves;
       const loc = await query.locate(parts);
       if (!loc) return null;
@@ -426,7 +432,7 @@ export function createTree(container, opts = {}) {
       rebuild();
       const row = parts.length === 0 ? 0 : rowIndexForPath(model, parentPath, loc.index);
       pendingRow = null;
-      if (row != null) { cursorRow = row; ensureVisible(row); }
+      if (row != null) { cursorRow = row; if (!stay) ensureVisible(row); }
       if (!container.clientHeight) movedHidden = true;
       render();
       if (!quiet) onSelect(parts, loc.desc);
