@@ -22,6 +22,7 @@ import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
 import { loadYaml, yamlDocument, yamlEdit, yamlSplit, yamlLocate, pieceJob, runPieceJob, yamlJoin, formatYamlConverted, jsonToYaml, isYamlName, looksLikeYaml, sniffYaml } from './yaml.js';
 import { csvToJson, looksLikeCsv, startsAsJson } from './csv-import.js';
+import { valueEnd } from './jsonl-lines.js';
 import { PIECES_MIN } from './yaml-helpers.js';
 import { loadLib } from './lib-load.js';
 
@@ -521,24 +522,14 @@ function looksLikeJsonl(t, named = false) {
     const l = t.slice(i, j).trim().replace(/^\uFEFF/, ''); i = j + 1;
     if (!l || /^\/[/*]/.test(l)) continue; // (a comment: neither)
     n++;
-    if (/^[[{]/.test(l) ? !/[\]}]$/.test(l) : l.length > 1000 || !isJsonScalar(l)) bad++;
+    // (named so, a long string a line is one: three of 1,000+ characters were read as one value)
+    if (/^[[{]/.test(l) ? !/[\]}]$/.test(l) : (!named && l.length > 1000) || !isJsonScalar(l)) bad++;
   }
   // (a broken line kept as its text now, not spread into the next: a quarter
   // of them -- 2 of 50 read the file as one value, 48 records lost)
   // (named so, half: its name says lines -- 2 of 4 broken read it as one value,
   // Repair nested the records; pretty-printed JSON is still all lines broken)
   return bad <= Math.max(1, n / (named ? 2 : 4));
-}
-// where a line's value ends: before a comment after it ("{…} // see [x"),
-// its brackets not counted
-function valueEnd(l) {
-  let s = false;
-  for (let i = 0; i < l.length; i++) {
-    const c = l.charCodeAt(i);
-    if (s) { if (c === 92) i++; else if (c === 34) s = false; continue; }
-    if (c === 34) s = true; else if (c === 47 && (l.charCodeAt(i + 1) === 47 || l.charCodeAt(i + 1) === 42)) { while (i > 0 && /\s/.test(l[i - 1])) i--; return i; }
-  }
-  return l.length;
 }
 function isJsonValue(l) { try { JSON.parse(l); return true; } catch { return false; } }
 // a line's brackets all closed, and its strings: one not -- {"b": -- read the
@@ -570,7 +561,8 @@ function jsonlToJson(t) {
     // "unexpected /" and a false "expected , or ]" after each; this parser takes no comments)
     const open = !lineWhole(body) || !body.slice(0, valueEnd(body)).trim();
     let pre = '';
-    if (last < 0) pre = '['; else if (lastOpen) pre = ','; else out[last] = out[last].replace(/(\r?)$/, ',$1');
+    // (the comma right after the value before -- before a comment after it: at the line's end it was in the comment)
+    if (last < 0) pre = '['; else if (lastOpen) pre = ','; else { const l = out[last], cr = /\r$/.test(l) ? 1 : 0, e = valueEnd(cr ? l.slice(0, -1) : l); out[last] = l.slice(0, e) + ',' + l.slice(e); }
     if (open) { out[i] = JSON.stringify(out[i]).slice(0, -1); broken++; } // (its CR in it, escaped: a raw one is a problem of its own)
     out[i] = pre + out[i];
     last = i; lastOpen = open; n++;

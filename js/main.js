@@ -19,6 +19,7 @@ import { createMenus } from './menus.js';
 import { looksLikeYaml, sniffYaml, isYamlName } from './yaml.js';
 import { maybeStartYamlHelpers } from './yaml-helpers.js';
 import { looksLikeCsv, looksLikeCsvLoosely, csvDelimiterOfName, startsAsJson } from './csv-import.js';
+import { separatorAt } from './jsonl-lines.js';
 import { busyAfter } from './busy.js';
 import { urlFailText, localTarget, shownUrl, maskUrl } from './url-fail.js';
 import { hiddenRe } from './hidden.js';
@@ -1832,7 +1833,7 @@ function jsonlBack(t, endNl) {
     // -- after a line kept as its text, or that line fixed in the editor --
     // at the start of this one; one taken off, so "a,\n,b" stays a problem)
     if (last < 0) parts[i] = parts[i].replace(/^(\s*)\[/, '$1');
-    else if (!open && /,\s*$/.test(parts[last])) parts[last] = parts[last].replace(/,(\s*)$/, '$1');
+    else if (!open && separatorAt(parts[last]) >= 0) { const k = separatorAt(parts[last]); parts[last] = parts[last].slice(0, k) + parts[last].slice(k + 1); } // (where the worker put it: before a comment after the value)
     else parts[i] = parts[i].replace(/^,/, '');
     open = isOpenLine(parts[i]) && decodes(parts[i]);
     if (open) { parts[i] = JSON.parse(parts[i] + '"'); if (/\r$/.test(parts[i]) && /^\r/.test(parts[i + 1] || '')) parts[i] = parts[i].slice(0, -1); } // (a line kept as its text: written back as it came -- its CR in it, once: the editor's line ends made CRLF again)
