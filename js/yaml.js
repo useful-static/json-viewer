@@ -1200,14 +1200,18 @@ class RawNumber { constructor(s) { this.s = s; } }
 const RAW_NUMBER = { identify: (v) => v instanceof RawNumber, default: true, tag: 'tag:json.place,2026:raw-number', stringify: ({ value }) => value.s };
 // A folded text (">", ">-") with the lines it was written in, indented as the library would: it wrote each paragraph as one
 // line. null: one the library writes (its own indent, "+", a comment, a tag, lines not simply indented)
-class RawFolded { constructor(head, lines) { this.head = head; this.lines = lines; } }
-const RAW_FOLDED = { identify: (v) => v instanceof RawFolded, default: true, tag: 'tag:json.place,2026:raw-folded', stringify: ({ value }, ctx) => value.head + '\n' + value.lines.map((l) => (l ? (ctx.indent || '  ') + l : '')).join('\n') };
+class RawFolded { constructor(head, lines, pad) { this.head = head; this.lines = lines; this.pad = pad; } }
+const RAW_FOLDED = { identify: (v) => v instanceof RawFolded, default: true, tag: 'tag:json.place,2026:raw-folded', stringify: ({ value }, ctx) => value.head + '\n' + value.lines.map((l) => (l ? (ctx.indent || (value.pad ? '  ' : '')) + l : '')).join('\n') };
 function foldedAsWritten(n) {
   const t = n.srcToken; if (n.type !== 'BLOCK_FOLDED' || n.tag || n.comment || !t || t.type !== 'block-scalar' || !n.value.trim()) return null;
   const head = (t.props || []).filter((p) => p.type === 'block-scalar-header').map((p) => p.source).join(''); if (head !== '>' && head !== '>-') return null;
-  const lines = t.source.replace(/\s+$/, '').split('\n').map((l) => l.replace(/\r$/, '')), pad = /^ */.exec(lines.find((l) => l.trim()) || '')[0];
-  if (!lines[0].trim() || !lines.every((l) => l.startsWith(pad) || !l.trim())) return null;
-  return new RawFolded(head, lines.map((l) => l.slice(pad.length)));
+  // (blank: spaces alone. The last line's own trailing space is text -- cut off with the line ends, the check below failed and
+  // every folded text of the document was joined; and a pattern for them took 4 s on 40,000 blanks)
+  const blank = (l) => /^ *$/.test(l), lines = t.source.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
+  const pad = /^ */.exec(lines[0])[0]; if (blank(lines[0])) return null;
+  while (blank(lines[lines.length - 1])) { if (lines[lines.length - 1].length > pad.length) return null; lines.pop(); }
+  if (!lines.every((l) => l.startsWith(pad) || blank(l))) return null;
+  return new RawFolded(head, lines.map((l) => l.slice(pad.length)), pad); // (pad: a whole document's, at the margin or not)
 }
 export function formatYaml(Y, text, indent = 2) { return formatYamlConverted(Y, text, indent).text; }
 // (and the formatted text's conversion, made by its check: the worker holds

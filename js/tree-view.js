@@ -393,6 +393,7 @@ export function createTree(container, opts = {}) {
       const open = [...expanded].filter(([p]) => p !== '').sort((a, b) => a[1].parts.length - b[1].parts.length); // (a parent before what is in it)
       const sel = selAt && selAt.parentPath !== null ? selAt : null;
       if (!open.length && !sel) { rebuild(); return Promise.resolve(); }
+      const r0 = sel ? rowIndexForPath(model, sel.parentPath, sel.index) : null, seen = r0 != null && container.clientHeight > 0 && r0 * ROW_H >= viewTop() && (r0 + 1) * ROW_H <= viewTop() + container.clientHeight;
       const selLoc = sel ? query.locate(sel.parts).catch(() => null) : Promise.resolve(null);
       const nth = new Map(open.map(([p], i) => [p, i]));
       const items = open.map(([, e]) => { const up = nth.get(e.parentPath) ?? -1; return { up, parts: up < 0 ? e.parts : e.parts.slice(-1) }; });
@@ -405,6 +406,8 @@ export function createTree(container, opts = {}) {
           Object.assign(e, { desc: loc.desc, size: loc.desc.size ?? 0, type: loc.desc.type, index: loc.index });
         }
         rebuild();
+        // (the selected row, in sight before and moved by the edit: still in sight -- a Repair done again left it 300 rows off)
+        if (seen && selAt === sel) { const r1 = rowIndexForPath(model, sel.parentPath, sel.index); if (r1 != null && r1 !== r0) { ensureVisible(r1); render(); } }
       });
     },
     // (quiet: the tree marks it, no onSelect -- an edit renamed the selected key, the caret stays where it is typed)

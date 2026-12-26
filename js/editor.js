@@ -1,6 +1,6 @@
 import { loadLib } from './lib-load.js';
 import { yamlScalarClass, yamlIs11 } from './code-view.js';
-import { mapCaret, mapRepairedRange } from './caret-map.js';
+import { mapCaret, mapRepairedRange, insideEscape } from './caret-map.js';
 let look = null; // (the editor's theme and highlighting: one for every editor -- the library is one)
 // (kept once by name, the last: main.js mark)
 const mark = (name) => { performance.clearMarks(name); performance.mark(name); };
@@ -378,12 +378,14 @@ export async function createEditor(container, opts = {}) {
   // not when it was asked for -- the caret may have moved since. More changed, as a YAML Format may: its line and column)
   // (repaired: a Repair's text, the whole of it -- not white space only)
   function caretAfter(from, to, insert, repaired = false) {
-    const st = view.state, m = st.selection.main, old = st.doc.sliceString(from, repaired ? to : Math.max(from, Math.min(to, m.to + 6))), /* (as far as is read: an escape the caret is in, whole) */ prev = from ? st.doc.sliceString(from - 1, from) : '';
+    const st = view.state, m = st.selection.main, old = st.doc.sliceString(from, repaired ? to : Math.max(from, Math.min(to, m.to + 6))), /* (as far as is read: an escape the caret is in, whole) */ tail = from ? st.doc.sliceString(Math.max(0, from - 200), from) : '';
+    // (a span that starts inside an escape -- "\u001B" to "\u001b" -- is mapped from the escape's start)
+    const cut = repaired ? 0 : insideEscape(tail, old), esc = tail.slice(tail.length - cut), prev = tail.slice(0, tail.length - cut).slice(-1);
     if (repaired) { const r = mapRepairedRange(old, insert, m.from, m.to); if (r) return m.anchor <= m.head ? { anchor: r[0], head: r[1] } : { anchor: r[1], head: r[0] }; }
     const go = (p) => {
       if (p < from) return p;
       if (p > to) return p + insert.length - (to - from);
-      const i = mapCaret(old, insert, p - from, prev); if (i !== null) return from + i;
+      const i = mapCaret(esc + old, esc + insert, p - from + cut, prev); if (i !== null) return from + Math.max(0, i - cut);
       const l = st.doc.lineAt(p); let at = 0; for (let n = l.number - st.doc.lineAt(from).number; n > 0; n--) { const k = insert.indexOf('\n', at); if (k < 0) break; at = k + 1; }
       const e = insert.indexOf('\n', at); return from + Math.min(at + (p - Math.max(l.from, from)), e < 0 ? insert.length : e);
     };

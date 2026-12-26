@@ -21,8 +21,8 @@ const DATEISH = /^(?:\d{4}-\d{1,2}-\d{1,2}(?:[T ]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)
 
 // (the names to read a kind from: an address without its query and hash; a file's own, whole -- "Q#1.csv" was cut at its # -- then
 // cut so, "list.csv?raw=true" as wget saves one)
-export const namesOf = (name) => { const n = String(name || ''), cut = n.replace(/[?#].*$/, ''); return /^[a-z][\w+.-]*:\/\//i.test(n) ? [cut] : KNOWN.test(n) ? [n] : [n, cut]; };
-const KNOWN = /\.(?:json|jsonc|json5|geojson|jsonl|ndjson|csv|tsv|tab|psv|ya?ml)$/i; // ("conf.yaml#old.json" is a .json)
+export const namesOf = (name) => { const n = String(name || ''), cut = n.replace(/[?#].*$/, ''), q = n.includes('?') ? n.replace(/\?.*$/, '') : ''; return /^[a-z][\w+.-]*:\/\//i.test(n) ? [cut] : KNOWN.test(q) ? [q] : KNOWN.test(n) ? [n] : [n, cut]; };
+const KNOWN = /\.(?:json|jsonc|json5|geojson|jsonl|ndjson|csv|tsv|tab|psv|ya?ml)$/i; // ("conf.yaml#old.json" is a .json; "export.csv?name=data.json", an address's query, a .csv)
 // a file name's table kind: TAB for .tsv/.tab, | for .psv, true (sniff it: a
 // .csv is often ;-separated) for .csv, null for none
 export const csvDelimiterOfName = (name) => {
@@ -346,7 +346,7 @@ export function csvShape(text, pipe = false) {
   let delim = sniffDelimiter(s, pipe); // (| in an opened file: a .txt, a .psv, a URL -- not a paste)
   // ("id;name;address (street, city, zip)": the commas of a note in brackets, two rows or more split by the ; as it is. Any
   // text whose rows another delimiter fits was prose and code too)
-  if (!sniffTie) { const d = outFit(s, delim), end = s.search(/[\r\n]/), bare = s.slice(0, end < 0 ? 0 : Math.min(end, 4096)).replace(/\s\([^()]*\)/g, ''); if (d !== delim && !bare.includes(delim) && readRows(s, d, 3).length > 2) delim = d; }
+  if (!sniffTie) { const d = outFit(s, delim), end = s.search(/[\r\n]/), bare = s.slice(0, end < 0 ? 0 : Math.min(end, 4096)).replace(/\s\([^()]*\)/g, ''); if (d !== delim && !bare.includes(delim)) { const top = readRows(s, d, 3); if (top.length > 2 && top[0].length > 2) delim = d; } } // (three columns: "foo (a, b); // one" has two)
   let rows;
   try { rows = readRows(s, delim, 20); } catch { return false; }
   return evenRows(rows) && { delim, rows };

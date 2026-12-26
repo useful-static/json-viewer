@@ -586,3 +586,11 @@ test('sniffYaml: a table whose header has a colon, by its cells', () => {
   for (const s of ['items: [a, b,\nc, d, e]\n', 'items: [a, b,\nc, d,\ne, f]\n', 'Note: one, two\nThree, four\n', 'a: "x, y"\nb, c\nd, e\n']) assert.equal(sniffYaml(s), true, s);
   assert.equal(isYamlName('conf.yaml#old.json'), false);
 });
+
+test('YAML Format: a folded text ending in a space, and long blanks', () => {
+  for (const s of ['a: >\n  one\n  two\nb: >\n  three\n  four \n', 'a: >-\n  one\n  two\u00a0\n', '--- >\none\ntwo\n', '--- >\n  one\n  two\n']) assert.equal(formatYaml(Y, s), s);
+  const s = 'a: >\n  one\n  two\nb: >1\n three \n', f = formatYaml(Y, s);
+  assert.match(f, /one\n  two\n/); assert.equal(formatYaml(Y, f), f);
+  const t0 = process.cpuUsage().user; formatYaml(Y, 'a: >\n  x' + ' '.repeat(40000) + 'y\n'); formatYaml(Y, 'a: >\n  x\n' + '\n'.repeat(40000) + '  y\n');
+  assert.ok(process.cpuUsage().user - t0 < 2e6);
+});

@@ -19,11 +19,12 @@ function unitAt(s, p) {
 // prev: the character before the span. The place in next, or null when more
 // than the white space differs before it.
 export function mapCaret(old, next, at, prev = '') {
-  let i = 0;
+  let i = 0, run = 0; // (run: the white space just before the caret)
   for (let k = 0; k < at;) {
-    if (ws(old.charCodeAt(k))) { k++; continue; }
+    if (ws(old.charCodeAt(k))) { k++; run++; continue; }
     const u = unitAt(old, k), len = u & 7;
-    if (u >> 3 === 32) { k += len; continue; } // ("\u0020", written as a space)
+    if (u >> 3 === 32) { k += len; run++; continue; } // ("\u0020", written as a space)
+    run = 0;
     while (i < next.length && ws(next.charCodeAt(i))) i++;
     if (i >= next.length) return null;
     const v = unitAt(next, i);
@@ -37,10 +38,20 @@ export function mapCaret(old, next, at, prev = '') {
     while (i < next.length && ws(next.charCodeAt(i))) i++;
   } else {
     // (after white space, a string's too: "two  words" -- past as much of it, where it is there)
-    let run = 0; while (run < at && ws(old.charCodeAt(at - 1 - run))) run++;
     for (; run > 0 && i < next.length && ws(next.charCodeAt(i)); run--) i++;
   }
   return i;
+}
+
+// how many characters before a place belong to an escape it is inside of (tail: the text before it, head: from it on); 0: none
+export function insideEscape(tail, head) {
+  for (let p = tail.length - 1; p >= 0 && p > tail.length - 6; p--) {
+    if (tail.charCodeAt(p) !== 92) continue;
+    let q = p; while (q > 0 && tail.charCodeAt(q - 1) === 92) q--;
+    if ((p - q) % 2) continue; // (the second of a pair)
+    return p + (unitAt(tail.slice(p) + head.slice(0, 6), 0) & 7) > tail.length ? tail.length - p : 0;
+  }
+  return 0;
 }
 
 const isQ = (c) => c === 34 || c === 39 || c === 96 || c === 0xb4 || (c >= 0x2018 && c <= 0x201f);

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mapCaret, mapRepaired, mapRepairedRange } from '../js/caret-map.js';
+import { mapCaret, mapRepaired, mapRepairedRange, insideEscape } from '../js/caret-map.js';
 
 const go = (a, b) => { const at = a.indexOf('|'), i = mapCaret(a.replace('|', ''), b, at); return i === null ? null : b.slice(0, i) + '|' + b.slice(i); };
 
@@ -72,4 +72,10 @@ test('mapCaret: an escape and the character Format writes for it are one', () =>
   assert.equal(go('["\\u00|e9x"]', '["éx"]'), '["é|x"]');
   assert.equal(go('a: C:\\new\\q|z', 'a: C:\\new\\qz'), 'a: C:\\new\\q|z');
   assert.equal(mapCaret('["\\n"]', '["x"]', 4), null);
+});
+
+test('insideEscape, and a caret just after an escaped space', () => {
+  for (const [a, b, n] of [['"x\\', 'u000a"', 1], ['"x\\u00', '1B"', 4], ['"x\\n', '"', 0], ['"x\\\\', 'n"', 0], ['"x\\\\\\', 'n"', 1], ['ab', 'c', 0], ['"\\u000a', 'x', 0]]) assert.equal(insideEscape(a, b), n, a);
+  assert.equal(go('["\\u0020|"]', '[" "]'), '[" |"]');
+  assert.equal(go('["a \\u0020|b"]', '["a  b"]'), '["a  |b"]');
 });

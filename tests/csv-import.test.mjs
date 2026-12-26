@@ -270,5 +270,7 @@ test('CSV: commas in a header\'s brackets, rows split by ;', () => {
   assert.equal(looksLikeCsv(s), true);
   assert.equal(JSON.parse(csvToJson(s).text)[1].name, 'Bob');
   for (const x of ['int a, b, c; // three\nint d; // one\nint e; // one\n', 'We met Ann, Bob, and Carl; it went well\nThey left; we stayed\nWe slept; it rained\n']) assert.equal(looksLikeCsv(x), false, x);
-  assert.equal(csvDelimiterOfName('data.csv?v=1.json'), null);
+  assert.equal(csvDelimiterOfName('data.csv?v=1.json'), true);
+  for (const [n, d] of [['x.csv#2.json', null], ['list.json?x=a.csv', null], ['Q?1.csv', true]]) assert.equal(csvDelimiterOfName(n), d, n);
+  for (const x of ['printf (a, b, c); // one\nfoo (); // two\nbar (); // three\n', 'INSERT INTO t (a, b, c); -- one\nDELETE; -- two\nCOMMIT; -- three\n']) assert.equal(looksLikeCsv(x), false, x);
 });
