@@ -493,7 +493,12 @@ function depthOf(v) { let max = 0; const st = [[v, 1]]; while (st.length) { cons
 
 if (typeof WorkerGlobalScope !== 'undefined' && typeof self !== 'undefined' && !self.__jpDocWorker) {
   self.onmessage = async (e) => {
-    try { self.postMessage(await runValidate(e.data.schemaText, e.data.doc, () => self.postMessage({ ready: true }))); } catch (err) {
+    try {
+      // (a message that could not be read: said, not a TypeError on null)
+      if (!e.data) throw new Error('the document could not be handed to the validator — it nests too deeply');
+      const doc = typeof e.data.docText === 'string' ? JSON.parse(e.data.docText) : e.data.doc;
+      self.postMessage(await runValidate(e.data.schemaText, doc, () => self.postMessage({ ready: true })));
+    } catch (err) {
       // (a schema's $ref loop or a schema nested past the stack: the schema's, not the document's)
       if (err instanceof RangeError && /call stack/i.test(err.message)) self.postMessage({ error: 'validation ran out of stack — the schema refers to itself in a loop or nests too deeply, or the document nests too deeply' });
       else self.postMessage({ error: String((err && err.message) || err) });

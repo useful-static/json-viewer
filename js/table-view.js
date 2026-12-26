@@ -143,7 +143,8 @@ export function createTable(container, opts = {}) {
   const onDoc = typeof document !== 'undefined' && typeof document.addEventListener === 'function';
   (onDoc ? document : container).addEventListener('copy', (e) => {
     if (onDoc && !(document.activeElement === container || container.contains(document.activeElement))) return;
-    const sel = getSelection(); if (sel && !sel.isCollapsed && container.contains(sel.anchorNode)) return;
+    // (a selection in it, or one over it -- Select All with the grid focused: the page's text, not the cell)
+    const sel = getSelection(); if (sel && !sel.isCollapsed && (container.contains(sel.anchorNode) || (sel.containsNode && sel.containsNode(container, true)))) return;
     const t = cur.r >= 0 ? cellText(cur.r, cur.c) : '';
     // (a missing member's cell: said -- nothing was, the clipboard keeping what it had)
     if (!t && cur.r >= 0 && cache.has(cur.r) && opts.onCopyEmpty) { opts.onCopyEmpty(); return; }

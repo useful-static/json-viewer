@@ -329,7 +329,7 @@ async function toggleEdit(ev) {
     $('code').replaceChildren();
     let ed;
     let edErr = null;
-    try { ed = await createEditor($('code'), { language: state.kind, onLoadError: (err) => { edErr = err; }, onChange: scheduleEdit, onCaret, onBusy: () => tell('the text is still going in — Undo and Redo once it is in', 2500), onUndoPast: () => undoPast() || undoEnd(), onRedoPast: () => (doRedo(), true), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } finally { entering = false; }
+    try { ed = await createEditor($('code'), { language: state.kind, onLoadError: (err) => { edErr = err; }, onChange: scheduleEdit, onCaret, onBusy: () => tell(editorBroke ? 'the editor could not take the text in — reload the page to edit again; Download and Copy still have all of it' : 'the text is still going in — Undo and Redo once it is in', 2500), onUndoPast: () => undoPast() || undoEnd(), onRedoPast: () => (doRedo(), true), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } finally { entering = false; }
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); const keptEd = navigator.onLine === false && self.caches ? await caches.match(new URL('vendor/codemirror.mjs', location.href).href).catch(() => null) : null; /* (kept, and still failing: damaged -- "not kept" was untrue) */ tell(keptEd ? 'the editor\'s files kept for offline use did not run (damaged?) — online, a reload fetches them again; read-only here' : navigator.onLine === false ? 'the editor is not available offline — it was not kept from an online visit; read-only here' : edErr && /\(HTTP \d+|not a script/.test(edErr.message) ? `${edErr.message.replace(/ — try again$/, '')} — read-only here` : 'the editor could not be loaded — try Edit again'); editLoadFailed = true; return; } // (fetch-deps.sh: the developer's words, not a visitor's)
     editLoadFailed = false; mark('jp:edit-created');
     // (a YAML past the limit opened while the editor loaded -- not asked for
@@ -358,6 +358,7 @@ async function toggleEdit(ev) {
     // after it showed: Ctrl+F's "item" ended "m" typed into the document)
     let acted = false; const act = () => { acted = true; };
     document.addEventListener('keydown', act, true); document.addEventListener('pointerdown', act, true);
+    editorBroke = false;
     const filled = code.setText(state.text).catch((err) => { editorFailed(err); return false; });
     filled.finally(() => { document.removeEventListener('keydown', act, true); document.removeEventListener('pointerdown', act, true); });
     if (code.setDiagnostics) code.setDiagnostics(state.errors); // (marked from the start: a document opened with errors had none in the editor until a key was pressed)
@@ -677,7 +678,7 @@ function applyParsed(res, text, opts = {}) {
     // (the load's own note -- JSON Lines read, a share's, a Replace's -- kept, as on a fresh open; the editor's focus to the tree)
     yamlNoted = loadGen; const yamlRo = res.kind === 'yaml'; setTimeout(() => { if ($('tell').hidden) tell(yamlRo ? yamlSlowText() : roNote(), 8000); if (hadFocus) focusLoaded(); }, 0);
   }
-  if (!opts.fromEdit) { if (code.isEditor) code.setText(text, { undoable: !!opts.undoable }).catch(editorFailed); else code.setSource(text, res.errors); }
+  if (!opts.fromEdit) { if (code.isEditor) { editorBroke = false; code.setText(text, { undoable: !!opts.undoable }).catch(editorFailed); } else code.setSource(text, res.errors); }
   else if (!code.isEditor && state.text != null) code.setSource(state.text, res.errors, { keep: true }); // (after Done: its problems, the read-only view's -- its scroll kept)
   if (code.setDiagnostics) code.setDiagnostics(res.errors);
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
@@ -1511,7 +1512,7 @@ async function formatOnce(minify) {
       const sameText = old.slice(res.from, res.to) === res.mid; // (nothing to format: no stale mark)
       const mixed = mixedNote(minify); // (the text as it came: before it is the formatted one)
       pendingCaret = caret0;
-      code.replaceRange(res.from, res.to, res.mid).catch(editorFailed);
+      editorBroke = false; code.replaceRange(res.from, res.to, res.mid).catch(editorFailed);
       const d = document.documentElement.dataset; d.formatSpan = String(Number(d.formatSpan || 0) + 1); // for the tests
       applyParsed(res, null, { fromEdit: true, keepTree: true, len: res.len, sameText });
       if (code.isFilling()) state.text = old.slice(0, res.from) + res.mid + old.slice(res.to); // (a large span goes in by parts: Download and Copy read this meanwhile)
@@ -2353,6 +2354,9 @@ async function validateRun() {
   };
   // (keyed: two runs close together said as one -- "1 error — valid"; the verdict scrolled into sight -- on a phone it was under the panel's edge)
   // (unevaluatedItems with contains: its "valid" may not be -- no ✓, as no error found)
+  // (and with "$dynamicRef", or a number past a double's digits: "✓ valid" beside "may be wrong" --
+  // {"n":9007199254740993} under maximum 9007199254740992 was ✓)
+  if (r.valid && (r.dyn || r.inexact) && !r.unevC) { box.append(fineLi(`no errors found — not a verdict: ${r.dyn ? 'it rests on "$dynamicRef", which this validator reads only in part' : 'a number here has more digits than a double holds'}`)); notes(); announce('no errors found, not a verdict', { key: 'validate' }); box.firstElementChild.scrollIntoView({ block: 'nearest' }); return; }
   if (r.valid && r.unevC) { box.append(fineLi('no errors found — not a verdict: this validator reads "unevaluatedItems" with "contains" wrongly')); notes(); announce('no errors found, not a verdict', { key: 'validate' }); box.firstElementChild.scrollIntoView({ block: 'nearest' }); return; }
   if (r.valid) { box.append(fineLi('✓ valid against the schema')); notes(); announce('valid against the schema', { key: 'validate' }); box.firstElementChild.scrollIntoView({ block: 'nearest' }); return; }
   // (no verdict: even its first error past the cap -- said as such, not as invalid)
@@ -2405,7 +2409,9 @@ function undoEnd() { const t = currentText(); const say = (m) => { if ($('tell')
 // The editor could not take a text in (out of memory, splitting it): the
 // page keeps the whole text -- Download and Copy read it -- and says so; it
 // was a rejection in the console only
-function editorFailed(err) { tell(`the editor could not take the text in (${err && err.message ? err.message : err}) — Download and Copy still have all of it; reload the page to edit again`, 12000); }
+// (until the next text goes in: Undo said "still going in" for good after it)
+let editorBroke = false;
+function editorFailed(err) { editorBroke = true; tell(`the editor could not take the text in (${err && err.message ? err.message : err}) — Download and Copy still have all of it; reload the page to edit again`, 12000); }
 // (while the text goes in: said, and nothing else -- a Repair's "Redo cannot bring back" note was dropped)
 function doRedo() { if (code && code.isFilling && code.isFilling()) { code.redo(); return; } if (code && code.redo && code.redo()) { repairUndone = false; return; } if (repairUndone) { repairUndone = false; tell('Redo cannot bring back a Repair or Replace that was undone — run it again'); } else if ($('tell').hidden || $('tell').textContent !== 'nothing to redo') tell('nothing to redo'); } /* (once while shown, as undoEnd: Ctrl+Y held said it 7 times) */ // (the button pressed with nothing undone: it did nothing, unsaid)
 // (read-only, a repair's original is kept: Ctrl+Z puts it back -- a repair

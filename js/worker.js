@@ -763,7 +763,11 @@ function validateApart(schemaText, doc) {
       if (e.data && e.data.error) end(reject, new Error(e.data.error), true); else end(resolve, e.data, true);
     };
     w.onerror = (e) => { e.preventDefault(); end(reject, new Error('the schema validator could not be started — offline? try again once online' + (e.message ? ` (${e.message})` : ''))); };
-    w.postMessage({ schemaText, doc });
+    // (past some 500 deep as text: a 900-deep object reached the worker as null -- "Cannot read
+    // properties of null", no verdict; JSON.parse there is not bounded so)
+    let deep = compact ? (compact.depth || 0) > 500 : false;
+    if (!compact) { const st = [[doc, 1]]; while (st.length && !deep) { const [o, d] = st.pop(); if (d > 500) deep = true; else if (o && typeof o === 'object') for (const k in o) { const x = o[k]; if (x && typeof x === 'object') st.push([x, d + 1]); } } }
+    if (deep) w.postMessage({ schemaText, docText: JSON.stringify(doc) }); else w.postMessage({ schemaText, doc });
   });
 }
 // (numbers past a double's precision are compared as doubles by the
