@@ -1479,9 +1479,10 @@ async function doFormat(minify) {
   if (clean && !(code && code.isEditor && code.hasChanges())) keptText = currentText();
 }
 // (a nesting past the parser's limit is no problem to fix: said as the limit)
+// (the limit, when it is the only error: a syntax one beside it is to fix)
+function deepOnly() { const errs = (state.errors || []).filter((e) => e.severity === 'error'), deep = errs.length === 1 && /^nesting deeper than/.test(errs[0].message) ? errs[0] : null; const n = deep && /\d+/.exec(deep.message); return n ? +n[0] : 0; }
 function fixFirst() {
-  const errs = (state.errors || []).filter((e) => e.severity === 'error'), deep = errs.length === 1 && /^nesting deeper than/.test(errs[0].message) ? errs[0] : null; // (the only error: a syntax one beside it is to fix)
-  const n = deep && /\d+/.exec(deep.message);
+  const n = deepOnly() ? [String(deepOnly())] : null;
   return n ? `cannot format: the document nests deeper than ${n[0]} levels, the most this page reads` : 'fix the problems listed before formatting';
 }
 async function formatOnce(minify) {
@@ -2927,14 +2928,15 @@ let graphSeq = 0;
 // (deep, the graph starts 40 levels above the selection: a 990-deep chain
 // drew 991 nodes, 188,338 px wide)
 const GRAPH_SPAN = 40;
+const graphGuess = () => (state.hasError && !yamlValuesOnly() ? deepOnly() || true : false); // (the limit's depth, or a guess)
 async function refreshGraph(sel0) {
   if (!state.rootDesc) return;
   const sel = sel0 || state.selectedParts || [], seq = ++graphSeq, from = sel.slice(0, Math.max(0, sel.length - GRAPH_SPAN));
   let r; try { r = await ask('graph', { parts: from, maxNodes: 200, sel }); } catch { if (seq === graphSeq) graph.clear(); return; }
   if (seq !== graphSeq) return; // (a later one's drawn)
   // (an edit took the selection's path away: from the top -- 0 nodes were drawn, "starts 21 levels down")
-  if (!r.nodes.length && sel.length) { try { r = await ask('graph', { parts: [], maxNodes: 200, sel: [] }); } catch { return; } if (seq !== graphSeq) return; graph.setModel({ ...r, sel: [], from: 0, guess: state.hasError && !yamlValuesOnly() }); return; }
-  graph.setModel({ ...r, sel, from: from.length, guess: state.hasError && !yamlValuesOnly() });
+  if (!r.nodes.length && sel.length) { try { r = await ask('graph', { parts: [], maxNodes: 200, sel: [] }); } catch { return; } if (seq !== graphSeq) return; graph.setModel({ ...r, sel: [], from: 0, guess: graphGuess() }); return; }
+  graph.setModel({ ...r, sel, from: from.length, guess: graphGuess() });
 }
 onShelfChange(() => { if (!$('shelfpanel').hidden) refreshShelf(); }); // (a save or delete in another tab: this list shown again)
 function toggleShelf() { const p = $('shelfpanel'); p.hidden = !p.hidden; if (!p.hidden) { if (matchMedia('(max-width: 700px)').matches && !$('search').hidden) closePanel('search'); /* (a phone: one panel -- the shelf stacked on the search's results) */ refreshShelf(); focusPanel('shelfpanel'); } syncPressed(); }
@@ -3203,7 +3205,13 @@ $('selpath').addEventListener('click', async () => {
 // (the graph's node is the tree's selection: Ctrl+C copies it as the tree's does -- it did nothing)
 // (a selection elsewhere -- the editor's, left as it was -- is not the graph's: its copy went unsaid)
 const graphSel = () => { const s = getSelection(); return !!s && !s.isCollapsed && !!String(s) && ($('graphpane').contains(s.anchorNode) || s.containsNode($('graphpane'), true)); };
-$('graphpane').addEventListener('keydown', (e) => { if (modKey(e) && !e.shiftKey && keyLetter(e) === 'c' && !graphSel() && e.target.closest && !e.target.closest('.graph-head') && copyNode()) e.preventDefault(); });
+// (the node in focus: the arrows move focus, and a reader heard that node -- the selection's was copied. Selected first, as Enter does)
+$('graphpane').addEventListener('keydown', (e) => {
+  if (!(modKey(e) && !e.shiftKey && keyLetter(e) === 'c' && !graphSel() && e.target.closest && !e.target.closest('.graph-head'))) return;
+  const g = e.target.closest('[role="treeitem"]');
+  if (g && g.jpParts && !g.classList.contains('selected')) { e.preventDefault(); Promise.resolve(tree.select(g.jpParts)).then((d) => { if (d) copyNode(); }, () => {}); return; }
+  if (copyNode()) e.preventDefault();
+});
 $('tree').addEventListener('keydown', (e) => {
   // (a selection that is the selected node's own text -- the code view selects
   // it -- copies as the node: under a YAML alias that is its value, not "*b")

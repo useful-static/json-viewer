@@ -601,6 +601,17 @@ if (adoc) {
   const gTexts = [...adoc.querySelectorAll('#graphpane .graph-node text')].map((t) => t.textContent);
   // (a string as the tree shows it, unquoted unless it reads as another type)
   ok(gTexts.some((s) => /^name alpha/.test(s)) && adoc.querySelector('#graphpane .graph-node.t-string .graph-val'), `app graph leaves show their values [${gTexts.slice(0, 4).join(' | ')}]`);
+  {
+    // Ctrl+C on the graph node in focus copies that node (the arrows move focus only), and selects it
+    const gclips = [];
+    Object.defineProperty(app.contentWindow.navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { gclips.push(t); } } });
+    const leaf = [...adoc.querySelectorAll('#graphpane .graph-node[role="treeitem"]')].find((g) => !g.classList.contains('selected') && g.querySelector('.graph-val'));
+    const want = leaf && leaf.querySelector('.graph-val').textContent;
+    if (leaf) { leaf.focus(); leaf.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', code: 'KeyC', ctrlKey: true, bubbles: true, cancelable: true })); }
+    for (let i = 0; i < 20 && !gclips.length; i++) await new Promise((res) => setTimeout(res, 100));
+    const selNow = adoc.querySelector('#graphpane .graph-node.selected');
+    ok(!!leaf && gclips.length === 1 && gclips[0].replace(/^"|"$/g, '') === want.trim().replace(/^"|"$/g, '') && !!selNow && selNow.dataset.parts === leaf.dataset.parts, `app graph Ctrl+C copies the node in focus [${JSON.stringify(gclips)} want ${JSON.stringify(want)}]`);
+  }
   adoc.getElementById('graph').click();
   adoc.getElementById('transform').click();
   ok(adoc.activeElement && adoc.activeElement.id === 'jpathinput', 'app a menu item leaves focus in the panel it opened');

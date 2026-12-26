@@ -145,7 +145,8 @@ export function createGraph(container, opts = {}) {
     // (started above a deep selection: said -- its first node looked like the root)
     const up = model.from ? `starts ${model.from} level${model.from === 1 ? '' : 's'} down, above the selection; ` : '';
     // (a recovered tree: said, as Search and the table say it -- an "invalid" node stood unexplained)
-    const guess = model.guess ? 'the document has syntax errors — a guess at what was meant' + (model.truncated || model.from ? '; ' : '') : '';
+    // (a nesting past the parser's limit only: said as the limit -- a valid 2000-deep document was said to have syntax errors)
+    const guess = model.guess ? (typeof model.guess === 'number' ? `the document nests deeper than ${model.guess} levels, the most this page reads — drawn to there` : 'the document has syntax errors — a guess at what was meant') + (model.truncated || model.from ? '; ' : '') : '';
     if (!note.hidden) note.title = note.textContent = guess + up + (model.truncated ? `${nodes.length} nodes drawn, breadth first, with the selected node and its parents — the tree shows all; nodes marked +N have more not drawn` : model.from ? 'the tree shows all' : '');
     svg.setAttribute('aria-label', !note.hidden ? `Nodes of the document: ${note.textContent}` : 'Nodes of the document'); // (the note whole: on a phone it shows two lines)
     noteBase = note.hidden ? '' : note.textContent; // (Fit's word added to it, not in its place)
@@ -225,7 +226,7 @@ export function createGraph(container, opts = {}) {
       if ((n.type === 'object' || n.type === 'array') && drawn > 0) g.setAttribute('aria-expanded', 'true');
       { const pl = links.find((l) => l.target === n.id), par = pl && byId.get(pl.source), sib = pl ? children.get(pl.source) || [] : [n.id], last = n.parts.length ? n.parts[n.parts.length - 1] : null;
         g.setAttribute('aria-setsize', String(par && typeof par.size === 'number' ? par.size : sib.length)); g.setAttribute('aria-posinset', String(typeof n.pos === 'number' ? n.pos + 1 : last && last.index !== undefined ? last.index + 1 : sib.indexOf(n.id) + 1)); }
-      g.addEventListener('click', () => onSelect(n.parts));
+      g.addEventListener('click', () => onSelect(n.parts)); g.jpParts = n.parts; // (its path, for a copy of the node in focus)
       // (by keyboard too: one Tab stop for the graph -- every node was one,
       // 200 for a large graph -- and the arrows move between nodes; Enter
       // or Space selects one)
