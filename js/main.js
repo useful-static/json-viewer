@@ -2961,7 +2961,7 @@ async function refreshShelf() {
     // (its size and date seen, not in a tooltip a touch never shows; the whole name its tooltip -- a long one was cut)
     const load = document.createElement('button'); load.dataset.id = it.id; load.className = 'shelf-open';
     const nm = document.createElement('span'); nm.className = 'shelf-name'; nm.textContent = plainName(it.name) || 'document';
-    const meta = document.createElement('span'); meta.className = 'shelf-meta'; meta.textContent = `${typeof it.size === 'number' ? fmtBytes(it.size) + ' · ' : ''}${new Date(it.savedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' })}`; // (seconds: two saves in a minute were two rows alike)
+    const meta = document.createElement('span'); meta.className = 'shelf-meta'; meta.textContent = [typeof it.size === 'number' ? fmtBytes(it.size) : '', it.savedAt ? new Date(it.savedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' }) : ''].filter(Boolean).join(' · '); /* (no date kept: none said, not 1970) */ // (seconds: two saves in a minute were two rows alike)
     load.append(nm, ' ', meta); load.title = plainName(it.name) || 'document';
     load.addEventListener('click', async () => {
       // (the one shown, unedited: no second entry -- Back showed it again)

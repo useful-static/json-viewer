@@ -129,7 +129,18 @@ export async function shelfSaveReplacing(name, text, kind = 'json', { bom = fals
 // (names, kinds, dates: no text read)
 export async function shelfList() {
   const all = await tx('readonly', (m) => m.getAll(), META);
-  return (all || []).sort((a, b) => b.savedAt - a.savedAt);
+  // (each row as the page wrote it, whatever is stored: a name that would not
+  // turn into text stopped the list at its row, the rest unsaid; a size of
+  // 1e300 ran off the row; a date "yesterday" read "Invalid Date", its order NaN)
+  const rows = [];
+  for (const r of all || []) {
+    if (!r || typeof r !== 'object' || r.id == null) continue;
+    let name = 'document'; try { if (typeof r.name === 'string') name = r.name; else if (r.name != null) name = String(r.name); } catch { /* (an object that will not be text) */ }
+    const savedAt = typeof r.savedAt === 'number' && Number.isFinite(r.savedAt) ? r.savedAt : 0;
+    const size = typeof r.size === 'number' && Number.isFinite(r.size) && r.size >= 0 && r.size < 2 ** 53 ? r.size : undefined;
+    rows.push({ ...r, name, savedAt, size });
+  }
+  return rows.sort((a, b) => b.savedAt - a.savedAt);
 }
 // (undefined: no such document -- deleted, in another tab perhaps)
 export function shelfLoad(id) { return tx('readonly', (s) => s.get(id)); }
