@@ -242,7 +242,7 @@ export function createCode(container, opts = {}) {
   const resized = typeof ResizeObserver === 'function' ? new ResizeObserver(() => requestAnimationFrame(render)) : null;
   if (resized) { resized.observe(container, { box: 'border-box' }); /* (its border box: a scrollbar shown or hidden by the rows drawn changed the content box -- 42 redraws in 700 ms, idle) */ ac.signal.addEventListener('abort', () => resized.disconnect()); }
   // (more lines than a browser lets an element be tall: tall-scroll.js)
-  const tall = tallScroll(container, spacer);
+  const tall = tallScroll(container, spacer, undefined, ac.signal);
   const sizeSpacer = () => tall.size(lineCount * ROW_H);
   const viewTop = tall.top, scrollToY = tall.scrollTo;
   let cursorLine = 0;
@@ -264,6 +264,7 @@ export function createCode(container, opts = {}) {
       extendFrom = null; extAt = null;
     }
     if (!sel || !sel.rangeCount || !layer.contains(sel.anchorNode)) { anchorOff = null; return; }
+    if (sel.anchorNode === layer) { anchorOff = sel.anchorOffset === 0 && selectAll ? 0 : null; return; } // (Ctrl+A: from the text's start -- Shift+click after it copied from the click before it)
     const el = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement, row = el && el.closest && el.closest('.code-row');
     if (row && row.style.visibility !== 'hidden') anchorOff = offsetAt(sel.anchorNode, sel.anchorOffset);
   }, live);

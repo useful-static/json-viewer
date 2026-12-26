@@ -80,6 +80,28 @@ test('after the wheel a drag of the scrollbar still goes by the ratio, to the la
   container.scrollTop = 15e6 - 1500; t.top(); container.scrollTop = 1e9; assert.equal(t.top(), 180e6 - 840);
   t.reset();
 });
+test('a small move that is no wheel: by its own pixels, near an end too', () => {
+  const { container, spacer, fire, by } = live(840), t = tallScroll(container, spacer);
+  t.size(60e6);
+  for (const y of [2500, 30e6, 60e6 - 840 - 2500]) for (const d of [-40, 40, 132, -800, 800]) { t.scrollTo(y); fire('pointerdown', { pointerType: 'mouse', target: container }); by(d); assert.equal(t.top(), y + d); }
+  t.reset();
+});
+test('many notches in one slow frame: still their own pixels; then a jump by the scrollbar', () => {
+  const { container, spacer, fire, by } = live(840), t = tallScroll(container, spacer);
+  t.size(60e6); t.scrollTo(30e6); fire('wheel'); by(9100); assert.equal(t.top(), 30e6 + 9100);
+  fire('pointerdown', { pointerType: 'mouse', target: container }); container.scrollTop = 3e6; assert.equal(t.top(), 3e6 * t.k);
+  by(200); assert.equal(t.top(), 3000200 * t.k); // (the same drag)
+  container.scrollTop = 0; assert.equal(t.top(), 0);
+  t.reset();
+});
+test('a finger lifted off a row since drawn again: the scrollbar rests where the rows are', async () => {
+  const { container, spacer, fire, by } = live(840), t = tallScroll(container, spacer), on = {};
+  const row = { addEventListener: (n, f) => { on[n] = f; }, removeEventListener: (n) => { delete on[n]; } };
+  t.size(60e6); t.scrollTo(30e6); const was = container.scrollTop; fire('touchstart', { target: row }); by(400); assert.equal(t.top(), 30000400);
+  on.touchend({ touches: [] }); assert.deepEqual(on, {});
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(container.scrollTop, Math.round(30000400 / t.k)); assert.notEqual(container.scrollTop, was + 400); assert.equal(t.top(), 30000400);
+});
 test('at the end, the view shorter then taller: still at the end', () => {
   const { container, spacer } = live(840), t = tallScroll(container, spacer);
   t.size(180e6); container.scrollTop = 1e9; assert.equal(t.top(), 180e6 - 840);
@@ -89,4 +111,19 @@ test('at the end, the view shorter then taller: still at the end', () => {
 test('a dense screen: the spacer within what the browser gives, the last row reached', () => {
   globalThis.devicePixelRatio = 3;
   try { const { container, spacer } = live(840), t = tallScroll(container, spacer); t.size(14e6); assert.ok(t.k > 1.3); container.scrollTop = 1e9; assert.ok(container.scrollTop <= 33554432 / 3); assert.equal(t.top(), 14e6 - 840); } finally { delete globalThis.devicePixelRatio; }
+});
+
+test('hidden and shown (its scrollTop 0 meanwhile): the same rows; a new text while hidden: its top', () => {
+  const { container, spacer, fire, by } = live(840), real = Object.getOwnPropertyDescriptor(container, 'scrollTop'); let hidden = false;
+  Object.defineProperty(container, 'scrollTop', { get: () => (hidden ? 0 : real.get.call(container)), set: (v) => { if (!hidden) real.set.call(container, v); } });
+  const hide = (v) => { hidden = v; container.clientHeight = v ? 0 : 840; };
+  const t = tallScroll(container, spacer); t.size(60e6);
+  for (const y of [2500, 30e6, 60e6 - 840 - 2500]) {
+    t.scrollTo(y); fire('wheel'); by(300); assert.equal(t.top(), y + 300);
+    hide(true); t.size(60e6); assert.equal(t.top(), y + 300); hide(false); t.size(60e6); assert.equal(t.top(), y + 300);
+    by(40); assert.equal(t.top(), y + 340);
+  }
+  hide(true); t.reset(); t.size(80e6); hide(false); t.size(80e6); assert.equal(t.top(), 0); assert.equal(container.scrollTop, 0);
+  hide(true); t.scrollTo(5e6); hide(false); t.size(80e6); assert.equal(t.top(), 5e6);
+  t.reset();
 });

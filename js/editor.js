@@ -400,6 +400,9 @@ export async function createEditor(container, opts = {}) {
     view.dispatch(setDiagnostics(view.state, diags));
   };
   const applySel = ([start, end]) => view.dispatch({ selection: { anchor: clamp(start), head: clamp(end) }, scrollIntoView: true });
+  // (the text did not go in: filling stays on -- the page's own copy is the document, Download gives it whole -- and
+  // what the view holds takes no typing, which would be lost; the next setText that goes in clears both)
+  const broke = () => { try { lock(true); } catch { /* (it holds nothing to lock) */ } };
   return {
     isEditor: true,
     // A loaded document starts a new editor state: nothing to undo, and the
@@ -437,7 +440,8 @@ export async function createEditor(container, opts = {}) {
           else formatStep({ from: 0, to: len, insert: doc }, selection);
         }
         else { bigUndo = []; bigRedo = []; redoN = 0; redoFloor = 0; view.setState(EditorState.create({ doc, extensions: extensions() })); }
-      } finally { suppress = false; filling = false; pending = null; if (undoable) lock(false); }
+      } catch (err) { broke(); throw err; }
+      suppress = false; filling = false; pending = null; if (undoable) lock(false);
       mark('jp:edit-fill-view');
       if (wantDiags) { applyDiags(wantDiags); wantDiags = null; }
       if (wantSel) { applySel(wantSel); wantSel = null; }
@@ -454,7 +458,8 @@ export async function createEditor(container, opts = {}) {
       if (my !== gen) return false;
       // its own Undo step: a change with no user event joins the typing before it
       try { if (to - from === doc.length && view.state.doc.sliceString(from, to) === doc.toString()) { /* (the same text: no step) */ } else { const st = view.state, selection = caretAfter(from, to, insert); if (st.doc.length > BIG_STEP || doc.length > BIG_STEP) bigStep(st.doc.replace(from, to, doc), selection); else formatStep({ from, to, insert: doc }, selection); } }
-      finally { suppress = false; filling = false; pending = null; lock(false); }
+      catch (err) { broke(); throw err; }
+      suppress = false; filling = false; pending = null; lock(false);
       mark('jp:edit-fill-view');
       if (wantDiags) { applyDiags(wantDiags); wantDiags = null; }
       if (wantSel) { applySel(wantSel); wantSel = null; }

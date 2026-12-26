@@ -8,25 +8,35 @@
 // The rows' top is held, not read back from scrollTop alone: a scrollTop is
 // whole pixels (or the screen's), so one set to y / k reads back up to k px
 // off -- with k = 48 the row a key moved to was out of view every other step.
-// A drag of the scrollbar moves it by k; the wheel or a finger by its own
-// pixels (times k, a notch passed rows never shown), and once it rests the
-// scrollbar is put where the rows are. A change of k (a resize, rows opened or
+// A drag of the scrollbar moves it by k; any smaller move -- the wheel, a finger,
+// the scrollbar's arrows, Space, a selection drawn past the edge, the browser
+// bringing the focus in view -- by its own pixels (times k, a notch passed rows
+// never shown), and once it rests the scrollbar is put where the rows are. A change of k (a resize, rows opened or
 // closed) keeps the same rows at the top.
 const ROOM = 2000; // (px left to scroll before either end, while rows are left: the wheel goes on)
-const STEP = 5000; // (a frame's move by wheel or finger at most; a scrollbar's least is more)
-export function tallScroll(container, spacer, maxPx = 15e6) {
+const STEP = 5000; // (a small move's most; a scrollbar's least drag is more. The wheel's may be any: a slow frame's many notches)
+export function tallScroll(container, spacer, maxPx = 15e6, signal = undefined) {
   let k = 1, total = 0, held = 0, last = 0, cap = 0, h0 = -1;
-  let fine = false, coarse = false, touching = false, timer = 0;
+  let wheel = false, bar = false, coarse = false, touching = false, moved = false, timer = 0;
+  let away = false; // (hidden -- the table over the tree: a scrollTop then reads 0 and takes none, so held alone is the place, put back when shown)
   const maxTop = () => Math.max(0, total - container.clientHeight);
-  const on = (type, f) => container.addEventListener && container.addEventListener(type, f, { passive: true });
-  on('wheel', () => { fine = true; coarse = false; });
-  on('touchstart', () => { fine = true; coarse = false; touching = true; });
-  for (const t of ['touchend', 'touchcancel']) on(t, (e) => { touching = !!(e.touches && e.touches.length); });
-  on('pointerdown', (e) => { if (e.pointerType !== 'touch') fine = false; }); // (the scrollbar's, perhaps)
+  const on = (type, f) => container.addEventListener && container.addEventListener(type, f, { passive: true, signal });
+  if (signal) signal.addEventListener('abort', () => { clearTimeout(timer); k = 1; }); // (the view replaced)
+  on('wheel', () => { wheel = true; bar = coarse = false; });
+  // (its end heard on the row touched: drawn again meanwhile, the row is out of the page and its events do not reach here)
+  on('touchstart', (e) => {
+    wheel = bar = coarse = false; touching = true;
+    const el = e.target, end = (u) => { touching = !!(u.touches && u.touches.length); for (const t of ['touchend', 'touchcancel']) el.removeEventListener(t, end); };
+    for (const t of ['touchend', 'touchcancel']) el.addEventListener(t, end, { passive: true });
+  });
+  on('pointerdown', (e) => { if (e.pointerType !== 'touch') { wheel = coarse = false; bar = e.target === container; } }); // (on the pane itself: its scrollbar)
+  on('keydown', () => { wheel = bar = false; });
   // (the scrollbar where the rows' offset is)
   function place() {
     clearTimeout(timer); timer = 0;
+    if (!container.clientHeight) { away = true; return; }
     const end = cap - container.clientHeight;
+    moved = false;
     container.scrollTop = Math.min(Math.max(Math.round(held / k), Math.min(held, ROOM)), end - Math.min(maxTop() - held, ROOM));
     last = container.scrollTop;
   }
@@ -34,21 +44,25 @@ export function tallScroll(container, spacer, maxPx = 15e6) {
     timer = 0;
     if (k === 1) return;
     if (touching) { timer = setTimeout(rest, 250); return; }
-    top(); place();
+    top(); coarse = false;
+    if (moved) place(); else clearTimeout(timer);
   }
   // (the rows' offset at the top of the view)
   function top() {
     if (k === 1) return container.scrollTop;
+    if (away || !container.clientHeight) return Math.min(held, maxTop());
     const st = container.scrollTop, h = container.clientHeight, d = st - last;
     if (d) {
       const atEnd = st >= cap - h - 1;
       last = st;
       if (d < 0 && h > h0 && atEnd) { /* (the browser's, the view grown at the end: no scroll) */ }
-      else if (fine && !coarse && Math.abs(d) <= STEP) {
-        held = Math.max(0, Math.min(held + d, maxTop()));
-        if ((st <= 0 && held > 0) || (atEnd && held < maxTop())) place();
+      else {
+        if (bar && (st <= 0 || atEnd)) held = st <= 0 ? 0 : maxTop(); // (the scrollbar at its end: the rows' too)
+        else if (wheel || (!coarse && Math.abs(d) <= STEP)) { held = Math.max(0, Math.min(held + d, maxTop())); moved = true; }
+        else { coarse = true; moved = false; held = atEnd ? maxTop() : st * k; }
+        if (moved && ((st <= 0 && held > 0) || (atEnd && held < maxTop()))) place();
         else { clearTimeout(timer); timer = setTimeout(rest, 250); }
-      } else { coarse = true; held = atEnd ? maxTop() : st * k; }
+      }
     }
     return Math.min(held, maxTop());
   }
@@ -63,11 +77,18 @@ export function tallScroll(container, spacer, maxPx = 15e6) {
   function size(rowsPx) {
     const h = container.clientHeight, c = Math.min(maxPx, Math.floor(30e6 / (globalThis.devicePixelRatio || 1)));
     if (rowsPx === total && h === h0 && c === cap) return;
-    const before = top(), k0 = k;
+    if (!h && (k > 1 || rowsPx > c)) {
+      if (k === 1) held = 0;
+      total = rowsPx; h0 = 0; cap = c; k = Math.max(1, rowsPx / c); away = k > 1;
+      spacer.style.height = Math.min(rowsPx, c) + 'px';
+      return;
+    }
+    const before = top(), k0 = away ? 0 : k;
+    away = false;
     total = rowsPx; h0 = h; cap = c;
     if (rowsPx <= cap) { k = 1; spacer.style.height = rowsPx + 'px'; } else { spacer.style.height = cap + 'px'; k = (rowsPx - h) / (cap - h); }
     if (k !== k0) scrollTo(before);
   }
-  function reset() { clearTimeout(timer); timer = 0; held = 0; coarse = false; container.scrollTop = 0; last = container.scrollTop; }
+  function reset() { clearTimeout(timer); timer = 0; held = 0; coarse = moved = false; container.scrollTop = 0; last = container.scrollTop; away = k > 1 && !container.clientHeight; }
   return { size, top, scrollTo, reset, get k() { return k; } };
 }
