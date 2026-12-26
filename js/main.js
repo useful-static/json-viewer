@@ -4,7 +4,7 @@
 // and lint in sync. Nothing is uploaded; inputs are capped.
 import { parsePath, formatPath, jsonPath, partsKey } from './path.js';
 import { shownText, jsonShown } from './fuzzy.js';
-import { shareUrl, readShareFragment, SHARE_SOFT_CAP } from './share.js';
+import { shareUrl, readShareFragment, SHARE_SOFT_CAP, secretHints } from './share.js';
 import { MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_VALUE_ERR, tooLarge, firstProblems, cutText, repairNote, usesEnv } from './limits.js';
 import { createTree, showHidden } from './tree-view.js';
 import { createCode, LINE_CAP as CODE_LINE_CAP } from './code-view.js';
@@ -1936,15 +1936,10 @@ async function doShare() {
   $('shareurl').value = url; $('share').hidden = false;
   { const m = /[#&](?!path=)([a-z]+)=/i.exec(url.slice(url.indexOf('#'))); if (m) $('sharemark').textContent = '#' + m[1] + '='; } /* (not path=: first with a node selected) */ // (a YAML one's is #yaml=, not the #data= said)
   $('sharewarn').hidden = payload.length <= SHARE_SOFT_CAP;
-  // (what looks like a secret, named: a "password" or a token went out in a link, unsaid --
-  // a word only, by key names and a JWT's shape; the link is made either way)
-  { const found = new Set(), t = currentText(); const K = '((?:[\\w-]*[_-])?(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|authorization|cookie|session[_-]?id))';
-    // (a JSON key, or a YAML one at a line's start: "password": or password:)
-    const keyRe = new RegExp(`"${K}"\\s*:|^[ \\t-]*${K}[ \\t]*:(?=[ \\t]|$)`, 'gim');
-    for (let m, n = 0; n < 4 && (m = keyRe.exec(t)); n++) found.add(JSON.stringify(m[1] || m[2]));
-    if (/\beyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]+/.test(t)) found.add('a JWT');
-    const el = $('sharesecret'); el.hidden = !found.size;
-    if (found.size) el.textContent = `It seems to hold a secret (${[...found].join(', ')}): anyone with this link can read it.`; }
+  // (what looks like a secret, named: a token went out in a link, unsaid -- a word
+  // only, the link made either way; heard with the link, its field focused)
+  { const found = secretHints(currentText()); const el = $('sharesecret'); el.hidden = !found.length;
+    if (found.length) { el.textContent = `It seems to hold a secret (${found.join(', ')}): anyone with this link can read it.`; $('shareurl').setAttribute('aria-describedby', 'sharesecret'); } else $('shareurl').removeAttribute('aria-describedby'); }
   $('sharenoquery').hidden = !($('jqinput').value.trim() || $('jpathinput').value.trim()); // (a query typed: left out of the link, unsaid)
   // (said, and the link focused and selected: a blocked clipboard was silent)
   // (a JSON Lines or CSV file goes as its JSON: said -- the one it reached was an array, unsaid; and the link's length)

@@ -249,3 +249,26 @@ export function readShareFragment(hash) {
   if (p != null) { try { path = decodeURIComponent(p); } catch { path = p; } }
   return { payload: m[3], kind: m[2].toLowerCase() === 'yaml' ? 'yaml' : 'json', path };
 }
+// What a shared text seems to hold that is a secret -- for a word in the
+// share panel, never a refusal. By shapes a secret has: a JWT, an AWS key
+// id, a PEM private key, a password in a URL; or a key named so (accessToken,
+// db_password, x-api-key) whose value is token-like -- 16+ characters, no
+// space, letters and digits. Key names alone said "cookie" for a
+// package.json dependency and "password" for an OpenAPI property or a
+// form's label. Every pattern bounded: one line of 40,000 "-" took 2 s.
+const SECRET_KEY = /pass(?:word|wd)|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|credential|auth/i;
+export function secretHints(t, max = 4) {
+  const found = [];
+  const add = (s) => { if (found.length < max && !found.includes(s)) found.push(s); };
+  if (/eyJ[\w-]{8,256}\.eyJ[\w-]{8,4096}\.[\w-]{1,1024}/.test(t)) add('a JWT');
+  if (/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/.test(t)) add('an AWS access key');
+  if (/-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/.test(t)) add('a private key');
+  if (/:\/\/[^/\s:@"'\\]{1,256}:[^/\s@"'\\]{1,256}@/.test(t)) add('a password in a URL');
+  const re = /"([A-Za-z0-9_.-]{1,64})"[ \t]*:[ \t]*"([^"\\\s]{16,512})"|^[ \t]*(?:-[ \t]+)?([A-Za-z0-9_.-]{1,64})[ \t]*:[ \t]+["']?([^"'\s]{16,512})/gm;
+  for (const m of t.matchAll(re)) {
+    if (found.length >= max) break;
+    const key = m[1] || m[3], v = m[2] || m[4];
+    if (SECRET_KEY.test(key) && /[A-Za-z]/.test(v) && /\d/.test(v) && !v.includes('://')) add(JSON.stringify(key.length > 40 ? key.slice(0, 40) + '…' : key));
+  }
+  return found;
+}

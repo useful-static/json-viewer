@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bytesToB64url, b64urlToBytes, encodeShare, decodeShare, readShareFragment, shareUrl } from '../js/share.js';
+import { bytesToB64url, b64urlToBytes, encodeShare, decodeShare, readShareFragment, shareUrl, secretHints } from '../js/share.js';
 
 test('base64url round-trips arbitrary bytes', () => {
   for (const len of [0, 1, 2, 3, 4, 5, 100, 1000]) {
@@ -131,3 +131,13 @@ test('decodeShare: an older link (z, r) opens and is marked unchecked; damaged, 
   const w = 'w' + x.slice(1); if (x[0] === 'w') await assert.rejects(decodeShare('r' + w.slice(1)), /the link is damaged/);
 });
 
+
+test('secretHints: shapes and token-like values named; names alone, labels and schemas not; linear', () => {
+  assert.deepEqual(secretHints('{"api_key":"sk-live-abcdef1234567890","jwt":"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc"}'), ['a JWT', '"api_key"']);
+  assert.deepEqual(secretHints('{"accessToken":"ya29a0AfH6SMBxyz1234567"}'), ['"accessToken"']);
+  assert.deepEqual(secretHints('auth:\n  client_secret: 9f8e7d6c5b4a3f2e1d0c\n'), ['"client_secret"']);
+  assert.deepEqual(secretHints('{"k":"AKIAIOSFODNN7EXAMPLE"}'), ['an AWS access key']);
+  assert.deepEqual(secretHints('{"db":"postgres://admin:hunter2@192.0.2.5/db"}'), ['a password in a URL']);
+  for (const t of ['{"dependencies":{"cookie":"^0.5.0"}}', '{"properties":{"password":{"type":"string"}}}', '{"password":"Password"}', 'a: |\n  password: must be 8 chars\n', '{"token_url":"https://example.com/oauth2/token1234"}']) assert.deepEqual(secretHints(t), [], t);
+  const t0 = Date.now(); secretHints('a: |\n  ' + '-'.repeat(200000) + 'x\n'); assert.ok(Date.now() - t0 < 500);
+  });
