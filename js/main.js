@@ -19,7 +19,7 @@ import { createMenus } from './menus.js';
 import { looksLikeYaml, sniffYaml, isYamlName } from './yaml.js';
 import { maybeStartYamlHelpers } from './yaml-helpers.js';
 import { looksLikeCsv, looksLikeCsvLoosely, csvDelimiterOfName, startsAsJson } from './csv-import.js';
-import { modKey, keyLetter } from './keys.js';
+import { modKey, keyLetter, MOD } from './keys.js';
 import { separatorAt } from './jsonl-lines.js';
 import { busyAfter } from './busy.js';
 import { urlFailText, localTarget, shownUrl, maskUrl } from './url-fail.js';
@@ -113,7 +113,7 @@ let tellAt = 0; // (when the toast was last set: one older than a load or New is
 // (a toast older than the action that starts a load or New is hidden: "the gzip file is cut short", "too large"
 // stood over the next document and the start page; one this action said just now -- "2 items dropped" -- stays)
 const hideOldTell = () => { const t = document.getElementById('tell'); if (t && !t.hidden && Date.now() - tellAt > 50) t.hidden = true; /* (50: what the action said in its own task; a failure 200 ms before stood over the next document) */ };
-const tree = createTree($('tree'), { query, onSelect: (parts, desc) => { clearTimeout(taTimer); selectNode(parts, desc); }, onNoMatch: (w, unseen) => { clearTimeout(taTimer); if (w == null) return; taTimer = setTimeout(() => announce(`no key starting with “${w}”${unseen ? ' among the rows looked at — Search (Ctrl+F) finds any' : ''}`), 750); } });
+const tree = createTree($('tree'), { query, onSelect: (parts, desc) => { clearTimeout(taTimer); selectNode(parts, desc); }, onNoMatch: (w, unseen) => { clearTimeout(taTimer); if (w == null) return; taTimer = setTimeout(() => announce(`no key starting with “${w}”${unseen ? ' among the rows looked at — Search (' + MOD + '+F) finds any' : ''}`), 750); } });
 // (a cell picked: the member, or its row when it holds a container or is none
 // -- the table kept on this array while the tree selects it)
 let tablePick = null;
@@ -324,7 +324,7 @@ async function toggleEdit(ev) {
   if (!state.editMode) hideTell(roNote()); // (Edit pressed: "opens read-only" stood over the editor)
   // (edits since: Ctrl+Z would drop them. None: kept, past the editor's own history -- a Repair's original went at Edit, a
   // Replace's at Done, "Ctrl+Z puts it back" still up)
-  if (preRepair) { const t = currentText(); if (t !== preRepair.after && !sameButCR(t, preRepair.after)) { setPre(null); const el = $('tell'); if (!el.hidden && / — Ctrl\+Z /.test(el.textContent)) el.hidden = true; } }
+  if (preRepair) { const t = currentText(); if (t !== preRepair.after && !sameButCR(t, preRepair.after)) { setPre(null); const el = $('tell'); if (!el.hidden && / — (?:Ctrl|Cmd)\+Z /.test(el.textContent)) el.hidden = true; } }
   if (!state.editMode) {
     if (entering) return;
     const text0 = state.text; // (by the text: a load begun and failed meanwhile -- a damaged .gz -- is no other document)
@@ -626,7 +626,9 @@ function setKind(kind) {
   for (const id of ['minify', 'repair']) {
     const b = $(id);
     if (b.dataset.title == null) b.dataset.title = b.title;
-    b.disabled = yaml; b.title = yaml ? 'For JSON documents (export this one as JSON first)' : b.dataset.title;
+    // (aria-disabled, not disabled: a tap on it says why -- the reason was in a title touch never shows, the arrows passing it by)
+    if (yaml) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled');
+    b.title = yaml ? 'For JSON documents (export this one as JSON first)' : b.dataset.title;
   }
   if (code && code.setLanguage) code.setLanguage(kind);
 }
@@ -1175,7 +1177,8 @@ async function loadBytes1(src, opts, failed) {
   let res;
   mark('jp:load-asked');
   const gen = loadGen; // (New since: this load is not wanted)
-  const what = src.file ? `opening ${src.file.name} · ${fmtBytes(src.file.size)}…` : `fetching ${opts.name}…`;
+  const what = src.file ? `opening ${saidName(src.file.name)} · ${fmtBytes(src.file.size)}…` : `fetching ${opts.name}…`;
+  $('urlwarn').hidden = true; // (the last load's failure: it stood over this one, and past its Stop)
   const done = loadBusy(what, !src.file); // (a fetch: Stop beside it)
   try { res = await ask('load', src); } catch (err) {
     done();
@@ -1207,20 +1210,34 @@ async function loadBytes1(src, opts, failed) {
 }
 // (the installed app, opened on a file: manifest file_handlers)
 if ('launchQueue' in window) window.launchQueue.setConsumer(async (p) => { if (!p.files || !p.files.length) return; let f; try { f = await p.files[0].getFile(); } catch { tell(p.files[0].kind === 'directory' ? 'a folder cannot be opened — open a file' : 'could not read the file'); return; } // (a folder, or access refused: nothing was said)
-   if (p.files.length > 1) tell(`${p.files.length} files opened: ${f.name} shown (one at a time)`, 8000); openFile(f); }); // (the rest went unsaid)
-function openFile(file) {
+   openFile(f, { said: p.files.length > 1 ? (n) => `${p.files.length} files opened: ${n} shown (one at a time)` : null }); }); // (the rest went unsaid)
+// rest: the files dropped with it, tried in turn while each is refused as not
+// text (jq.wasm, then sample.json: neither opened); said: the words for the
+// one opened, of several -- once it is ("opened" was said of one refused)
+function openFile(file, { rest = [], said = null, first = null } = {}) {
   if (!file) return;
-  if (file.size > MAX_TEXT) { shareFail(`could not open ${plainName(file.name) || 'the file'}: ${tooLarge(file.size)}`); return; } // (on the card with no document open: an earlier file's failure stood there)
+  if (file.size > MAX_TEXT) { shareFail(`could not open ${saidName(file.name)}: ${tooLarge(file.size)}`); return; } // (on the card with no document open: an earlier file's failure stood there)
   const nm = file.name.replace(/\.gz$/i, ''); // (x.json.gz: unpacked in the worker, read as x.json)
   const yaml = isYamlName(nm) || /yaml/i.test(file.type);
   const csv = !yaml && (csvDelimiterOfName(nm) || /^text\/(csv|tab-separated-values)$/i.test(file.type));
   // (a name that says nothing of its kind -- no extension, .txt: its text tells, as a paste's)
   const sniff = !yaml && !csv && !/\.(json|jsonc|json5|geojson)$/i.test(nm);
   let failed = null;
-  loadBytes({ file, yaml, csv, sniff }, { name: file.name }, (err) => (failed = /^(YAML|CSV|TSV|JSON Lines|not a text file)|too large|gzip|could not be loaded|nests too deeply/.test(err.message) ? err.message : 'could not read the file'))
+  const tells = tellCount;
+  loadBytes({ file, yaml, csv, sniff }, { name: file.name }, (err) => { failed = /^(YAML|CSV|TSV|JSON Lines|not a text file)|too large|gzip|could not be loaded|nests too deeply/.test(err.message) ? err.message : 'could not read the file'; return ''; })
     // (no document open: the failure on the start page's card, as a link's is -- an earlier card, "opened before the page was
-    // reloaded", stood as the alert, this one a passing toast)
-    .then((ok) => { if (ok) pageUrl(null); else if (failed && !state.rootDesc) { $('empty').hidden = false; $('urlwarn').hidden = false; $('urlwarn').textContent = `could not open ${plainName(file.name) || 'the file'}: ${failed}`; } });
+    // reloaded", stood as the alert, this one a passing toast. The card or the toast: both, it was heard twice)
+    .then((ok) => {
+      if (ok) {
+        pageUrl(null);
+        // (after what the load itself said, if it did: a CSV's note, an encoding's)
+        if (said) { const el = $('tell'), own = tellCount !== tells && !el.hidden ? el.textContent + ' — ' : ''; tell(own + said(saidName(file.name)), own ? 10000 : 8000); }
+        return;
+      }
+      if (!failed) return; // (another load since)
+      const why = first || `${said || !state.rootDesc ? `could not open ${saidName(file.name)}: ` : ''}${failed}`;
+      if (rest.length && /^not a text file/.test(failed)) openFile(rest[0], { rest: rest.slice(1), said, first: why }); else shareFail(why);
+    });
 }
 // selectPath: ?path=, the node to select once it is open
 // fromLink: the page's own ?src= (asked first if it leads into this network)
@@ -1581,7 +1598,7 @@ async function formatOnce(minify) {
   // (a second change: Ctrl+Z gives the text before the first -- said so; "undoes it" promised one step)
   const second = before && preRepair;
   if (before) { if (!preRepair) setPre(before); preRepair.after = currentText(); }
-  tell((minify ? 'minified' : 'formatted') + linesNote() + mixed + (second ? ' — Ctrl+Z puts back the document as it was before the first change' : before ? ' — Ctrl+Z undoes it' : ''));
+  tell((minify ? 'minified' : 'formatted') + linesNote() + mixed + (second ? ` — ${MOD}+Z puts back the document as it was before the first change` : before ? ` — ${MOD}+Z undoes it` : ''));
 }
 // (the text as it came, CRLF and LF both: all CRLF after a Format, said -- the Download's bytes changed, unsaid; the editor's copy is all LF)
 const mixedNote = (minify) => !minify && state.crlf && typeof state.orig === 'string' && /(?:^|[^\r])\n/.test(state.orig) ? ' — its mixed line ends are all CRLF now' : '';
@@ -1685,6 +1702,8 @@ const joinsHere = (base, marks) => !!base && ((/[\ufe0f\u20e3]/u.test(marks) && 
 const stripJoiners = (n) => n.replace(/(^|[^\p{M}])(\p{M}*)([\u200c\u200d]+)/gsu, (m, base, marks) => (joinsHere(base, marks) ? m : base + marks));
 const plainName = (n) => String(n ?? "").replace(/[\t\n\r\u0085\u2028\u2029]+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u115f\u1160\u3164\uffa0\u034f]/g, '').replace(NAME_HIDDEN, '') /* (and the rest hidden.js lists: a soft hyphen or U+180E kept made two names look one) */ // (Hangul fillers: unseen letters; CGJ, as the download name)
   .replace(/[^]*/su, stripJoiners).trim(); // (a line break a space: words ran together)
+// (as a message says it: cut -- a name of 250 characters filled the toast)
+const saidName = (n) => { const p = plainName(n) || 'the file'; return p.length > 80 ? cutText(p, 80) + '…' : p; };
 // an Insight link's words: the address as the browser reads it -- the host
 // in punycode (a Cyrillic о in gооgle.com shown as xn--...), direction
 // controls out (U+202E showed it reversed)
@@ -1906,10 +1925,16 @@ function asLines(t) {
 function doDownload() { if (!haveDoc()) return; keptText = currentText(); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs))) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + jsonlBack(state.jsonlAs, state.jsonlFrom.endNl), 'application/x-ndjson', `${docBase()}.${ext}`); return; } { const l = state.jsonlAs != null && state.kind !== 'yaml' ? editedLines(currentText()) : null; if (l != null) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + l, 'application/x-ndjson', `${docBase()}.${ext}`); return; } } if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + (/\.yml(?:\.gz)?$/i.test(docName() || '') ? '.yml' : '.yaml')); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else { const ext = (/\.(jsonc|json5|jsonl|ndjson)(\.gz)?$/i.exec(docName() || '') || [])[1]; /* (a .jsonl not read as lines -- too many broken -- its own text: as .json it was misnamed; one read as lines is an array here, .json) */ if (ext && /^(jsonl|ndjson)$/i.test(ext) && state.jsonlAs != null) { saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.json'); return; } { const keep = ext && state.hasError, name = docBase() + '.' + (keep ? ext.toLowerCase() : 'json'), seq = state.jsonlFrom && state.jsonlFrom.kind === 'JSON text sequence' && /^\s*\[/.test(currentText()); /* (still the array: edited into an object, said of it all the same) */ /* (a JSON text sequence read as an array: written as the array, said -- "saved as s1.json-seq.json" alone, its records' marks gone unsaid) */ saveAs(asLoaded(currentText(), { bom: true }), keep && /^json[c5]$/i.test(ext) ? 'text/plain' : 'application/json', name, seq ? `saved as ${name} — the JSON text sequence as the JSON array it was read as (its record marks left out)` : undefined, seq ? 8000 : undefined, true); } /* (a .jsonc kept with its comments is no JSON: not typed as it) */ } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
 // the document in the other language: a JSON one as YAML (worker: yaml.js
 // jsonToYaml; numbers as written, an exponent as YAML 1.1 reads it too), a YAML one as the JSON it converts to
+// (comments or white space only: an export did nothing, unsaid)
+function noValue() {
+  if (state.rootDesc) return false;
+  tell(loading ? WAIT_LOAD : `nothing to export — the document holds no value${state.errorsTotal ? ': see the problems listed' : ''}`);
+  return true;
+}
 async function doExportYaml() {
   if (!haveDoc()) return;
   await flushEdits(); // export the text as typed
-  if (!state.rootDesc) return;
+  if (noValue()) return;
   if (state.hasError && !yamlInfOnly()) { tell('fix the problems listed before exporting'); return; } // (a YAML .inf: exported as null, said with the notes)
   let res;
   if (state.kind === 'yaml') {
@@ -2434,7 +2459,7 @@ async function validateRun() {
 async function doCSV() {
   if (!haveDoc()) return;
   await flushEdits(); // (the worker writes its copy)
-  if (!state.rootDesc) return;
+  if (noValue()) return;
   if (state.hasError && !yamlValuesOnly()) { tell('fix the problems listed before exporting'); return; } // (a recovered tree: keys made up, members lost; a YAML .inf read as the table and jq read it: said)
   let r;
   try { r = await work('writing CSV…', 'csv', { parts: state.tableView ? tableArr(state.selectedParts || []) : nearestArray(state.selectedParts) }); } catch (err) { tell(err.message); return; }
@@ -2512,13 +2537,13 @@ async function doRepair() {
   if (!haveDoc()) return;
   const gen = loadGen;
   await flushEdits(); // the worker repairs its copy: give it the last keystrokes
+  if (state.kind === 'yaml') { tell('Repair is for JSON documents' + (state.errorsTotal ? ' — YAML problems are listed in Problems' : '')); return; }
   // (valid JSON: nothing to repair -- "repaired" was said for a no-op)
   if (!state.hasError) { tell(state.errorsTotal ? 'nothing to repair — the JSON parses; the problems listed are warnings' : 'nothing to repair — the document is valid'); return; }
   // (values JSON has not, turned into others by the repair: said)
   const orig0 = currentText();
   const before = code.isEditor ? null : docBefore(); // (its line ends as it came)
   const sent0 = editsSent;
-  if (state.kind === 'yaml') { tell('Repair is for JSON; YAML problems are listed in Problems'); return; }
   let res, rep;
   if (repairStop) { tell('a repair is running — Esc stops it'); return; }
   const sentOrig = state.jsonlAs == null;
@@ -2558,7 +2583,7 @@ async function doRepair() {
   const made = [bare.cut && 'the text ended early: what was open is closed — check the end', (bare.comments || rep.hashes) && 'comments taken out', rep.escapes && `${rep.escapes === 1 ? 'a backslash' : `${rep.escapes.toLocaleString('en-US')} backslashes`} before a character JSON does not escape kept as text, \\q as \\\\q`, rep.docs > 1 && `${rep.docs.toLocaleString('en-US')} documents side by side became one array`, rep.hex && `${rep.hex === 1 ? 'a hex number' : `${rep.hex.toLocaleString('en-US')} hex numbers`} (0x…) written in decimal`, bare.mongo && 'MongoDB types (ObjectId(…), ISODate(…), NumberLong(…)) became plain strings and numbers', bare.nan && 'NaN and Infinity became strings', bare.badNums && `${bare.badNums === 1 ? 'a number' : `${bare.badNums.toLocaleString('en-US')} numbers`} JSON does not allow written as the repairer read ${bare.badNums === 1 ? 'it' : 'them'} (01234 as the text "01234", a lone - as -0, 2e as 2e0) — check ${bare.badNums === 1 ? 'it' : 'them'}`, rep.fence && 'the Markdown code fence (```) taken off', bare.jsonp && 'the function call around it (JSONP) taken off', bare.python && 'Python\'s True, False and None became true, false and null', bare.ellipsis && 'a "..." placeholder taken out', bare.undef && 'undefined became null', rep.bom && `${rep.bom === 1 ? 'a byte order mark' : `${rep.bom.toLocaleString('en-US')} byte order marks`} (U+FEFF) inside the text taken out`].filter(Boolean).join(', ');
   // (a result that still has problems -- a JSON5 line continuation became a raw line break -- is no "repaired")
   const left = state.hasError && !yamlValuesOnly();
-  tell((left ? 'repaired in part — problems remain, listed in Problems' : 'repaired') + (second ? ' — Ctrl+Z puts back the document as it was before the first change' : before ? ' — Ctrl+Z puts the original back' : '') + (made ? ` (${made})` : '') + emptyNote, emptyNote || left ? 12000 : undefined);
+  tell((left ? 'repaired in part — problems remain, listed in Problems' : 'repaired') + (second ? ` — ${MOD}+Z puts back the document as it was before the first change` : before ? ` — ${MOD}+Z puts the original back` : '') + (made ? ` (${made})` : '') + emptyNote, emptyNote || left ? 12000 : undefined);
 }
 // Repair runs in its own worker (js/repair-worker.js), ended on Esc, after
 // 2 minutes, or by another document: the document's worker stays free
@@ -2837,7 +2862,7 @@ async function runJq(retried = null) {
     const crlf = state.crlf && before.kind !== 'yaml', out = resultDocument(vals);
     // (named as a result: it kept "ryd.yaml" -- Download then saved ryd.json, a
     // re-save over the source's name; Undo gives the name back)
-    loadText(crlf ? out.replace(/\r?\n/g, '\r\n') : out, { name: jqBase() + '.jq.json', nameUrl: null }).then((ok) => { if (ok) { typedDoc = true; setPre(before); preRepair.after = currentText(); tell('replaced' + (before.kind === 'yaml' ? ' (as JSON: jq writes JSON)' : '') + (vals.length > 1 ? ` (its ${vals.length.toLocaleString('en-US')} outputs as one array)` : '') + ' — Ctrl+Z puts the document back', 8000); } }); // (numbers as jq wrote them)
+    loadText(crlf ? out.replace(/\r?\n/g, '\r\n') : out, { name: jqBase() + '.jq.json', nameUrl: null }).then((ok) => { if (ok) { typedDoc = true; setPre(before); preRepair.after = currentText(); tell('replaced' + (before.kind === 'yaml' ? ' (as JSON: jq writes JSON)' : '') + (vals.length > 1 ? ` (its ${vals.length.toLocaleString('en-US')} outputs as one array)` : '') + ` — ${MOD}+Z puts the document back`, 8000); } }); // (numbers as jq wrote them)
     $('tree').focus(); // (the button goes with the results it replaced)
   });
   // (the result out without replacing the document: a 20 MB result showed its
@@ -3187,7 +3212,11 @@ $('open').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', (e) => { picked = true; openFile(e.target.files[0]); e.target.value = ''; });
 $('new').addEventListener('click', () => { newDoc(); if (!$('empty').hidden) { $('emptyopen').focus(); announce('new document — open, paste or drop one'); } }); // (said: focus on Open alone did not say the document was gone) // (focus on the start page, not the body -- its Open button: in the paste box, a Ctrl+V went into the box, not opened)
 $('format').addEventListener('click', () => { if (loading || haveDoc()) doFormat(false); }); // (loading: doFormat says to wait) // (no document: said, as Download says it -- it did nothing)
-$('minify').addEventListener('click', () => { if (loading || haveDoc()) doFormat(true); });
+function doMinify() {
+  if (state.kind === 'yaml' && !loading) tell('Minify is for JSON documents — export this one as JSON first'); // (a YAML document: nothing happened, unsaid)
+  else if (loading || haveDoc()) doFormat(true);
+}
+$('minify').addEventListener('click', doMinify);
 $('copy').addEventListener('click', doCopy);
 $('download').addEventListener('click', doDownload);
 $('sharebtn').addEventListener('click', doShare);
@@ -3219,12 +3248,12 @@ $('diffgo').addEventListener('click', runDiff);
 // (a schema file: dropped on the box, or picked with its button -- a keyboard could not load one)
 function schemaFromFile(f, more = 0) {
   const sb = $('validatetext');
-  if (f.type && !/^text\/|json|yaml/i.test(f.type)) { tell(`not a schema: ${f.name} is ${f.type}`); return; }
-  if (f.size > 5 * 1048576) { tell(`not a schema: ${f.name} is ${(f.size / 1048576).toFixed(1)} MB`); return; }
+  if (f.type && !/^text\/|json|yaml/i.test(f.type)) { tell(`not a schema: ${saidName(f.name)} is ${f.type}`); return; }
+  if (f.size > 5 * 1048576) { tell(`not a schema: ${saidName(f.name)} is ${(f.size / 1048576).toFixed(1)} MB`); return; }
   // (said at the drop: Validate then said "not JSON" of what the drop had taken)
-  if (isYamlName(f.name)) { tell(`${f.name} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; }
+  if (isYamlName(f.name)) { tell(`${saidName(f.name)} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; }
   // (by its text too: a .json or a .txt of YAML, a type of application/yaml)
-  f.text().then((t) => { if (/yaml/i.test(f.type) || (!/^[{[]/.test(t.charAt(afterComments(t))) && looksLikeYaml(t))) { tell(`${f.name} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; } sb.value = t; sb.dispatchEvent(new Event('input')); sb.focus(); tell('schema from ' + f.name + (more ? ` (the first of ${more + 1} files dropped)` : '')); }, () => tell('could not read ' + f.name));
+  f.text().then((t) => { if (/yaml/i.test(f.type) || (!/^[{[]/.test(t.charAt(afterComments(t))) && looksLikeYaml(t))) { tell(`${saidName(f.name)} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; } sb.value = t; sb.dispatchEvent(new Event('input')); sb.focus(); tell('schema from ' + f.name + (more ? ` (the first of ${more + 1} files dropped)` : '')); }, () => tell('could not read ' + f.name));
 }
 $('schemafile').addEventListener('click', () => $('schemafilein').click());
 // (the schema edited since its result: marked as a document edit marks it -- "$.a must be string" stood under another schema, unmarked)
@@ -3338,7 +3367,7 @@ $('lintlist').addEventListener('keydown', (e) => {
   for (const li of l) li.tabIndex = li === l[n] ? 0 : -1;
   l[n].focus();
 });
-$('linttoggle').addEventListener('click', () => { if ($('lint').hidden) { tell('no problems in this document', 4000); return; } /* (an all-clear: not an error's 10 s) */ /* (none: nothing to fold -- a press then hid the list the next problem made) */ $('lintlist').hidden = !$('lintlist').hidden; $('linttoggle').setAttribute('aria-expanded', String(!$('lintlist').hidden)); $('lint').classList.toggle('editing', !!state.editMode && !$('lintlist').hidden); if (!$('lintlist').children.length) renderLint(); /* (opened after a fix: its "no problems" row, empty until the next edit; rows already there kept, and the one Tab stop with them) */ }); // (as shown: no problems, nothing expanded)
+$('linttoggle').addEventListener('click', () => { if ($('lint').hidden) { if (loading) tell(WAIT_LOAD); else if (haveDoc()) tell('no problems in this document', 4000); return; } /* (an all-clear: not an error's 10 s) */ /* (none: nothing to fold -- a press then hid the list the next problem made) */ $('lintlist').hidden = !$('lintlist').hidden; $('linttoggle').setAttribute('aria-expanded', String(!$('lintlist').hidden)); $('lint').classList.toggle('editing', !!state.editMode && !$('lintlist').hidden); if (!$('lintlist').children.length) renderLint(); /* (opened after a fix: its "no problems" row, empty until the next edit; rows already there kept, and the one Tab stop with them) */ }); // (as shown: no problems, nothing expanded)
 $('emptyopen').addEventListener('click', () => $('file').click());
 $('emptyurl').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('emptyurlgo').click(); } }); // (Enter in the box: it did nothing)
 $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sample.json' }));
@@ -3460,12 +3489,13 @@ window.addEventListener('drop', (e) => {
   // (a folder is no file to read: the first file is -- a folder first gave
   // "could not read the file", and nothing opened)
   const items = e.dataTransfer.items ? [...e.dataTransfer.items] : [];
-  let at = 0;
-  if (items.length === files.length) { const i = items.findIndex((it) => { const en = it.webkitGetAsEntry && it.webkitGetAsEntry(); return !en || en.isFile; }); if (i < 0) { tell('a folder cannot be opened — drop a file'); return; } at = i; }
-  // (and of several, the first that may be text: an image first was refused, the JSON after it not opened)
-  if (files.length > 1) { const notText = (f) => /^(image|video|audio|font)\//.test(f.type) || /\.(png|jpe?g|gif|webp|bmp|ico|zip|7z|rar|pdf|exe|mp[34]|wav)$/i.test(f.name); if (notText(files[at])) { const j = [...files].findIndex((f, k) => k >= at && !notText(f)); if (j >= 0) at = j; } }
-  if (files.length > 1) tell(`${files.length} items dropped: ${files[at].name} opened (one at a time)`, 8000);
-  openFile(files[at]);
+  const isFile = [...files].map((f, i) => { const it = items.length === files.length && items[i], en = it && it.webkitGetAsEntry && it.webkitGetAsEntry(); return !en || en.isFile; });
+  const real = [...files].filter((f, i) => isFile[i]);
+  if (!real.length) { tell('a folder cannot be opened — drop a file'); return; }
+  // (and of several, those that may be text first: an image first was refused, the JSON after it not opened)
+  const notText = (f) => /^(image|video|audio|font)\/|^application\/wasm$/.test(f.type) || /\.(png|jpe?g|gif|webp|bmp|ico|zip|7z|rar|pdf|exe|wasm|mp[34]|wav)$/i.test(f.name);
+  const tries = [...real.filter((f) => !notText(f)), ...real.filter(notText)].slice(0, 5); // (five at most: each is read to be refused)
+  openFile(tries[0], { rest: tries.slice(1), said: files.length > 1 ? (n) => `${files.length} items dropped: ${n} opened (one at a time)` : null });
 });
 window.addEventListener('paste', (e) => {
   // (a paste into any text control is its own -- the editor's is a
@@ -3549,7 +3579,7 @@ window.addEventListener('keydown', (e) => {
   // (the editor's own Undo/Redo from the tree or a panel -- as the buttons: a Repair's Ctrl+Z did nothing unless the editor had the focus)
   else if (mod && k === 'z' && code && code.isEditor && !$('code').contains(document.activeElement) && !isTextControl(document.activeElement)) { e.preventDefault(); if (e.shiftKey) doRedo(); else doUndo(); }
   else if (mod && !e.shiftKey && k === 'y' && code && code.isEditor && !$('code').contains(document.activeElement) && !isTextControl(document.activeElement)) { e.preventDefault(); doRedo(); }
-  else if (mod && e.shiftKey && k === 'm') { e.preventDefault(); if ($('minify').disabled) tell('Minify is for JSON documents — export this one as JSON first'); /* (a YAML document: nothing happened, unsaid) */ else if (loading || haveDoc()) doFormat(true); }
+  else if (mod && e.shiftKey && k === 'm') { e.preventDefault(); doMinify(); }
   else if (mod && e.shiftKey && k === 'c') { e.preventDefault(); doCopy(); }
   else if (e.key === 'Escape') {
     if (escMenu) return;

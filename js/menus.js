@@ -5,9 +5,19 @@
 // has moved into the More panel shows its items inline there (CSS), so every
 // handler here ignores a menu inside .morepanel.
 
+// a letter typed in a menu: the focus to the next item whose name starts with
+// it, round from the one focused; true if one does
+export function typeAhead(list, e) {
+  const i = list.indexOf(document.activeElement), ch = e.key.toLocaleLowerCase();
+  for (let s = 1; s <= list.length; s++) { const c = list[(i + s) % list.length]; if ((c.textContent || '').trim().toLocaleLowerCase().startsWith(ch)) { e.preventDefault(); c.focus(); return true; } }
+  return false;
+}
+export const isLetter = (e) => e.key.length === 1 && /\S/.test(e.key) && !e.altKey && !e.ctrlKey && !e.metaKey;
+
 export function createMenus(root) {
   const menus = [...root.querySelectorAll('.menu')];
   let openMenu = null;
+  let hovered = null; // the menu the pointer's coming onto its button opened
 
   const parts = (m) => ({ btn: m.querySelector('.menu-btn'), panel: m.querySelector('.menu-panel') });
   const folded = (m) => !!m.closest('.morepanel');
@@ -28,7 +38,7 @@ export function createMenus(root) {
     panel.hidden = true;
     btn.setAttribute('aria-expanded', 'false');
     openMenu.classList.remove('open');
-    openMenu = null;
+    openMenu = hovered = null;
   }
   function open(m, focusFirst) {
     if (openMenu === m) return;
@@ -44,13 +54,15 @@ export function createMenus(root) {
 
   for (const m of menus) {
     const { btn, panel } = parts(m);
+    // (not kept from the document: More, open, closes by it where a click gives a button no focus)
     btn.addEventListener('click', (e) => {
-      e.stopPropagation();
       if (folded(m)) return;
+      // (File open, then a click on Tools: coming onto it had opened it, and the click shut it)
+      if (openMenu === m && hovered === m) { hovered = null; return; }
       if (openMenu === m) close(); else open(m, e.detail === 0); // keyboard activation focuses the first item
     });
     btn.addEventListener('pointerenter', (e) => {
-      if (e.pointerType === 'mouse' && openMenu && openMenu !== m && !folded(m)) open(m, false);
+      if (e.pointerType === 'mouse' && openMenu && openMenu !== m && !folded(m)) { open(m, false); hovered = m; }
     });
     btn.addEventListener('keydown', (e) => {
       if (folded(m)) return;
@@ -74,11 +86,7 @@ export function createMenus(root) {
         return;
       }
       // (a letter: the next item whose name starts with it, as a menu's type-ahead)
-      if (e.key.length === 1 && /\S/.test(e.key) && !e.altKey && !e.ctrlKey && !e.metaKey) {
-        const list = items(panel), i = list.indexOf(document.activeElement), ch = e.key.toLocaleLowerCase();
-        for (let s = 1; s <= list.length; s++) { const c = list[(i + s) % list.length]; if ((c.textContent || '').trim().toLocaleLowerCase().startsWith(ch)) { e.preventDefault(); c.focus(); break; } }
-        return;
-      }
+      if (isLetter(e)) { typeAhead(items(panel), e); return; }
       if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return; // (Home and End too, as a menu's)
       e.preventDefault();
       const list = items(panel);
@@ -94,6 +102,12 @@ export function createMenus(root) {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && openMenu) { const b = parts(openMenu).btn; close(); b.focus(); e.stopPropagation(); } // (the menu's: the page's Escape closed the panel under it too)
   });
-  window.addEventListener('resize', close);
+  // (the focus in the panel closed: back to its button -- a phone turned, it fell to the page)
+  window.addEventListener('resize', () => {
+    if (!openMenu) return;
+    const { btn, panel } = parts(openMenu), inside = panel.contains(document.activeElement);
+    close();
+    if (inside) btn.focus({ preventScroll: true });
+  });
   return { close };
 }

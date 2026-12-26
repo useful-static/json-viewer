@@ -784,7 +784,7 @@ if (adoc) {
   const jOut = adoc.documentElement.dataset.jsonOut || '';
   ok(/Export JSON/.test(yout.textContent) && /"big": 9001111111140993123/.test(jOut) && /1\.10/.test(jOut) && JSON.parse(jOut.replace(/9001111111140993123/, '0')).list[1].k === 'v',
     `app Export on a YAML document writes its JSON [${yout.textContent.trim()}, ${JSON.stringify(jOut.slice(0, 60))}]`);
-  ok(adoc.getElementById('minify').disabled && adoc.getElementById('repair').disabled, 'app Minify and Repair are off for a YAML document');
+  ok(['minify', 'repair'].every((id) => adoc.getElementById(id).getAttribute('aria-disabled') === 'true'), 'app Minify and Repair are off for a YAML document');
   adoc.getElementById('sharebtn').click();
   await waitFor(() => !adoc.getElementById('share').hidden && adoc.getElementById('shareurl').value.includes('#'));
   const yUrl = adoc.getElementById('shareurl').value;
@@ -842,7 +842,7 @@ if (adoc) {
   adoc.getElementById('yamlout').click();
   await waitFor(() => adoc.documentElement.dataset.yamlOut);
   const yOut = adoc.documentElement.dataset.yamlOut || '';
-  ok(/Export YAML/.test(adoc.getElementById('yamlout').textContent) && !adoc.getElementById('minify').disabled && /^name: j\nbig: 9001111111140993123\nlist:\n  - 1.10\n  - k: v\n$/.test(yOut),
+  ok(/Export YAML/.test(adoc.getElementById('yamlout').textContent) && !adoc.getElementById('minify').hasAttribute('aria-disabled') && /^name: j\nbig: 9001111111140993123\nlist:\n  - 1.10\n  - k: v\n$/.test(yOut),
     `app Export YAML writes a JSON document as YAML [${JSON.stringify(yOut)}]`);
   // a string with line breaks is one tree row, its breaks shown as ⏎
   const cdM = new W.DataTransfer();

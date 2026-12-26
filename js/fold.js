@@ -6,6 +6,8 @@
 // so their ids and listeners are unchanged; a folded menu shows its items
 // inline in the More panel (CSS).
 
+import { typeAhead, isLetter } from './menus.js';
+
 // first to fold → last to fold; an item not named folds after all of these
 // (Undo after Tools and Format: on a phone it was in More, two taps an undo and the keyboard dropped each time)
 const FOLD_ORDER = ['redo', 'toolsmenu', 'formatmenu', 'undo', 'edit', 'linttoggle', 'searchtoggle', 'filemenu'];
@@ -52,7 +54,11 @@ export function createFold({ row, more, btn, panel }) {
     // (moving the focused button drops its focus: given back after)
     const focused = row.contains(document.activeElement) || panel.contains(document.activeElement) ? document.activeElement : null;
     try { fold(); } finally {
-      if (focused && document.activeElement !== focused && focused.isConnected) focused.focus({ preventScroll: true });
+      if (focused && document.activeElement !== focused && focused.isConnected) {
+        // (out of sight where it went -- folded into More, closed, or back into its closed menu: the button that opens it)
+        const menu = focused.closest('.menu');
+        for (const el of [focused, menu && menu.querySelector('.menu-btn'), !focused.hidden && btn]) { if (el) el.focus({ preventScroll: true }); if (el && document.activeElement === el) break; }
+      }
     }
   }
   function fold() {
@@ -83,7 +89,7 @@ export function createFold({ row, more, btn, panel }) {
     if (wasOpen) place();
   }
 
-  btn.addEventListener('click', (e) => { e.stopPropagation(); setOpen(panel.hidden); });
+  btn.addEventListener('click', () => setOpen(panel.hidden)); // (the document hears it too: a menu open closes)
   // (pressed while typing in the editor, the focus stays there: taken by More, a
   // phone's keyboard dropped for each Undo in it)
   btn.addEventListener('mousedown', (e) => { const a = document.activeElement; if (a && a.isContentEditable) e.preventDefault(); });
@@ -103,10 +109,13 @@ export function createFold({ row, more, btn, panel }) {
     requestAnimationFrame(() => { const l = shown(); if (l[0]) l[0].focus(); });
   });
   panel.addEventListener('keydown', (e) => {
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return; // (Home and End as the bar's menus)
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (isLetter(e)) { typeAhead(shown(), e); return; } // (as the bar's menus)
+    // (Left and Right the item before and after: its items are side by side)
+    if (!['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return; // (Home and End as the bar's menus)
     e.preventDefault();
     const l = shown(), i = l.indexOf(document.activeElement);
-    const n = e.key === 'Home' ? 0 : e.key === 'End' ? l.length - 1 : e.key === 'ArrowDown' ? (i + 1) % l.length : (i - 1 + l.length) % l.length;
+    const n = e.key === 'Home' ? 0 : e.key === 'End' ? l.length - 1 : e.key === 'ArrowDown' || e.key === 'ArrowRight' ? (i + 1) % l.length : (i - 1 + l.length) % l.length;
     if (l[n]) l[n].focus();
   });
   document.addEventListener('click', (e) => { if (!panel.hidden && !more.contains(e.target)) setOpen(false); });

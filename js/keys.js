@@ -3,6 +3,9 @@
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '');
 
+// (its name, for the messages that name a shortcut: "Ctrl+Z undoes it" was said on a Mac, where Ctrl+Z does nothing)
+export const MOD = IS_MAC ? 'Cmd' : 'Ctrl';
+
 // the shortcut modifier alone: Cmd on a Mac, Ctrl elsewhere -- not Ctrl+Alt,
 // which is AltGr on Windows (Ctrl+Alt+S, a layout's character, downloaded),
 // and not a Mac's Ctrl (Ctrl+F and Ctrl+O move the caret in a text box there:
