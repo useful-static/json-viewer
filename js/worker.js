@@ -778,7 +778,11 @@ async function validate(schemaText, ag) {
   // (digits in a string are no number)
   // (by each number's digits, the document's and the schema's: 16 integer digits alone missed 1.0000000000000001, 9.007199254740993e15 and the schema's own)
   try { const t = compact ? flat() : null; inexact = !!r.inexactSchema || (r.numeric !== false && inexactNumberIn(t)); /* (the schema's: read by the validator, past its comments -- a number in a // comment was noted) */ } catch { /* (no text at hand: not said) */ }
-  return { valid: r.valid, errors, total: r.total, inexact, formats: r.formats, proto: r.proto, unknown: r.unknown, unknownMore: r.unknownMore, dyn: r.dyn, unevC: r.unevC, capped: r.capped, unchecked: r.unchecked }; // (each note's flag passed on: dyn and unevC were made and dropped here)
+  // (a repeated key: the validator reads an object as JSON.parse does, its last member -- a first "a": 2 against "type": "string" said valid unsaid)
+  let repeated = false;
+  if (compact) repeated = !!(compact.dups && compact.dups.length);
+  else { const st = [root]; while (st.length && !repeated) { const n = st.pop(); if (!n || !n.children) continue; if (n.type === 'object') { const ks = new Set(); for (const m of n.children) { const k = m.key ?? ''; if (ks.has(k)) { repeated = true; break; } ks.add(k); st.push(m.node); } } else for (const c of n.children) st.push(c); } }
+  return { valid: r.valid, errors, total: r.total, inexact, repeated, formats: r.formats, proto: r.proto, unknown: r.unknown, unknownMore: r.unknownMore, dyn: r.dyn, unevC: r.unevC, capped: r.capped, unchecked: r.unchecked }; // (each note's flag passed on: dyn and unevC were made and dropped here)
 }
 
 // One message at a time, in order: a command waiting on something (a file's

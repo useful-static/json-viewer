@@ -97,35 +97,86 @@ const CLOSE = { 34: 34, 39: 39, 96: 96, 0x201c: 0x201d, 0x2018: 0x2019 };
 const JSON_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 const NUMBERISH = /^(?:[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d*)?|--\d[\d.]*)$/, ZERO_PUT = /^-0$|\.0$|[eE][+-]?0$/;
 const WORD = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 45 || c === 43 || c === 46; // ([-+.\w])
-const OPEN_Q = { '"': '"', "'": "'", '`': '`', '\u201c': '\u201d', '\u2018': '\u2019' };
-// (the candidates of a text in order: its numbers ending in such a 0, and its string values of a number's shape that the
-// repairer could have made -- a leading 0, or no JSON number -- "1.5" it never quotes; keys not; strings and comments lexed)
-function* numberCandidates(t) {
-  const isKey = (k) => { while (k < t.length && (t[k] === ' ' || t[k] === '\t' || t[k] === '\r' || t[k] === '\n')) k++; return t[k] === ':'; };
-  for (let i = 0; i < t.length; i++) {
-    const c = t[i], q = OPEN_Q[c];
-    if (q) { // (a string to its close, or -- cut short -- to its line's end: "01234 at the end was always text)
-      let j = i + 1; while (j < t.length && t[j] !== q && t[j] !== '\n') j += t[j] === '\\' ? 2 : 1;
-      const e = Math.min(j, t.length);
-      if (e - i - 1 <= 40) { const v = t.slice(i + 1, e); if (NUMBERISH.test(v) && (/^[-+]?0\d/.test(v) || !JSON_NUMBER.test(v)) && !isKey(j + 1)) yield 'q' + v; }
-      i = t[j] === q ? j : j - 1; continue;
+// (a string's end as the repairer finds it (vendor/jsonrepair.mjs): a closing quote of its opening one's kind ends it when
+// a delimiter, a quote or a digit follows -- else it is the string's own, "5" tall"; one with a delimiter before it, or a
+// string open at the end, read again to its first delimiter, ["abc, 1.0]. Ended at the first quote, a stray one inside
+// left the rest of the line a string, its numbers unseen)
+const QUOTE = (c) => c === 34 || c === 8220 || c === 8221 || c === 39 || c === 8216 || c === 8217 || c === 96 || c === 180;
+const DELIM = (c) => c === 44 || c === 58 || c === 91 || c === 93 || c === 47 || c === 123 || c === 125 || c === 40 || c === 41 || c === 10 || c === 43;
+const SPACE = (c) => c === 32 || c === 10 || c === 9 || c === 13;
+const quoteKind = (o) => (o === 34 ? 0 : o === 39 ? 1 : o === 8216 || o === 8217 || o === 96 || o === 180 ? 2 : 3);
+const closes = (kind, c) => (kind === 0 ? c === 34 : kind === 1 ? c === 39 : kind === 2 ? c === 39 || c === 8216 || c === 8217 || c === 96 || c === 180 : c === 34 || c === 8220 || c === 8221);
+function stringEnd(t, i) { // -> [its content's end, the last index it takes, the farthest index it read]
+  const kind = quoteKind(t.charCodeAt(i)), n = t.length;
+  for (let stop = false; ; stop = true) {
+    let j = i + 1, again = false;
+    while (!again) {
+      if (j >= n) { let b = n - 1; while (b > i && SPACE(t.charCodeAt(b))) b--; if (!stop && DELIM(t.charCodeAt(b))) { again = true; break; } return [n, n - 1, n]; }
+      const c = t.charCodeAt(j);
+      if (closes(kind, c)) {
+        let k = j + 1; while (k < n && SPACE(t.charCodeAt(k))) k++;
+        const d = t.charCodeAt(k);
+        if (stop || k >= n || DELIM(d) || QUOTE(d) || (d >= 48 && d <= 57)) return [j, j, k];
+        let b = j - 1; while (b > i && SPACE(t.charCodeAt(b))) b--;
+        if (DELIM(t.charCodeAt(b))) { again = true; break; }
+        j++; continue;
+      }
+      if (stop && DELIM(c)) return [j, j - 1, n]; // (its first reading went to the end)
+      j += c === 92 ? 2 : 1;
     }
-    if (c === '/' && t[i + 1] === '/') { const e = t.indexOf('\n', i); i = e < 0 ? t.length : e; continue; }
-    if (c === '/' && t[i + 1] === '*') { const e = t.indexOf('*/', i + 2); i = e < 0 ? t.length : e + 1; continue; }
-    if (WORD(t.charCodeAt(i))) { let j = i + 1; while (j < t.length && WORD(t.charCodeAt(j))) j++; if (t.charCodeAt(j - 1) === 48 && j - i <= 40) { const w = t.slice(i, j); if (ZERO_PUT.test(w) && /^[-+]?[\d.]/.test(w)) yield 'b' + w; } i = j - 1; }
   }
 }
-// (the repairer keeps values in their order: the text's and its result's candidates walked together, one matched to one;
-// one of the result's with no match among the text's next 256 is a change. Counts per spelling over the whole text held
-// every zero-padded id of a 95 MB text, +517 MB)
+// (the candidates of a text in order: its numbers ending in such a 0, and its string values of a number's shape that the
+// repairer could have made -- a leading 0, or no JSON number -- "1.5" it never quotes; keys not; strings and comments
+// lexed. Read on demand, a few at a time, into an array: a generator's per-item cost took a 95 MB text of -0 and 1.0 50 s)
+function candidateReader(t) {
+  const n = t.length, out = []; let i = 0, head = 0, far = 0, to = 0; // (to: read to there, keeping none)
+  const isKey = (k) => { while (k < n && SPACE(t.charCodeAt(k))) k++; return t.charCodeAt(k) === 58; };
+  const more = (want) => { // (read on until want more are held, or the text ends)
+    while (i < n && (i < to || out.length - head < want)) {
+      const keep = i >= to;
+      const c = t.charCodeAt(i);
+      if (QUOTE(c)) {
+        const [e, last, seen] = stringEnd(t, i); if (seen > far) far = seen;
+        if (keep && e - i - 1 <= 40 && e - i > 1) { const d = t.charCodeAt(i + 1); if ((d >= 48 && d <= 57) || d === 45 || d === 43 || d === 46) { const v = t.slice(i + 1, e); if (NUMBERISH.test(v) && (/^[-+]?0\d/.test(v) || !JSON_NUMBER.test(v)) && !isKey(last + 1)) out.push('"' + v); } }
+        i = last + 1; continue;
+      }
+      if (c === 47 && t.charCodeAt(i + 1) === 47) { const e = t.indexOf('\n', i); i = e < 0 ? n : e + 1; if (i > far) far = i; continue; }
+      if (c === 47 && t.charCodeAt(i + 1) === 42) { const e = t.indexOf('*/', i + 2); i = e < 0 ? n : e + 2; if (i > far) far = i; continue; }
+      if (WORD(c)) { let j = i + 1; while (j < n && WORD(t.charCodeAt(j))) j++; if (j > far) far = j; if (keep && t.charCodeAt(j - 1) === 48 && j - i <= 40 && ((c >= 48 && c <= 57) || c === 45 || c === 43 || c === 46)) { const w = t.slice(i, j); if (ZERO_PUT.test(w)) out.push(w); } i = j; continue; }
+      i++;
+    }
+    if (head > 4096) { out.splice(0, head); head = 0; }
+  };
+  // (read to a place, the candidates passed: where the text and its repair are the same, from the start)
+  const skip = (at) => { to = at; more(0); to = 0; };
+  return { out, more, skip, get head() { return head; }, set head(v) { head = v; }, get at() { return i; }, set at(v) { i = v; }, get far() { return far; } };
+}
+// (the repairer keeps values in their order: the result's candidates are the text's, in order, and those it made. The
+// two walked together: the same, matched; the text's next one ahead in the result (within 256), the result's one before
+// it was made; the text's not ahead, not repaired into the result -- a # comment's -- passed. Its first like spelling
+// matched anywhere ahead, [-, "007", -0] counted 2 and dropped "007"; spliced, the window cost 95 MB 19.6 s)
 function changedNumbers(before, after) {
-  const B = numberCandidates(before), buf = []; let n = 0, done = false;
-  for (const x of numberCandidates(after)) {
-    while (!done && buf.length < 256) { const r = B.next(); if (r.done) done = true; else buf.push(r.value); }
-    const k = buf.indexOf(x);
-    if (k < 0) n++; else buf.splice(0, k + 1);
+  const A = candidateReader(after), B = candidateReader(before), a = A.out, b = B.out; let n = 0;
+  // (the start the two share -- most of a text whose repair is a comma at its end -- read once, in the result, and both
+  // begun past it: their candidates there are the same ones. Only where that reading looked no further than the shared
+  // part: a string's end is found by what follows it)
+  let same = 0; for (let w = 1 << 16; w >= 1; w >>= 1) while (same + w <= before.length && same + w <= after.length && before.slice(same, same + w) === after.slice(same, same + w)) same += w;
+  if (same > 1 << 16) { A.skip(same - (1 << 15)); if (A.far < same) B.at = A.at; else { A.at = 0; A.out.length = 0; A.head = 0; } }
+  // (and the end they share: once both are read to the same place in it, the rest is the same text, read the same way --
+  // done. A repair of the first value of a 95 MB text read every candidate of both)
+  let suf = 0; const room = Math.min(before.length, after.length) - same;
+  for (let w = 1 << 16; w >= 1; w >>= 1) while (suf + w <= room && before.slice(before.length - suf - w, before.length - suf) === after.slice(after.length - suf - w, after.length - suf)) suf += w;
+  const synced = () => A.at >= after.length - suf && after.length - A.at === before.length - B.at;
+  for (;;) {
+    A.more(1); B.more(1);
+    const ah = A.head, bh = B.head;
+    if (ah >= a.length) return n;
+    if (bh >= b.length) { n++; A.head = ah + 1; continue; }
+    if (a[ah] === b[bh]) { A.head = ah + 1; B.head = bh + 1; if (ah + 1 === a.length && bh + 1 === b.length && synced()) return n; continue; }
+    A.more(256);
+    if (a.indexOf(b[bh], ah + 1) < 0) B.head = bh + 1; else { n++; A.head = ah + 1; }
   }
-  return n;
 }
 function scanRepair(t) {
   let odd = 0, nulls = 0, undef = false;

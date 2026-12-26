@@ -2158,7 +2158,7 @@ function rovingRows(rows) {
     li.addEventListener('keydown', (e) => {
       const j = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : null;
       if (j == null || j < 0 || j >= rows.length || e.altKey || e.ctrlKey || e.metaKey) return;
-      e.preventDefault(); li.tabIndex = -1; rows[j].tabIndex = 0; rows[j].focus();
+      e.preventDefault(); li.tabIndex = -1; rows[j].tabIndex = 0; for (const r of rows) r.setAttribute('aria-selected', r === rows[j] ? 'true' : 'false'); rows[j].focus(); // (by the key too: a window without focus fires no focus event)
     });
   });
 }
@@ -2350,7 +2350,7 @@ async function validateRun() {
   const stopLi = document.createElement('li'); stopLi.className = 'validate-stop-item';
   const stop = document.createElement('button'); stop.type = 'button'; stop.textContent = 'Stop'; stop.className = 'validate-stop'; stopLi.append(stop);
   let canStop = false, late = false;
-  const offer = () => { if (canStop && late && gen === loadGen && seq === validateSeq && !stopLi.isConnected) box.append(stopLi); };
+  const offer = () => { if (canStop && late && gen === loadGen && seq === validateSeq && !stopLi.isConnected) { box.append(stopLi); announce('still validating — Stop is in the list', { key: 'validate' }); } }; // (shown only: a reader heard nothing of it)
   onStoppable = () => { canStop = true; offer(); };
   stop.addEventListener('click', () => worker.postMessage({ cmd: 'abortValidate', why: 'validation stopped' }));
   const stopT = setTimeout(() => { late = true; offer(); }, 400);
@@ -2360,13 +2360,14 @@ async function validateRun() {
   // (what the validator does not check, said beside its verdict)
   const notes = () => {
     if (r.capped) box.append(fineLi('past 100,000 errors, the others are counted, not kept — all of them would not fit in memory'));
-    if (r.inexact) box.append(fineLi('a number here is written with more digits than a double holds (1.0000000000000001 is read as 1): type, maximum, minimum, multipleOf, const, enum and uniqueItems on it are checked on the double, and may be wrong'));
+    if (r.inexact) box.append(fineLi('a number here is past what a double holds — more digits (1.0000000000000001 is read as 1) or past its range (1e400 is read as Infinity): type, maximum, minimum, multipleOf, const, enum and uniqueItems on it are checked on the double, and may be wrong'));
     if (r.formats) box.append(fineLi('"format" is not checked — draft 2020-12 makes it an annotation'));
     if (r.unknown && r.unknown.length) box.append(fineLi(`not keywords of draft 2020-12, so not checked: ${r.unknown.map((k) => JSON.stringify(k)).join(', ')}${r.unknownMore ? ` and ${r.unknownMore.toLocaleString('en-US')} more` : ''} — a misspelling?`));
     if (r.proto) box.append(fineLi('a schema property named "__proto__" is not checked by this validator'));
     if (r.dyn) box.append(fineLi('"$dynamicRef" is read by this validator only in part: a verdict that rests on it may be wrong'));
     if (r.unevC) box.append(fineLi('"unevaluatedItems" with "contains": this validator counts every item as evaluated by "contains" — items it did not match pass'));
     if (state.hasError) box.append(fineLi(YAML_GUESS)); // (a .inf validated as its null)
+    else if (r.repeated) box.append(fineLi('a repeated key is checked by its last value only, as JSON.parse reads it — the earlier ones are not checked'));
   };
   // (keyed: two runs close together said as one -- "1 error — valid"; the verdict scrolled into sight -- on a phone it was under the panel's edge)
   // (unevaluatedItems with contains: its "valid" may not be -- no ✓, as no error found)
@@ -2378,7 +2379,7 @@ async function validateRun() {
   // anywhere took the ✓ from a schema whose number checks never reached it)
   // (no ✓ either: 9007199254740993 under maximum 9007199254740992 is not valid, and was ✓ -- which number a
   // check reached is not known here; said as what it is)
-  if (r.valid) { const v = r.inexact ? 'valid as its numbers read as doubles — a number here has more digits than a double holds, see below' : '✓ valid against the schema'; box.append(fineLi(v)); notes(); announce(r.inexact ? 'valid as its numbers read as doubles, which may be wrong' : 'valid against the schema', { key: 'validate' }); box.firstElementChild.scrollIntoView({ block: 'nearest' }); return; }
+  if (r.valid) { const v = r.inexact ? 'valid as its numbers read as doubles — a number here is past what a double holds, see below' : '✓ valid against the schema'; box.append(fineLi(v)); notes(); announce(r.inexact ? 'valid as its numbers read as doubles, which may be wrong' : 'valid against the schema', { key: 'validate' }); box.firstElementChild.scrollIntoView({ block: 'nearest' }); return; }
   // (no verdict: even its first error past the cap -- said as such, not as invalid)
   if (r.unchecked) { const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = 'not checked: the validator counted over 2,000,000 errors — some may be of branches it tried, which a match drops — and stopped there, with no verdict'; box.append(li); announce(li.textContent); return; }
   box.append(fineLi(`${r.total.toLocaleString('en-US')} error${r.total === 1 ? '' : 's'}${r.total > r.errors.length ? (r.capped ? ` (${r.errors.length.toLocaleString('en-US')} listed: past 100,000 only the first of each kind at each place is kept)` : r.errors.length < 200 ? ` (${r.errors.length.toLocaleString('en-US')} listed — the others repeat a place and message)` : ` (the first ${r.errors.length} shown)`) : ''}`)); announce(box.lastChild.textContent, { key: 'validate' }); /* (a repeat not listed again: "65,536 errors (the first 1 shown)" read as one of many found) */ box.lastChild.scrollIntoView({ block: 'nearest' });

@@ -204,3 +204,10 @@ test('table cells: a string with a space at either end quoted, as a header is; c
   const s = '[{"value":5},5,{"value":"5"},"5"]', cs = parseCompact(s);
   sharedCount.n = 0; csvC(cs, resolveC(cs, [])); assert.equal(sharedCount.n, 2);
 });
+
+test('table cells: quoted by the value\'s own ends, not the cut\'s', () => {
+  const t = JSON.stringify([{ s: 'x'.repeat(119) + ' y' }, { s: 'z'.repeat(200) + ' ' }]), c = parseCompact(t);
+  const rows = tableWindow(parse(t).root, [], 0, 10).rows;
+  assert.equal(rows[0][0].startsWith('"'), false); assert.equal(rows[1][0].startsWith('"'), true);
+  assert.deepEqual(tableWindowC(c, [], 0, 10).rows, rows);
+});

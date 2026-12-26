@@ -283,7 +283,8 @@ export async function runValidate(schemaText, doc, ready) {
   // (another draft said in the validator's words: no schema with key or ref
   // "http://json-schema.org/draft-07/schema#")
   // ("http://json-schema.org/schema#" is "the latest": read as 2020-12, not refused under its URL)
-  if (schema && typeof schema === 'object' && typeof schema.$schema === 'string' && /^\s*https?:\/\/(?:www\.)?json-schema\.org\/schema\/?#?\s*$/i.test(schema.$schema)) { schema = { ...schema }; delete schema.$schema; }
+  // (and OpenAPI 3.1's dialect: 2020-12 with OpenAPI's own words, which are read as annotations -- refused as another draft)
+  if (schema && typeof schema === 'object' && typeof schema.$schema === 'string' && (/^\s*https?:\/\/(?:www\.)?json-schema\.org\/schema\/?#?\s*$/i.test(schema.$schema) || /^\s*https:\/\/spec\.openapis\.org\/oas\/3\.1\/dialect\/base\/?#?\s*$/i.test(schema.$schema))) { schema = { ...schema }; delete schema.$schema; }
   // (2020-12 by http, with its # or a space: the validator's raw "no schema with key or ref")
   else if (schema && typeof schema === 'object' && typeof schema.$schema === 'string' && /^\s*https?:\/\/(?:www\.)?json-schema\.org\/draft\/2020-12\/schema\/?#?\s*$/i.test(schema.$schema)) schema = { ...schema, $schema: 'https://json-schema.org/draft/2020-12/schema' };
   const draft = schema && typeof schema === 'object' && typeof schema.$schema === 'string' ? schema.$schema : null;
@@ -292,6 +293,9 @@ export async function runValidate(schemaText, doc, ready) {
     // (the items hint only where items is an array: said of every draft-07 schema)
     throw new Error(`this schema is ${name}: the validator here reads JSON Schema draft 2020-12 only — change its "$schema", and what differs${schemaHas(schema, (o) => Array.isArray(o.items)) ? ' (items as an array is prefixItems now)' : ''}`);
   }
+  // (a resource inside it -- a subschema with its own "$id" -- of another draft: read as 2020-12 without a word, the root's refused)
+  { let inner = null; subschemas(schema, false, (o, res) => { if (o !== schema && res === o && typeof o.$schema === 'string' && !/^\s*https?:\/\/(?:www\.)?json-schema\.org\/(?:draft\/2020-12\/)?schema\/?#?\s*$/i.test(o.$schema) && !/^\s*https:\/\/spec\.openapis\.org\/oas\/3\.1\/dialect\/base\/?#?\s*$/i.test(o.$schema)) { inner = o; return true; } return false; }, true);
+    if (inner) { const d = inner.$schema, name = /draft-0?(\d+)/.exec(d) ? `draft-${/draft-0?(\d+)/.exec(d)[1].padStart(2, '0')}` : /2019-09/.test(d) ? 'draft 2019-09' : d; throw new Error(`the subschema "$id": ${JSON.stringify(inner.$id)} is ${name}: the validator here reads JSON Schema draft 2020-12 only, and would read it as 2020-12 — change its "$schema"`); } }
   // ("$async": the validator answers with a promise -- read as no verdict, "valid" {} -- not one this page checks)
   if (schema && typeof schema === 'object' && schema.$async === true) throw new Error('the schema is "$async": its checks run as promises, which this page does not wait on — remove "$async" to check it here');
   let validateFn;
@@ -336,7 +340,10 @@ export async function runValidate(schemaText, doc, ready) {
       const rest = parts.filter((p) => !mine(p));
       throw new Error(`schema is invalid: ${said.join('; ')} — the types are string, number, integer, boolean, object, array and null${rest.length ? '; ' + rest.join('; ') : ''}${old ? ' — "items" as an array is draft-07\'s form: 2020-12 calls it "prefixItems"' : ''}${recNote(schema)}`);
     }
-    throw new Error(`schema is invalid: ${parts.join('; ')}${old ? ' — "items" as an array is draft-07\'s form: 2020-12 calls it "prefixItems"' : ''}${recNote(schema)}`);
+    // ("data" is Ajv's word for what it checks -- here the schema: "data/minimum must be number" read as the document's)
+    const segs = (ptr) => ptr.slice(1).split('/').map((s) => { const k = s.replace(/~1/g, '/').replace(/~0/g, '~'); return /[/~,]|^\s|\s$|^$/.test(k) ? JSON.stringify(k) : k; }).join('/');
+    const where = (p) => { const mm = /^data((?:\/.*?)?) (must |should )/.exec(p); return mm ? `${mm[1] ? `at ${segs(mm[1])}` : 'at its top'}, ${p.slice(mm[0].length - mm[2].length)}` : p; };
+    throw new Error(`schema is invalid: ${parts.map(where).join('; ')}${old ? ' — "items" as an array is draft-07\'s form: 2020-12 calls it "prefixItems"' : ''}${recNote(schema)}`);
   }
   if (ready) ready();
   // (no $ref in it: not a loop -- 50,000 properties on a flat document were said as one, or as the document's depth)

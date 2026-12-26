@@ -277,8 +277,9 @@ const HIDDEN = hiddenRe(); // (hidden.js: the one list)
 const cellString = (v) => {
   const long = v.length > 120, t = long ? cutText(v, 120) : v;
   // (quoted as it is: a string in quotes itself -- "\"\"" beside "" -- and its hidden characters by code point, a BOM alone was "")
-  // (a space at either end quoted too, as the headers quote a key: "a", "a " and "a\u00a0" read as one)
-  if (/^\s|\s$/.test(t) || LOOKS_TYPED.test(t.trim()) || LOOKS_TYPED.test(t.replace(HIDDEN, '').trim())) { /* (its breaks and tabs as the other cells and the headers show them: "\"\t\"" was an escape beside ⇥) */ const q = '"' + t.replace(/[\\"]/g, '\\$&').replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>') + '"'; return long ? q.slice(0, -1) + '…' : q; }
+  // (a space at either end quoted too, as the headers quote a key: "a", "a " and "a\u00a0" read as one -- the value's
+  // ends, not the cut's: 119 x's and " y", cut at its space, read as ending in one)
+  if (/\s/.test(v[0] || '') || /\s/.test(v[v.length - 1] || '') || LOOKS_TYPED.test(t.trim()) || LOOKS_TYPED.test(t.replace(HIDDEN, '').trim())) { /* (its breaks and tabs as the other cells and the headers show them: "\"\t\"" was an escape beside ⇥) */ const q = '"' + t.replace(/[\\"]/g, '\\$&').replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>') + '"'; return long ? q.slice(0, -1) + '…' : q; }
   // (the code points counted in the cut: 120 NULs drew 961 characters)
   // (line breaks and tabs shown, as the tree shows them: "a\nb", "a\tb" and "a b" were one)
   const r = t.replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');

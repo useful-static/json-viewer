@@ -89,3 +89,13 @@ test('repairNote badNums: each rewrite of a number counted where it is, not hidd
     ['{"a": 1.0, "b": -0, "c": 2e0,}', 0], ['{"007": 007}', 1],
   ]) assert.equal(n(t), want, t);
 });
+
+test('repairNote badNums: strings end where the repairer ends them; one change counted once; a long shared start and end', () => {
+  const n = (t) => repairNote(t, jsonrepair(t)).badNums;
+  for (const [t, want] of [
+    ['{"h": "5" tall", "n": 1.0,}', 0], ['{"a": "he said "hi", "n": 2.0, "m": -0,}', 0], ['["abc, 1.0]', 0], ['{"a": `x\ny`, "b": 1.0,}', 0], ['{a: \u2018x, n: 2.0}', 0],
+    ['[-, "007", -0]', 1], ['{"a": 1., "b": "007", "c": 1.0}', 1], ['[' + '2, # 9.0\n'.repeat(260) + '1.0,]', 0], ['{"h": "5" tall", "n": 1.}', 1],
+  ]) assert.equal(n(t), want, t);
+  const items = Array.from({ length: 4000 }, (_, i) => `{"id":"${String(i).padStart(6, '0')}","v":${i % 7 ? '1.0' : '-0'}}`).join(',\n');
+  for (const [t, want] of [['[' + items + ', 1.]', 1], ['[01, ' + items + ']', 1], ['[01, ' + items + ', 2.,]', 2], ['[' + items + ',]', 0]]) assert.equal(n(t), want, t.slice(0, 20));
+});

@@ -178,3 +178,10 @@ test('toCSV: items no object written in the objects\' own "value" column are cou
   sharedCount.n = 0; assert.equal(toCSV(parse('[{"value":5},5,{"value":"5"},"5"]').root), 'value\n5\n5\n"5"\n"5"\n'); assert.equal(sharedCount.n, 2);
   sharedCount.n = 0; toCSV(parse('[{"a":1},5]').root); assert.equal(sharedCount.n, 0);
 });
+
+test('looksLikeCsvLoosely: a time inside a header cell, a [n]: in a header, keep the hint; Python case refused', () => {
+  const rg = (h) => h + '\n1,2\n3,4,5';
+  for (const h of ['Start 09:00:00 ,End,Room', 'Time (12:00:00 local),Value', 'Elapsed 00:00:01 s,Count', 'ref[12]: total,qty', 'arr[0]:x,arr[1]:y', 'name,score[1]:']) assert.equal(looksLikeCsvLoosely(rg(h)), true, h);
+  for (const h of ['Jan 01 12:00:00 host sshd[42]: a, b', '2024-01-01 12:00:00,123 INFO started, pid 42', '25/12/2026 12:00:00 x, y']) assert.equal(looksLikeCsvLoosely(rg(h)), false, h);
+  assert.equal(looksLikeCsvLoosely('case "a", "b":\n    x, y = 1, 2\n    z = 3, 4, 5'), false);
+});
