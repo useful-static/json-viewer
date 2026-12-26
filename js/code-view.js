@@ -201,7 +201,14 @@ export function lineStartsOf(text) {
 }
 
 export function createCode(container, opts = {}) {
-  const onOffset = opts.onOffset || (() => {});
+  // (a tap or Enter here: the place in the text kept while its node is selected, its first line in view -- the line
+  // tapped, scrolled sideways, went back to its start under the finger, and up or down to a third of the view)
+  let tapped = null;
+  const onOffset = async (off) => {
+    const at = tapped = { top: viewTop(), left: container.scrollLeft };
+    try { if (opts.onOffset) await opts.onOffset(off); } finally { if (tapped === at) tapped = null; }
+  };
+  const inPlace = (li) => { const y = li * ROW_H, top = viewTop(); return !!tapped && tapped.top === top && tapped.left === container.scrollLeft && y >= top && y + ROW_H <= top + container.clientHeight; };
   let highlight = opts.language === 'yaml' ? highlightYamlLine : highlightLine, isY11 = false;
   // the text and where each line starts: a visible line is sliced out when it
   // is drawn (one string per line of a formatted 50 MB text held ~170 MB)
@@ -515,6 +522,7 @@ export function createCode(container, opts = {}) {
     selectAndScroll(start, end) {
       selRange = { startLine: lineOfOffset(start), endLine: lineOfOffset(Math.max(start, end - 1)) };
       cursorLine = selRange.startLine;
+      if (inPlace(cursorLine)) { render(); return; }
       scrollToY(selRange.startLine * ROW_H - container.clientHeight / 3);
       render(); scrollToCol(selRange.startLine, start);
     },

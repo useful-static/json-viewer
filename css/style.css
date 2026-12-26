@@ -41,6 +41,9 @@ button:disabled:hover { border-color: var(--line); }
 /* (a toggle that is on shows it, as Edit does) */
 #tb .tools button[aria-pressed="true"], #morepanel button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); } /* (the app's own toggles; the family's globals keep their look) */
 input, textarea { font: inherit; color: var(--fg); background: var(--pane); border: 1px solid var(--edge); border-radius: 6px; padding: 6px 8px; }
+/* (no mark for one it finds no match for: it looks a little way only, or before its parse is done -- a valid document's
+   first bracket was marked, at 3.6:1; the problems are the page's own parser's) */
+#code .cm-nonmatchingBracket { background: transparent !important; }
 #code .cm-matchingBracket { background: transparent !important; outline: 1px solid var(--accent); } /* (its tint left the bracket 3.2-4.2:1) */
 ::placeholder { color: var(--muted); opacity: 1; } /* (the browser's grey was 3.7:1 in the dark theme) */
 code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
@@ -170,7 +173,7 @@ button.selpath:hover { text-decoration: underline; }
 .status { margin-left: auto; white-space: nowrap; flex: 0 0 auto; /* (the path gives way, not the size and problems) */ min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* (narrow: path and status each a line of their own -- side by side the path
    had 99 px, then the status was cut, "6 problems" unseen) */
-@media (max-width: 600px) { .statusbar { flex-wrap: wrap; row-gap: 2px; } .selpath { flex: 1 1 100%; } .status { margin-left: 0; } }
+@media (max-width: 600px) { .statusbar { flex-wrap: wrap; row-gap: 2px; } .selpath { flex: 1 1 100%; } .status { margin-left: 0; flex: 1 1 100%; white-space: normal; overflow-wrap: anywhere; } } /* (its words wrapped: a long name being opened made the page 636 px wide) */
 
 .lint { border-bottom: 1px solid var(--line); background: var(--pane); max-height: min(160px, 25vh); overflow: auto; } /* (at 400% zoom 160 px of 208 left the code 0 high) */
 .lint.editing { height: clamp(min(44px, 19vh), 15vh, 76px); max-height: none; } /* (min(44px, 19vh): at 400% zoom one problem's row whole, no scrollbar; one height with or without problems -- two moved the code 8 px each time) */ /* (15vh: at 400% zoom 25vh left the code two lines; 44px: one problem's row whole) */ /* (editing: one height, three rows -- each problem's row moved the text as it was typed) */
@@ -269,6 +272,7 @@ main > .empty:not([hidden]) ~ #doch, #doch:has(~ .empty:not([hidden])) { display
 /* (a window this short -- a landscape phone, its keyboard up: 160 px -- the
    search panel over the bar: under it, its results list was 12 px) */
 @media (max-height: 300px) {
+  .search .results:not(:empty) { min-height: 72px; } /* (the panel scrolls to it: shrunk to its padding, no result could be read) */
   .search { max-height: calc(100vh - 60px); max-height: calc(100dvh - 60px); } /* (under the toolbar, as elsewhere: over it -- top 4px -- the toolbar covered its head and ×, or, above it, it covered the menus) */
 }
 
@@ -293,6 +297,7 @@ main > .empty:not([hidden]) ~ #doch, #doch:has(~ .empty:not([hidden])) { display
   .cm-editor .cm-selectionBackground, .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: Highlight !important; forced-color-adjust: none; }
   .cm-editor .cm-content ::selection { background: Highlight; color: HighlightText; }
   .code-row.selected, .tree-row.selected, .table-row.table-row.selected, .results li.active, .results li:hover { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+  .code-row.selected .code-gutter { background: Highlight; } /* (its own ground was kept under HighlightText: 1.1:1) */
   .code-row.selected *, .tree-row.selected *, .table-row.selected *, .results li.active * { color: HighlightText; }
   button[aria-pressed="true"], button[aria-expanded="true"] { outline: 2px dashed Highlight; outline-offset: -4px; } /* (an open menu's button: only its background had changed) (dashed, inside: the focus ring solid outside -- the two looked alike) */
   button[aria-pressed="true"]:focus-visible, button[aria-expanded="true"]:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; box-shadow: none; border-style: dashed; border-color: Highlight; } /* (its width kept: 2px moved the buttons after it) */

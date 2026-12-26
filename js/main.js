@@ -113,6 +113,8 @@ let tellAt = 0; // (when the toast was last set: one older than a load or New is
 // (a toast older than the action that starts a load or New is hidden: "the gzip file is cut short", "too large"
 // stood over the next document and the start page; one this action said just now -- "2 items dropped" -- stays)
 const hideOldTell = () => { const t = document.getElementById('tell'); if (t && !t.hidden && Date.now() - tellAt > 50) t.hidden = true; /* (50: what the action said in its own task; a failure 200 ms before stood over the next document) */ };
+// (as the messages say it: on touch the button's name, there being no Ctrl+Z to press)
+const UNDO = matchMedia('(pointer: coarse)').matches ? 'Undo' : MOD + '+Z';
 const tree = createTree($('tree'), { query, onSelect: (parts, desc) => { clearTimeout(taTimer); selectNode(parts, desc); }, onNoMatch: (w, unseen) => { clearTimeout(taTimer); if (w == null) return; taTimer = setTimeout(() => announce(`no key starting with “${w}”${unseen ? ' among the rows looked at — Search (' + MOD + '+F) finds any' : ''}`), 750); } });
 // (a cell picked: the member, or its row when it holds a container or is none
 // -- the table kept on this array while the tree selects it)
@@ -296,7 +298,7 @@ let origSeq = 0, shelfOrigSeq = -1; // (a load's text, numbered: the shelf entry
 let keptText = null, pasteTyped = false, typedDoc = false; // (unsaved(): what the page asks about before it goes)
 function currentText() { return code && code.isEditor && !code.isFilling() ? code.getText() : state.text; }
 function makeReadOnly() {
-  return createCode($('code'), { language: state.kind, splitAdvice: () => (state.kind === 'yaml' ? '' : state.hasError ? ' (Repair, then Format, splits it into lines)' : ' (Format splits it into lines)'), onPastCap: (off) => { capTold = -1; tellPastCap(off); }, onOffset: async (off) => { const r = await ask('atOffset', { offset: off }); if (r.hit) tree.select(r.hit.parts); } });
+  return createCode($('code'), { language: state.kind, splitAdvice: () => (state.kind === 'yaml' ? '' : state.hasError ? ' (Repair, then Format, splits it into lines)' : ' (Format splits it into lines)'), onPastCap: (off) => { capTold = -1; tellPastCap(off); }, onOffset: async (off) => { const r = await ask('atOffset', { offset: off }); if (r.hit) await tree.select(r.hit.parts); } });
 }
 async function initCode() {
   if (code && code.destroy) code.destroy();
@@ -330,7 +332,7 @@ async function toggleEdit(ev) {
   if (!state.editMode) hideTell(roNote()); // (Edit pressed: "opens read-only" stood over the editor)
   // (edits since: Ctrl+Z would drop them. None: kept, past the editor's own history -- a Repair's original went at Edit, a
   // Replace's at Done, "Ctrl+Z puts it back" still up)
-  if (preRepair) { const t = currentText(); if (t !== preRepair.after && !sameButCR(t, preRepair.after)) { setPre(null); const el = $('tell'); if (!el.hidden && / — (?:Ctrl|Cmd)\+Z /.test(el.textContent)) el.hidden = true; } }
+  if (preRepair) { const t = currentText(); if (t !== preRepair.after && !sameButCR(t, preRepair.after)) { setPre(null); const el = $('tell'); if (!el.hidden && / — (?:(?:Ctrl|Cmd)\+Z|Undo) /.test(el.textContent)) el.hidden = true; } }
   if (!state.editMode) {
     if (entering) return;
     const text0 = state.text; // (by the text: a load begun and failed meanwhile -- a damaged .gz -- is no other document)
@@ -1654,7 +1656,7 @@ async function formatOnce(minify, st = {}) {
   // (a second change: Ctrl+Z gives the text before the first -- said so; "undoes it" promised one step)
   const second = before && preRepair;
   if (before) { if (!preRepair) setPre(before); preRepair.after = currentText(); }
-  tell((minify ? 'minified' : 'formatted') + linesNote() + mixed + (second ? ` — ${MOD}+Z puts back the document as it was before the first change` : before ? ` — ${MOD}+Z undoes it` : ''));
+  tell((minify ? 'minified' : 'formatted') + linesNote() + mixed + (second ? ` — ${UNDO} puts back the document as it was before the first change` : before ? ` — ${UNDO === 'Undo' ? 'Undo takes it back' : UNDO + ' undoes it'}` : ''));
 }
 // (the text as it came, CRLF and LF both: all CRLF after a Format, said -- the Download's bytes changed, unsaid; the editor's copy is all LF)
 const mixedNote = (minify) => !minify && state.crlf && typeof state.orig === 'string' && /(?:^|[^\r])\n/.test(state.orig) ? ' — its mixed line ends are all CRLF now' : '';
@@ -2644,7 +2646,7 @@ async function doRepair() {
   const made = [bare.cut && 'the text ended early: what was open is closed — check the end', (bare.comments || rep.hashes) && 'comments taken out', rep.escapes && `${rep.escapes === 1 ? 'a backslash' : `${rep.escapes.toLocaleString('en-US')} backslashes`} before a character JSON does not escape kept as text, \\q as \\\\q`, rep.docs > 1 && `${rep.docs.toLocaleString('en-US')} documents side by side became one array`, rep.hex && `${rep.hex === 1 ? 'a hex number' : `${rep.hex.toLocaleString('en-US')} hex numbers`} (0x…) written in decimal`, bare.mongo && 'MongoDB types (ObjectId(…), ISODate(…), NumberLong(…)) became plain strings and numbers', bare.nan && 'NaN and Infinity became strings', bare.badNums && `${bare.badNums === 1 ? 'a number' : `${bare.badNums.toLocaleString('en-US')} numbers`} JSON does not allow written as the repairer read ${bare.badNums === 1 ? 'it' : 'them'} (01234 as the text "01234", a lone - as -0, 2e as 2e0) — check ${bare.badNums === 1 ? 'it' : 'them'}`, rep.fence && 'the Markdown code fence (```) taken off', bare.jsonp && 'the function call around it (JSONP) taken off', bare.python && 'Python\'s True, False and None became true, false and null', bare.ellipsis && 'a "..." placeholder taken out', bare.undef && 'undefined became null', rep.bom && `${rep.bom === 1 ? 'a byte order mark' : `${rep.bom.toLocaleString('en-US')} byte order marks`} (U+FEFF) inside the text taken out`].filter(Boolean).join(', ');
   // (a result that still has problems -- a JSON5 line continuation became a raw line break -- is no "repaired")
   const left = state.hasError && !yamlValuesOnly();
-  tell((left ? 'repaired in part — problems remain, listed in Problems' : 'repaired') + (second ? ` — ${MOD}+Z puts back the document as it was before the first change` : before ? ` — ${MOD}+Z puts the original back` : '') + (made ? ` (${made})` : '') + emptyNote, emptyNote || left ? 12000 : undefined);
+  tell((left ? 'repaired in part — problems remain, listed in Problems' : 'repaired') + (second ? ` — ${UNDO} puts back the document as it was before the first change` : before ? ` — ${UNDO} puts the original back` : '') + (made ? ` (${made})` : '') + emptyNote, emptyNote || left ? 12000 : undefined);
 }
 // Repair runs in its own worker (js/repair-worker.js), ended on Esc, after
 // 2 minutes, or by another document: the document's worker stays free
@@ -2923,7 +2925,7 @@ async function runJq(retried = null) {
     const crlf = state.crlf && before.kind !== 'yaml', out = resultDocument(vals);
     // (named as a result: it kept "ryd.yaml" -- Download then saved ryd.json, a
     // re-save over the source's name; Undo gives the name back)
-    loadText(crlf ? out.replace(/\r?\n/g, '\r\n') : out, { name: jqBase() + '.jq.json', nameUrl: null }).then((ok) => { if (ok) { typedDoc = true; setPre(before); preRepair.after = currentText(); tell('replaced' + (before.kind === 'yaml' ? ' (as JSON: jq writes JSON)' : '') + (vals.length > 1 ? ` (its ${vals.length.toLocaleString('en-US')} outputs as one array)` : '') + ` — ${MOD}+Z puts the document back`, 8000); } }); // (numbers as jq wrote them)
+    loadText(crlf ? out.replace(/\r?\n/g, '\r\n') : out, { name: jqBase() + '.jq.json', nameUrl: null }).then((ok) => { if (ok) { typedDoc = true; setPre(before); preRepair.after = currentText(); tell('replaced' + (before.kind === 'yaml' ? ' (as JSON: jq writes JSON)' : '') + (vals.length > 1 ? ` (its ${vals.length.toLocaleString('en-US')} outputs as one array)` : '') + ` — ${UNDO} puts the document back`, 8000); } }); // (numbers as jq wrote them)
     $('tree').focus(); // (the button goes with the results it replaced)
   });
   // (the result out without replacing the document: a 20 MB result showed its
@@ -3083,6 +3085,7 @@ async function runDiff() {
   rovingRows([...box.querySelectorAll('li[role="option"]')]); listRole(box);
   // (no brackets read out; and the second document's caveat as general as its cause -- an alias or a map key was heard as ".inf … compared as null")
   announce([...box.querySelectorAll('li.sr-none')].map((li) => li === box.firstChild || !li.textContent.startsWith('(') ? li.textContent : li.textContent.slice(1, -1)).map((t) => (/^the second document holds what JSON cannot/.test(t) ? 'the second document holds what JSON cannot, compared as the converter reads it' : t)).join(' — '));
+  if (box.firstElementChild) box.firstElementChild.scrollIntoView({ block: 'nearest' }); // (seen, as Validate's: under the panel's edge on a phone on its side)
   if (diffOther !== askedOther || $('difftext').value !== askedText) markDiffStale();
 }
 function toggleGraph() {

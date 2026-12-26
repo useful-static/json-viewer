@@ -79,7 +79,7 @@ export function createTable(container, opts = {}) {
   const tall = tallScroll(body, spacer);
   // shown instead of an empty grid when the target is no array
   const note = document.createElement('p');
-  note.className = 'table-note';
+  note.className = 'table-note'; note.id = (container.id || 'table') + '-note';
   note.hidden = true;
   note.textContent = NOT_ARRAY;
   // (a document with syntax errors: its table is of the tree recovered -- said;
@@ -89,6 +89,7 @@ export function createTable(container, opts = {}) {
   // (no child of the grid to a screen reader -- a paragraph among its rows -- it describes the grid instead)
   guess.id = (container.id || 'table') + '-guess'; guess.setAttribute('aria-hidden', 'true');
   guess.textContent = 'The document has syntax errors — this table shows a guess at what was meant.';
+  const describe = () => { const ids = [guess, note].filter((p) => !p.hidden).map((p) => p.id).join(' '); if (ids) container.setAttribute('aria-describedby', ids); else container.removeAttribute('aria-describedby'); };
   container.append(guess, head, note, body); // (above the body, which takes the pane's height)
   // (a table to a screen reader: its header a row of column headers, each row
   // and cell placed by its index -- only the rows and columns in view are drawn)
@@ -276,7 +277,7 @@ export function createTable(container, opts = {}) {
       // (an empty array: said -- an empty grid of one "value" column was all)
       const empty = from === 0 && res.total === 0 && columns.length > 0;
       note.textContent = empty ? 'An empty array — no rows.' : NOT_ARRAY;
-      note.hidden = columns.length > 0 && !empty;
+      note.hidden = columns.length > 0 && !empty; describe(); // (heard with the region's name: "Document table" alone was)
       if (empty) { columns = []; shownCols = 0; }
       container.setAttribute('role', note.hidden ? 'grid' : 'region'); // (the note is a paragraph: no child of a table)
       head.setAttribute('role', note.hidden ? 'row' : 'none'); body.setAttribute('role', note.hidden ? 'rowgroup' : 'none'); // (nor rows in a region)
@@ -377,7 +378,7 @@ export function createTable(container, opts = {}) {
     get target() { return parts; }, // (the array shown: an edit's refresh and the CSV keep to it)
     setGuess(on) {
       guess.hidden = !on;
-      if (on) container.setAttribute('aria-describedby', guess.id); else container.removeAttribute('aria-describedby');
+      describe();
       guess.textContent = on === 'values' ? 'The YAML has values JSON cannot hold — this table shows them as converted (a value JSON has no form for is null, a repeated key its last).' : 'The document has syntax errors — this table shows a guess at what was meant.';
     },
     // (col: the selected member's column -- a cell picked, Graph, then Table put the cursor on the first)
@@ -385,7 +386,7 @@ export function createTable(container, opts = {}) {
       if (alt && col != null && total > 0 && JSON.stringify(p) === JSON.stringify(parts) && columns.length && columns.indexOf(col) < 0) { this.setTarget(alt.arr, alt.row, alt.col); return; } // (shown already, its rows not by position: the row's own array)
       if (total > 0 && JSON.stringify(p) === JSON.stringify(parts)) { selRow = row; if (row >= 0) { showRow(row); const i = col != null ? columns.indexOf(col) : -1; if (cur.r !== row || i >= 0) cur = { r: row, c: i >= 0 ? i : Math.max(0, cur.c) }; if (i >= 0) showCol(i); } render(); return; }
       selRow = row; pendingRow = row; pendingCol = col; fallback = alt; cur = { r: row, c: 0 };
-      generation++; parts = p; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; colW = null; note.hidden = true; container.setAttribute('role', 'grid');
+      generation++; parts = p; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; colW = null; note.hidden = true; describe(); container.setAttribute('role', 'grid');
       head.replaceChildren(); layer.replaceChildren(); tall.size(0); spacer.style.width = '1px'; layer.style.minWidth = '';
       tall.reset(); body.scrollLeft = 0; head.scrollLeft = 0;
       fetchWindow(0);
@@ -403,6 +404,6 @@ export function createTable(container, opts = {}) {
       // (sized again: an edit's narrower values kept the old text's widths, 320 px for "b")
       fetchWindow(Math.floor(tall.top() / ROW_H / WINDOW) * WINDOW);
     },
-    clear() { guess.hidden = true; container.removeAttribute('aria-describedby'); cur = { r: -1, c: 0 }; generation++; parts = []; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; colW = null; note.hidden = true; container.setAttribute('role', 'grid'); head.replaceChildren(); layer.replaceChildren(); tall.size(0); },
+    clear() { guess.hidden = true; cur = { r: -1, c: 0 }; generation++; parts = []; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; colW = null; note.hidden = true; describe(); container.setAttribute('role', 'grid'); head.replaceChildren(); layer.replaceChildren(); tall.size(0); },
   });
 }
