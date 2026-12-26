@@ -520,10 +520,16 @@ export async function createEditor(container, opts = {}) {
     // The pending edits as { base, len, changes: [[from, to, insert], ...] }
     // (positions in the base text, ascending; base/len are the lengths before
     // and after), or null when there are none. Clears them.
-    takeChanges() {
+    // (the changes not taken yet, left where they are)
+    changesNow() {
       if (!pending || filling) return null;
       const changes = [];
       pending.iterChanges((fromA, toA, _fromB, _toB, ins) => { changes.push([fromA, toA, ins.toString()]); });
+      return changes;
+    },
+    takeChanges() {
+      const changes = this.changesNow();
+      if (!changes) return null;
       const out = { base: pending.length, len: pending.newLength, changes };
       pending = null;
       return out;

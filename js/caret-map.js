@@ -133,3 +133,20 @@ function openerOf(s, from, to, comments = false) {
   }
   return -1;
 }
+
+// Where a value's range is after changes ([from, to, inserted], in order, by the text before them). Text put in right
+// beside it is its own when it runs on from it ("12" before 3 is 123), not when a comma, a colon, a bracket or a space
+// parts them. Deleted with what is round it: a caret where it was.
+const PARTS = /[\s,:[\]{}]/;
+export function placeAfter(changes, start, end) {
+  let ds = 0, de = 0;
+  for (const [from, to, ins] of changes) {
+    const d = ins.length - (to - from);
+    if (to <= start) { de += d; ds += to === start && ins && !PARTS.test(ins[ins.length - 1]) ? d - ins.length : d; }
+    else if (from < start) { ds += from - start; de += to >= end ? from - end : d; if (to >= end) return [start + ds, start + ds]; }
+    else if (to <= end && from < end) de += d;
+    else if (from < end) de += from - end;
+    else { if (from === end && ins && !PARTS.test(ins[0])) de += ins.length; break; }
+  }
+  return [start + ds, Math.max(start + ds, end + de)];
+}

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mapCaret, mapRepaired, mapRepairedRange, insideEscape } from '../js/caret-map.js';
+import { mapCaret, mapRepaired, mapRepairedRange, insideEscape, placeAfter } from '../js/caret-map.js';
 
 const go = (a, b) => { const at = a.indexOf('|'), i = mapCaret(a.replace('|', ''), b, at); return i === null ? null : b.slice(0, i) + '|' + b.slice(i); };
 
@@ -78,4 +78,21 @@ test('insideEscape, and a caret just after an escaped space', () => {
   for (const [a, b, n] of [['"x\\', 'u000a"', 1], ['"x\\u00', '1B"', 4], ['"x\\n', '"', 0], ['"x\\\\', 'n"', 0], ['"x\\\\\\', 'n"', 1], ['ab', 'c', 0], ['"\\u000a', 'x', 0]]) assert.equal(insideEscape(a, b), n, a);
   assert.equal(go('["\\u0020|"]', '[" "]'), '[" |"]');
   assert.equal(go('["a \\u0020|b"]', '["a  b"]'), '["a  |b"]');
+});
+
+test('a value\'s place after changes typed since it was read', () => {
+  const T = '{"a": 1, "b": 345, "c": 6}', s = T.indexOf('345'), e = s + 3;
+  const after = (...ch) => { let o = '', i = 0; for (const [f, t, x] of ch) { o += T.slice(i, f) + x; i = t; } o += T.slice(i); const [a, b] = placeAfter(ch, s, e); return o.slice(a, b); };
+  assert.equal(after(), '345');
+  assert.equal(after([1, 1, '"n": 5, ']), '345');
+  assert.equal(after([1, 9, '']), '345');
+  assert.equal(after([6, 7, '100'], [s + 1, s + 2, '99'], [e + 7, e + 8, '']), '3995');
+  assert.equal(after([s, s, '12']), '12345');
+  assert.equal(after([s, s, '7, ']), '345');
+  assert.equal(after([e, e, '6']), '3456');
+  assert.equal(after([e, e, ', "d": 1']), '345');
+  assert.equal(after([s, e, '9']), '9');
+  assert.equal(after([s, e, '']), '');
+  assert.equal(after([s - 5, e + 2, '']), '');
+  assert.equal(after([e, e + 8, '']), '345');
 });

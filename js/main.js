@@ -3,6 +3,7 @@
 // file, URL, share fragment), drives the worker, and keeps code, tree, search
 // and lint in sync. Nothing is uploaded; inputs are capped.
 import { parsePath, formatPath, jsonPath, partsKey } from './path.js';
+import { placeAfter } from './caret-map.js';
 import { shownText, jsonShown } from './fuzzy.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP, secretHints } from './share.js';
 import { afterComments, MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_VALUE_ERR, tooLarge, firstProblems, cutText, repairNote, usesEnv } from './limits.js';
@@ -622,13 +623,14 @@ function selectNode(parts, desc) {
   // load, which the next keystroke replaced), and no highlight in the view
   const mark = (d) => { if (code.selectAndScroll) code.selectAndScroll(d.start, d.end, !tap); else { code.selectRange(d.start, d.end); code.scrollToOffset(d.start); } };
   // (edits not read yet: desc is a place in the text before them -- a row clicked within 300 ms of an Undo selected other
-  // text, for the next key to replace. They are sent now, and the node marked where it is then, unless a key or a choice came since)
-  if (desc && parts.length && code.isEditor && (code.hasChanges() || flushing)) {
-    const gen = loadGen, p0 = picks, m0 = caretMoves, e0 = searchEdit;
-    flushEdits().then(() => followP).then(() => query.locate(state.selectedParts)).then((loc) => {
-      if (loc && gen === loadGen && p0 === picks && m0 === caretMoves && e0 === searchEdit && code.isEditor && !code.isFilling() && !code.hasChanges()) { state.selectedDesc = loc.desc; mark(loc.desc); }
-    }).catch(() => {});
-  } else if (desc && parts.length) mark(desc);
+  // text, for the next key to replace. Its place after them, at once: marked when the edit was in, 0.3 s later, the caret's
+  // node had taken the bar and the tree back, and a scroll made since was undone. selectedDesc stays the old text's, as copyNode and the edit's own follow read it)
+  if (desc && parts.length) {
+    let at = [desc.start, desc.end];
+    if (code.isEditor && !code.isFilling()) for (const c of [flushing && sentNow, code.changesNow()]) if (c) at = placeAfter(c, at[0], at[1]);
+    mark({ start: at[0], end: at[1] });
+    if (at[0] === at[1] && desc.start !== desc.end) onCaret(); // (deleted by them: its path is another's then -- the caret's node, once they are read)
+  }
   else if (desc) { if (code.clearSelection) code.clearSelection(); else code.selectRange(desc.start, desc.start); }
   // (past the part of a long line shown: said where -- line 1 was marked, the node 19 MB along it, unsaid)
   // (once a line, not at each key: ten arrow moves were ten messages, each read out)
