@@ -16,6 +16,7 @@
 // repeated key). Pure.
 
 const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+const DATEISH = /^(?:\d{4}-\d{1,2}-\d{1,2}(?:[T ]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?|\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/;
 
 // a file name's table kind: TAB for .tsv/.tab, | for .psv, true (sniff it: a
 // .csv is often ;-separated) for .csv, null for none
@@ -206,7 +207,8 @@ export function csvToJson(text, delim, pipe = false, max = Infinity) {
         if (k !== f.v) renamed++;
         taken.add(k); return JSON.stringify(k);
       });
-      numHeader = row.every((f) => !f.q && NUMBER.test(f.v));
+      // (or dates and times among them -- "2024-01-01,3": a data row read as the header, unsaid; a cell with a letter is a name)
+      numHeader = row.every((f) => !f.q && (NUMBER.test(f.v) || DATEISH.test(f.v))) && row.some((f) => NUMBER.test(f.v) || DATEISH.test(f.v));
       oneCol = row.length === 1; // (by the header: a wider row later -- "Smith, John" -- named a column, and the blanks after it were skipped, those before it cells)
       for (let i = row.length - 1; i >= 0; i--) if (row[i].v !== '' || row[i].q) { named = i + 1; break; }
       return true;

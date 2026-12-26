@@ -204,3 +204,9 @@ test('looksLikeCsvLoosely: "Race 1 10:00:00" is no month and day; a " | " after 
   assert.equal(looksLikeCsvLoosely('12:00:00 | INFO | started, pid 4\n1,2\n3,4,5'), false);
   assert.equal(looksLikeCsvLoosely('Dez. 25 12:00:00 host a, b\n1,2\n3,4,5'), false);
 });
+
+test('csvToJson: a first row of numbers and dates is said as read for the header; one with a name is not', () => {
+  assert.equal(csvToJson('2024-01-01,3\n2024-01-02,4\n', ',').numHeader, true);
+  assert.equal(csvToJson('12:00:00,3\n12:00:01,4\n', ',').numHeader, true);
+  assert.equal(csvToJson('date,3\n2024-01-02,4\n', ',').numHeader, false);
+});
