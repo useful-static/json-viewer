@@ -2576,7 +2576,7 @@ function queryHiddenLi(q) {
 async function runJsonPath() {
   const box = $('transformresults'); box.replaceChildren();
   box.setAttribute('role', 'listbox'); box.setAttribute('aria-label', 'JSONPath results'); // (matches are options)
-  const expr = $('jpathinput').value.trim();
+  const typed = $('jpathinput').value, expr = typed.trim(); // (the query as typed to the parser: its places counted in the box, as the note's)
   const my = ++transformSeq; // (a later run's results only: two quick runs appended both lists)
   if (jqStop) jqStop();
   if (!expr) return;
@@ -2586,12 +2586,12 @@ async function runJsonPath() {
   // (a broken document's tree is a guess: "$.b = null" was invented, a comment read as a key -- refused, as Diff does)
   if (state.hasError && !yamlValuesOnly()) { box.append(errLi(queryGuess())); return; } /* (the alert says it: announced too, twice) */ // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
   const gen = loadGen; // (another document since -- New, a paste -- its answer dropped)
-  let r; try { r = await work('querying…', 'jsonpath', { expr }); } catch (err) { if (my === transformSeq && gen === loadGen) { const li = errLi(err.message); box.append(li); markInvalid($('jpathinput'), li); const h = queryHiddenLi($('jpathinput').value); if (h) box.append(h); } return; } /* (an error at an unseen character: named too) */
+  let r; try { r = await work('querying…', 'jsonpath', { expr: typed }); } catch (err) { if (my === transformSeq && gen === loadGen) { const li = errLi(err.message); box.append(li); markInvalid($('jpathinput'), li); const h = queryHiddenLi(typed); if (h) box.append(h); } return; } /* (an error at an unseen character: named too) */
   if (my !== transformSeq || gen !== loadGen) return;
   box.replaceChildren();
   box.append(fineLi(r.more ? `more than ${r.total.toLocaleString('en-US')} matches (the first ${Math.min(200, r.total)} shown)` : `${r.total.toLocaleString('en-US')} match${r.total === 1 ? '' : 'es'}${r.total > 200 ? ' (the first 200 shown)' : ''}`));
   announce(box.lastChild.textContent);
-  { const h = queryHiddenLi($('jpathinput').value); if (h) box.append(h); }
+  { const h = queryHiddenLi(typed); if (h) box.append(h); } // (the query that ran: the box may hold another by now)
   if (state.hasError) box.append(fineLi(YAML_GUESS));
   // (as jq's result says it: {"a":1,"a":2} $.a gave the 2 alone, unsaid)
   if ((state.errors || []).some((e) => /^duplicate key/.test(e.message))) box.append(fineLi('the document repeats keys — a name selects the last member of its key'));
@@ -2638,7 +2638,7 @@ async function runJq(retried = null) {
   if (jqStop) jqStop(); // (a new run replaces one still going)
   ++transformSeq; // (a JSONPath query still answering: its list not put under this)
   const box = $('transformresults'); box.replaceChildren();
-  const filter = retried ?? $('jqinput').value.trim(); // (a retry: the filter that failed, not what the box holds since)
+  const typed = retried ?? $('jqinput').value, filter = typed.trim(); // (a retry: the filter that failed, not what the box holds since; typed: the note's places in the box)
   if (!filter) return;
   if (!state.rootDesc && !loading) { box.append(fineLi('open a document first — jq reads the document shown')); announce(box.lastChild.textContent); return; } // (Enter did nothing, unsaid)
   // (a document still opening: run once it is open, as JSONPath waits -- "run it again" was cleared by the load 250 ms later, unheard)
@@ -2689,7 +2689,7 @@ async function runJq(retried = null) {
   // earlier run may have left it broken -- run once more, afresh)
   if (r.crashed && !aborted) {
     end();
-    if (retried == null && w.runs > 1 && !r.stopped) return runJq(filter);
+    if (retried == null && w.runs > 1 && !r.stopped) return runJq(typed);
     r.error = 'jq failed inside its engine — too deep for it: a document or a value nested past about 40 levels, a filter nested or chained very long, or a filter that calls itself too deeply';
   }
   else if (r.crashed) end();
@@ -2704,7 +2704,7 @@ async function runJq(retried = null) {
     // the run did not finish)
     if (r.out) { const pre = jqPre(); pre.textContent = jsonShown(r.out.length > JQ_SHOWN ? cutText(r.out, JQ_SHOWN) + '\n…' : r.out); box.append(pre.parentNode); } // (escaped as a full result is: a raw U+202E turned them around)
     jqStderr(box, r); // (the run's debug output up to its error too)
-    { const li = errLi('jq: ' + r.error); box.append(li); markInvalid($('jqinput'), li); const h = queryHiddenLi(filter); if (h) box.append(h); }
+    { const li = errLi('jq: ' + r.error); box.append(li); markInvalid($('jqinput'), li); const h = queryHiddenLi(typed); if (h) box.append(h); }
     if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { const li = fineLi('the document changed since — run it again'); li.classList.add('stale'); box.append(li); } // (an error of the text before too)
     // (said: the last run's "jq result" stood for a screen reader)
     announce(''); // (the alert says it -- said twice, with this; the last result's words cleared)
@@ -2718,7 +2718,7 @@ async function runJq(retried = null) {
   if (!text.trim()) { box.append(fineLi('jq: no output')); announce('jq: no output'); return; } // (`empty`, `select(false)`)
   // (env, $ENV, input_filename: the engine's own stand-ins -- USER web_user, HOME /home/web_user -- read as real, unsaid)
   // (the builtins only: strings and comments out, and not a key -- .env, {env: 1}, "env" were said)
-  { const h = queryHiddenLi(filter); if (h) box.append(h); }
+  { const h = queryHiddenLi(typed); if (h) box.append(h); }
   if (usesEnv(filter)) box.append(fineLi('env, $ENV and input_filename are stand-ins here: the page has no environment and no file name'));
   // (a repeated key: jq's input has its last member only -- a result of the whole document, copied or downloaded, lost the others unsaid, as Export YAML and CSV say it)
   if ((state.errors || []).some((e) => /^duplicate key/.test(e.message))) box.append(fineLi('the document repeats keys — jq reads each key’s last member; the earlier ones are not in its input'));

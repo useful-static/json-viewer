@@ -1,10 +1,33 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { csvToJson, readRows, sniffDelimiter, looksLikeCsv, csvDelimiterOfName } from '../js/csv-import.js';
+import { csvToJson, readRows, sniffDelimiter, looksLikeCsv, looksLikeCsvLoosely, csvDelimiterOfName } from '../js/csv-import.js';
 import { toCSV } from '../js/csv.js';
 import { parse } from '../js/json-parse.js';
 
 const rowsOf = (text, d = ',') => readRows(text, d).map((r) => r.map((f) => f.v));
+
+test('csvToJson: a blank line in a one-column table is its empty cell, in a wider one skipped and said', () => {
+  let r = csvToJson('a\n1\n\n2\n\n');
+  assert.deepEqual(JSON.parse(r.text), [{ a: 1 }, { a: null }, { a: 2 }]); assert.equal(r.blankRows, 1);
+  r = csvToJson('name\nSmith, John\n\nAnn\n'); // (one column by its header, a wider row before the blank)
+  assert.equal(r.blankRows, 1); assert.equal(r.rows, 3);
+  r = csvToJson('a,b\n1,2\n\n3,4\n');
+  assert.equal(r.rows, 2); assert.equal(r.blankSkipped, 1);
+  r = csvToJson('a\n"x\n\ny"\n'); assert.equal(r.rows, 1); assert.equal(r.blankRows, 0); // (in a quoted cell: its text)
+  assert.throws(() => csvToJson('sep=;\na;b\n1;"x\n'), /line 3/);
+});
+
+test('sniffDelimiter: as many tabs as commas -- a spreadsheet paste -- tabs, said a guess', () => {
+  const r = csvToJson('Name\tLast, First\nx\ty, z\n');
+  assert.equal(r.delim, '\t'); assert.equal(r.guessed, ',\t');
+  assert.deepEqual(JSON.parse(r.text), [{ Name: 'x', 'Last, First': 'y, z' }]);
+  assert.equal(csvToJson('a;b,c\n1;2,5\n').guessed, ',;');
+});
+
+test('looksLikeCsvLoosely: an uneven table pasted, not code, logs or prose', () => {
+  for (const t of ['a,b,c\n1,2\n3,4,5', 'name, city\nJohn, "New York, NY"', 'a,b\n1,"x']) assert.equal(looksLikeCsvLoosely(t), true, t);
+  for (const t of ['const a = [1, 2, 3];\nfoo(a, b);\nbar(c, "d");', '2024-01-01 12:00:00,123 INFO started, pid 42\n2024-01-01 12:00:01,456 WARN slow, 3s', 'Hello there, friend.\nThis is prose.', '{"a":1,}', '[1,2,']) assert.equal(looksLikeCsvLoosely(t), false, t);
+});
 
 test('readRows: RFC 4180 fields, any line ending, blank rows skipped', () => {
   assert.deepEqual(rowsOf('a,b\r\n1,2\n\n3,4\r5,6'), [['a', 'b'], ['1', '2'], ['3', '4'], ['5', '6']]);

@@ -262,15 +262,18 @@ export function readShareFragment(hash) {
 const STRONG_KEY = /pass(?:word|wd)|secret|api[-_]?key|access[-_]?key|private[-_]?key|credential/i;
 const TOKEN_KEY = /token|authorization|(?:^|[_.-])auth(?:[_.-]?(?:token|key))?(?:$|[_.-])|auth(?:Token|Key)\b|^o?auth$/i;
 const AUTH_CAMEL = /[a-z0-9]Auth(?:$|[A-Z_.-])|^auth(?:Header|Secret)$/; // (basicAuth, proxyAuth, bearerAuth; not authDomain)
-const NOT_SECRET_KEY = /tokeni[sz]|tokens?[_-]?(?:count|type|limit|usage)|max[_-]?tokens|^(?:is|has|needs?|requires?|use|skip|no|with|enable|disable)[_-]?auth/i;
-const PAGE_TOKEN = /(?:^|[_-])[Pp]age[_-]?[Tt]oken|[a-z]Page[_-]?Token|(?:^|_)PAGE_TOKEN/; // (a page's token, not homepage_token's)
+const NOT_SECRET_KEY = /tokeni[sz]|tokens?[_-]?(?:count|type|limit|usage|ids?)|max[_-]?(?:new[_-]?)?tokens|^(?:is|has|needs?|requires?|use|skip|no|with|enable|disable)[_-]?auth/i;
+// (a page's token in any case -- nextpagetoken, NextPageToken -- not homepage_token's; and the cursors named for paging)
+const PAGE_TOKEN = /(?:^|[_.-]|next|prev(?:ious)?|last|first|cur(?:rent)?)page[_-]?token|^(?:next|prev(?:ious)?|continuation|pagination|cursor)[_-]?token$/i; // (a page's token, not homepage_token's)
 const secretKey = (k) => STRONG_KEY.test(k) || ((TOKEN_KEY.test(k) || AUTH_CAMEL.test(k)) && !NOT_SECRET_KEY.test(k) && !PAGE_TOKEN.test(k));
 // (a JWT: found at ".eyJ", where its payload starts, then checked out from there -- "\beyJ" left
 // "xeyJ…", "%3DeyJ…", a "\neyJ…" in a JSON string unsaid; a pattern from every "eyJ" took 10 s on
 // 10 MB of them. Header and payload each read as the start of a JSON object -- {"key": --
 // "hockeyJersey12345.eyJunkFood12345.v2" was one; a short or unsigned one is one too)
 const W = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 45;
-const jsonStart = (seg) => { try { const s = seg.slice(0, 64).replace(/-/g, '+').replace(/_/g, '/'); const d = atob(s.slice(0, s.length - (s.length % 4))); return /^\{\s*"[^"]{1,40}"\s*:/.test(d); } catch { return false; } };
+// (its first key read whole, up to 180 characters: ASP.NET's "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name" is 60 --
+// a 40-character cut missed the token; no control byte in it -- "név" is UTF-8's bytes -- as a decoded word's seldom has none)
+const jsonStart = (seg) => { try { const s = seg.slice(0, 256).replace(/-/g, '+').replace(/_/g, '/'); const d = atob(s.slice(0, s.length - (s.length % 4))); return /^\{\s*"[\x20\x21\x23-\x7e\x80-\xff]{1,180}"\s*:/.test(d); } catch { return false; } };
 function hasJwt(t) {
   for (let i = t.indexOf('.eyJ'); i >= 0; i = t.indexOf('.eyJ', i + 1)) {
     let s = i; while (s > 0 && i - s < 1024 && W(t.charCodeAt(s - 1))) s--;

@@ -84,13 +84,14 @@ function parse(expr) {
   if (s[0] === '@') throw new Syntax('JSONPath: a query starts with $ — @ is the current node, inside a filter [?…] only');
   if (s[0] !== '$' && s[0] !== '.' && s[0] !== '[' && s[0] !== '*' && !nameFirst(s[0])) throw new Syntax(`JSONPath: a query starts with $ (or a name, as $.name) — not ${JSON.stringify(s[0])}`);
   if (s[0] !== '$') { const pre = '$' + (s[0] === '.' || s[0] === '[' ? '' : '.'); off -= pre.length; s = pre + s; } // (lenient: "a.b", ".a")
-  const p = { s, i: 1, off };
+  const p = { s, i: 1, off, raw };
   const segs = segments(p);
   ws(p);
   if (p.i < s.length) fail(p, 'unexpected ' + JSON.stringify(s[p.i]));
   return { segs };
 }
-function fail(p, msg) { throw new Syntax(`JSONPath: ${msg} at character ${Math.max(1, p.i + 1 + (p.off || 0))}`); }
+// (by character as typed: an emoji before it counted 2 -- "at character 8" over the note's "at 7")
+function fail(p, msg) { const k = p.i + (p.off || 0); throw new Syntax(`JSONPath: ${msg} at character ${k <= 0 ? 1 : p.raw ? [...p.raw.slice(0, k)].length + 1 : k + 1}`); }
 function ws(p) { while (p.i < p.s.length && ' \t\n\r'.includes(p.s[p.i])) p.i++; }
 
 function segments(p) {

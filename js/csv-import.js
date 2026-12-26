@@ -175,7 +175,7 @@ export function csvToJson(text, delim, pipe = false, max = Infinity) {
   if (sep) { text = text.slice(sep[0].length); if (delim === undefined) delim = sep[1]; }
   let guessed = false;
   if (delim === undefined) { delim = sniffDelimiter(text, pipe); guessed = sniffTie; }
-  let keys = null, rows = 0, renamed = 0, extraCols = 0, shortRows = 0, numHeader = false, named = 0, blankRows = 0, blankSkipped = 0; // (named: up to the header's last named column -- "a,b," a trailing comma: rows of 2 are not short) // (short rows: keys left out, said; a header of numbers only: likely data, said)
+  let keys = null, oneCol = false, rows = 0, renamed = 0, extraCols = 0, shortRows = 0, numHeader = false, named = 0, blankRows = 0, blankSkipped = 0; // (named: up to the header's last named column -- "a,b," a trailing comma: rows of 2 are not short) // (short rows: keys left out, said; a header of numbers only: likely data, said)
   jsonCells = 0;
   const out = [];
   let size = 0, over = false;
@@ -207,6 +207,7 @@ export function csvToJson(text, delim, pipe = false, max = Infinity) {
         taken.add(k); return JSON.stringify(k);
       });
       numHeader = row.every((f) => !f.q && NUMBER.test(f.v));
+      oneCol = row.length === 1; // (by the header: a wider row later -- "Smith, John" -- named a column, and the blanks after it were skipped, those before it cells)
       for (let i = row.length - 1; i >= 0; i--) if (row[i].v !== '' || row[i].q) { named = i + 1; break; }
       return true;
     }
@@ -217,7 +218,7 @@ export function csvToJson(text, delim, pipe = false, max = Infinity) {
     // (a blank line in a one-column table is its empty cell -- Excel writes it so: "a\n1\n\n2" was
     // 2 rows, the empty one gone unsaid; in a wider one it is no row, said)
     if (!keys) return true;
-    if (keys.length === 1) { blankRows++; emit([{ v: '', q: false }]); return !over; }
+    if (oneCol) { blankRows++; emit([{ v: '', q: false }]); return !over; }
     blankSkipped++; return true;
   });
   }
@@ -260,6 +261,10 @@ export function looksTabular(text) {
 export function looksLikeCsvLoosely(text) {
   const s = text.replace(/^\ufeff/, '').trimStart();
   if (!s || s[0] === '"' || startsAsJson(s) || looksLikeCsv(text)) return false;
+  // (its first line a header: no code's brackets or =, no date or number first -- "const a = [1, 2];" and a log's
+  // "2024-01-01 12:00:00,123 INFO …" were said tables)
+  const head = s.slice(0, Math.min(4096, (s.search(/[\r\n]/) + 1 || s.length + 1) - 1));
+  if (/[()[\]{}=<>]|;\s*$/.test(head) || /^[\d+-]/.test(head)) return false;
   const delim = sniffDelimiter(s, false);
   let rows; try { rows = readRows(s, delim, 20); } catch { return /^[^\n,;\t]*[,;\t]/.test(s); } // (a quote never closed, after a header with a delimiter)
   if (rows.length < 2 || rows[0].length < 2) return false;

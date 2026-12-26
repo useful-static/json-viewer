@@ -142,6 +142,9 @@ test('secretHints: shapes and token-like values named; names alone, labels and s
   for (const t of ['"jwt_eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc"', '"%3DeyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc"', 'x eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0.']) assert.deepEqual(secretHints(t), ['a JWT'], t);
   for (const t of ['hockeyJersey12345.eyJunkFood12345.v2', 'song.heyJude_remastered.eyJudeLyricsText.txt', 'version.eyJ1']) assert.deepEqual(secretHints(t), [], t);
   for (const k of ['basicAuth', 'oauth', 'homepage_token', 'tokenizer_secret']) assert.equal(secretHints(JSON.stringify({ [k]: 'Zx9kQ2mP8vL4nR7tAb' })).length, 1, k);
-  for (const k of ['authDomain', 'prevPageToken', 'page_token', 'tokenizer_config', 'isAuth', 'max_tokens']) assert.deepEqual(secretHints(JSON.stringify({ [k]: 'Zx9kQ2mP8vL4nR7tAb' })), [], k);
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  assert.deepEqual(secretHints(b64({ alg: 'HS256' }) + '.' + b64({ 'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name': 'bob' }) + '.sig'), ['a JWT']);
+  assert.deepEqual(secretHints(b64({ alg: 'HS256' }) + '.' + b64({ 'név': 'Ödön' }) + '.sig'), ['a JWT']);
+  for (const k of ['authDomain', 'prevPageToken', 'nextpagetoken', 'nextToken', 'page_token', 'tokenizer_config', 'isAuth', 'max_tokens', 'max_new_tokens', 'token_ids']) assert.deepEqual(secretHints(JSON.stringify({ [k]: 'Zx9kQ2mP8vL4nR7tAb' })), [], k);
   const t0 = Date.now(); secretHints('a: |\n  ' + '-'.repeat(200000) + 'x\n'); secretHints(('eyJ'.repeat(341) + '.eyJhIjoxfQ').repeat(2000)); assert.ok(Date.now() - t0 < 1000);
   });
