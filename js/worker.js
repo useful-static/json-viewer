@@ -21,7 +21,7 @@ import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
 import { loadYaml, yamlDocument, yamlEdit, yamlSplit, yamlLocate, pieceJob, runPieceJob, yamlJoin, formatYamlConverted, jsonToYaml, isYamlName, looksLikeYaml, sniffYaml } from './yaml.js';
-import { csvToJson, looksLikeCsv, startsAsJson } from './csv-import.js';
+import { csvToJson, looksLikeCsv, startsAsJson, csvDelimiterOfName } from './csv-import.js';
 import { valueEnd } from './jsonl-lines.js';
 import { PIECES_MIN } from './yaml-helpers.js';
 import { loadLib } from './lib-load.js';
@@ -1134,7 +1134,7 @@ const handle = async (e) => {
       if (otherText.length > MAX_TEXT) { send({ id, error: tooLarge(otherText.length) }); return; }
       const otherName = e.data.otherFile ? e.data.otherFile.name.replace(/\.gz$/i, '') : '';
       // (a file by its name, and one whose name says nothing by its text, as opening it reads it: y.txt of YAML against itself was "a problem")
-      if (e.data.otherFile ? isYamlName(otherName) || (!/\.(json|jsonc|json5|geojson|jsonl|ndjson|csv|tsv)$/i.test(otherName) && sniffYaml(otherText)) : sniffYaml(otherText)) { // (sniffYaml, as opening asks: a table with a "disk: low" cell, a JSON text sequence were YAML here only)
+      if (e.data.otherFile ? isYamlName(otherName) || (!/\.(json|jsonc|json5|geojson|jsonl|ndjson)$/i.test(otherName) && !csvDelimiterOfName(otherName) && sniffYaml(otherText)) : sniffYaml(otherText)) { // (sniffYaml, as opening asks: a table with a "disk: low" cell, a JSON text sequence were YAML here only)
         otherText = otherText.replace(/^(\ufeff?)\u001e+\ufeff?/, '$1');
         const y = yamlDocument(await loadYaml(), otherText, MAX_TEXT);
         // (its documents as one array, said -- as opening such a file says: "~ $: {3} → [2]" read as a changed type)
@@ -1144,9 +1144,9 @@ const handle = async (e) => {
         // itself said "1 change ~ $: [2] → {1}")
         const oname = otherName; // (a .csv as CSV, as opening it reads it, whatever it holds)
         // (a file named JSON read as JSON, and a .csv of JSON as JSON Lines, as opening it does: a .json of "a,b" lines was compared as CSV, one opened shows its problems)
-        const jsonName = /\.(json|geojson|jsonc|json5)$/i.test(oname), csvName = /\.(csv|tsv)$/i.test(oname) && !(startsAsJson(otherText) && jsonish(otherText));
+        const jsonName = /\.(json|geojson|jsonc|json5)$/i.test(oname), csvName = csvDelimiterOfName(oname) !== null && !(startsAsJson(otherText) && jsonish(otherText));
         // (jsonlHint, csvPipe: a .jsonl of one line, a .csv of a|b, as opening them)
-        const conv = await convertIn({ jsonl: !jsonName, jsonlHint: /\.(jsonl|ndjson)$/i.test(oname) || /ndjson|jsonl|json-seq/.test((e.data.otherFile && e.data.otherFile.type) || ''), csvPipe: csvName, csv: jsonName ? false : csvName ? (/\.tsv$/i.test(oname) ? '\t' : true) : !/\.(csv|tsv)$/i.test(oname) && !startsAsJson(otherText) && looksLikeCsv(otherText) }, otherText);
+        const conv = await convertIn({ jsonl: !jsonName, jsonlHint: /\.(jsonl|ndjson)$/i.test(oname) || /ndjson|jsonl|json-seq/.test((e.data.otherFile && e.data.otherFile.type) || ''), csvPipe: csvName, csv: jsonName ? false : csvName ? csvDelimiterOfName(oname) : csvDelimiterOfName(oname) === null && !startsAsJson(otherText) && looksLikeCsv(otherText) }, otherText);
         const ot = conv ? conv.text : otherText; if (conv && conv.from) otherAs = conv.from.kind;
         try { const oc = parseFast(ot); otherPlain = plainC(oc, 0, true); if (oc.dups && oc.dups.length) otherDup = oc.dups[0][1]; }
         catch (err) {

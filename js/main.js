@@ -2451,7 +2451,7 @@ async function doCSV() {
   // (what reads back otherwise, opened again: said with the rest)
   const back = [];
   if (r.shared) back.push(`${r.shared.toLocaleString('en-US')} item${r.shared === 1 ? '' : 's'} that ${r.shared === 1 ? 'is' : 'are'} no object written in the "value" column the objects have of their own — read back, ${r.shared === 1 ? 'it is' : 'they are'} objects with that key`);
-  if (r.missing) back.push(`${r.missing.toLocaleString('en-US')} empty cell${r.missing === 1 ? '' : 's'} where a row has no such key, read back as null`);
+  if (r.missing) back.push(`${r.missing.toLocaleString('en-US')} empty cell${r.missing === 1 ? '' : 's'} where a row has no value for the column, read back as null`);
   if (r.jsonText) back.push(`${r.jsonText.toLocaleString('en-US')} string${r.jsonText === 1 ? '' : 's'} holding JSON text, read back as that value`);
   const csvNote2 = back.length ? `${csvNote || `saved as ${csvName}`} — opened again: ${back.join('; ')}` : csvNote;
   saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', csvName, csvNote2, 8000); /* (data.csv.json: data.csv, not data.csv.csv) */ // (one message: two tells at once were said joined, "saved as x.csv — saved as x.csv — 6 cells…")

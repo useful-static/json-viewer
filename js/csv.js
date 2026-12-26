@@ -13,6 +13,7 @@
 // array reads back as that value: a nested value's cell is that text.)
 // Pure; operates on the parsed tree.
 // (compact-query csvC writes the same CSV from the compact tree.)
+import { MAYBE_JSON } from './csv-import.js';
 export function toCSV(node) {
   if (!node) return '';
   const items = node.type === 'array' ? node.children : [node];
@@ -35,8 +36,9 @@ export function arrayColumns(items) {
   return Array.from({ length: n }, (_, i) => `column ${i + 1}`);
 }
 function arrayCell(el, i) {
-  if (el.type !== 'array') return i === 0 ? valueCell(el) : '';
+  if (el.type !== 'array') { if (i) missingCount.n++; return i === 0 ? valueCell(el) : ''; }
   const c = el.children[i];
+  if (!c) missingCount.n++; // (a shorter row: read back as null, said as an object's is)
   return c ? valueCell(c) : '';
 }
 const valueCell = (n) => (n.type === 'object' || n.type === 'array' ? csvCell(nestedJSON(n)) : scalarCell(n));
@@ -94,7 +96,7 @@ export function csvHeader(k) { return k === '' ? '""' : k.charCodeAt(0) === 0xfe
 // a string's cell: quoted when, unquoted, it would read back as another value
 export function csvString(s) {
   if (s === '' || s === 'true' || s === 'false' || s === 'null' || NUMBER.test(s)) return '"' + s + '"';
-  { const c = s.charCodeAt(0); if (c === 123 || c === 91) { try { JSON.parse(s); jsonTextCount.n++; } catch { /* text */ } } } // (csv-import's test)
+  { const c = s.charCodeAt(0); if ((c === 123 || c === 91) && MAYBE_JSON.test(s)) { try { JSON.parse(s); jsonTextCount.n++; } catch { /* text */ } } } // (csv-import's test)
   return csvCell(defused(s));
 }
 // (a spreadsheet runs a cell that starts = + - @ -- or TAB or CR before

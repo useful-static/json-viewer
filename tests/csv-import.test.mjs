@@ -230,3 +230,29 @@ test('a log of "set 25", "gen 3" is no table; an N/A under a first row of dates 
   assert.equal(csvToJson('2024-01-01,3\nN/A,4\n2024-01-03,5\n', ',').numHeader, true);
   assert.equal(csvToJson('2024-01-01,2024-01-02\n-,\n3,4\n', ',').numHeader, false);
 });
+
+test('CSV: a pivot with an empty corner; lists, code and indented lines are no tables', () => {
+  for (const s of ['\tQ1\tQ2\nNorth\t1\t2\nSouth\t3\t4\n', '\ufeff\n \n\tQ1\nNorth\t1\n', ',a,b\n0,1,2\n', 'name,notes\nx,\ny,\n']) assert.equal(looksLikeCsv(s), true, JSON.stringify(s));
+  for (const s of ['1,\n2,\n3,\n', 'let a = 1;\nlet b = 2;\n', '\tone\n\ttwo\n', 'a,,\nb,,\n']) assert.equal(looksLikeCsv(s), false, JSON.stringify(s));
+});
+
+test('CSV: a long quoted text first runs out of no stack', () => {
+  const long = 'abcd'.repeat(3 << 20);
+  assert.equal(looksLikeCsv(`"${long}"`), false);
+  assert.equal(looksLikeCsv(`"${long}",b\n1,2\n`), true);
+  assert.equal(looksLikeCsv('"a""b","c"\n"1","2"\n'), true);
+});
+
+test('CSV: the delimiter the rows fit, a sep= line before all, a name with #', () => {
+  assert.deepEqual(JSON.parse(csvToJson('id;Name (last, first, middle)\n1;Smith\n').text), [{ id: 1, 'Name (last, first, middle)': 'Smith' }]);
+  assert.deepEqual(JSON.parse(csvToJson('a,b;c;d\n1,2\n').text), [{ a: 1, 'b;c;d': 2 }]);
+  assert.deepEqual(JSON.parse(csvToJson('sep=;\ra;b\r1;2\r').text), [{ a: 1, b: 2 }]);
+  assert.deepEqual(JSON.parse(csvToJson('sep=;\na;b\n1;2\n', '\t').text), [{ a: 1, b: 2 }]);
+  assert.equal(csvDelimiterOfName('Q#1.csv'), true); assert.equal(csvDelimiterOfName('Q?1.tab'), '\t');
+});
+
+test('CSV: cells that are JSON are still read so, those that only look it are text', () => {
+  const v = ['[1]', '[ ]', '{ }', '{"a": 1}', '[true]', '[-1]', '[[]]', '["x"]', '[null, 2]', '[INFO]', '[,{', '{a}', '[tru]', '[ {"a": 1} ]'];
+  const got = JSON.parse(csvToJson('a\n' + v.map((x) => '"' + x.replace(/"/g, '""') + '"').join('\n') + '\n').text).map((o) => o.a);
+  assert.deepEqual(got, v.map((x) => { try { return JSON.parse(x); } catch { return x; } }));
+});

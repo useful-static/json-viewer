@@ -3,7 +3,7 @@
 // and what JSON cannot hold is a listed error at its line.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadYaml, yamlDocument, yamlDocumentInPieces, yamlEdit, formatYaml, jsonToYaml, looksLikeYaml, isYamlName } from '../js/yaml.js';
+import { sniffYaml, loadYaml, yamlDocument, yamlDocumentInPieces, yamlEdit, formatYaml, jsonToYaml, looksLikeYaml, isYamlName } from '../js/yaml.js';
 import { parse } from '../js/json-parse.js';
 import { parseCompact, editCompact as editCompact0, settle } from '../js/json-compact.js';
 // (an edited tree may hold its offset shift -- json-compact settle; these
@@ -554,4 +554,10 @@ test('looksLikeYaml: past a head of comments at once; a list with its dashes on 
   assert.equal(looksLikeYaml('-\n  a: 1\n-\n  a: 3\n'), true);
   assert.equal(looksLikeYaml('-\n  1\n-\n  2\n'), true);
   assert.equal(looksLikeYaml('-\n-\nprose'), false);
+});
+
+test('sniffYaml: a table whose header has a colon, over rows that are no YAML', () => {
+  for (const s of ['Time: UTC,Value\n10,1\n11,2\n', 'a,b\ndisk: low,1\n']) assert.equal(sniffYaml(s), false, s);
+  for (const s of ['a: 1,2\nb: 3,4\n', 'a: x,\n  y,\n', 'k: 1, 2\n# c, d\n', 'a: 1\n']) assert.equal(sniffYaml(s), true, s);
+  assert.equal(isYamlName('Q#1.yaml'), true);
 });

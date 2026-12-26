@@ -19,10 +19,12 @@ const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 const NONE = /^(?:|n\/?a|nan|null|none|nil|unknown|tbd|[-?.]+)$/i;
 const DATEISH = /^(?:\d{4}-\d{1,2}-\d{1,2}(?:[T ]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?|\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/;
 
+// (an address without its query and hash; a file's name whole -- "Q#1.csv" was cut at its #, and no table)
+export const bareName = (name) => { const n = String(name || ''); return /^[a-z][\w+.-]*:\/\//i.test(n) ? n.replace(/[?#].*$/, '') : n; };
 // a file name's table kind: TAB for .tsv/.tab, | for .psv, true (sniff it: a
 // .csv is often ;-separated) for .csv, null for none
 export const csvDelimiterOfName = (name) => {
-  const n = String(name || '').replace(/[?#].*$/, '');
+  const n = bareName(name);
   return /\.(tsv|tab)$/i.test(n) ? '\t' : /\.psv$/i.test(n) ? '|' : /\.csv$/i.test(n) ? true : null;
 };
 
@@ -48,7 +50,15 @@ export function sniffDelimiter(text, pipe = false) {
   if (n['\t'] > 0 && n['\t'] === n[','] && n['\t'] >= n[';']) { sniffTie = ',\t'; return tabTie(text); }
   const d = n['\t'] > n[','] && n['\t'] >= n[';'] ? '\t' : n[';'] > n[','] ? ';' : ',';
   sniffTie = d === ',' && n[','] > 0 && n[','] === n[';'] ? ',;' : false; // (the two of the tie, said)
-  return sniffTie ? tieBreak(text) : d;
+  return sniffTie ? tieBreak(text) : outFit(text, d, n);
+}
+// (the one seen most in the header fits no row under it, and another fits them all: that one -- "id;Name (last, first, middle)"
+// over "1;Smith" was split at its commas)
+function outFit(text, d, n) {
+  const others = [',', ';', '\t'].filter((x) => x !== d && n[x]); if (!others.length) return d;
+  const fit = (x) => { let rows; try { rows = readRows(text, x, 51); } catch { return [0, 0]; } return [rows.length - 1, rows.slice(1).filter((r) => r.length === rows[0].length).length]; };
+  if (fit(d)[1] > 0) return d;
+  return others.find((x) => { const [k, same] = fit(x); return k > 0 && same === k; }) ?? d;
 }
 // (as many , as ; in the first row -- "name;price,eur": the one whose rows keep the first row's count, of the next 50;
 // still even, ; where a field holds a comma between digits -- 1,5 is a decimal where ; separates. Said a guess:
@@ -151,6 +161,8 @@ function lineOf(text, at) {
   return line;
 }
 
+// (a cell that may be a JSON object or array, by how it opens: "[INFO]" tried and thrown, a cell a row, took 4 times as long)
+export const MAYBE_JSON = /^(?:\[\s*(?:[[{"\-\d\]]|true|false|null)|\{\s*["}])/;
 // one cell as JSON text
 let jsonCells = 0; // (cells read as JSON: said)
 function cellJSON({ v, q }) {
@@ -160,7 +172,7 @@ function cellJSON({ v, q }) {
     if (v === 'true' || v === 'false' || v === 'null') return v;
   }
   const c = v.charCodeAt(0);
-  if (c === 123 || c === 91) { // { or [
+  if ((c === 123 || c === 91) && MAYBE_JSON.test(v)) { // { or [
     try { JSON.parse(v); jsonCells++; return v.trim(); } catch { /* text */ }
   }
   return JSON.stringify(v);
@@ -169,12 +181,12 @@ function cellJSON({ v, q }) {
 // table text -> { text: JSON text, rows, columns }
 // (Excel's first line "sep=;": the delimiter, not the header -- it was read
 // as {"sep=": "a"}, the real header a row)
-const SEP_LINE = /^\uFEFF?sep=([^\p{L}\p{N}\p{Z}\s"\u{10000}-\u{10FFFF}]|\t)\r?\n/iu; // (one code unit: an emoji split a surrogate pair; ¦ § · kept) // (a delimiter: "sep=x" over "xylophone" is a one-column table's header)
+const SEP_LINE = /^\uFEFF?sep=([^\p{L}\p{N}\p{Z}\s"\u{10000}-\u{10FFFF}]|\t)(?:\r\n?|\n)/iu; // (one code unit: an emoji split a surrogate pair; ¦ § · kept) // (a delimiter: "sep=x" over "xylophone" is a one-column table's header)
 // (max: past that many characters of JSON, stopped where it is -- a 99.5 MB
 // CSV was converted whole, 6.6 s, to be refused at 239.8 MB)
 export function csvToJson(text, delim, pipe = false, max = Infinity) {
   const sep = SEP_LINE.exec(text);
-  if (sep) { text = text.slice(sep[0].length); if (delim === undefined) delim = sep[1]; }
+  if (sep) { text = text.slice(sep[0].length); delim = sep[1]; } // (over a .tsv's tab too: the file says it itself)
   let guessed = false;
   if (delim === undefined) { delim = sniffDelimiter(text, pipe); guessed = sniffTie; }
   let keys = null, oneCol = false, rows = 0, renamed = 0, extraCols = 0, shortRows = 0, numHeader = false, dateCols = null, named = 0, blankRows = 0, blankSkipped = 0; // (named: up to the header's last named column -- "a,b," a trailing comma: rows of 2 are not short) // (short rows: keys left out, said; a header of numbers only: likely data, said)
@@ -254,14 +266,22 @@ export function startsAsJson(text) {
     else return text[i] === '{' || text[i] === '[';
   }
 }
-// rows of the same number of fields, 2 or more, at least 2 rows -- whatever
-// the first character (a .csv whose cells are bracketed: "[1],[2]\n[3],[4]")
-export function looksTabular(text) {
-  const s = text.replace(/^\ufeff/, '').trimStart();
-  if (!s) return false;
-  let rows;
-  try { rows = readRows(s, sniffDelimiter(s), 20); } catch { return false; }
-  return rows.length >= 2 && rows[0].length >= 2 && rows.every((r) => r.length === rows[0].length);
+// (a table's text from its first row on: a byte order mark, blank lines and spaces off, not a tab -- a pivot's empty corner,
+// "\tQ1\tQ2" over "North\t1\t2", was trimmed to a header one short, and no table)
+function fromFirstRow(text) {
+  let i = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  WS.lastIndex = i; WS.exec(text); const end = WS.lastIndex;
+  i = Math.max(i, text.lastIndexOf('\n', end - 1) + 1, text.lastIndexOf('\r', end - 1) + 1);
+  while (i < end && text.charCodeAt(i) !== 9) i++;
+  return text.slice(i);
+}
+// (rows alike, 2 or more of 2 fields or more, with something in two columns at least: "1,\n2,\n3," is a list with its commas,
+// "let a = 1;\nlet b = 2;" code, "\tone\n\ttwo" lines indented)
+function evenRows(rows) {
+  if (rows.length < 2 || rows[0].length < 2 || !rows.every((r) => r.length === rows[0].length)) return false;
+  let one = -1;
+  for (const r of rows) for (let i = 0; i < r.length; i++) if (r[i].v.trim() !== '' || r[i].q) { if (one < 0) one = i; else if (one !== i) return true; }
+  return false;
 }
 // (month names, short and whole, as the browser's own locale data has them -- a list by hand had "okt", not "Oktober"; not those
 // that are an English word too: "Set 1 10:00:00" is a header)
@@ -282,7 +302,7 @@ function isMonth(w) {
 // Not a table by looksLikeCsv, but like one: its rows uneven, a space before a quote, a quote never
 // closed -- for a word only, never to read it so (prose with commas would be a table)
 export function looksLikeCsvLoosely(text) {
-  const s = text.replace(/^\ufeff/, '').trimStart();
+  const s = fromFirstRow(text);
   if (!s || s[0] === '"' || startsAsJson(s) || looksLikeCsv(text)) return false;
   // (its first line a header, not code or a log line: an = or a { outside its quoted cells, a call -- word( --, a ; at its
   // end, or a date and a time first -- "const a = [1, 2];" and "2024-01-01 12:00:00,123 INFO …" were said tables;
@@ -305,16 +325,20 @@ export function looksLikeCsvLoosely(text) {
   if (/[,;\t] +"/.test(s.slice(0, 4096)) && rows.every((r) => r.length >= 2)) return true; // (John, "New York, NY": a space before its quote)
   return rows.slice(1).filter((r) => r.length === rows[0].length).length * 2 >= rows.length - 1 && rows.filter((r) => r.length >= 2).length === rows.length;
 }
+// (the 2 characters after the quoted cell a text starts with; a loop: the pattern ran out of stack on an 8 MB string, and nothing opened)
+function afterQuoted(s) {
+  for (let j = 1; ;) { const k = s.indexOf('"', j); if (k < 0) return ''; if (s.charCodeAt(k + 1) !== 34) return s.slice(k + 1, k + 3); j = k + 2; }
+}
 export function looksLikeCsv(text, pipe = false) {
   // (an Excel sep= line: a table, read past it -- a 3-column one was not one)
   if (SEP_LINE.test(text)) return true;
-  const s = text.replace(/^﻿/, '').trimStart();
+  const s = fromFirstRow(text);
   // (nor a comment: "// config\n{...}" -- JSONC -- read as a table of it)
   // (comments, then JSON: "// config\n{...}" -- JSONC; "//host/share,1" is a table)
   // (a quoted cell then a delimiter -- pandas QUOTE_ALL, R's write.csv -- a table; a JSON string alone, not)
-  if (!s || (s[0] === '"' && !/^"(?:[^"]|"")*"[,;\t](?:"|[^\s,;])/.test(s)) || startsAsJson(s)) return false;
+  if (!s || (s[0] === '"' && !/^[,;\t](?:"|[^\s,;])/.test(afterQuoted(s))) || startsAsJson(s)) return false;
   const delim = sniffDelimiter(s, pipe); // (| in an opened file: a .txt, a .psv, a URL -- not a paste)
   let rows;
   try { rows = readRows(s, delim, 20); } catch { return false; }
-  return rows.length >= 2 && rows[0].length >= 2 && rows.every((r) => r.length === rows[0].length);
+  return evenRows(rows);
 }

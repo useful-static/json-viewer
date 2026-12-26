@@ -192,8 +192,10 @@ function arrayRowsC(c, items) {
   const cell = new Array(n);
   for (const x of items) {
     cell.fill('');
-    if (c.type[x] === ARR) { let i = 0; for (let k = c.first[x]; k >= 0; k = c.next[k], i++) cell[i] = cellOf(k); }
+    let i = 1;
+    if (c.type[x] === ARR) { i = 0; for (let k = c.first[x]; k >= 0; k = c.next[k], i++) cell[i] = cellOf(k); }
     else cell[0] = cellOf(x);
+    missingCount.n += n - i; // (as csv.js counts)
     out.push(cell.length === 1 && cell[0] === '' ? 'null' : cell.join(','));
   }
   return out.join('\n') + '\n';

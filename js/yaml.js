@@ -16,7 +16,7 @@ const JSON_NUM = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/;
 const NOT_PRINTABLE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u0084\u0086-\u009f\ufeff\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 
 import { loadLib } from './lib-load.js';
-import { looksLikeCsv, startsAsJson } from './csv-import.js';
+import { looksLikeCsv, startsAsJson, bareName } from './csv-import.js';
 import { YAML_NEST, afterComments } from './limits.js';
 import { fastYaml, decimalJson, numberKey, differs11, msg11 } from './yaml-fast.js';
 
@@ -65,14 +65,18 @@ export function looksLikeYaml(text) {
 
 // Is a text whose name says nothing YAML -- for a paste, a file, a drop and a
 // fetch alike? Not a JSON text sequence, not a table whose header has no ":"
-// (a cell "disk: low", "- todo" made a log CSV YAML -- on a file, not a paste)
+// (a cell "disk: low", "- todo" made a log CSV YAML -- on a file, not a paste) -- or one with it, "Time: UTC,Value", over rows
+// that are no YAML: under "key: value" a line is another key, a list's, indented or a comment
 export function sniffYaml(text) {
   if (/^\ufeff?\u001e/.test(text) && startsAsJson(text.replace(/^\ufeff?\u001e+/, ''))) return false;
-  if (looksLikeCsv(text) && !/:|^\s*(?:-\s|#|---|%|[?!&*|>])/.test(text.slice(0, text.indexOf('\n') >>> 0))) return false;
+  if (looksLikeCsv(text)) {
+    const lines = text.trimStart().slice(0, 65536).split(/\r\n?|\n/, 21), head = lines.shift();
+    if (!/^\s*(?:-\s|#|---|%|[?!&*|>])/.test(head) && (!head.includes(':') || !lines.some((l) => /^\s|^[-#]|:(?:\s|$)/.test(l)))) return false;
+  }
   return looksLikeYaml(text);
 }
 
-export const isYamlName = (name) => /\.ya?ml$/i.test(String(name || '').replace(/[?#].*$/, ''));
+export const isYamlName = (name) => /\.ya?ml$/i.test(bareName(name));
 
 // A YAML document, held as YAML: YAML text -> { text: its JSON (pretty,
 // 2-space indent), src: where each JSON value is in the YAML, errors,
