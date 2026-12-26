@@ -18,7 +18,7 @@ import { createFold } from './fold.js';
 import { createMenus } from './menus.js';
 import { looksLikeYaml, sniffYaml, isYamlName } from './yaml.js';
 import { maybeStartYamlHelpers } from './yaml-helpers.js';
-import { looksLikeCsv, csvDelimiterOfName, startsAsJson } from './csv-import.js';
+import { looksLikeCsv, looksLikeCsvLoosely, csvDelimiterOfName, startsAsJson } from './csv-import.js';
 import { busyAfter } from './busy.js';
 import { urlFailText, localTarget, shownUrl, maskUrl } from './url-fail.js';
 import { hiddenRe } from './hidden.js';
@@ -1036,15 +1036,18 @@ const loadPasted = (text) => {
   // "the original is the typed text" missed it)
   if (yaml) text = text.replace(/^\u001e+\ufeff?/, ''); // (a record mark before YAML: dropped, as before JSON -- the YAML reader kept it in the first key)
   const p = loadText(text, { yaml, csv: !yaml && looksLikeCsv(text), jsonl: !yaml }), g = loadGen;
-  return Promise.resolve(p).then((r) => { if (typed && r && loadGen === g) typedDoc = true; if (un && r && loadGen === g && unwrapNote) tell(`opened what was inside — ${unwrapNote}`, 8000); unwrapNote = null; return r; });
+  // (a table pasted with uneven rows or a space before a quote: "unexpected character" and nothing of CSV --
+  // the same file named .csv opens as one)
+  const csvish = !yaml && text.length < (1 << 20) && looksLikeCsvLoosely(text);
+  return Promise.resolve(p).then((r) => { if (csvish && r && loadGen === g && state.kind === 'json' && state.hasError) tell('this reads like a table (CSV) with uneven rows or quotes — save it as a .csv file and open that to read it as one, its problems said', 10000); if (typed && r && loadGen === g) typedDoc = true; if (un && r && loadGen === g && unwrapNote) tell(`opened what was inside — ${unwrapNote}`, 8000); unwrapNote = null; return r; });
 };
 // (a table converted to JSON says so)
 function toldFrom(f, enc = '') {
   const also = (unwrapNote ? ` — ${unwrapNote}` : '') + (enc ? ` — ${enc}` : ''); unwrapNote = null; // (enc: its bytes' note -- not UTF-8, bad bytes -- said with it: the conversion's alone hid them)
   if (f.kind === 'JSON Lines') { tell(`JSON Lines: ${f.rows.toLocaleString('en-US')} line${f.rows === 1 ? '' : 's'} read as an array${f.broken ? ` — ${f.broken.toLocaleString('en-US')} not a whole JSON value, kept as ${f.broken === 1 ? 'its' : 'their'} text` : ''}${also}`, also ? 8000 : undefined); return; } // (longer with a note joined: the encoding's went at 4 s)
   if (f.kind === 'JSON text sequence') { tell(`JSON text sequence: ${f.rows.toLocaleString('en-US')} record${f.rows === 1 ? '' : 's'} read as an array${also}`, also ? 8000 : undefined); return; }
-  const made = [f.numHeader ? 'its first row, all numbers, read as the header' : '', f.shortRows ? `${f.shortRows.toLocaleString('en-US')} row${f.shortRows === 1 ? '' : 's'} shorter than the header — ${f.shortRows === 1 ? 'its' : 'their'} last keys left out` : '', f.renamed ? `${f.renamed.toLocaleString('en-US')} header${f.renamed === 1 ? '' : 's'} renamed (empty or repeated)` : '', f.extraCols ? `${f.extraCols.toLocaleString('en-US')} column${f.extraCols === 1 ? '' : 's'} past the header named "column N"` : '', f.jsonCells ? `${f.jsonCells.toLocaleString('en-US')} cell${f.jsonCells === 1 ? '' : 's'} of JSON text read as ${f.jsonCells === 1 ? 'its value' : 'their values'}` : ''].filter(Boolean).join('; ');
-  const by = f.guessed ? ` (separated by “${f.delim}” — a guess: its first row has as many “,” as “;”)` : f.delim && f.delim !== ',' && f.delim !== '\t' ? ` (separated by ${f.delim === ' ' ? 'spaces' : `“${f.delim}”`})` : ''; // (the separator it took, when not the kind's own)
+  const made = [f.numHeader ? 'its first row, all numbers, read as the header' : '', f.blankRows ? `${f.blankRows.toLocaleString('en-US')} blank line${f.blankRows === 1 ? '' : 's'} read as an empty cell` : '', f.blankSkipped ? `${f.blankSkipped.toLocaleString('en-US')} blank line${f.blankSkipped === 1 ? '' : 's'} between rows skipped` : '', f.shortRows ? `${f.shortRows.toLocaleString('en-US')} row${f.shortRows === 1 ? '' : 's'} shorter than the header — ${f.shortRows === 1 ? 'its' : 'their'} last keys left out` : '', f.renamed ? `${f.renamed.toLocaleString('en-US')} header${f.renamed === 1 ? '' : 's'} renamed (empty or repeated)` : '', f.extraCols ? `${f.extraCols.toLocaleString('en-US')} column${f.extraCols === 1 ? '' : 's'} past the header named "column N"` : '', f.jsonCells ? `${f.jsonCells.toLocaleString('en-US')} cell${f.jsonCells === 1 ? '' : 's'} of JSON text read as ${f.jsonCells === 1 ? 'its value' : 'their values'}` : ''].filter(Boolean).join('; ');
+  const dn = (d) => (d === '\t' ? 'tabs' : `“${d}”`); const by = f.guessed ? ` (separated by ${dn(f.delim)} — a guess: its first row has as many ${typeof f.guessed === 'string' ? `${dn(f.guessed[0])} as ${dn(f.guessed[1])}` : '“,” as “;”'})` : f.delim && f.delim !== ',' && f.delim !== '\t' ? ` (separated by ${f.delim === ' ' ? 'spaces' : `“${f.delim}”`})` : ''; // (the separator it took, when not the kind's own)
   tell(`converted from ${f.kind}${by}: ${f.rows.toLocaleString('en-US')} row${f.rows === 1 ? '' : 's'}, ${f.columns.toLocaleString('en-US')} column${f.columns === 1 ? '' : 's'}${made ? ` (${made})` : ''}${also}`, made || enc || f.guessed ? 8000 : undefined);
 }
 

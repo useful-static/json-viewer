@@ -42,14 +42,27 @@ export function sniffDelimiter(text, pipe = false) {
   }
   // (| only when none of the others is in it: "a|b|c" was one column)
   if (pipe && n['|'] && !n[','] && !n[';'] && !n['\t']) return '|';
+  // (as many tabs as commas: a spreadsheet's paste -- "Name\tLast, First" -- was split at the comma, unsaid)
+  if (n['\t'] > 0 && n['\t'] === n[','] && n['\t'] >= n[';']) { sniffTie = ',\t'; return tabTie(text); }
   const d = n['\t'] > n[','] && n['\t'] >= n[';'] ? '\t' : n[';'] > n[','] ? ';' : ',';
-  sniffTie = d === ',' && n[','] > 0 && n[','] === n[';'];
+  sniffTie = d === ',' && n[','] > 0 && n[','] === n[';'] ? ',;' : false; // (the two of the tie, said)
   return sniffTie ? tieBreak(text) : d;
 }
 // (as many , as ; in the first row -- "name;price,eur": the one whose rows keep the first row's count, of the next 50;
 // still even, ; where a field holds a comma between digits -- 1,5 is a decimal where ; separates. Said a guess:
 // x;1,5 was read {"name;price":"x;1","eur":5}, unsaid)
 export let sniffTie = false;
+// (tabs against commas: the one whose rows keep the first row's count, then the one that splits more
+// rows; still even, the tab -- a tab is seldom in a CSV's text, a comma often in a TSV's)
+function tabTie(text) {
+  const read = (d) => { try { return readRows(text, d, 51); } catch { return null; } };
+  const cr = read(','), tr = read('\t');
+  const fit = (rows) => { if (!rows) return -1; const w = rows.length ? rows[0].length : 0; let k = 0; for (let i = 1; i < rows.length; i++) if (rows[i].length === w) k++; return k; };
+  const c = fit(cr), t = fit(tr);
+  if (c !== t) return t > c ? '\t' : ',';
+  if (cr && tr) { const split = (rows) => rows.slice(1).filter((r) => r.length > 1).length, kc = split(cr), kt = split(tr); if (kc !== kt) return kt > kc ? '\t' : ','; }
+  return '\t';
+}
 function tieBreak(text) {
   // (each reading once: read four times, a 50 MB line took twice as long)
   const read = (d) => { try { return readRows(text, d, 51); } catch { return null; } };
@@ -79,7 +92,10 @@ export function readRows(text, delim, limit = Infinity) {
 }
 // each row to onRow as it is read (a whole table's fields held at once were
 // most of a big import's time, in GC); onRow returning false stops the read
-function eachRow(text, delim, onRow) {
+// (onBlank: a blank line between rows -- held until a row follows, so those at the end are no rows)
+function eachRow(text, delim, onRow, onBlank) {
+  let blanks = 0;
+  const row1 = (r) => { for (; blanks > 0; blanks--) if (onBlank && onBlank() === false) return false; return onRow(r); };
   const D = delim.charCodeAt(0);
   let row = [], i = text.charCodeAt(0) === 0xfeff ? 1 : 0;
   const n = text.length;
@@ -87,7 +103,7 @@ function eachRow(text, delim, onRow) {
   while (i <= n) {
     if (i === n) {
       if (fieldStart && row.length) row.push({ v: '', q: false }); // (a trailing delimiter)
-      if (row.length) onRow(row);
+      if (row.length) row1(row);
       break;
     }
     const ch = text.charCodeAt(i);
@@ -115,7 +131,7 @@ function eachRow(text, delim, onRow) {
     }
     if (ch === 10 || ch === 13) {
       if (fieldStart && row.length) row.push({ v: '', q: false }); // (a trailing delimiter: one more empty field)
-      if (row.length && !onRow(row)) return;
+      if (row.length) { if (!row1(row)) return; } else blanks++;
       row = []; fieldStart = true;
       i += ch === 13 && text.charCodeAt(i + 1) === 10 ? 2 : 1;
       continue;
@@ -159,7 +175,7 @@ export function csvToJson(text, delim, pipe = false, max = Infinity) {
   if (sep) { text = text.slice(sep[0].length); if (delim === undefined) delim = sep[1]; }
   let guessed = false;
   if (delim === undefined) { delim = sniffDelimiter(text, pipe); guessed = sniffTie; }
-  let keys = null, rows = 0, renamed = 0, extraCols = 0, shortRows = 0, numHeader = false, named = 0; // (named: up to the header's last named column -- "a,b," a trailing comma: rows of 2 are not short) // (short rows: keys left out, said; a header of numbers only: likely data, said)
+  let keys = null, rows = 0, renamed = 0, extraCols = 0, shortRows = 0, numHeader = false, named = 0, blankRows = 0, blankSkipped = 0; // (named: up to the header's last named column -- "a,b," a trailing comma: rows of 2 are not short) // (short rows: keys left out, said; a header of numbers only: likely data, said)
   jsonCells = 0;
   const out = [];
   let size = 0, over = false;
@@ -176,6 +192,9 @@ export function csvToJson(text, delim, pipe = false, max = Infinity) {
     out.push(line); size += line.length;
     if (size + 4 > max) over = true; // (with the closing "}\n]\n": 1-4 over was refused the old way)
   };
+  // (a sep= line taken off: the line of a quote never closed counted from the file's first, not the table's)
+  try { eachRowOf(); } catch (err) { if (sep) err.message = err.message.replace(/on line (\d+)/, (m, n) => `on line ${Number(n) + 1}`); throw err; }
+  function eachRowOf() {
   eachRow(text, delim, (row) => {
     if (!keys) {
       // (an empty header is "column N" -- unless quoted: "" is the key "")
@@ -194,11 +213,18 @@ export function csvToJson(text, delim, pipe = false, max = Infinity) {
     if (over) return false;
     emit(row);
     return !over;
+  }, () => {
+    // (a blank line in a one-column table is its empty cell -- Excel writes it so: "a\n1\n\n2" was
+    // 2 rows, the empty one gone unsaid; in a wider one it is no row, said)
+    if (!keys) return true;
+    if (keys.length === 1) { blankRows++; emit([{ v: '', q: false }]); return !over; }
+    blankSkipped++; return true;
   });
+  }
   if (over) return { over: true, rows, size, delim };
   // (what was made of it, said: a header renamed, a column the header has
   // not, a cell of JSON text read as its value -- "2 rows, 4 columns" said none)
-  const notes = { renamed, extraCols, jsonCells, shortRows, numHeader, ...(guessed ? { guessed } : null) };
+  const notes = { renamed, extraCols, jsonCells, shortRows, numHeader, blankRows, blankSkipped, ...(guessed ? { guessed } : null) };
   if (!rows) return { text: '[]\n', rows: 0, columns: keys ? keys.length : 0, delim, ...notes };
   out.push('}\n]\n');
   return { text: out.join(''), rows, columns: keys.length, delim, ...notes };
@@ -228,6 +254,17 @@ export function looksTabular(text) {
   let rows;
   try { rows = readRows(s, sniffDelimiter(s), 20); } catch { return false; }
   return rows.length >= 2 && rows[0].length >= 2 && rows.every((r) => r.length === rows[0].length);
+}
+// Not a table by looksLikeCsv, but like one: its rows uneven, a space before a quote, a quote never
+// closed -- for a word only, never to read it so (prose with commas would be a table)
+export function looksLikeCsvLoosely(text) {
+  const s = text.replace(/^\ufeff/, '').trimStart();
+  if (!s || s[0] === '"' || startsAsJson(s) || looksLikeCsv(text)) return false;
+  const delim = sniffDelimiter(s, false);
+  let rows; try { rows = readRows(s, delim, 20); } catch { return /^[^\n,;\t]*[,;\t]/.test(s); } // (a quote never closed, after a header with a delimiter)
+  if (rows.length < 2 || rows[0].length < 2) return false;
+  if (/[,;\t] +"/.test(s.slice(0, 4096)) && rows.every((r) => r.length >= 2)) return true; // (John, "New York, NY": a space before its quote)
+  return rows.slice(1).filter((r) => r.length === rows[0].length).length * 2 >= rows.length - 1 && rows.filter((r) => r.length >= 2).length === rows.length;
 }
 export function looksLikeCsv(text, pipe = false) {
   // (an Excel sep= line: a table, read past it -- a 3-column one was not one)
