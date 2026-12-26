@@ -496,7 +496,8 @@ if (typeof WorkerGlobalScope !== 'undefined' && typeof self !== 'undefined' && !
     try {
       // (a message that could not be read: said, not a TypeError on null)
       if (!e.data) throw new Error('the document could not be handed to the validator — it nests too deeply');
-      const doc = typeof e.data.docText === 'string' ? JSON.parse(e.data.docText) : e.data.doc;
+      const mark = e.data.mark;
+      const doc = typeof e.data.docText === 'string' ? JSON.parse(e.data.docText, (k, v) => (mark && typeof v === 'string' && v.startsWith(mark) ? Number(v.slice(mark.length)) : v)) : e.data.doc;
       self.postMessage(await runValidate(e.data.schemaText, doc, () => self.postMessage({ ready: true })));
     } catch (err) {
       // (a schema's $ref loop or a schema nested past the stack: the schema's, not the document's)

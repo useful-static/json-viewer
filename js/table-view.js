@@ -130,6 +130,8 @@ export function createTable(container, opts = {}) {
     else if (e.key === 'Home') { if (ctrl) r = 0; c = 0; } else if (e.key === 'End') { if (ctrl) r = total - 1; c = shownCols - 1; }
     else return;
     e.preventDefault();
+    // (the cursor moved: a Select All over the grid let go -- Ctrl+C then copied the page, not the cell)
+    { const s = getSelection(); if (s && !s.isCollapsed && s.containsNode && s.containsNode(container, true) && !container.contains(s.anchorNode)) s.removeAllRanges(); }
     cur = { r: Math.max(0, Math.min(total - 1, r)), c: Math.max(0, Math.min(shownCols - 1, c)) };
     showRow(cur.r);
     if (e.key === 'End' && columns.length > shownCols && colX && colX.length > cur.c) body.scrollLeft = Math.min(body.scrollWidth - body.clientWidth, colX[cur.c]); /* (the "+N more columns" header in view as far as the last column's start allows: End left it off the edge; all the way, a phone's last cell went off the left) */

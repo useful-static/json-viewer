@@ -767,7 +767,9 @@ function validateApart(schemaText, doc) {
     // properties of null", no verdict; JSON.parse there is not bounded so)
     let deep = compact ? (compact.depth || 0) > 500 : false;
     if (!compact) { const st = [[doc, 1]]; while (st.length && !deep) { const [o, d] = st.pop(); if (d > 500) deep = true; else if (o && typeof o === 'object') for (const k in o) { const x = o[k]; if (x && typeof x === 'object') st.push([x, d + 1]); } } }
-    if (deep) w.postMessage({ schemaText, docText: JSON.stringify(doc) }); else w.postMessage({ schemaText, doc });
+    // (what JSON has no word for -- 1e400 as Infinity, NaN, -0 -- by a mark of its own: as null, a
+    // 1e400 under "type": "number" was an error past 500 deep and valid above)
+    if (deep) { const mark = '\u0000n' + Math.random().toString(36).slice(2) + ':'; w.postMessage({ schemaText, mark, docText: JSON.stringify(doc, (k, v) => (typeof v === 'number' && (!Number.isFinite(v) || Object.is(v, -0)) ? mark + (Object.is(v, -0) ? '-0' : String(v)) : v)) }); } else w.postMessage({ schemaText, doc });
   });
 }
 // (numbers past a double's precision are compared as doubles by the
