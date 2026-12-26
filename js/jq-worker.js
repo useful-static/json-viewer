@@ -30,7 +30,10 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { //
     // (jq's stderr on a run that succeeds -- debug, stderr -- the library
     // writes to the console only: kept, for the page to show)
     const out = await capture(() => jq.raw(text, /^-/.test(filter) ? ' ' + filter : filter, flags));
-    self.postMessage({ id, none: out.v === undefined, out: out.v === undefined ? '' : typeof out.v === 'string' ? out.v : JSON.stringify(out.v, null, 2), ...stderrOf(out.err) }); // (undefined: no output -- `empty` -- which threw on the page; none: said apart from an output that is "", raw)
+    // (raw, a string's NUL is left out by the engine: asked of the run's JSON, where one can be)
+    let nul = false;
+    if (raw && text.length <= PARTIAL_MAX && (/\\u0000/.test(text) || /\\u0000|implode|@base64d/.test(filter))) { try { const j = (await capture(() => jq.raw(text, /^-/.test(filter) ? ' ' + filter : filter, []))).v; nul = typeof j === 'string' && j.split('\n').some((l) => l[0] === '"' && /[^\\](?:\\\\)*\\u0000/.test(l)); } catch { /* (said of no output, then) */ } }
+    self.postMessage({ id, nul, none: out.v === undefined, out: out.v === undefined ? '' : typeof out.v === 'string' ? out.v : JSON.stringify(out.v, null, 2), ...stderrOf(out.err) }); // (undefined: no output -- `empty` -- which threw on the page; none: said apart from an output that is "", raw)
   } catch (err) {
     const msg = String((err && err.message) || err);
     // (the engine itself failed -- a wasm trap: "null function", "memory
@@ -84,9 +87,9 @@ async function partialOut(text, filter, msg, flags = []) {
   if (text.length > PARTIAL_MAX) return { partialSkipped: true };
   try {
     const MARK = newMark(), mark = JSON.stringify(MARK);
-    // (halt_error as an error: try catches no halt)
+    // (halt_error as halt: it ends the run, its outputs kept, and no try, ? or later input goes on after it)
     // (its debug output too: the run's own went into its error, the rest lost)
-    const got = await capture(() => jq.raw(text, `def halt_error($c): error(${mark}); def halt_error: error(${mark}); try (${filter}\n) catch ${mark}`, flags)), out = got.v;
+    const got = await capture(() => jq.raw(text, `def halt_error($c): halt; def halt_error: halt; try (${filter}\n) catch ${mark}`, flags)), out = got.v;
     const lines = (typeof out === 'string' ? out.split('\n') : []).filter((l) => l !== mark && l.replace(/^\u0000/, '') !== MARK.slice(1)); // (-r: the marker out unquoted, its NUL dropped)
     return { ...(lines.length && { out: lines.join('\n') }), ...stderrOf(got.err) }; // (as printed: raw, an output may be "")
   } catch { return {}; }

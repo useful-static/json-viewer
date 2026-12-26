@@ -528,3 +528,30 @@ test('YAML: the merge hint says 1.1 reads y, n, yes, no, on, off as booleans', (
   const m = yamlDocument(Y, 'base: &b {x: 1, y: 2}\nc:\n  <<: *b\n').errors.map((e) => e.message).join();
   assert.match(m, /1\.1 also reads plain y, n, yes, no, on and off as true or false/);
 });
+
+test('YAML: a string closed by an escaped quote only is a problem, wherever it is', () => {
+  for (const t of ['a: "x\\"\nb: "y"\n', '- "x\\"\n- "y"\n', "a: 'it''\nb: 'x'\n", 'a: "x\\"']) assert.match(yamlDocument(Y, t).errors.map((e) => e.message).join(), /Missing closing/, t);
+  for (const t of ['a: "x\\\\"\nb: "y"\n', 'a: "x\\""\nb: "y"\n', "a: 'it'''\nb: ''\n", "a: ''\nb: ''''\n", '? "q\\""\n: 1\n']) assert.deepEqual(yamlDocument(Y, t).errors, [], t);
+});
+
+test('YAML: a lone CR ends a line, offsets as they were', () => {
+  for (const t of ['a: 1\r', '# c\ra: 1\r', '- a\r- b\r', 'a: 1\rb: 2\r', 'a: |\r  x\r  y\r', 'a: 1\r\nb: 2\rc: 3\n']) {
+    const r = yamlDocument(Y, t), n = yamlDocument(Y, t.replace(/\r(?!\n)/g, '\n'));
+    assert.equal(r.text, n.text, JSON.stringify(t)); assert.deepEqual(r.errors, []); assert.deepEqual(r.src.start, n.src.start);
+  }
+});
+
+test('YAML: the reader out of stack inside a text says so first', () => {
+  const r = (() => { try { return yamlDocument(Y, 'a: b: c\n'.repeat(3000)); } catch (e) { return e; } })();
+  assert.match(r instanceof Error ? r.message : r.errors[0].message, /nested too deeply/);
+});
+
+test('looksLikeYaml: past a head of comments at once; a list with its dashes on their own lines', () => {
+  const t0 = Date.now();
+  assert.equal(looksLikeYaml('/* line */\n'.repeat(4000) + 'int main(void);\n'), false);
+  assert.equal(looksLikeYaml('/* a */ // b\n/* c */ {"a": 1}'), false);
+  assert.ok(Date.now() - t0 < 1000);
+  assert.equal(looksLikeYaml('-\n  a: 1\n-\n  a: 3\n'), true);
+  assert.equal(looksLikeYaml('-\n  1\n-\n  2\n'), true);
+  assert.equal(looksLikeYaml('-\n-\nprose'), false);
+});

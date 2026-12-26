@@ -79,11 +79,28 @@ export function mapRepaired(old, next, at) {
   return Math.min(n, next.length);
 }
 
-// a selection's two ends through it: a word given quotes, all of it selected, is selected with them
+// a selection's two ends through it: a word given quotes, all of it selected, is selected with them. And its start is not
+// where text was put in before it: [1][2] became [\n[1],\n[2]\n], the 1 picked selected as "\n[1", and the next key took the
+// bracket with it. A map or list picked whole starts where the bracket that its last one closes is
 export function mapRepairedRange(old, next, from, to) {
-  const a = mapRepaired(old, next, from); if (a === null || from === to) return a === null ? null : [a, a];
+  let a = mapRepaired(old, next, from); if (a === null || from === to) return a === null ? null : [a, a];
   let b = mapRepaired(old, next, to); if (b === null) return null;
+  if (openerOf(old, from, to) === from) { const p = openerOf(next, a, b); if (p >= 0) a = p; }
+  else if (!ws(N0(old, from)) && !isOpen(N0(old, from))) while (a < b && (ws(N0(next, a)) || isOpen(N0(next, a)))) a++;
   if (isQ(N0(next, a)) && !isQ(N0(old, from)) && isQ(N0(next, b)) && !isQ(N0(old, to))) b++;
   return [a, Math.max(a, b)];
 }
 const N0 = (s, i) => s.charCodeAt(i);
+const isOpen = (c) => c === 91 || c === 123;
+// where the bracket is that the one at to - 1 closes, from here on; -1: none
+function openerOf(s, from, to) {
+  const last = N0(s, to - 1); if (last !== 93 && last !== 125) return -1;
+  const open = [];
+  for (let i = from; i < to; i++) {
+    const c = N0(s, i);
+    if (c === 34 || c === 39) { let q = i + 1; while (q < to && N0(s, q) !== c) q += N0(s, q) === 92 ? 2 : 1; if (q < to) i = q; }
+    else if (isOpen(c)) open.push(i);
+    else if (c === 93 || c === 125) { const p = open.pop(); if (i === to - 1) return p === undefined ? -1 : p; }
+  }
+  return -1;
+}

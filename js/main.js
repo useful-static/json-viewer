@@ -5,7 +5,7 @@
 import { parsePath, formatPath, jsonPath, partsKey } from './path.js';
 import { shownText, jsonShown } from './fuzzy.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP, secretHints } from './share.js';
-import { MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_VALUE_ERR, tooLarge, firstProblems, cutText, repairNote, usesEnv } from './limits.js';
+import { afterComments, MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_VALUE_ERR, tooLarge, firstProblems, cutText, repairNote, usesEnv } from './limits.js';
 import { createTree, showHidden } from './tree-view.js';
 import { createCode, LINE_CAP as CODE_LINE_CAP } from './code-view.js';
 import { createTable } from './table-view.js';
@@ -556,16 +556,22 @@ function keepNode(p) { tree.select(p, { quiet: true }).then((d) => { if (!d && p
 // another's, and the key replaced it. Unless a key or a click came since: the caret's node then)
 let caretMoves = 0, filled = null; // (filled: the editor's text going in)
 async function pickWhole() {
-  const at = caretMoves, e0 = searchEdit, gen = loadGen, still = () => gen === loadGen && code.isEditor && at === caretMoves && e0 === searchEdit && !code.isFilling() && !code.hasChanges();
+  const at = caretMoves, e0 = searchEdit, gen = loadGen; let a = 0, b = 0;
+  // (the selection still the Repair's, too: a tree row clicked since, or a Format -- its place then another's -- was undone)
+  const still = () => gen === loadGen && code.isEditor && at === caretMoves && e0 === searchEdit && !code.isFilling() && !code.hasChanges() && code.selectionFrom() === a && code.selectionTo() === b;
+  const leave = () => { if (gen === loadGen && code.isEditor && (at !== caretMoves || code.selectionFrom() === code.selectionTo())) onCaret(); };
   try {
     await filled;
-    if (!still()) { onCaret(); return; }
-    const off = code.selectionFrom(), h = await ask('atOffset', { offset: off });
-    if (!still()) { onCaret(); return; }
+    if (gen !== loadGen || !code.isEditor) return;
+    a = code.selectionFrom(); b = code.selectionTo();
+    if (!still()) { leave(); return; }
+    const h = await ask('atOffset', { offset: a });
+    if (!still()) { leave(); return; }
     caretNode(h);
     const parts = state.selectedParts, d = parts.length ? await tree.select(parts, { quiet: true }) : null;
-    if (!still()) { onCaret(); return; }
-    if (d && partsKey(parts) === partsKey(state.selectedParts) && d.start === off) { state.selectedDesc = d; code.selectRange(d.start, d.end); }
+    if (!still()) { leave(); return; }
+    if (d && partsKey(parts) === partsKey(state.selectedParts) && d.start === a) { state.selectedDesc = d; code.selectRange(d.start, d.end); }
+    else if (a !== b) code.selectRange(a, a); // (no node there: a caret -- the next key replaced a part of one)
   } catch { /* (another document since) */ }
 }
 function selectNode(parts, desc) {
@@ -694,7 +700,7 @@ function applyParsed(res, text, opts = {}) {
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
   if (opts.fromEdit || !opts.keepTree) repairUndone = false; // (typed, or another document: the undone Repair is no Redo's to speak of -- a Format leaves it)
   if (!opts.fromEdit && !opts.keepTree) { lintSaid = -1; clearTimeout(taTimer); const t = $('tell'); if (!t.hidden && (ENC_NOTE.test(t.textContent) || t.textContent === FETCHING || t.textContent === YAML_HINT)) t.hidden = true; } // (a fetch this replaced: its toast stayed 4 s over the file) (another document: the last one's encoding note -- also after "YAML: 2 documents —" -- does not stand over it; a paste, New's next, a file) // (a document opened, not typed: its count is the status's to say -- "4 problems" was announced on a load)
-  if ((opts.fromEdit || !opts.keepTree) && state.kind === 'json' && state.hasError && yamlHinted !== loadGen && (opts.len ?? (text || '').length) < (1 << 20) && ((tx) => !/^\s*(?:\uFEFF)?\s*(?:(?:\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)\s*)*[{["]/.test(tx) && /^(?:["']?[\w$][^:{}[\]\n]*:(?:[ \t]+(?![{[]\s*")(?!.*,\s*$)|[ \t]*$)|- |---|%YAML)/m.test(tx.replace(/^(?:\s*#[^\n]*\n)*\s*/, '').split('\n', 1)[0]) && looksLikeYaml(tx))(typeof text === 'string' ? text : currentText())) { /* (edits pass no text: the editor's, under 1 MiB; a file named .json that is YAML too) */ const g = loadGen, tx = typeof text === 'string' ? text : currentText(); if (yamlChecking !== g) { yamlChecking = g; work(null, 'yamlClean', { text: tx }, { quiet: true }).then((r) => { if (yamlChecking === g) yamlChecking = -1; if (r && r.ok && g === loadGen && yamlHinted !== g && state.hasError && (typeof text === 'string' || currentText() === tx)) { yamlHinted = g; tell(YAML_HINT, 10000); } }, () => { if (yamlChecking === g) yamlChecking = -1; }); } } /* (used up only when told: a text not yet YAML, fixed after, was hinted no more; one check at a time) */ /* (told only if it parses as YAML with no error -- and still this text) */
+  if ((opts.fromEdit || !opts.keepTree) && state.kind === 'json' && state.hasError && yamlHinted !== loadGen && (opts.len ?? (text || '').length) < (1 << 20) && ((tx) => !/^[{["]/.test(tx.charAt(afterComments(tx))) && /^(?:["']?[\w$][^:{}[\]\n]*:(?:[ \t]+(?![{[]\s*")(?!.*,\s*$)|[ \t]*$)|- |---|%YAML)/m.test(tx.replace(/^(?:\s*#[^\n]*\n)*\s*/, '').split('\n', 1)[0]) && looksLikeYaml(tx))(typeof text === 'string' ? text : currentText())) { /* (edits pass no text: the editor's, under 1 MiB; a file named .json that is YAML too) */ const g = loadGen, tx = typeof text === 'string' ? text : currentText(); if (yamlChecking !== g) { yamlChecking = g; work(null, 'yamlClean', { text: tx }, { quiet: true }).then((r) => { if (yamlChecking === g) yamlChecking = -1; if (r && r.ok && g === loadGen && yamlHinted !== g && state.hasError && (typeof text === 'string' || currentText() === tx)) { yamlHinted = g; tell(YAML_HINT, 10000); } }, () => { if (yamlChecking === g) yamlChecking = -1; }); } } /* (used up only when told: a text not yet YAML, fixed after, was hinted no more; one check at a time) */ /* (told only if it parses as YAML with no error -- and still this text) */
   renderLint();
   // (written only when it changes: a live region says each write -- ten edits
   // said the same line ten times)
@@ -2223,7 +2229,11 @@ function listKeys(input, list, { stale = () => false, refresh = null } = {}) {
 // (a long label cut on a whole character, said with …)
 // (a line of code-like text with each quoted string and word in its own <bdi>: no characters added, a copy unchanged)
 const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
-function isoTokens(el, s) { const re = /"(?:[^"\\]|\\.)*"?|[^\s"{}[\],:.=$]+/g; let at = 0, m; el.replaceChildren(); while ((m = re.exec(s))) { if (m.index > at) el.append(s.slice(at, m.index)); if (RTL.test(m[0])) { const b = document.createElement('bdi'); b.textContent = m[0]; el.append(b); } else el.append(m[0]); at = re.lastIndex; } if (at < s.length) el.append(s.slice(at)); }
+function isoTokens(el, s) { // (the text between two such tokens one node: a node a token was 13,499 for 4,500 lines)
+  const re = /"(?:[^"\\]|\\.)*"?|[^\s"{}[\],:.=$]+/g; let at = 0, m; el.replaceChildren();
+  while ((m = re.exec(s))) if (RTL.test(m[0])) { if (m.index > at) el.append(s.slice(at, m.index)); const b = document.createElement('bdi'); b.textContent = m[0]; el.append(b); at = re.lastIndex; }
+  if (at < s.length) el.append(s.slice(at));
+}
 const cutLabel = (t, n) => (t.length > n ? cutText(t, n) + '…' : t);
 function fineLi(t) { const li = document.createElement('li'); li.className = 'sr-none'; li.setAttribute('role', 'none'); li.textContent = t; return li; } // (in a listbox: no option)
 // said to a screen reader (the focus stays on the button: a result's count,
@@ -2637,7 +2647,7 @@ async function runJsonPath() {
   if ((state.errors || []).some((e) => /^duplicate key/.test(e.message))) box.append(fineLi('the document repeats keys — a name selects the last member of its key'));
   if (r.badRegex != null) box.append(fineLi(`match() or search() was given ${jsonShown(JSON.stringify(r.badRegex).length > 40 ? cutText(JSON.stringify(r.badRegex), 39) + '…' : JSON.stringify(r.badRegex))}, not a regular expression JSONPath reads (I-Regexp, RFC 9485): it matches nothing`)); // ("0 matches" alone for match(@.a, '('))
   // (nothing matched '^abc$': no anchors in I-Regexp, and unsaid)
-  else if (!r.total && /\b(?:match|search)\s*\([^'"]*,\s*(?:'(?:\^(?:[^'\\]|\\.)*|(?:[^'\\]|\\.)*\$)'|"(?:\^(?:[^"\\]|\\.)*|(?:[^"\\]|\\.)*\$)")\s*\)/.test(typed)) box.append(fineLi('^ and $ are ordinary characters in JSONPath\'s regular expressions (I-Regexp, RFC 9485): match() already asks for the whole string, search() for a part of it'));
+  else if (!r.total && anchored(typed)) box.append(fineLi('^ and $ are ordinary characters in JSONPath\'s regular expressions (I-Regexp, RFC 9485): match() already asks for the whole string, search() for a part of it'));
   for (const m of r.matches.slice(0, 200)) {
     const li = document.createElement('li');
     { const s = cutLabel(m.path, 1000) + ' = ' + jsonShown(m.preview); if (RTL.test(s)) isoTokens(li, s); else li.textContent = s; } li.dir = 'ltr'; /* (isolated only with right-to-left letters in it: 1000 <bdi> doubled a list's time) */ /* (each string and word isolated: Hebrew keys and an Arabic value ran together, drawn right to left over the JSON's punctuation) */ // (worker: jsonpath.js previewJSON, a big integer as its digits; a path of 1 MiB keys froze the list)
@@ -2760,7 +2770,7 @@ async function runJq(retried = null) {
   if (r.none) { box.append(fineLi('jq: no output')); announce('jq: no output'); return; } // (`empty`, `select(false)`)
   // (raw: "" and blank strings are outputs, not "no output"; and its text ends no string at a NUL -- the engine leaves it out)
   if (raw && !text.trim()) box.append(fineLi(text ? 'jq: the output is white space only' : 'jq: the output is an empty string'));
-  if (raw && /(?:^|[^\\])(?:\\\\)*\\u0000/.test((ranOn || '') + '\n' + filter)) box.append(fineLi('raw output leaves out the NUL character (\\u0000), which the document or the filter holds'));
+  if (r.nul) box.append(fineLi('raw output leaves out the NUL character (\\u0000), which this result holds'));
   // (env, $ENV, input_filename: the engine's own stand-ins -- USER web_user, HOME /home/web_user -- read as real, unsaid)
   // (the builtins only: strings and comments out, and not a key -- .env, {env: 1}, "env" were said)
   { const h = queryHiddenLi(typed); if (h) box.append(h); }
@@ -2792,7 +2802,7 @@ async function runJq(retried = null) {
     // filter, and an integer in the document that a double does not hold)
     if (!bigEx && jqReckons(filter)) {
       const NUM = /-?(?<![\w.])\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, lost = (x) => { try { return BigInt(Number(x)) !== BigInt(x); } catch { return false; } };
-      const src = (ranOn || '').slice(0, 1 << 22);
+      const src = (ranOn || '').slice(0, 1 << 22).replace(/"(?:[^"\\]|\\.)*"/g, '""') /* (numbers, not the digits of a string) */;
       if ((src.match(/(?<![\w.])\d{16,309}(?![\d.eE])/g) || []).some(lost)) { const has = new Set((src.match(NUM) || []).map(Number)); if ((text.slice(0, 1 << 18).match(NUM) || []).some((x) => !has.has(Number(x)))) box.append(fineLi('jq computes in doubles: the document holds integers past 9,007,199,254,740,992, and what is worked out from them may be off')); }
     }
     if (bigEx) box.append(fineLi('jq computes in doubles: an integer from 9,007,199,254,740,992 up that it worked out may be rounded')); }
@@ -2860,8 +2870,13 @@ function jqFill(pre, text, raw) {
 // (JSON with right-to-left strings: each isolated, as JSONPath's results -- a Hebrew value was drawn left of its key. Raw text
 // is no JSON: its lines as they are)
 function jqText(pre, s, raw = false) { pre.dir = 'ltr'; if (!raw && RTL.test(s)) isoTokens(pre, s); else pre.textContent = s; }
-// (does a filter reckon -- + - * / %, add, floor… outside its strings and comments; not //, the alternative)
-const jqReckons = (f) => /[+*/%]|-\s*[.\w$(]|\b(?:add|floor|ceil|round|sqrt|pow|log|exp|fabs|abs)\b/.test(f.replace(/"(?:[^"\\]|\\.)*"|#[^\n]*/g, ' ').replace(/\/\//g, ' '));
+// (is a pattern given to match() or search() written with ^ first or $ last -- the query's strings taken out first: one may hold "match(x, '^a')")
+function anchored(q) {
+  const strs = [], bare = q.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, (m) => `\u0001${strs.push(m.slice(1, -1)) - 1}\u0001`);
+  return /\b(?:match|search)\s*\(/.test(bare) && [...bare.matchAll(/,\s*\u0001(\d+)\u0001\s*\)/g)].some((m) => /^\^|(?:^|[^\\])(?:\\\\)*\$$/.test(strs[m[1]]));
+}
+// (does a filter reckon -- + - * / %, add, floor… outside its strings and comments; not //, the alternative, nor a key's name, .log, nor -1)
+const jqReckons = (f) => /[+*/%]|[\w.\])}]\s*-|-\s*[.$(]|\b(?:add|floor|ceil|round|sqrt|pow|log|exp|fabs|abs)\b/.test(f.replace(/"(?:[^"\\]|\\.)*"|#[^\n]*/g, ' ').replace(/\/\//g, ' ').replace(/\.\s*[A-Za-z_]\w*|\b[A-Za-z_]\w*\s*:/g, '.x '));
 function jqPre() { const li = document.createElement('li'); li.className = 'jqout'; const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.tabIndex = 0; pre.setAttribute('aria-label', 'jq output'); pre.setAttribute('role', 'group'); li.append(pre); return pre; } // (named: a plain pre may carry none)
 const LOOK_SPACE = /[\u00a0\u1680\u2000-\u200b\u202f\u205f\u3000]/g;
 const looksPath = (p) => p.normalize('NFC').replace(LOOK_SPACE, ' ');
@@ -2886,13 +2901,20 @@ async function diffDropped(my) {
   if (my === diffSeq) $('diffresults').replaceChildren(fineLi('the diff was dropped: a document was opened while it ran — Diff again')); // (the panel closed too: seen when it opens)
 }
 let diffSeq = 0, diffBusy = 0; // (diffBusy: the run going, its list emptied by another document's load said so)
-// (the blank lines before a text off, and what is no space or tab beside it -- a no-break space, a byte order mark copied with it --;
-// kept: its first line's indent (YAML indented throughout, trimmed, was "a problem"), its last line's tabs (a TSV's empty cell), and
-// its last line breaks (YAML's |+), the lines of spaces among them emptied)
+// JSON (a map or list, or a value alone): all blanks at its ends off, a no-break space and a byte order mark copied with it too.
+// Anything else as it opens, but for the blanks before its first line's indent (YAML indented throughout, trimmed, was "a problem"),
+// byte order marks, and lines of spaces only at its ends -- a CSV's row of nothing. Those kept where they mean something:
+// under YAML's | and >, and lines of tabs among tabs, a TSV's empty row
 function endsTidied(t) {
-  const b = t.trimStart(), s = b.trimEnd(), head = t.slice(0, t.length - b.length), tail = b.slice(s.length), nl = tail.search(/[\r\n]/);
-  const own = (x) => x.replace(/[^ \t]/g, '');
-  return own(head.slice(Math.max(head.lastIndexOf('\n'), head.lastIndexOf('\r')) + 1)) + s + (nl < 0 ? own(tail) : own(tail.slice(0, nl)) + tail.slice(nl).replace(/[^\r\n]/g, ''));
+  const s = t.trim(); if (!s) return '';
+  if (/^[{[]/.test(s) || (s.length < 65536 && /^(?:"[^"\n]*"|-?\d[\d.eE+-]*|true|false|null)$/.test(s))) return s;
+  const n = t.length - t.trimStart().length, tabs = s.includes('\t'), block = /[|>][-+\d]{0,2}[ \t]*(?:#|$)/m.test(s), line = /(\r\n|\r|\n)/;
+  const head = t.slice(0, n).split(line), tail = t.slice(n + s.length).split(line);
+  let out = '';
+  for (let i = 0; i + 1 < head.length; i += 2) if (tabs && head[i].includes('\t')) out += head[i].replace(/[^ \t]/g, '') + head[i + 1];
+  out += head[head.length - 1].replace(/[^ \t]/g, '') + s + tail[0].replace(/\uFEFF/g, '');
+  for (let i = 1; i + 1 < tail.length; i += 2) out += tail[i] + (block || (tabs && tail[i + 1].includes('\t')) ? tail[i + 1].replace(/\uFEFF/g, '') : '');
+  return out;
 }
 async function runDiff() {
   const box = $('diffresults'); box.replaceChildren();
@@ -3201,7 +3223,7 @@ function schemaFromFile(f, more = 0) {
   // (said at the drop: Validate then said "not JSON" of what the drop had taken)
   if (isYamlName(f.name)) { tell(`${f.name} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; }
   // (by its text too: a .json or a .txt of YAML, a type of application/yaml)
-  f.text().then((t) => { if (/yaml/i.test(f.type) || (!/^\s*(?:(?:\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)\s*)*[{[]/.test(t.replace(/^\uFEFF/, '')) && looksLikeYaml(t))) { tell(`${f.name} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; } sb.value = t; sb.dispatchEvent(new Event('input')); sb.focus(); tell('schema from ' + f.name + (more ? ` (the first of ${more + 1} files dropped)` : '')); }, () => tell('could not read ' + f.name));
+  f.text().then((t) => { if (/yaml/i.test(f.type) || (!/^[{[]/.test(t.charAt(afterComments(t))) && looksLikeYaml(t))) { tell(`${f.name} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; } sb.value = t; sb.dispatchEvent(new Event('input')); sb.focus(); tell('schema from ' + f.name + (more ? ` (the first of ${more + 1} files dropped)` : '')); }, () => tell('could not read ' + f.name));
 }
 $('schemafile').addEventListener('click', () => $('schemafilein').click());
 // (the schema edited since its result: marked as a document edit marks it -- "$.a must be string" stood under another schema, unmarked)

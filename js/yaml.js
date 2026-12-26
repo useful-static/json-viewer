@@ -17,7 +17,7 @@ const NOT_PRINTABLE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u0084\u008
 
 import { loadLib } from './lib-load.js';
 import { looksLikeCsv, startsAsJson } from './csv-import.js';
-import { YAML_NEST } from './limits.js';
+import { YAML_NEST, afterComments } from './limits.js';
 import { fastYaml, decimalJson, numberKey, differs11, msg11 } from './yaml-fast.js';
 
 let lib = null;
@@ -43,7 +43,7 @@ export function looksLikeYaml(text) {
   const s = text.replace(/^﻿/, '').trimStart();
   if (!s || '{['.includes(s[0])) return false;
   // (JSON after comments -- "// config: prod" then {"a": 1}, a .jsonc's head -- is JSON: it was a YAML key "// config")
-  if (s[0] === '/' && /^(?:\/\/[^\n]*(?:\n|$)\s*|\/\*[^]*?\*\/\s*)+[{[]/.test(s.slice(0, 65536))) return false;
+  if (s[0] === '/' && /^[{[]/.test(s.charAt(afterComments(s)))) return false;
   // (a quoted key -- the app's own YAML export of {"n": 1} is '"n": 1', n
   // being "no" in YAML 1.1 -- is YAML, pasted back; a JSON fragment -- its
   // members end in commas -- stays the repairer's)
@@ -60,7 +60,7 @@ export function looksLikeYaml(text) {
     return /^"(?:[^"\\\n]|\\.)*"[ \t]*:(?:[ \t]|\r?\n|$)/.test(head) && !/,[ \t]*(?:\r?\n|$)/.test(head) && !/^[^\n]*,[ \t]*"/.test(head) && !openValue;
   }
   // ("? key" then ": value": an explicit-key map, taken for broken JSON)
-  return /^---(\s|$)/.test(s) || /^[^\s#{[\]},][^\n]*?:(\s|$)/m.test(s) || /^[ \t]*- \S/m.test(s) /* ([ \t], not \s: the same lines -- ^ is tried at each -- and not quadratic: 160 KB of " \n" took 14 s) */ || /^(?:(?:#[^\n]*|%[^\n]*|---[ \t]*)?\r?\n)*(?:---[ \t]+)?\?[ \t][^\n]*\r?\n[ \t]*:(\s|$)/.test(s); // (at the start only -- after comments, directives, "---": a JS ternary, a "? " line of prose was YAML)
+  return /^---(\s|$)/.test(s) || /^[^\s#{[\]},][^\n]*?:(\s|$)/m.test(s) || /^-[ \t]*\r?\n[ \t]+\S/.test(s) /* (a list, each dash on a line of its own) */ || /^[ \t]*- \S/m.test(s) /* ([ \t], not \s: the same lines -- ^ is tried at each -- and not quadratic: 160 KB of " \n" took 14 s) */ || /^(?:(?:#[^\n]*|%[^\n]*|---[ \t]*)?\r?\n)*(?:---[ \t]+)?\?[ \t][^\n]*\r?\n[ \t]*:(\s|$)/.test(s); // (at the start only -- after comments, directives, "---": a JS ternary, a "? " line of prose was YAML)
 }
 
 // Is a text whose name says nothing YAML -- for a paste, a file, a drop and a
@@ -100,7 +100,7 @@ const FLOAT_TAG = { tag: 'tag:yaml.org,2002:float', default: true, test: /^[-+]?
 export function yamlDocument(Y, text, maxLen, opts) {
   try { return yamlDocument0(Y, text, maxLen, opts); } catch (err) {
     // (V8 and JavaScriptCore: a RangeError; Firefox: InternalError, too much recursion)
-    if ((err instanceof RangeError && /call stack/i.test(err.message)) || (err && err.name === 'InternalError' && /recursion/i.test(err.message))) throw new Error(`YAML: nested too deeply to convert (deeper than ${YAML_NEST} levels)`);
+    if ((err instanceof RangeError && /call stack/i.test(err.message)) || (err && err.name === 'InternalError' && /recursion/i.test(err.message))) throw new Error('YAML: nested too deeply to convert — this browser ran out of room for it (some hundreds of levels are read)');
     throw err;
   }
 }
@@ -213,6 +213,9 @@ function nestBound(text) {
   return max;
 }
 function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan = DEFAULT_MIN_SPAN, fast = true, keepSegs = false, adopt = true, inner = false } = {}) {
+  // (a lone CR ends a line in YAML, as the editor reads it; the library took it for text -- "a: 1" CR was "1\r", said valid.
+  // One character for one: no offset moves)
+  if (/\r(?!\n)/.test(text)) text = text.replace(/\r(?!\n)/g, '\n');
   // (fast 'only': null where yaml-fast.js declines -- refinePiece cuts finer)
   if (fast) { const f = fastYaml(text, maxLen, { pad: rootPad, minSpan }); if (f || fast === 'only') return f; }
   // (keepSourceTokens: an entry's indicator, for yamlEdit's entry boundaries)
@@ -257,6 +260,10 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
   // them with parseEnd, where its last parse error is, which yamlEdit does not
   // take; a piece's are taken when they are all inside it: checkPiece)
   let parseErrors = 0, parseStart = Infinity, parseEnd = 0;
+  // (the library out of stack inside the text: the rest is not in the tree, and only its "Maximum call stack" said so, last of
+  // hundreds -- a log of "ERROR: disk: full" lines, each nested in the one before. Said first)
+  let ranOut = -1;
+  for (const d of docs) d.errors = d.errors.filter((e) => { if (e.code !== 'RESOURCE_EXHAUSTION' && !/call stack|too much recursion/i.test(e.message)) return true; if (ranOut < 0 || e.pos[0] < ranOut) ranOut = e.pos[0]; return false; });
   for (const [x, d] of docs.entries()) {
     // (an unclosed quote: the library says it where the text ends -- line 201 for
     // a quote opened on line 5, the lines between swallowed; said at the quote)
@@ -264,14 +271,15 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     if (d.errors.some((e) => e.code === 'MISSING_CHAR' && /quote/.test(e.message))) {
       Y.visit(d, { Scalar(k, s) { if ((s.type === 'QUOTE_DOUBLE' || s.type === 'QUOTE_SINGLE') && s.range) opened.set(s.range[1], s.range[0]); } });
     }
-    // (a text ending in \" -- the library takes that quote as the string's
-    // close, with no problem: "x\" was valid; its escape counted here)
-    if (!d.errors.length && text.endsWith('\\"')) {
+    // (a string whose last quote is an escaped one -- the library takes it as the string's close, with no problem: a: "x\" over
+    // b: "y" was valid, a being x"; and 'it'' its two as one. Counted here)
+    if (text.includes('\\"') || text.includes("''")) {
       Y.visit(d, { Scalar(k, s) {
-        if (s.type !== 'QUOTE_DOUBLE' || !s.range || s.range[1] !== text.length) return;
+        const dq = s.type === 'QUOTE_DOUBLE', c = dq ? 34 : 39; if ((!dq && s.type !== 'QUOTE_SINGLE') || !s.range) return;
+        const [a, z] = s.range; if (text.charCodeAt(a) !== c || text.charCodeAt(z - 1) !== c || opened.has(z)) return;
         let b = 0;
-        for (let i = text.length - 2; i > s.range[0] && text.charCodeAt(i) === 92; i--) b++;
-        if (b % 2) d.errors.push({ code: 'MISSING_CHAR', message: 'Missing closing "quote', pos: [text.length, text.length] }), opened.set(text.length, s.range[0]);
+        for (let i = z - 2; i > a && text.charCodeAt(i) === (dq ? 92 : 39); i--) b++;
+        if (b % 2) { d.errors.push({ code: 'MISSING_CHAR', message: `Missing closing ${dq ? '"' : "'"}quote`, pos: [z, z] }); opened.set(z, a); }
       } });
     }
     const at = [...d.errors.map((e) => {
@@ -588,6 +596,7 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
   }
   put('\n');
   errors.sort((a, b) => a.offset - b.offset);
+  if (ranOut >= 0) { const p = linePos(ranOut); errors.unshift({ message: 'nested too deeply to read on from here: what is below is not in the tree', line: p.line, col: p.col, offset: ranOut, severity: 'error' }); }
   // (kept with warnings and values JSON cannot hold -- each one at one node)
   let segs = rootSegs && (!parseErrors || keepSegs || adopt) ? { root: rootSegs, anchors: Int32Array.from(new Set(anchors)).sort(), minSpan } : null;
   const json = out.join('');
@@ -602,7 +611,7 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
   // the editor's, which holds \n line ends only)
   if (segs && text.includes('\r')) segs = null;
   // (said with an export: a value as YAML 1.1 tools read it otherwise, a !!binary kept as text)
-  return { text: json, src: { start: Int32Array.from(S), end: Int32Array.from(E), key: Int32Array.from(K) }, errors, documents: docs.length, segs, y11: hinted11 || null, binary: binHinted };
+  return { text: json, src: { start: Int32Array.from(S), end: Int32Array.from(E), key: Int32Array.from(K) }, errors, documents: docs.length, segs, y11: hinted11 || null, y11at: hinted11 ? at11 : -1, binary: binHinted };
 }
 
 // (yamlEdit's probe entry's key)
@@ -1087,8 +1096,8 @@ export function yamlJoin(Y, text, outerConv, split, loc, subs, maxLen = Infinity
   }
   const y = splice(outerConv, split.outer, text, loc, joinPieces(text, pieces), maxLen);
   if (!y) return null;
-  // (what an export says, from the pieces too: the first piece's that has one)
-  { const all = [outerConv, ...subs.flatMap((s) => (s.pieces ? s.pieces.map((p) => p.sub) : [s]))]; y.y11 = all.find((c) => c && c.y11)?.y11 ?? null; y.binary = all.some((c) => c && c.binary); }
+  // (what an export says, from the pieces too: the first in the text -- the outer text's when it is before them)
+  { const all = [outerConv, ...subs.flatMap((s) => (s.pieces ? s.pieces.map((p) => p.sub) : [s]))]; const has = all.filter((c) => c && c.y11), y1 = has[0] === outerConv && has.length > 1 && outerConv.y11at > split.r0 ? has[1] : has[0]; y.y11 = y1 ? y1.y11 : null; y.y11at = -1; y.binary = all.some((c) => c && c.binary); }
   // (one span for the parse errors: the pieces holding them, and all between)
   if (bad.length) G.errorSpan = [bad[0][0], bad[bad.length - 1][1]];
   G.minSpan = DEFAULT_MIN_SPAN; // (the outer text's 0: later edits keep only large collections)

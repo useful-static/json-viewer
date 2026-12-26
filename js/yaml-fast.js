@@ -904,7 +904,7 @@ function fastYaml1(text, maxLength, { pad: rootPad = 0, minSpan: span = 16384 } 
     if (several) put('\n]');
     put('\n');
     return {
-      text: out.join(''), src: { start: S.slice(0, nv), end: E.slice(0, nv), key: K.slice(0, nv) }, errors: [], y11: H11 < 0 ? null : H11M, binary: false, documents: docs,
+      text: out.join(''), src: { start: S.slice(0, nv), end: E.slice(0, nv), key: K.slice(0, nv) }, errors: [], y11: H11 < 0 ? null : H11M, y11at: H11, binary: false, documents: docs,
       segs: segs && !several ? { root: segs, anchors: Int32Array.from(new Set(ANCHORS)).sort(), minSpan } : null,
     };
   } catch (err) {

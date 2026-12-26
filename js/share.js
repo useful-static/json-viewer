@@ -282,10 +282,10 @@ const REQUIRED = /^\$\{[A-Za-z_]\w*:?\?/;
 // (a name, a route or a reference with the word in it -- form.password.label2, ERR_PASSWORD_001, /v1/reset-password,
 // npm:password-hash@1.2.2, vault:secret/data/app1#password, $db_password1: words and short numbers with separators
 // between, each word in one case or camel. Not "Summer-Password-2024", nor one with a longer run of digits. And written as
-// one is: with a / or a . between its words ("root/password1" is a login), in capitals with _, $name_name, or ending in a version -- "company-password-123" and
+// one is: with a / or a . between its words ("root/password1" is a login), in capitals with _, $name_name, or ending in @1.2.3 or .v1 ("company-password-v1" is one) -- "company-password-123" and
 // "my_secret_password_12" are passwords)
 const PART = /^(?:(?:[a-z]{1,24}(?:[A-Z][a-z]{1,24}){0,6}|[A-Z]{1,24})\d{0,2}|[vV]?\d{1,3}|\d{12})$/;
-const isName = (v) => { if (v.length > 256 || !/password|passwd|secret/i.test(v)) return false; const p = v.split(/[._/:#@$-]+/); return (/^(?:arn|npm):|^[A-Z]+(?:_[A-Z0-9]+)+$|^\$[A-Za-z]+_|secretsmanager|@\d+\.\d+\.\d+$|[._:-]v\d+(?:\.\d+)*$/.test(v) || (p.length > 2 && /[^/]\/[^/]/.test(v)) || (/\w\.\w/.test(v) && /[A-Za-z]\d{0,2}$/.test(v))) && p.every((w) => !w || PART.test(w)); };
+const isName = (v) => { if (v.length > 256 || !/password|passwd|secret/i.test(v)) return false; const p = v.split(/[._/:#@$-]+/); return (/^(?:arn|npm):|^[A-Z]+(?:_[A-Z0-9]+)+$|^\$[A-Za-z]+_|^aws[-:]secretsmanager\b|@\d+\.\d+\.\d+$|\.v\d+(?:\.\d+)*$/.test(v) || (p.length > 2 && /[^/]\/[^/]/.test(v)) || (/\w\.\w/.test(v) && /[A-Za-z]\d{0,2}$/.test(v))) && p.every((w) => !w || PART.test(w)); };
 const BARE_WORD = /^(?:my|your|the)?[_-]?(?:password|passwd|secret)[_-]?\d{0,4}$/i;
 const secretKey = (k) => !NAMES_SECRET.test(k.replace(/[_.-]+$/, '')) && (STRONG_KEY.test(k) || ((TOKEN_KEY.test(k) || AUTH_CAMEL.test(k)) && !NOT_SECRET_KEY.test(k) && !PAGE_TOKEN.test(k)));
 // (a JWT: found at ".eyJ", where its payload starts, then checked out from there -- "\beyJ" left

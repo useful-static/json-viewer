@@ -37,3 +37,14 @@ test('mapRepaired: a caret keeps its place through what a Repair changes', () =>
   assert.equal(n.slice(...mapRepairedRange(o, n, 6, 11)), '"plain"');
   assert.equal(mapRepaired('ab'.repeat(200), '[;'.repeat(200), 300), null);
 });
+
+test('mapRepairedRange: a value picked whole is that value, all of it, when documents are made one array', () => {
+  const pick = (o, v, n, k = 0) => { let i = -1; while (k-- >= 0) i = o.indexOf(v, i + 1); return n.slice(...mapRepairedRange(o, n, i, i + v.length)); };
+  assert.equal(pick('[1, 2]\n[3, 4]\n', '1', '[\n[1, 2],\n[3, 4]\n\n]'), '1');
+  assert.equal(pick('[{"id": 1}][{"id": 2}]', '{"id": 1}', '[\n[{"id": 1}],\n[{"id": 2}]\n]'), '{"id": 1}');
+  assert.equal(pick('[[1, 2], [3]][5]', '[1, 2]', '[\n[[1, 2], [3]],\n[5]\n]'), '[1, 2]');
+  assert.equal(pick('[[1, 2,], [3]][5]', '[1, 2,]', '[\n[[1, 2], [3]],\n[5]\n]'), '[1, 2]');
+  assert.equal(pick('["a]"][5]', '"a]"', '[\n["a]"],\n[5]\n]'), '"a]"');
+  assert.equal(pick('[[], 2][5]', '[]', '[\n[[], 2],\n[5]\n]'), '[]');
+  assert.equal(pick('[plain][5]', 'plain', '[\n["plain"],\n[5]\n]'), '"plain"');
+});

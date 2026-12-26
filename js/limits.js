@@ -24,6 +24,16 @@ export const YAML_FORMAT_MAX = 4 * 1048576;
 // 700, under where its stack runs out: at 800 a file 750-800 deep opened or
 // failed from one try to the next -- all of 720 and 740 opened, twice)
 export const YAML_NEST = 700;
+// where a text begins past its white space and its // and /* */ comments (one left open: at it). Walked, not matched: a pattern
+// of comments repeated took 1.2 s on 24 lines of /* */, four times that each two lines more
+export function afterComments(s) {
+  for (let i = 0; ;) {
+    while (i < s.length && /\s/.test(s[i])) i++;
+    if (s.startsWith('//', i)) { const n = s.indexOf('\n', i); if (n < 0) return s.length; i = n + 1; }
+    else if (s.startsWith('/*', i)) { const e = s.indexOf('*/', i + 2); if (e < 0) return i; i = e + 2; }
+    else return i;
+  }
+}
 // (a YAML problem of a value -- a repeated key, a .inf, a map as a key, an alias
 // JSON cannot hold -- not of its syntax: read as the converter reads it, said)
 export const YAML_VALUE_ERR = /^(?:Map keys must be unique|\.(?:inf|nan)\b|.* has no JSON form|a merge source|merges too many|a node JSON cannot hold|an alias to no anchor|a recursive alias|a map or list as a key)/i;
