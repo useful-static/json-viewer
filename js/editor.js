@@ -12,7 +12,7 @@ const mark = (name) => { performance.clearMarks(name); performance.mark(name); }
 export async function createEditor(container, opts = {}) {
   let CM;
   mark('jp:edit-import');
-  try { CM = await loadLib(new URL('../vendor/codemirror.mjs', import.meta.url), 'the editor'); } catch (err) { if (opts.onLoadError) opts.onLoadError(err); return null; } // (asked again at a new URL next time: the failed import is kept)
+  try { CM = await loadLib(new URL('../vendor/codemirror.mjs', import.meta.url), 'the editor', undefined, 'EditorView'); } catch (err) { if (opts.onLoadError) opts.onLoadError(err); return null; } // (asked again at a new URL next time: the failed import is kept)
   mark('jp:edit-imported');
   const { EditorView, EditorState, Text, basicSetup, json, yaml, Compartment, ViewPlugin, Decoration, syntaxTree, lintGutter, setDiagnostics, undo, redo, keymap, HighlightStyle, syntaxHighlighting, tags: t } = CM;
   let suppress = false;
@@ -402,7 +402,8 @@ export async function createEditor(container, opts = {}) {
   const applySel = ([start, end]) => view.dispatch({ selection: { anchor: clamp(start), head: clamp(end) }, scrollIntoView: true });
   // (the text did not go in: filling stays on -- the page's own copy is the document, Download gives it whole -- and
   // what the view holds takes no typing, which would be lost; the next setText that goes in clears both)
-  const broke = () => { try { lock(true); } catch { /* (it holds nothing to lock) */ } };
+  let bad = false;
+  const broke = () => { bad = true; try { lock(true); } catch { /* (it holds nothing to lock) */ } };
   return {
     isEditor: true,
     // A loaded document starts a new editor state: nothing to undo, and the
@@ -412,6 +413,7 @@ export async function createEditor(container, opts = {}) {
     // (caret: a Format's, or 'repair' -- the caret kept at its place in the text)
     async setText(text, { undoable = false, caret = false } = {}) {
       const my = ++gen;
+      if (bad) undoable = false; // (a fresh start: what the view holds -- nothing, or the first 64 KB -- was never the document, and Undo went back to it)
       { const p = isPlain(text); if (p !== plain) { plain = p; view.dispatch({ effects: lang.reconfigure(langExt()) }); } }
       suppress = true; filling = true; pending = null; // edits to the replaced text are void
       mark('jp:edit-fill-start');
@@ -441,7 +443,7 @@ export async function createEditor(container, opts = {}) {
         }
         else { bigUndo = []; bigRedo = []; redoN = 0; redoFloor = 0; view.setState(EditorState.create({ doc, extensions: extensions() })); }
       } catch (err) { broke(); throw err; }
-      suppress = false; filling = false; pending = null; if (undoable) lock(false);
+      bad = false; suppress = false; filling = false; pending = null; if (undoable) lock(false);
       mark('jp:edit-fill-view');
       if (wantDiags) { applyDiags(wantDiags); wantDiags = null; }
       if (wantSel) { applySel(wantSel); wantSel = null; }

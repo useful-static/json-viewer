@@ -127,3 +127,20 @@ test('hidden and shown (its scrollTop 0 meanwhile): the same rows; a new text wh
   hide(true); t.scrollTo(5e6); hide(false); t.size(80e6); assert.equal(t.top(), 5e6);
   t.reset();
 });
+
+test("the scrollbar's arrow held to either end: every row passed", () => {
+  const { container, spacer, fire, by } = live(840), t = tallScroll(container, spacer), end = 180e6 - 840;
+  t.size(180e6);
+  for (const [from, d, to] of [[20000, -40, 0], [end - 20000, 40, end]]) {
+    t.scrollTo(from); fire('pointerdown', { pointerType: 'mouse', target: container });
+    let was = t.top(), n = 0; for (; was !== to && n < 600; n++) { by(d); const at = t.top(); assert.ok(Math.abs(at - was) <= 40, `${was} to ${at}`); was = at; }
+    assert.equal(was, to); assert.equal(n, 500);
+  }
+  t.reset();
+});
+test("a finger's swipes behind a slow frame: their own pixels", async () => {
+  const { container, spacer, fire, by } = live(840), t = tallScroll(container, spacer);
+  t.size(60e6); t.scrollTo(30e6); fire('touchstart', { target: container }); by(100); assert.equal(t.top(), 30000100);
+  await new Promise((r) => setTimeout(r, 500)); by(9000); assert.equal(t.top(), 30009100);
+  t.reset();
+});

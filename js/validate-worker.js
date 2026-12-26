@@ -242,7 +242,7 @@ function scan(s, out, depth = 0) {
 }
 
 export async function runValidate(schemaText, doc, ready) {
-  const ajvLib = await loadLib(new URL('../vendor/ajv2020.mjs', import.meta.url), 'the schema validator'), Ajv = ajvLib.default, { _, str } = ajvLib;
+  const ajvLib = await loadLib(new URL('../vendor/ajv2020.mjs', import.meta.url), 'the schema validator', undefined, 'default'), Ajv = ajvLib.default, { _, str } = ajvLib;
   // (ownProperties: a document member only -- not an object's inherited
   // "constructor"; multipleOfPrecision: 0.3 is a multiple of 0.1, which a
   // double's remainder said it was not)
@@ -508,6 +508,7 @@ function hasRef(schema) { return subschemas(schema, false, (o) => typeof o.$ref 
 function depthOf(v) { let max = 0; const st = [[v, 1]]; while (st.length) { const [o, d] = st.pop(); if (d > max) max = d; if (max >= 1000) return max; if (o && typeof o === 'object') for (const x of Object.values(o)) if (x && typeof x === 'object') st.push([x, d + 1]); } return max; }
 
 if (typeof WorkerGlobalScope !== 'undefined' && typeof self !== 'undefined' && !self.__jpDocWorker) {
+  self.postMessage({ hello: true }); // (its file came: the document worker waits 20 s for this)
   self.onmessage = async (e) => {
     try {
       // (a message that could not be read: said, not a TypeError on null)

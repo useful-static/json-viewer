@@ -18,13 +18,16 @@ function open() {
     let idb = null; try { idb = globalThis.indexedDB; } catch { /* (blocked) */ }
     if (!idb) { rej(new Error(OFF)); return; }
     let r; try { r = idb.open(DB, 2); } catch (err) { rej(said(err)); return; }
+    // (no answer at all: said -- Save and the list both stood silent. An upgrade, which reads every document, may take longer)
+    const t = setTimeout(() => { settled = true; rej(new Error('the browser’s storage for this site has not answered — try again, or reload the page')); }, 10000);
     r.onupgradeneeded = () => {
+      clearTimeout(t);
       const db = r.result;
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' });
       if (!db.objectStoreNames.contains(META)) {
         db.createObjectStore(META, { keyPath: 'id' });
-        const t = r.transaction, meta = t.objectStore(META);
-        t.objectStore(STORE).openCursor().onsuccess = (e) => {
+        const tr = r.transaction, meta = tr.objectStore(META);
+        tr.objectStore(STORE).openCursor().onsuccess = (e) => {
           const cur = e.target.result;
           if (!cur) return;
           meta.put(metaOf(cur.value));
@@ -33,13 +36,14 @@ function open() {
       }
     };
     r.onsuccess = () => {
+      clearTimeout(t);
       if (settled) { blocked = null; r.result.close(); return; } // (refused already: blocked)
       r.result.onversionchange = () => r.result.close(); // (a newer version in another tab: this one's let go)
       res(r.result);
     };
-    r.onerror = () => { if (settled) blocked = null; rej(said(r.error)); };
+    r.onerror = () => { clearTimeout(t); if (settled) blocked = null; rej(said(r.error)); };
     // (another tab holds an older version open: it waited, saying nothing)
-    r.onblocked = () => { settled = true; rej(blocked = new Error('the shelf is open in another tab of an older json.place — reload that tab')); };
+    r.onblocked = () => { clearTimeout(t); settled = true; rej(blocked = new Error('the shelf is open in another tab of an older json.place — reload that tab')); };
   });
 }
 const OFF = 'the shelf needs the browser’s storage for this site, which is off or blocked here (a private window, or cookies blocked for this site) — viewing, editing and sharing still work';

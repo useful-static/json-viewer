@@ -32,7 +32,7 @@ function quiet(f) {
 }
 
 export async function loadYaml(ms) {
-  if (!lib) lib = await loadLib(new URL('../vendor/yaml.mjs', import.meta.url), 'YAML support (the yaml library)', ms);
+  if (!lib) lib = await loadLib(new URL('../vendor/yaml.mjs', import.meta.url), 'YAML support (the yaml library)', ms, 'parseDocument');
   return lib;
 }
 

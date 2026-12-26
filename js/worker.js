@@ -236,6 +236,7 @@ async function fetchBytes(url) {
 // rotated by appending. The next member starts where the 8-byte trailer
 // ends, its ISIZE the length just unpacked.
 async function gunzip(bytes) {
+  if (typeof DecompressionStream !== 'function') throw new Error('this browser cannot unpack gzip files — unpack it first, then open it');
   const chunks = []; let total = 0, off = 0;
   while (off < bytes.length) {
     const r = chunked(bytes, off).pipeThrough(new DecompressionStream('gzip')).getReader();
@@ -706,7 +707,9 @@ async function convertIn(data, t) {
 const UNIQUE_MS = 100000; // (uniqueItems: 100,000 distinct strings took 52 s, and finished; under the page's 120 s request limit -- at 120 s that came first, "worker timeout")
 const VALIDATE_MS = 30000, SMALL_DOC = 20 * 1048576; // (up to it apart, so a new load stops it -- in place, a 5.5 MB uniqueItems held a paste 4 minutes; the copy costs, the worker is kept)
 const FAN_MB_IN_PLACE = 500;
+let vTries = 0;
 let vWorker = null; // (kept between validations: a new one and its validator loaded each time cost 60 ms)
+let fetchGen = 0, fetchWhy = null;
 let abortGen = 0; // (a validation asked before a new load: not run on the document gone)
 let validating = null; // (the running one's stop: a new load ends it)
 let notifyStop = false; // (the request asked to be told when it can be stopped)
@@ -736,13 +739,17 @@ function validateApart(schemaText, doc) {
   validatedApart = true;
   if (validating) validating('validation stopped — a newer one asked'); // (not held by the queue now: two at once shared its worker)
   return new Promise((resolve, reject) => {
-    const w = vWorker || (vWorker = new Worker(new URL('./validate-worker.js', import.meta.url), { type: 'module' }));
+    const at = new URL('./validate-worker.js', import.meta.url); if (vTries) at.search = '?r=' + vTries; // (after one that never answered, at a new address: the browser holds the same one behind it)
+    const w = vWorker || (vWorker = new Worker(at, { type: 'module' }));
     let t = null;
+    const hello = w.here ? null : setTimeout(() => { vTries++; end(reject, new Error('the schema validator could not be loaded (no answer in 20 s) — try again')); }, 20000); // (it hung for the page's 2 minutes, "worker timeout on validate")
     // (ended -- a timeout, a new load, a failure -- it is let go; done, kept)
-    const end = (f, v, keep) => { clearTimeout(t); if (!keep) { w.terminate(); if (vWorker === w) vWorker = null; } w.onmessage = w.onerror = null; validating = null; f(v); };
+    const end = (f, v, keep) => { clearTimeout(t); clearTimeout(hello); if (!keep) { w.terminate(); if (vWorker === w) vWorker = null; } w.onmessage = w.onerror = null; validating = null; f(v); };
     validating = (why) => end(reject, new Error(why || 'validation stopped — another document'));
     if (notifyStop) self.postMessage({ validateStoppable: true }); // (the page's Stop: only for one run apart -- in place this worker reads no message till it is done, and Stop did nothing for 51 s; said only to a page that asked: one answer a request, to any other)
     w.onmessage = (e) => {
+      w.here = true; clearTimeout(hello);
+      if (e.data && e.data.hello) return;
       // (the clock from when it is ready: the validator's own load, slow on a
       // slow link, is no pattern's cost)
       // (each cause its own limit and words: a uniqueItems stopped was blamed on a pattern it had not)
@@ -798,8 +805,9 @@ self.onmessage = (e) => {
   // (out of the queue: answered while a command runs -- the page's check
   // that this worker is alive, and a new load cancelling a fetch)
   if (e.data.cmd === 'ping') { send({ id: e.data.id, pong: true }); return; }
-  if (e.data.cmd === 'abortFetch') { if (fetching) { fetching.why = e.data.why; fetching.abort(); } return; }
+  if (e.data.cmd === 'abortFetch') { fetchGen++; fetchWhy = e.data.why; if (fetching) { fetching.why = e.data.why; fetching.abort(); } return; }
   if (e.data.cmd === 'abortValidate') { abortGen++; if (validating) validating(e.data.why); return; } // (why: Stop pressed -- else a new document)
+  if (e.data.cmd === 'load') e.data.fg = fetchGen; // (one not yet begun -- behind this worker's own start -- stopped too: Stop did nothing, the address was fetched after it)
   if (e.data.cmd === 'validate') e.data.ag = abortGen; // (a validation running: a new load ends it, not waits it out)
   // (New: the document let go -- a 100 MB one stayed held, 300 MB, until the
   // next load. In the queue: out of it, a load still running set it again)
@@ -826,7 +834,7 @@ const handle = async (e) => {
       // once, goes back with the tree
       const t0 = performance.now();
       fetchCharset = null; fetchType = ''; fetchFinal = null;
-      let bytes = e.data.file ? await fileBytes(e.data.file) : await fetchBytes(e.data.url);
+      let bytes = e.data.file ? await fileBytes(e.data.file) : e.data.fg === fetchGen ? await fetchBytes(e.data.url) : (() => { throw new Error(fetchWhy || 'cancelled: another document was opened'); })();
       // (JSON Lines by its name or type: application/x-ndjson, a .jsonl served as JSON)
       const lname = e.data.file ? e.data.file.name : (() => { try { return new URL(e.data.url).pathname; } catch { return ''; } })();
       e.data.jsonlHint = /\.(jsonl|ndjson)(\.gz)?$/i.test(lname) || /ndjson|jsonl|json-seq/.test(e.data.file ? e.data.file.type || '' : fetchType); // (a dropped file's type too)

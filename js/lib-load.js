@@ -8,6 +8,8 @@
 // again beside it (a server back from a hang answered it at once; waiting on
 // the stalled request alone took 60 s), the first answer taken; the new
 // request failing is the try's failure (a 404 read as "no answer").
+// (need: a name the library exports -- answered with an empty or another
+// script, which imports well, it failed later in the engine's own words, for good)
 export const LIB_WAIT = 20000;
 const libs = new Map(); // href -> { n: failures, pending, started }
 function start(href, st) {
@@ -15,14 +17,18 @@ function start(href, st) {
   st.out = (st.out || 0) + 1;
   const p = import(at);
   p.then(() => { st.out--; }, () => { st.out--; });
-  return p;
+  return p.then((m) => right(m, st));
+}
+function right(m, st) {
+  if (st.need && m[st.need] === undefined) throw new Error('its file came back empty or as another one');
+  return m;
 }
 // (every type a browser runs as a script: text/jscript imported fine, said as "not a script")
 const JS_TYPE = /^(?:(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/javascript1\.[0-5]|text\/(?:jscript|livescript))$/i;
-export function loadLib(url, what, ms = LIB_WAIT) {
+export function loadLib(url, what, ms = LIB_WAIT, need = null) {
   const href = String(url);
   let st = libs.get(href);
-  if (!st) { st = { n: 0, pending: null, started: 0 }; libs.set(href, st); }
+  if (!st) { st = { n: 0, pending: null, started: 0, need }; libs.set(href, st); }
   const now = Date.now();
   if (!st.pending) {
     st.started = now;
@@ -47,7 +53,7 @@ export function loadLib(url, what, ms = LIB_WAIT) {
     st.probing = true;
     const again = Promise.race([gone, fetch(at, ac ? { signal: ac.signal } : {}).catch((err) => { if (err && err.name !== 'AbortError') err.network = true; throw err; }).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.arrayBuffer(); })])
       .finally(() => { clearTimeout(timer); st.probing = false; })
-      .then(() => { st.out = (st.out || 0) + 1; const q = import(at); q.then(() => { st.out--; }, () => { st.out--; }); return q; });
+      .then(() => { st.out = (st.out || 0) + 1; const q = import(at); q.then(() => { st.out--; }, () => { st.out--; }); return q.then((m) => right(m, st)); });
     const old = st.pending;
     let oldDone = false;
     old.then(() => { oldDone = true; }, () => { oldDone = true; });

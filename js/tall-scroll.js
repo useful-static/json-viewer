@@ -15,22 +15,24 @@
 // closed) keeps the same rows at the top.
 const ROOM = 2000; // (px left to scroll before either end, while rows are left: the wheel goes on)
 const STEP = 5000; // (a small move's most; a scrollbar's least drag is more. The wheel's may be any: a slow frame's many notches)
+const FLING = 20; // (px a ms a finger's swipe goes at most: a slow frame's many swipes too -- a phone's scrollbar dragged goes 700)
 export function tallScroll(container, spacer, maxPx = 15e6, signal = undefined) {
   let k = 1, total = 0, held = 0, last = 0, cap = 0, h0 = -1;
-  let wheel = false, bar = false, coarse = false, touching = false, moved = false, timer = 0;
+  let wheel = false, finger = false, seen = 0, bar = false, coarse = false, touching = false, moved = false, timer = 0;
   let away = false; // (hidden -- the table over the tree: a scrollTop then reads 0 and takes none, so held alone is the place, put back when shown)
   const maxTop = () => Math.max(0, total - container.clientHeight);
   const on = (type, f) => container.addEventListener && container.addEventListener(type, f, { passive: true, signal });
   if (signal) signal.addEventListener('abort', () => { clearTimeout(timer); k = 1; }); // (the view replaced)
-  on('wheel', () => { wheel = true; bar = coarse = false; });
+  on('wheel', () => { wheel = true; finger = bar = coarse = false; });
   // (its end heard on the row touched: drawn again meanwhile, the row is out of the page and its events do not reach here)
   on('touchstart', (e) => {
-    wheel = bar = coarse = false; touching = true;
+    if (!finger) seen = performance.now();
+    finger = true; wheel = bar = coarse = false; touching = true;
     const el = e.target, end = (u) => { touching = !!(u.touches && u.touches.length); for (const t of ['touchend', 'touchcancel']) el.removeEventListener(t, end); };
     for (const t of ['touchend', 'touchcancel']) el.addEventListener(t, end, { passive: true });
   });
-  on('pointerdown', (e) => { if (e.pointerType !== 'touch') { wheel = coarse = false; bar = e.target === container; } }); // (on the pane itself: its scrollbar)
-  on('keydown', () => { wheel = bar = false; });
+  on('pointerdown', (e) => { if (e.pointerType !== 'touch') { wheel = finger = coarse = false; bar = e.target === container; if (moved) place(); } }); // (on the pane itself: its scrollbar)
+  on('keydown', () => { wheel = finger = bar = false; });
   // (the scrollbar where the rows' offset is)
   function place() {
     clearTimeout(timer); timer = 0;
@@ -53,12 +55,12 @@ export function tallScroll(container, spacer, maxPx = 15e6, signal = undefined) 
     if (away || !container.clientHeight) return Math.min(held, maxTop());
     const st = container.scrollTop, h = container.clientHeight, d = st - last;
     if (d) {
-      const atEnd = st >= cap - h - 1;
-      last = st;
+      const atEnd = st >= cap - h - 1, now = performance.now(), most = finger ? STEP + FLING * Math.min(3000, now - seen) : STEP;
+      last = st; seen = now;
       if (d < 0 && h > h0 && atEnd) { /* (the browser's, the view grown at the end: no scroll) */ }
       else {
-        if (bar && (st <= 0 || atEnd)) held = st <= 0 ? 0 : maxTop(); // (the scrollbar at its end: the rows' too)
-        else if (wheel || (!coarse && Math.abs(d) <= STEP)) { held = Math.max(0, Math.min(held + d, maxTop())); moved = true; }
+        if (bar && !moved && (st <= 0 || atEnd)) held = st <= 0 ? 0 : maxTop(); // (the scrollbar at its end: the rows' too -- not by its arrow held, step by step, with rows still to come)
+        else if (wheel || (!coarse && Math.abs(d) <= most)) { held = Math.max(0, Math.min(held + d, maxTop())); moved = true; }
         else { coarse = true; moved = false; held = atEnd ? maxTop() : st * k; }
         if (moved && ((st <= 0 && held > 0) || (atEnd && held < maxTop()))) place();
         else { clearTimeout(timer); timer = setTimeout(rest, 250); }

@@ -361,7 +361,7 @@ export function createCode(container, opts = {}) {
     }
     if (same) { render(); return; }
     selRange = null;
-    tall.reset();
+    tall.reset(); container.scrollLeft = 0; // (its left edge too: a new text opened 900 px along)
     sizeSpacer();
     render();
   }
@@ -458,6 +458,9 @@ export function createCode(container, opts = {}) {
         if (idx < 0) { const rect = code.getBoundingClientRect(); idx = Math.floor((ev.clientX - rect.left) / charWidth()); } // (no caret API: by one char's width)
         idx = Math.max(0, Math.min(line.length, LINE_CAP, idx));
         cursorLine = i; // (the keyboard goes on from the line clicked)
+        // (clicked inside what was marked, the browser leaves no caret: Shift+click after it marked and copied nothing)
+        // (it takes the mark away after this event: looked at then)
+        if (!ev.shiftKey) { const at = caretAt(code, ev.clientX, ev.clientY); if (at) setTimeout(() => { const sel = document.getSelection(); if (sel && !sel.rangeCount && layer.contains(at[0]) && at[1] <= at[0].length) sel.collapse(at[0], at[1]); }, 0); }
         onOffset(lineStarts[i] + idx);
       });
       kept.set(i, el);
@@ -520,7 +523,8 @@ export function createCode(container, opts = {}) {
     },
     // selectRange then scrollToOffset(start), drawn once (a tree move did
     // both: two renders, each forcing a layout)
-    selectAndScroll(start, end) {
+    selectAndScroll(start, end, other = false) {
+      if (other) tapped = null; // (not the node tapped here -- a tree row, chosen before the tap was answered: brought into view)
       selRange = { startLine: lineOfOffset(start), endLine: lineOfOffset(Math.max(start, end - 1)) };
       cursorLine = selRange.startLine;
       if (inPlace(cursorLine)) { render(); return; }
@@ -535,6 +539,11 @@ export function createCode(container, opts = {}) {
 }
 // The character a click at (x, y) lands on, in el's text: the browser's own
 // caret (a CJK character, an emoji or a tab is no one char's width), or -1
+function caretAt(el, x, y) {
+  const p = document.caretPositionFromPoint ? document.caretPositionFromPoint(x, y) : null, r = !p && document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+  const node = p ? p.offsetNode : r && r.startContainer;
+  return node && node.nodeType === 3 && el.contains(node) ? [node, p ? p.offset : r.startOffset] : null;
+}
 function caretIndex(el, x, y) {
   let node = null, off = 0;
   if (document.caretPositionFromPoint) { const p = document.caretPositionFromPoint(x, y); if (p) { node = p.offsetNode; off = p.offset; } }

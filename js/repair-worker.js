@@ -233,7 +233,7 @@ if (typeof WorkerGlobalScope !== 'undefined') self.postMessage({ ready: true });
 if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
   const { id, text } = e.data;
   try {
-    const { jsonrepair } = await loadLib(new URL('../vendor/jsonrepair.mjs', import.meta.url), 'Repair (jsonrepair)');
+    const { jsonrepair } = await loadLib(new URL('../vendor/jsonrepair.mjs', import.meta.url), 'Repair (jsonrepair)', undefined, 'jsonrepair');
     let at = firstEmptyElement(text);
     let out;
     // (a failure said with the ,, that may be its cause: "Colon expected at

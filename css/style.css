@@ -169,8 +169,8 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; position: relative
 .statusbar { display: flex; gap: 16px; align-items: center; padding: 4px 12px; border-top: 1px solid var(--line); background: var(--toolbar); font-size: 12px; color: var(--muted); }
 button.selpath { background: none; border: 0; padding: 0; text-align: left; cursor: copy; font-size: inherit; min-height: 24px; } /* (19 px tall) */
 button.selpath:hover { text-decoration: underline; }
-.selpath { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }
-.status { margin-left: auto; white-space: nowrap; flex: 0 0 auto; /* (the path gives way, not the size and problems) */ min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.selpath { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1000 auto; }
+.status { margin-left: auto; white-space: nowrap; flex: 0 1 auto; /* (the path gives way first, not the size and problems; then this: a long name being opened made the page 971 px wide) */ min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* (narrow: path and status each a line of their own -- side by side the path
    had 99 px, then the status was cut, "6 problems" unseen) */
 @media (max-width: 600px) { .statusbar { flex-wrap: wrap; row-gap: 2px; } .selpath { flex: 1 1 100%; } .status { margin-left: 0; flex: 1 1 100%; white-space: normal; overflow-wrap: anywhere; } } /* (its words wrapped: a long name being opened made the page 636 px wide) */
@@ -297,7 +297,7 @@ main > .empty:not([hidden]) ~ #doch, #doch:has(~ .empty:not([hidden])) { display
   .cm-editor .cm-selectionBackground, .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: Highlight !important; forced-color-adjust: none; }
   .cm-editor .cm-content ::selection { background: Highlight; color: HighlightText; }
   .code-row.selected, .tree-row.selected, .table-row.table-row.selected, .results li.active, .results li:hover { background: Highlight; color: HighlightText; forced-color-adjust: none; }
-  .code-row.selected .code-gutter { background: Highlight; } /* (its own ground was kept under HighlightText: 1.1:1) */
+  .code-row.selected .code-gutter, .code-row.selected.has-error .code-gutter { background: Highlight; color: HighlightText; } /* (its own ground was kept under HighlightText: 1.1:1) */
   .code-row.selected *, .tree-row.selected *, .table-row.selected *, .results li.active * { color: HighlightText; }
   button[aria-pressed="true"], button[aria-expanded="true"] { outline: 2px dashed Highlight; outline-offset: -4px; } /* (an open menu's button: only its background had changed) (dashed, inside: the focus ring solid outside -- the two looked alike) */
   button[aria-pressed="true"]:focus-visible, button[aria-expanded="true"]:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; box-shadow: none; border-style: dashed; border-color: Highlight; } /* (its width kept: 2px moved the buttons after it) */
