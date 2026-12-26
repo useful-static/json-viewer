@@ -428,3 +428,10 @@ test('jqMessage: "at line 1" once for two errors at one place', () => {
   const s = jqMessage('Non-zero exit code: 3\njq: error: syntax error, unexpected INVALID_CHARACTER (Unix shell quoting issues?) at <top-level>, line 1:\n.k\njq: error: try .["field"] instead of .field for unusually named fields at <top-level>, line 1:\n.k\njq: 2 compile errors');
   assert.equal((s.match(/at line 1/g) || []).length, 1, s);
 });
+
+test('diff: a large array many arrays deep is compared once, not once a level', () => {
+  const mk = (last) => { let v = Array.from({ length: 200000 }, (_, i) => (i === 199999 ? last : i)); for (let d = 0; d < 300; d++) v = d % 2 ? [v] : [0, v]; return v; };
+  const a = mk(1), b = mk(2), t = performance.now(), r = diff(a, b);
+  assert.equal(r.length, 1); assert.equal(r[0].old, 1); assert.equal(r[0].new, 2);
+  assert.ok(performance.now() - t < 1500, `${Math.round(performance.now() - t)} ms`);
+});

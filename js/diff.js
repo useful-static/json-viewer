@@ -12,8 +12,8 @@ const PREVIEW = 60;
 // (past cap: the first cap, and out.truncated -- there are more)
 export function diff(a, b, cap = CAP) {
   const out = [];
-  costAligned = new Map();
-  try { walk(a, b, [], out, cap + 1); } finally { costAligned = null; }
+  costAligned = new Map(); eqKnown = new Map(); eqSteps = 0;
+  try { walk(a, b, [], out, cap + 1); } finally { costAligned = null; eqKnown = null; }
   if (out.length > cap) { const pos = out.positional; out.length = cap; out.truncated = true; if (pos) out.positional = true; }
   return out;
 }
@@ -334,18 +334,31 @@ function kind(v) {
   return typeof v;
 }
 
+// (a large pair's answer kept for the run: each array level asked it of all under it again -- 1,000,000 numbers
+// 300 arrays deep took 9 s. A small pair is asked again sooner than it is looked up; eqSteps: the items under it)
+const EQ_KEEP = 256;
+let eqKnown = null, eqSteps = 0;
 function deepEqual(a, b) {
   if (a === b) return true;
+  if (eqKnown === null || a === null || typeof a !== 'object' || b === null || typeof b !== 'object') return equalNow(a, b);
+  if (eqKnown.size) { const k = eqKnown.get(a); if (k !== undefined && k.has(b)) return k.get(b); }
+  const s = eqSteps, r = equalNow(a, b);
+  if (eqSteps - s >= EQ_KEEP) { let k = eqKnown.get(a); if (k === undefined) eqKnown.set(a, k = new Map()); k.set(b, r); }
+  return r;
+}
+function equalNow(a, b) {
   const ta = kind(a), tb = kind(b);
   if (ta === 'decimal' && tb === 'decimal') return numCompare(a, b) === 0;
   if (ta !== tb) return false;
   if (ta === 'array') {
     if (a.length !== b.length) return false;
+    eqSteps += a.length;
     return a.every((x, i) => deepEqual(x, b[i]));
   }
   if (ta === 'object') {
     const ka = Object.keys(a), kb = Object.keys(b);
     if (ka.length !== kb.length) return false;
+    eqSteps += ka.length;
     return ka.every((k) => Object.hasOwn(b, k) && deepEqual(a[k], b[k])); // (own: "toString" in any object)
   }
   return false;

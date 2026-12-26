@@ -2851,10 +2851,14 @@ async function runDiff() {
   const my = ++diffSeq; // (the last run's list only: two clicks appended both)
   // (a link typed in the box: not read from here -- "unexpected character h" said nothing of why)
   if (!diffOther && /^https?:\/\/\S+$/i.test($('difftext').value.trim())) { box.append(errLi('a link is not read here — open the second document as a file, or paste its text')); return; }
-  const req = diffOther ? (diffOther.file ? { otherFile: diffOther.file } : { otherText: diffOther.text }) : { otherText: $('difftext').value.trim() };
+  const req = diffOther ? (diffOther.file ? { otherFile: diffOther.file } : { otherText: diffOther.text }) : { otherText: $('difftext').value };
+  // (as a paste on the page is read: its byte order mark off, a code fence or call around it left out, its spaces kept -- trimmed, a
+  // YAML text indented throughout lost its first line's indent and was "a problem")
+  let unwrapped = null;
+  if (req.otherText) { req.otherText = req.otherText.replace(/^\uFEFF/, ''); unwrapped = unwrapPasted(req.otherText); if (unwrapped) req.otherText = unwrapped.text; }
   const askedOther = diffOther, askedText = $('difftext').value; // (typed during the run: its list marked once shown)
   if (loading) { tell('wait for the document to load, then diff'); return; } // (it said "paste a second document")
-  if ((!req.otherFile && !req.otherText) || !state.rootDesc) { tell('paste a second document to diff against'); return; }
+  if ((!req.otherFile && !req.otherText.trim()) || !state.rootDesc) { tell('paste a second document to diff against'); return; }
   hideTell('paste a second document to diff against'); hideTell('wait for the document to load, then diff'); // (a toast of an earlier try -- "paste a second document" -- stood 10 s over the result)
   await flushEdits(); // (the worker compares its copy)
   // (this document with syntax errors: its tree is a guess -- "~ $.b[2]: null → 3" was of it, unsaid)
@@ -2875,6 +2879,7 @@ async function runDiff() {
   // (said always, as the rest of the page keeps a number as written: {"n":1} against {"n":1.0}, or keys reordered, "0 changes" unsaid)
   { const how = 'keys in any order, numbers by value (1.0 as 1, 1e2 as 100, -0 as 0)';
     box.append(fineLi(r.otherAs ? `the second document was read as ${r.otherAs} and compared as JSON, ${how}` : `compared as JSON: ${how}`)); }
+  if (unwrapped) box.append(fineLi(`compared with what was inside — ${unwrapped.what} left out`));
   if (state.hasError) box.append(fineLi(YAML_GUESS));
   if (r.otherGuess) box.append(fineLi('the second document holds what JSON cannot (a .inf, -.inf or .nan, a merge, a recursive alias): compared as the converter reads it — .inf, -.inf and .nan each as null, so they compare equal to one another')); // ("the problems listed": the second document's are listed nowhere) // (a YAML .inf compared as its null, as jq reads it -- either document's)
   // (a repeated key: its last value compared -- {"a":1,"a":2} against {"a":2} was "0 changes", unsaid)
@@ -3163,7 +3168,7 @@ function schemaStale() {
 $('validatetext').addEventListener('input', schemaStale);
 $('schemafilein').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) schemaFromFile(f); });
 $('difffile').addEventListener('click', () => $('difffilein').click());
-$('difffilein').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) { setDiffOther({ file: f }, `${f.name} · ${fmtBytes(f.size)}`, true); runDiff(); } });
+$('difffilein').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) { setDiffOther({ file: f }, `${plainName(f.name)} · ${fmtBytes(f.size)}`, true); runDiff(); } });
 $('difftext').addEventListener('paste', (e) => {
   const t = e.clipboardData.getData('text');
   if (t.length <= BIG_PASTE) return;
@@ -3349,7 +3354,7 @@ window.addEventListener('drop', (e) => {
   if (db && !db.closest('[hidden]') && document.elementsFromPoint(e.clientX, e.clientY).includes(db)) {
     const f = firstFile(e.dataTransfer), dropped = e.dataTransfer.getData('text/plain');
     if (f === null) { tell('a folder cannot be read — drop a file'); return; } // ("Comparing against folder", then the browser's raw error)
-    if (f) { const more = otherFiles(e.dataTransfer); setDiffOther({ file: f }, `${f.name} · ${fmtBytes(f.size)}`, true); if (more) tell(`compared with ${f.name} — the first of ${more + 1} files dropped`); runDiff(); return; }
+    if (f) { const more = otherFiles(e.dataTransfer); setDiffOther({ file: f }, `${plainName(f.name)} · ${fmtBytes(f.size)}`, true); if (more) tell(`compared with ${plainName(f.name)} — the first of ${more + 1} files dropped`); runDiff(); return; }
     if (dropped) { db.value = dropped; db.dispatchEvent(new Event('input', { bubbles: true })); db.focus(); return; }
     tell('drop a file or text on the box to compare against it'); return;
   }

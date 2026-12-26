@@ -673,6 +673,8 @@ function binaryKind(b) {
   if (b.length > 2 && b[0] === 0x78 && [0x01, 0x5e, 0x9c, 0xda].includes(b[1]) && b.subarray(0, 64).some((x) => x < 9 || (x > 13 && x < 32 && x !== 27))) return 'zlib-compressed (only gzip is unpacked here)';
   return null;
 }
+// (a file saved again, moved or removed since it was picked: the browser's own words were "typically due to permission problems…")
+const fileBytes = (f) => f.arrayBuffer().then((b) => new Uint8Array(b), (err) => { throw /^Not(?:Readable|Found)Error$/.test(err && err.name) ? new Error('the file could not be read — it was changed, moved or removed since it was picked, or may not be read here; pick it again') : err; });
 async function convertIn(data, t) {
   // (JSON text sequences, application/json-seq: each record after a U+001E -- dropped, one unit a line)
   // (and one record alone, or pretty-printed ones: the marks dropped all the same)
@@ -824,7 +826,7 @@ const handle = async (e) => {
       // once, goes back with the tree
       const t0 = performance.now();
       fetchCharset = null; fetchType = ''; fetchFinal = null;
-      let bytes = e.data.file ? new Uint8Array(await e.data.file.arrayBuffer()) : await fetchBytes(e.data.url);
+      let bytes = e.data.file ? await fileBytes(e.data.file) : await fetchBytes(e.data.url);
       // (JSON Lines by its name or type: application/x-ndjson, a .jsonl served as JSON)
       const lname = e.data.file ? e.data.file.name : (() => { try { return new URL(e.data.url).pathname; } catch { return ''; } })();
       e.data.jsonlHint = /\.(jsonl|ndjson)(\.gz)?$/i.test(lname) || /ndjson|jsonl|json-seq/.test(e.data.file ? e.data.file.type || '' : fetchType); // (a dropped file's type too)
@@ -1124,15 +1126,16 @@ const handle = async (e) => {
       let otherPlain, otherOk = true, otherWhy = '', otherDup = null, otherDupUnnamed = false, otherGuess = false, otherAs = ''; // (otherAs: the second document read as other than JSON -- said: a CSV or JSON Lines paste was compared as its array, unsaid) // (otherDup: a key it repeats -- its last value compared, said)
       // (a picked file: read here, as a load reads one)
       // (a .gz unpacked, as opening it does: its bytes were compared, "1 change")
-      let otherBytes = e.data.otherFile ? new Uint8Array(await e.data.otherFile.arrayBuffer()) : null;
+      let otherBytes = e.data.otherFile ? await fileBytes(e.data.otherFile) : null;
       if (otherBytes && otherBytes.length >= 2 && otherBytes[0] === 0x1f && otherBytes[1] === 0x8b) otherBytes = await gunzip(otherBytes);
       if (otherBytes) { const kind = binaryKind(otherBytes); if (kind) { send({ id, error: `the other file is not text — it looks like ${kind}` }); return; } }
-      const otherText = otherBytes ? utf8Text(otherBytes).text : e.data.otherText;
+      let otherText = otherBytes ? utf8Text(otherBytes).text : e.data.otherText;
       otherBytes = null;
       if (otherText.length > MAX_TEXT) { send({ id, error: tooLarge(otherText.length) }); return; }
       const otherName = e.data.otherFile ? e.data.otherFile.name.replace(/\.gz$/i, '') : '';
       // (a file by its name, and one whose name says nothing by its text, as opening it reads it: y.txt of YAML against itself was "a problem")
-      if (e.data.otherFile ? isYamlName(otherName) || (!/\.(json|jsonc|json5|geojson|jsonl|ndjson|csv|tsv)$/i.test(otherName) && looksLikeYaml(otherText)) : looksLikeYaml(otherText)) {
+      if (e.data.otherFile ? isYamlName(otherName) || (!/\.(json|jsonc|json5|geojson|jsonl|ndjson|csv|tsv)$/i.test(otherName) && sniffYaml(otherText)) : sniffYaml(otherText)) { // (sniffYaml, as opening asks: a table with a "disk: low" cell, a JSON text sequence were YAML here only)
+        otherText = otherText.replace(/^(\ufeff?)\u001e+\ufeff?/, '$1');
         const y = yamlDocument(await loadYaml(), otherText, MAX_TEXT);
         // (its documents as one array, said -- as opening such a file says: "~ $: {3} → [2]" read as a changed type)
         otherAs = y.documents > 1 ? `YAML (${y.documents} documents, as one array)` : 'YAML'; otherPlain = plainC(parseFast(y.text), 0, true); const bad = y.errors.filter((x) => x.severity === 'error'); otherOk = bad.every((x) => YAML_VALUE_ERR.test(String(x.message))); if (!otherOk) otherWhy = (bad.find((x) => !YAML_VALUE_ERR.test(String(x.message))) || {}).message || ''; else { otherDupUnnamed = bad.some((x) => /^Map keys must be unique/.test(x.message)); otherGuess = bad.some((x) => !/^Map keys must be unique/.test(x.message)); } /* (a repeated key said as a JSON one's -- the converter names no key) */ // (a .inf, a repeated key: compared as read, said -- the first document's are)
@@ -1142,7 +1145,8 @@ const handle = async (e) => {
         const oname = otherName; // (a .csv as CSV, as opening it reads it, whatever it holds)
         // (a file named JSON read as JSON, and a .csv of JSON as JSON Lines, as opening it does: a .json of "a,b" lines was compared as CSV, one opened shows its problems)
         const jsonName = /\.(json|geojson|jsonc|json5)$/i.test(oname), csvName = /\.(csv|tsv)$/i.test(oname) && !(startsAsJson(otherText) && jsonish(otherText));
-        const conv = await convertIn({ jsonl: !jsonName, csv: jsonName ? false : csvName ? (/\.tsv$/i.test(oname) ? '\t' : true) : !/\.(csv|tsv)$/i.test(oname) && !startsAsJson(otherText) && looksLikeCsv(otherText) }, otherText);
+        // (jsonlHint, csvPipe: a .jsonl of one line, a .csv of a|b, as opening them)
+        const conv = await convertIn({ jsonl: !jsonName, jsonlHint: /\.(jsonl|ndjson)$/i.test(oname) || /ndjson|jsonl|json-seq/.test((e.data.otherFile && e.data.otherFile.type) || ''), csvPipe: csvName, csv: jsonName ? false : csvName ? (/\.tsv$/i.test(oname) ? '\t' : true) : !/\.(csv|tsv)$/i.test(oname) && !startsAsJson(otherText) && looksLikeCsv(otherText) }, otherText);
         const ot = conv ? conv.text : otherText; if (conv && conv.from) otherAs = conv.from.kind;
         try { const oc = parseFast(ot); otherPlain = plainC(oc, 0, true); if (oc.dups && oc.dups.length) otherDup = oc.dups[0][1]; }
         catch (err) {
