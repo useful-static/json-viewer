@@ -25,7 +25,7 @@ test('sniffDelimiter: as many tabs as commas -- a spreadsheet paste -- tabs, sai
 });
 
 test('looksLikeCsvLoosely: an uneven table pasted, not code, logs or prose', () => {
-  for (const t of ['a,b,c\n1,2\n3,4,5', 'name, city\nJohn, "New York, NY"', 'a,b\n1,"x']) assert.equal(looksLikeCsvLoosely(t), true, t);
+  for (const t of ['a,b,c\n1,2\n3,4,5', 'name, city\nJohn, "New York, NY"', 'a,b\n1,"x', 'item,price (USD),qty\n1,2\n3,4,5', '2024,2025,2026\n1,2\n3,4,5']) assert.equal(looksLikeCsvLoosely(t), true, t);
   for (const t of ['const a = [1, 2, 3];\nfoo(a, b);\nbar(c, "d");', '2024-01-01 12:00:00,123 INFO started, pid 42\n2024-01-01 12:00:01,456 WARN slow, 3s', 'Hello there, friend.\nThis is prose.', '{"a":1,}', '[1,2,']) assert.equal(looksLikeCsvLoosely(t), false, t);
 });
 

@@ -1021,8 +1021,10 @@ const handle = async (e) => {
       send({ id, payload: await encodeShare(e.data.text ?? ysrc ?? flat(), SHARE_HARD_CAP), kind: ysrc !== null ? 'yaml' : 'json' });
     } else if (cmd === 'inspect') {
       const node = resolve(e.data.parts);
-      const value = primitiveValue(node);
-      send({ id, desc: descOf(node), value, preview: detectKind(value) });
+      const value = primitiveValue(node), preview = detectKind(value);
+      // (a long string with no preview cut here: a 30 MB one was sent whole, the page stringified it to show 299 characters -- 284 ms still)
+      const cut = typeof value === 'string' && value.length > 4096 && (!preview || preview.kind === 'none');
+      send({ id, desc: descOf(node), value: cut ? cutText(value, 4095) + '…' : value, preview });
     } else if (cmd === 'schema') {
       const node = resolve(e.data.parts, { all: true });
       const schema = e.data.parts.length ? inferSchema(node) : inferDocumentSchema(R());

@@ -167,6 +167,7 @@ function scheduleEdit() {
   searchEdit++; { const box = $('searchresults'); if (box.children.length && box.dataset.q) box.dataset.stale = '1'; } // (stale from the key: a row clicked before the re-parse selected the text where its node was)
   clearTimeout(editTimer);
   editTimer = setTimeout(sendEdits, 300);
+  insightFollows(); // (marked at the key: the value before it showed unmarked until the edit's parse came back)
 }
 // One edit in flight at a time: changes made meanwhile collect in the editor
 // and go together when it lands (a YAML edit that converts the whole text
@@ -2083,13 +2084,14 @@ async function updateInsight(parts) {
   const pv = document.createElement('div'); pv.className = 'insight-sec';
   const h = document.createElement('h3'); h.textContent = 'Value'; pv.append(h);
   // (a plain value shown, not its type alone: "number" was all a number said)
-  const plain = () => { const t = ins.desc ? ins.desc.type : 'no value'; if (ins.value == null || !ins.desc) return fineText(t); const p = fineText(`${t}: `); const b = document.createElement('bdi'); b.className = 'asis'; const v = ins.desc.type === 'string' ? JSON.stringify(String(ins.value)) : String(ins.value); b.textContent = (ins.desc.type === 'string' ? jsonShown : showHidden)(v.length > 300 ? cutText(v, 299) + '…' : v); p.append(b); return p; }; // (a string as JSON, its hidden characters as \u escapes: \u0000 and <U+200B> were mixed in one)
+  // (an object or array with its size, as its tree row: "object" alone said nothing of {2} or [1,000,000])
+  const plain = () => { const d = ins.desc, t = !d ? 'no value' : d.type === 'object' && d.size != null ? `object · ${d.size.toLocaleString('en-US')} key${d.size === 1 ? '' : 's'}` : d.type === 'array' && d.size != null ? `array · ${d.size.toLocaleString('en-US')} item${d.size === 1 ? '' : 's'}` : d.type; if (ins.value == null || !ins.desc) return fineText(t); const p = fineText(`${t}: `); const b = document.createElement('bdi'); b.className = 'asis'; const v = ins.desc.type === 'string' ? JSON.stringify(String(ins.value)) : String(ins.value); b.textContent = (ins.desc.type === 'string' ? jsonShown : showHidden)(v.length > 300 ? cutText(v, 299) + '…' : v); p.append(b); return p; }; // (a string as JSON, its hidden characters as \u escapes: \u0000 and <U+200B> were mixed in one)
   pv.append((ins.preview && ins.preview.kind !== 'none' && renderPreview(ins.preview, ins.value)) || plain());
   body.append(pv);
   if (cen.census && cen.census.arrayPath !== null && cen.census.total > 1) {
     const cs = document.createElement('div'); cs.className = 'insight-sec';
-    const ch = document.createElement('h3'); ch.append('Related values · '); const fp = document.createElement('bdi'); fp.className = 'asis'; fp.textContent = cen.census.fieldPath || '(item)'; ch.append(fp, cen.census.read != null && cen.census.read < cen.census.total ? ` across the first ${cen.census.read.toLocaleString('en-US')} of ${cen.census.total.toLocaleString('en-US')}` : ` across ${cen.census.total.toLocaleString('en-US')}`); cs.append(ch); // (the key as written: the heading's capitals made status and Status one)
-    { const ap = document.createElement('bdi'); ap.className = 'asis'; ap.textContent = !cen.census.arrayPath ? '$' : (cen.census.arrayPath[0] === '[' ? '$' : '$.') + cen.census.arrayPath; /* (as the path bar writes it: "in x.ys" beside $.x.ys[0].k) */ ch.append(' in ', ap); } // (which array: an item's tags across 2 -- of which?)
+    const ch = document.createElement('h3'); ch.append('Related values · '); const fp = document.createElement('bdi'); fp.className = 'asis'; fp.textContent = cutLabel(cen.census.fieldPath || '(item)', 300); /* (a 3,000,000-character key filled the heading: 1.3 s) */ ch.append(fp, cen.census.read != null && cen.census.read < cen.census.total ? ` across the first ${cen.census.read.toLocaleString('en-US')} of ${cen.census.total.toLocaleString('en-US')}` : ` across ${cen.census.total.toLocaleString('en-US')}`); cs.append(ch); // (the key as written: the heading's capitals made status and Status one)
+    { const ap = document.createElement('bdi'); ap.className = 'asis'; ap.textContent = cutLabel(!cen.census.arrayPath ? '$' : (cen.census.arrayPath[0] === '[' ? '$' : '$.') + cen.census.arrayPath, 300); /* (as the path bar writes it: "in x.ys" beside $.x.ys[0].k) */ ch.append(' in ', ap); } // (which array: an item's tags across 2 -- of which?)
     const ul = document.createElement('ul'); ul.className = 'results';
     // (the value isolated, its hidden characters shown: "a\u202E" × 12 read
     // "a21 × ", "admin" and "admin\u200B" as one)
