@@ -92,7 +92,7 @@ function valueAt(doc, ptr) {
 // (a value said: a string's hidden characters escaped as a key's are; long ones cut)
 function shownValue(v) {
   // (a number JSON has no word for -- 1e400 read as Infinity: "it is null", as JSON.stringify writes it)
-  let s; try { s = typeof v === 'string' ? shownName(v) : typeof v === 'number' && !Number.isFinite(v) ? `${v} (a number past a double's range)` : JSON.stringify(v, (k, x) => (typeof x === 'number' && !Number.isFinite(x) ? '\u0000' + x : x))?.replace(/"\\u0000(-?Infinity|NaN)"/g, '$1'); } catch { s = String(v); } // (inside one too: [1e400] was "[null]")
+  let s; try { s = typeof v === 'string' ? shownName(v) : typeof v === 'number' && !Number.isFinite(v) ? `${v} (a number past a double's range)` : (() => { const mk = 'nf' + Math.random().toString(36).slice(2) + ':'; return JSON.stringify(v, (k, x) => (typeof x === 'number' && !Number.isFinite(x) ? mk + x : x))?.split(`"${mk}`).map((p, i) => (i ? p.replace(/^(-?Infinity|NaN)"/, '$1') : p)).join(''); })(); /* (by a mark of this call's: a string "\u0000Infinity" lost its quotes) */ } catch { s = String(v); } // (inside one too: [1e400] was "[null]")
   if (s === undefined) s = String(v);
   if (s.length <= 80) return s;
   let c = (s.charCodeAt(78) & 0xfc00) === 0xd800 ? 78 : 79; // (not between a pair's halves: a lone \ud83d)

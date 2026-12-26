@@ -127,6 +127,8 @@ export async function shelfSaveReplacing(name, text, kind = 'json', { bom = fals
   return { id: doc.id, replaced };
 }
 // (names, kinds, dates: no text read)
+// (a stored name as text: one that would not be stopped the list, and its delete and open, at it)
+function rowName(n) { try { if (typeof n === 'string') return n; if (n != null) return String(n); } catch { /* (an object that will not be text) */ } return 'document'; }
 export async function shelfList() {
   const all = await tx('readonly', (m) => m.getAll(), META);
   // (each row as the page wrote it, whatever is stored: a name that would not
@@ -135,7 +137,7 @@ export async function shelfList() {
   const rows = [];
   for (const r of all || []) {
     if (!r || typeof r !== 'object' || r.id == null) continue;
-    let name = 'document'; try { if (typeof r.name === 'string') name = r.name; else if (r.name != null) name = String(r.name); } catch { /* (an object that will not be text) */ }
+    const name = rowName(r.name);
     const savedAt = typeof r.savedAt === 'number' && Number.isFinite(r.savedAt) ? r.savedAt : 0;
     const size = typeof r.size === 'number' && Number.isFinite(r.size) && r.size >= 0 && r.size < 2 ** 53 ? r.size : undefined;
     rows.push({ ...r, name, savedAt, size });
@@ -143,7 +145,7 @@ export async function shelfList() {
   return rows.sort((a, b) => b.savedAt - a.savedAt);
 }
 // (undefined: no such document -- deleted, in another tab perhaps)
-export function shelfLoad(id) { return tx('readonly', (s) => s.get(id)); }
+export async function shelfLoad(id) { const r = await tx('readonly', (s) => s.get(id)); return r && typeof r === 'object' ? { ...r, name: rowName(r.name) } : r; }
 // a row whose document is gone, dropped -- read and deleted in one
 // transaction: an Undo in another tab between a read and a delete put the
 // document back, and the delete took it again
