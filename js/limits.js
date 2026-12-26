@@ -104,6 +104,8 @@ const WORD = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && 
 const QUOTE = (c) => c === 34 || c === 8220 || c === 8221 || c === 39 || c === 8216 || c === 8217 || c === 96 || c === 180;
 const DELIM = (c) => c === 44 || c === 58 || c === 91 || c === 93 || c === 47 || c === 123 || c === 125 || c === 40 || c === 41 || c === 10 || c === 43;
 const SPACE = (c) => c === 32 || c === 10 || c === 9 || c === 13;
+// (and the spaces it passes after a closing quote: a no-break space, U+2000-200A, U+202F, U+205F, U+3000 -- "a"\u00a0, ran on)
+const SPACE2 = (c) => SPACE(c) || c === 160 || (c >= 8192 && c <= 8202) || c === 8239 || c === 8287 || c === 12288;
 const quoteKind = (o) => (o === 34 ? 0 : o === 39 ? 1 : o === 8216 || o === 8217 || o === 96 || o === 180 ? 2 : 3);
 const closes = (kind, c) => (kind === 0 ? c === 34 : kind === 1 ? c === 39 : kind === 2 ? c === 39 || c === 8216 || c === 8217 || c === 96 || c === 180 : c === 34 || c === 8220 || c === 8221);
 function stringEnd(t, i) { // -> [its content's end, the last index it takes, the farthest index it read]
@@ -114,7 +116,7 @@ function stringEnd(t, i) { // -> [its content's end, the last index it takes, th
       if (j >= n) { let b = n - 1; while (b > i && SPACE(t.charCodeAt(b))) b--; if (!stop && DELIM(t.charCodeAt(b))) { again = true; break; } return [n, n - 1, n]; }
       const c = t.charCodeAt(j);
       if (closes(kind, c)) {
-        let k = j + 1; while (k < n && SPACE(t.charCodeAt(k))) k++;
+        let k = j + 1; while (k < n && SPACE2(t.charCodeAt(k))) k++;
         const d = t.charCodeAt(k);
         if (stop || k >= n || DELIM(d) || QUOTE(d) || (d >= 48 && d <= 57)) return [j, j, k];
         let b = j - 1; while (b > i && SPACE(t.charCodeAt(b))) b--;
@@ -143,6 +145,9 @@ function candidateReader(t) {
       }
       if (c === 47 && t.charCodeAt(i + 1) === 47) { const e = t.indexOf('\n', i); i = e < 0 ? n : e + 1; if (i > far) far = i; continue; }
       if (c === 47 && t.charCodeAt(i + 1) === 42) { const e = t.indexOf('*/', i + 2); i = e < 0 ? n : e + 2; if (i > far) far = i; continue; }
+      // (another start -- # @ $ * ... -- the repairer reads to its next delimiter or quote as one unquoted string: "# 1.0"
+      // was read for its 1.0)
+      if (!WORD(c) && !SPACE2(c) && !DELIM(c) && c !== 92 && c !== 59 && c !== 125 && c !== 93) { let j = i + 1; while (j < n) { const d = t.charCodeAt(j); if ((DELIM(d) && d !== 47) || QUOTE(d)) break; j++; } if (j > far) far = j; i = j; continue; }
       if (WORD(c)) { let j = i + 1; while (j < n && WORD(t.charCodeAt(j))) j++; if (j > far) far = j; if (keep && t.charCodeAt(j - 1) === 48 && j - i <= 40 && ((c >= 48 && c <= 57) || c === 45 || c === 43 || c === 46)) { const w = t.slice(i, j); if (ZERO_PUT.test(w)) out.push(w); } i = j; continue; }
       i++;
     }

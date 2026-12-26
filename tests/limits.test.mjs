@@ -99,3 +99,9 @@ test('repairNote badNums: strings end where the repairer ends them; one change c
   const items = Array.from({ length: 4000 }, (_, i) => `{"id":"${String(i).padStart(6, '0')}","v":${i % 7 ? '1.0' : '-0'}}`).join(',\n');
   for (const [t, want] of [['[' + items + ', 1.]', 1], ['[01, ' + items + ']', 1], ['[01, ' + items + ', 2.,]', 2], ['[' + items + ',]', 0]]) assert.equal(n(t), want, t.slice(0, 20));
 });
+
+test('repairNote badNums: the repairer\'s other spaces after a quote, and an unquoted string read whole', () => {
+  const n = (t) => repairNote(t, jsonrepair(t)).badNums;
+  for (const [t, want] of [['["a"\u00a0, "007", 1.0, -0]', 0], ['["a"\u2003, 1., "007"]', 1], ['[# 1.0\n2.0, 1.0]', 0], ['[# -0\n1.0, 2., -0]', 1],
+    ['[@ 1.0, 2.]', 1], ['[$x 1.0, 2.]', 1], ['[*1.0*, 2.]', 1], ['[1.0 = 2.]', 0]]) assert.equal(n(t), want, t);
+});

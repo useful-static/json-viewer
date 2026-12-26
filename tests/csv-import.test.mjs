@@ -185,3 +185,10 @@ test('looksLikeCsvLoosely: a time inside a header cell, a [n]: in a header, keep
   for (const h of ['Jan 01 12:00:00 host sshd[42]: a, b', '2024-01-01 12:00:00,123 INFO started, pid 42', '25/12/2026 12:00:00 x, y']) assert.equal(looksLikeCsvLoosely(rg(h)), false, h);
   assert.equal(looksLikeCsvLoosely('case "a", "b":\n    x, y = 1, 2\n    z = 3, 4, 5'), false);
 });
+
+test('looksLikeCsvLoosely: a level, a host prefix, a weekday or a syslog priority before a log time is refused; a header word is not', () => {
+  const rg = (h) => h + '\n1,2\n3,4,5';
+  for (const h of ['INFO 12:00:00 start, a', 'WARN  12:00:00.5 x, y', 'I1226 12:00:00.123456 1 f.go:1] a, b', 'Thu Dec 25 12:00:00 2026 a, b', 'Dec 25 2026 12:00:00 a, b',
+    '2026 Dec 25 12:00:00 a, b', '<13>Dec 25 12:00:00 host app: a, b', 'app | 2024-01-01 12:00:00 a, b']) assert.equal(looksLikeCsvLoosely(rg(h)), false, h);
+  for (const h of ['Room 101 12:00:00 slot,End', 'Market 09:00:00 open,close', 'Maybe 12:00:00 x,y', 'Item[1]: price,qty']) assert.equal(looksLikeCsvLoosely(rg(h)), true, h);
+});

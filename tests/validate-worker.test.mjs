@@ -23,3 +23,10 @@ test('schema dialects and places: OpenAPI 3.1 read as 2020-12, an embedded draft
   await assert.rejects(runValidate('{"minimum":"a"}', 1), /^Error: schema is invalid: at minimum, must be number/);
   await assert.rejects(runValidate('{"properties":{"a b":{"minimum":"a"}}}', 1), /at properties\/a b\/minimum, must be number/);
 });
+
+test('embedded resources: only another known draft refused; "definitions" not walked; a key with " must " kept whole', async () => {
+  assert.equal((await runValidate(JSON.stringify({ $defs: { x: { $id: 'https://example.com/x', $schema: 'https://example.com/meta' } } }), 1)).valid, true);
+  assert.equal((await runValidate(JSON.stringify({ definitions: { x: { $id: 'https://example.com/x', $schema: 'http://json-schema.org/draft-07/schema#' } } }), 1)).valid, true);
+  await assert.rejects(runValidate(JSON.stringify({ $defs: { x: { $id: 'https://example.com/x', $schema: 'https://json-schema.org/draft/2019-09/schema' } } }), 1), /is draft 2019-09/);
+  await assert.rejects(runValidate('{"properties":{"a must b":{"minimum":"a"}}}', 1), /at properties\/a must b\/minimum, must be number/);
+});

@@ -294,8 +294,12 @@ export async function runValidate(schemaText, doc, ready) {
     throw new Error(`this schema is ${name}: the validator here reads JSON Schema draft 2020-12 only — change its "$schema", and what differs${schemaHas(schema, (o) => Array.isArray(o.items)) ? ' (items as an array is prefixItems now)' : ''}`);
   }
   // (a resource inside it -- a subschema with its own "$id" -- of another draft: read as 2020-12 without a word, the root's refused)
-  { let inner = null; subschemas(schema, false, (o, res) => { if (o !== schema && res === o && typeof o.$schema === 'string' && !/^\s*https?:\/\/(?:www\.)?json-schema\.org\/(?:draft\/2020-12\/)?schema\/?#?\s*$/i.test(o.$schema) && !/^\s*https:\/\/spec\.openapis\.org\/oas\/3\.1\/dialect\/base\/?#?\s*$/i.test(o.$schema)) { inner = o; return true; } return false; }, true);
-    if (inner) { const d = inner.$schema, name = /draft-0?(\d+)/.exec(d) ? `draft-${/draft-0?(\d+)/.exec(d)[1].padStart(2, '0')}` : /2019-09/.test(d) ? 'draft 2019-09' : d; throw new Error(`the subschema "$id": ${JSON.stringify(inner.$id)} is ${name}: the validator here reads JSON Schema draft 2020-12 only, and would read it as 2020-12 — change its "$schema"`); } }
+  { let inner = null; const OTHER = /json-schema\.org\/(?:draft-0\d|draft\/2019-09)\//i;
+    const st = [schema], seen = new Set(); let n = 0;
+    while (st.length && !inner && n++ < 2000000) { const o = st.pop(); if (!o || typeof o !== 'object' || seen.has(o)) continue; seen.add(o);
+      if (!Array.isArray(o) && o !== schema && typeof o.$id === 'string' && typeof o.$schema === 'string' && OTHER.test(o.$schema)) { inner = o; break; }
+      for (const [, x, map] of childrenOf(o, false)) if (map !== 'definitions' && map !== 'dependencies') st.push(x); } // (2020-12's words only: "definitions" is no keyword of it, its contents never compiled)
+    if (inner) { const d = inner.$schema, name = /draft-0?(\d+)/.exec(d) ? `draft-${/draft-0?(\d+)/.exec(d)[1].padStart(2, '0')}` : 'draft 2019-09'; throw new Error(`the subschema "$id": ${JSON.stringify(inner.$id)} is ${name}: the validator here reads JSON Schema draft 2020-12 only, and would read it as 2020-12 — change its "$schema"`); } }
   // ("$async": the validator answers with a promise -- read as no verdict, "valid" {} -- not one this page checks)
   if (schema && typeof schema === 'object' && schema.$async === true) throw new Error('the schema is "$async": its checks run as promises, which this page does not wait on — remove "$async" to check it here');
   let validateFn;
@@ -323,6 +327,8 @@ export async function runValidate(schemaText, doc, ready) {
     if (err instanceof SyntaxError && /regular expression/i.test(err.message)) { const src = /Invalid regular expression: \/(.*)\/[a-z]*: /s.exec(err.message); const b = badPattern(schema, src ? src[1] : null) || (src ? badPattern(schema) : null); throw new Error(`a pattern in the schema is not a regular expression this validator reads${b ? ` — ${b}` : ''}: ${err.message}`); }
     const m = /^schema is invalid: (.*)$/s.exec(String(err && err.message));
     if (!m) { const n = recNote(schema); if (n && err && err.message) throw new Error(err.message + n); if (err && err.constructor === Error && err.message && !/^(?:the )?schema is invalid/.test(err.message)) throw new Error('schema is invalid: ' + err.message); throw err; } // ("enum must have non-empty array" alone, said as the schema's)
+    // (each part with its place from Ajv's error object when it has one -- the joined text split at " must " cut a key "a must b")
+    const placeOf = new Map(); for (const e of Array.isArray(ajv.errors) ? ajv.errors : []) { if (e && typeof e.instancePath === 'string' && typeof e.message === 'string') placeOf.set(`data${e.instancePath} ${e.message}`, [e.instancePath, e.message]); }
     const parts = [...new Set(m[1].split(/, (?=data)/))];
     const old = parts.some((p) => /items must be object,boolean/.test(p)) && /"items"\s*:\s*\[/.test(JSON.stringify(schema)); // (anywhere: under properties/a too)
     // (a misspelt type: Ajv's three lines named no value -- "data/type must be equal to one of the allowed values; …")
@@ -342,7 +348,7 @@ export async function runValidate(schemaText, doc, ready) {
     }
     // ("data" is Ajv's word for what it checks -- here the schema: "data/minimum must be number" read as the document's)
     const segs = (ptr) => ptr.slice(1).split('/').map((s) => { const k = s.replace(/~1/g, '/').replace(/~0/g, '~'); return /[/~,]|^\s|\s$|^$/.test(k) ? JSON.stringify(k) : k; }).join('/');
-    const where = (p) => { const mm = /^data((?:\/.*?)?) (must |should )/.exec(p); return mm ? `${mm[1] ? `at ${segs(mm[1])}` : 'at its top'}, ${p.slice(mm[0].length - mm[2].length)}` : p; };
+    const where = (p) => { const own = placeOf.get(p); if (own) return `${own[0] ? `at ${segs(own[0])}` : 'at its top'}, ${own[1]}`; const mm = /^data((?:\/.*?)?) (must |should )/.exec(p); return mm ? `${mm[1] ? `at ${segs(mm[1])}` : 'at its top'}, ${p.slice(mm[0].length - mm[2].length)}` : p; };
     throw new Error(`schema is invalid: ${parts.map(where).join('; ')}${old ? ' — "items" as an array is draft-07\'s form: 2020-12 calls it "prefixItems"' : ''}${recNote(schema)}`);
   }
   if (ready) ready();
