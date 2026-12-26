@@ -574,3 +574,15 @@ test('sniffYaml: a flow left open and prose with a colon stay YAML; a saved addr
   assert.equal(sniffYaml('Time: UTC,Value\n10,1\n'), false);
   assert.equal(isYamlName('c.yaml?ref=main'), true);
 });
+
+test('YAML Format: comments alone, tagged numbers, folded lines and an empty document\'s comment as written', () => {
+  for (const s of ['# replicas: 3\n# image: example.com/a\n', 'a: !!float 1e3\n', 'a: !!int 007\nb: !!float .5\nc: !!int "3"\nd: !!int 0x1F\n', 'd: >\n  one two three\n  four five six\n\n  next\n    more\ne: 1\n', '- &x >-\n  one\n  two\n- *x\n', 'a: 1\n---\n# note\n']) assert.equal(formatYaml(Y, s), s);
+  assert.equal(formatYaml(Y, 'a:\n    d: >\n        one\n        two\n'), 'a:\n  d: >\n    one\n    two\n');
+  assert.equal(formatYaml(Y, 'a:  1\n---\n# note\n'), 'a: 1\n---\n# note\n');
+});
+
+test('sniffYaml: a table whose header has a colon, by its cells', () => {
+  for (const s of ['Sensor,"Temp: min, max",Unit\nA,3,C\nB,4,C\n', 'Time: UTC, Value\n10,1\n11,2\n', 'id,Range: [low],n\n1,2,3\n2,3,4\n', 'Note: a, b\tn\nx\t1\ny\t2\n', 'id;name;address (street, city, zip, country)\n1;Ann;Main\n2;Bob;High\n']) assert.equal(sniffYaml(s), false, s);
+  for (const s of ['items: [a, b,\nc, d, e]\n', 'items: [a, b,\nc, d,\ne, f]\n', 'Note: one, two\nThree, four\n', 'a: "x, y"\nb, c\nd, e\n']) assert.equal(sniffYaml(s), true, s);
+  assert.equal(isYamlName('conf.yaml#old.json'), false);
+});

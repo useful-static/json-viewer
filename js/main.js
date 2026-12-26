@@ -732,7 +732,7 @@ function applyParsed(res, text, opts = {}) {
     // read it: the first was selected, "$.a" one member here and the other there)
     const gen0 = loadGen;
     const want = !opts.parts && opts.path && sel.length ? heroParts(sel).then((s2) => ask('lastParts', { parts: s2 }).then((r) => (r && r.parts) || s2, () => s2)) : Promise.resolve(sel);
-    want.then((p) => { if (gen0 !== loadGen) return; const stay = !!opts.keepTree; /* (Format: the rows are the same, the view stays where it was scrolled) */ if (opts.caret) { keepNode(p, stay); return; } tree.select(p, { stay }).then((d) => { if (!d && p.length) { tree.select([]); if (!opts.parts) tell(BAD_LINK_PATH); } }, () => {}); /* (a kept selection a Repair took away: $, not a link's message) */ });
+    want.then((p) => { if (gen0 !== loadGen) return; const stay = !!opts.stay; /* (Format: the rows are the same, the view stays where it was scrolled; a Repair's are not) */ if (opts.caret) { keepNode(p, stay); return; } tree.select(p, { stay }).then((d) => { if (!d && p.length) { tree.select([]); if (!opts.parts) tell(BAD_LINK_PATH); } }, () => {}); /* (a kept selection a Repair took away: $, not a link's message) */ });
   }
   if (state.graphView) refreshGraph(opts.fromEdit || opts.caret ? null : []); else graph.clear(); // ([]: the last document's selection is not this one's; an edit's is) // (hidden: the last document's graph was shown on reopening, until this one's came)
   // (the search list is this document's: run again on a load or an edit --
@@ -1574,7 +1574,7 @@ async function formatOnce(minify) {
   const mixed = mixedNote(minify);
   const wasTyped = typedDoc; // (a typed paste formatted read-only: still nowhere else -- leaving asked no more)
   const whole = code.isEditor && nodeWhole();
-  applyParsed(res, res.text, { keepTree: true, parts: keepParts, undoable: true, keepCrlf: true, caret: code.isEditor });
+  applyParsed(res, res.text, { keepTree: true, stay: true, parts: keepParts, undoable: true, keepCrlf: true, caret: code.isEditor });
   if (code.isEditor && !whole) onCaret();
   if (wasTyped || (before && before.unsaved)) typedDoc = true; // (and edits not yet saved, formatted read-only after Done: the formatted text became the saved one, leaving asked no more -- a reload lost them)
   // (a Repair's or a Format's before it kept: the oldest -- Repair then Format, Ctrl+Z gave the repaired text)

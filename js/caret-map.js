@@ -6,17 +6,30 @@
 // start of the document.)
 const ws = (c) => c === 32 || c === 10 || c === 13 || c === 9;
 
+// what is at p, code * 8 + length: a JSON escape is the character it stands for -- Format writes "\/" as "/", "\u00e9" as "é",
+// and one of them before the caret sent it back to the start of the document
+const ESC = { 34: 34, 92: 92, 47: 47, 98: 8, 102: 12, 110: 10, 114: 13, 116: 9 };
+function unitAt(s, p) {
+  const c = s.charCodeAt(p); if (c !== 92) return c * 8 + 1;
+  const e = s.charCodeAt(p + 1); if (ESC[e] !== undefined) return ESC[e] * 8 + 2;
+  const h = e === 117 ? s.slice(p + 2, p + 6) : ''; return /^[0-9a-fA-F]{4}$/.test(h) ? parseInt(h, 16) * 8 + 6 : c * 8 + 1;
+}
+
 // old, next: the span replaced and its replacement; at: the caret in old;
 // prev: the character before the span. The place in next, or null when more
 // than the white space differs before it.
 export function mapCaret(old, next, at, prev = '') {
   let i = 0;
-  for (let k = 0; k < at; k++) {
-    const c = old.charCodeAt(k);
-    if (ws(c)) continue;
+  for (let k = 0; k < at;) {
+    if (ws(old.charCodeAt(k))) { k++; continue; }
+    const u = unitAt(old, k), len = u & 7;
+    if (u >> 3 === 32) { k += len; continue; } // ("\u0020", written as a space)
     while (i < next.length && ws(next.charCodeAt(i))) i++;
-    if (next.charCodeAt(i) !== c) return null;
-    i++;
+    if (i >= next.length) return null;
+    const v = unitAt(next, i);
+    if (v >> 3 !== u >> 3) return null;
+    if (k + len > at) return i + Math.min(at - k, v & 7); // (inside the escape)
+    k += len; i += v & 7;
   }
   const before = at > 0 ? old[at - 1] : prev, after = old.charCodeAt(at);
   // (before a token, not in or after one: before the same token)

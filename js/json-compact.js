@@ -872,6 +872,9 @@ export function parseLoose(text, range = null) {
     if (depth > MAX_DEPTH) {
       error(`nesting deeper than ${MAX_DEPTH} levels`);
       resync(125);
+      // (at a bracket that closes no container open here: stepped past -- left, its list asked for a value there again, for
+      // ever, and the worker with it: 1,001 "[" then "}")
+      const ch = text.charCodeAt(pos); if (pos < n && ch !== 44 && ch !== close) pos++;
       return errorNode();
     }
     if (depth > maxDepth) maxDepth = depth;

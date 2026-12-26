@@ -264,3 +264,11 @@ test('CSV: the rows choose the delimiter of a table, not whether a text is one; 
   assert.deepEqual(JSON.parse(csvToJson('\n\na;b\n1;2\n').text), [{ a: 1, b: 2 }]);
   for (const [n, d] of [['list.csv?raw=true', true], ['Q#1.csv', true], ['a.tab#x', '\t'], ['https://example.com/x?f=a.csv', null]]) assert.equal(csvDelimiterOfName(n), d, n);
 });
+
+test('CSV: commas in a header\'s brackets, rows split by ;', () => {
+  const s = 'id;name;address (street, city, zip, country)\n1;Ann;Main\n2;Bob;High\n';
+  assert.equal(looksLikeCsv(s), true);
+  assert.equal(JSON.parse(csvToJson(s).text)[1].name, 'Bob');
+  for (const x of ['int a, b, c; // three\nint d; // one\nint e; // one\n', 'We met Ann, Bob, and Carl; it went well\nThey left; we stayed\nWe slept; it rained\n']) assert.equal(looksLikeCsv(x), false, x);
+  assert.equal(csvDelimiterOfName('data.csv?v=1.json'), null);
+});

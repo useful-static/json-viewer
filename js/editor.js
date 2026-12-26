@@ -378,7 +378,7 @@ export async function createEditor(container, opts = {}) {
   // not when it was asked for -- the caret may have moved since. More changed, as a YAML Format may: its line and column)
   // (repaired: a Repair's text, the whole of it -- not white space only)
   function caretAfter(from, to, insert, repaired = false) {
-    const st = view.state, m = st.selection.main, old = st.doc.sliceString(from, to), prev = from ? st.doc.sliceString(from - 1, from) : '';
+    const st = view.state, m = st.selection.main, old = st.doc.sliceString(from, repaired ? to : Math.max(from, Math.min(to, m.to + 6))), /* (as far as is read: an escape the caret is in, whole) */ prev = from ? st.doc.sliceString(from - 1, from) : '';
     if (repaired) { const r = mapRepairedRange(old, insert, m.from, m.to); if (r) return m.anchor <= m.head ? { anchor: r[0], head: r[1] } : { anchor: r[1], head: r[0] }; }
     const go = (p) => {
       if (p < from) return p;

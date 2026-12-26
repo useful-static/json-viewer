@@ -145,6 +145,7 @@ class Parser {
     if (depth > MAX_DEPTH) {
       this.error(`nesting deeper than ${MAX_DEPTH} levels`);
       this.resync('}');
+      if (!this.eof() && this.peek() !== ',' && this.peek() !== close) this.advance(); // (as json-compact.js: a bracket no container here takes)
       return this.errorNode();
     }
     if (depth > this.maxDepth) this.maxDepth = depth;

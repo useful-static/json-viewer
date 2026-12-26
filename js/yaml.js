@@ -16,7 +16,7 @@ const JSON_NUM = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/;
 const NOT_PRINTABLE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u0084\u0086-\u009f\ufeff\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 
 import { loadLib } from './lib-load.js';
-import { looksLikeCsv, startsAsJson, namesOf } from './csv-import.js';
+import { csvShape, startsAsJson, namesOf } from './csv-import.js';
 import { YAML_NEST, afterComments } from './limits.js';
 import { fastYaml, decimalJson, numberKey, differs11, msg11 } from './yaml-fast.js';
 
@@ -67,11 +67,21 @@ export function looksLikeYaml(text) {
 // fetch alike? Not a JSON text sequence, not a table whose header has no ":"
 // (a cell "disk: low", "- todo" made a log CSV YAML -- on a file, not a paste) -- or one with it, "Time: UTC,Value", over rows
 // that are no YAML: under "key: value" a line is another key, a list's, indented or a comment
+// (a table's header that reads as YAML, or prose: "items: [a, b," -- a list left open -- and "Note: one, two" over one
+// line. By its cells, the quoted ones apart: "Temp: min, max", quoted, or "Range: [low]" is a header's)
+function yamlHead({ rows, delim }) {
+  if (!rows) return false;
+  const bare = rows[0].filter((f) => !f.q).map((f) => f.v), all = bare.join(' ');
+  if (!bare.some((v) => /:(?:\s|$)/.test(v))) return false;
+  if (/:\s+["'&*!|>]/.test(all) || (/:\s+[[{]/.test(all) && all.split(/[[{]/).length > all.split(/[\]}]/).length)) return true;
+  return delim === ',' && rows.length < 3 && bare.some((v) => /^\s/.test(v));
+}
 export function sniffYaml(text) {
   if (/^\ufeff?\u001e/.test(text) && startsAsJson(text.replace(/^\ufeff?\u001e+/, ''))) return false;
-  if (looksLikeCsv(text)) {
+  const table = csvShape(text);
+  if (table) {
     const lines = text.trimStart().slice(0, 65536).split(/\r\n?|\n/, 21), head = lines.shift();
-    if (!/^\s*(?:-\s|#|---|%|[?!&*|>])/.test(head) && (!head.includes(':') || (!/,\s|:\s+[[{"'&*!|>]/.test(head) /* ("items: [a, b,", "Note: one, two": YAML, or prose) */ && !lines.some((l) => /^\s|^[-#]|:(?:\s|$)/.test(l))))) return false;
+    if (!/^\s*(?:-\s|#|---|%|[?!&*|>])/.test(head) && (!head.includes(':') || (!yamlHead(table) && !lines.some((l) => /^\s|^[-#]|:(?:\s|$)/.test(l))))) return false;
   }
   return looksLikeYaml(text);
 }
@@ -1188,13 +1198,26 @@ function duplicateKeys(Y, d, loose = false) {
 // and a directive is only after a document's end: "..." before it.
 class RawNumber { constructor(s) { this.s = s; } }
 const RAW_NUMBER = { identify: (v) => v instanceof RawNumber, default: true, tag: 'tag:json.place,2026:raw-number', stringify: ({ value }) => value.s };
+// A folded text (">", ">-") with the lines it was written in, indented as the library would: it wrote each paragraph as one
+// line. null: one the library writes (its own indent, "+", a comment, a tag, lines not simply indented)
+class RawFolded { constructor(head, lines) { this.head = head; this.lines = lines; } }
+const RAW_FOLDED = { identify: (v) => v instanceof RawFolded, default: true, tag: 'tag:json.place,2026:raw-folded', stringify: ({ value }, ctx) => value.head + '\n' + value.lines.map((l) => (l ? (ctx.indent || '  ') + l : '')).join('\n') };
+function foldedAsWritten(n) {
+  const t = n.srcToken; if (n.type !== 'BLOCK_FOLDED' || n.tag || n.comment || !t || t.type !== 'block-scalar' || !n.value.trim()) return null;
+  const head = (t.props || []).filter((p) => p.type === 'block-scalar-header').map((p) => p.source).join(''); if (head !== '>' && head !== '>-') return null;
+  const lines = t.source.replace(/\s+$/, '').split('\n').map((l) => l.replace(/\r$/, '')), pad = /^ */.exec(lines.find((l) => l.trim()) || '')[0];
+  if (!lines[0].trim() || !lines.every((l) => l.startsWith(pad) || !l.trim())) return null;
+  return new RawFolded(head, lines.map((l) => l.slice(pad.length)));
+}
 export function formatYaml(Y, text, indent = 2) { return formatYamlConverted(Y, text, indent).text; }
 // (and the formatted text's conversion, made by its check: the worker holds
 // it as the new document's -- not converted again. before: the text's own,
 // when the caller holds it)
-export function formatYamlConverted(Y, text, indent = 2, before = null, maxLen = Infinity) {
+export function formatYamlConverted(Y, text, indent = 2, before = null, maxLen = Infinity, folded = true) {
   text = lfForCR(text); // (as it is read)
-  const docs = quiet(() => [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: false, keepSourceTokens: true, customTags: [RAW_NUMBER], prettyErrors: false })]);
+  const docs = quiet(() => [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: false, keepSourceTokens: true, customTags: [RAW_NUMBER, RAW_FOLDED], prettyErrors: false })]);
+  // (comments alone: no document to write -- an empty text came back, "formatted")
+  if (!docs.length) return { text, converted: before ?? yamlDocument(Y, text, maxLen) };
   // (the library's own first error named: one the page's reading does not list -- 700 levels of maps -- left "fix the problems" over "no problems")
   { const bad = docs.find((d) => d.errors.length || duplicateKeys(Y, d)?.length !== 0); if (bad) { const m = bad.errors.length ? String(bad.errors[0].message).split('\n')[0] : ''; if (/call stack/i.test(m)) throw new Error('the YAML nests too deeply for the YAML writer to format it — Export JSON still works'); throw new Error('YAML: fix the problems before formatting' + (m ? ` — the YAML writer reads: ${m.length > 160 ? m.slice(0, 159) + '…' : m}` : '')); } }
   for (const d of docs) {
@@ -1203,14 +1226,16 @@ export function formatYamlConverted(Y, text, indent = 2, before = null, maxLen =
       // (a 1.1 timestamp too: the library wrote it again as UTC -- 2001-12-14t21:59:43.10-05:00 as 2001-12-15T02:59:43.100Z)
       if (!n.tag && (typeof n.value === 'number' || typeof n.value === 'bigint' || n.value instanceof Date) && n.srcToken && n.srcToken.type === 'scalar') n.value = new RawNumber(n.srcToken.source);
       // (!!timestamp too, its tag written with it: the library's own wrote
-      // the date again as UTC)
-      else if (n.tag === 'tag:yaml.org,2002:timestamp' && n.value instanceof Date && n.srcToken && n.srcToken.type === 'scalar') { n.value = new RawNumber('!!timestamp ' + n.srcToken.source); n.tag = undefined; }
+      // the date again as UTC; a !!float 1e3 as 1000, which the check below refused, the whole document with it)
+      else { const tag = /^tag:yaml\.org,2002:(timestamp|int|float)$/.exec(n.tag || ''), src = n.srcToken; if (tag && (tag[1] === 'timestamp' ? n.value instanceof Date : typeof n.value === 'number' || typeof n.value === 'bigint') && src && (src.type === 'scalar' || (tag[1] !== 'timestamp' && /^(?:single|double)-quoted-scalar$/.test(src.type) && !src.source.includes('\n')))) { n.value = new RawNumber(`!!${tag[1]} ${src.source}`); n.tag = undefined; }
+        else if (folded) { const f = foldedAsWritten(n); if (f) n.value = f; } }
     } });
   }
   let out = '';
   for (const d of docs) {
     let s = d.toString({ indent, lineWidth: 0, flowCollectionPadding: false });
     s = s.replace(/^((?:[#%][^\n]*\n|\n)*---\n)\n+(?=(?:\.\.\.\n)?$)/, '$1'); // (an empty document -- directives, ---, maybe ...: it grew a blank line each Format)
+    if (!d.contents || (Y.isScalar(d.contents) && d.contents.value === null && !d.contents.source)) s = s.replace(/^ +(?=#)/gm, ''); // (an empty one's comment: at the margin)
     if (out && s.startsWith('%') && !/(^|\n)\.\.\.\n$/.test(out)) out += '...\n';
     out += s;
   }
@@ -1219,6 +1244,7 @@ export function formatYamlConverted(Y, text, indent = 2, before = null, maxLen =
   before ??= yamlDocument(Y, text, maxLen);
   const after = yamlDocument(Y, out, maxLen);
   const said = (r) => r.errors.map((e) => e.message).sort().join('\n');
+  if ((before.text !== after.text || said(before) !== said(after)) && folded && docs.some((d) => { let f = false; Y.visit(d, { Scalar: (_, n) => { if (n.value instanceof RawFolded) { f = true; return Y.visit.BREAK; } } }); return f; })) return formatYamlConverted(Y, text, indent, before, maxLen, false);
   if (before.text !== after.text || said(before) !== said(after)) throw new Error('YAML: formatting would change this document (a construct the YAML library writes back wrong) — left as written');
   return { text: out, converted: after };
 }

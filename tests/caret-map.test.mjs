@@ -65,3 +65,11 @@ test('mapRepairedRange: #, // and /* in a plain value are no comment', () => {
     assert.equal(n.slice(...mapRepairedRange(v + '\n{"z": 2}', n, 0, v.length)), fixed);
   }
 });
+
+test('mapCaret: an escape and the character Format writes for it are one', () => {
+  assert.equal(go('{"u":"a\\/b","k":12|}', '{\n  "u": "a/b",\n  "k": 12\n}'), '{\n  "u": "a/b",\n  "k": 12|\n}');
+  assert.equal(go('["\\u00e9\\u000A\\u005c\\ud83d\\ude00\\u0020x|y"]', '["é\\n\\\\😀 xy"]'), '["é\\n\\\\😀 x|y"]');
+  assert.equal(go('["\\u00|e9x"]', '["éx"]'), '["é|x"]');
+  assert.equal(go('a: C:\\new\\q|z', 'a: C:\\new\\qz'), 'a: C:\\new\\q|z');
+  assert.equal(mapCaret('["\\n"]', '["x"]', 4), null);
+});

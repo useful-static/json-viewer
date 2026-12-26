@@ -231,3 +231,15 @@ test('parseLoose: objects past the depth limit need no stack; locateAll is locat
   assert.deepEqual(Q.locateAllC(c, items), all.map((p) => short(Q.locateC(c, p))));
   assert.deepEqual(T.locateAll(root, items), all.map((p) => short(T.locate(root, p))));
 });
+
+test('a bracket of the wrong kind past the depth limit: both parsers end', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const at = (f) => JSON.stringify(new URL('../js/' + f, import.meta.url).href);
+  const src = `import { parseLoose } from ${at('json-compact.js')}; import { parse } from ${at('json-parse.js')};
+    const deep = '[{"a":'.repeat(550) + '1' + '}]'.repeat(550), i = deep.indexOf(']');
+    for (const t of ['['.repeat(1001) + '}', '{"a":'.repeat(1001) + ']', '['.repeat(1001) + '}'.repeat(50) + ']'.repeat(1001), deep.slice(0, i) + deep.slice(i + 1), deep.slice(0, i) + ']' + deep.slice(i)]) {
+      const a = parseLoose(t).errors.map((e) => e.offset + e.message).join(), b = parse(t).errors.map((e) => e.offset + e.message).join();
+      if (a !== b) throw new Error(t.length + ' ' + a.slice(0, 300) + ' / ' + b.slice(0, 300)); }`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', src], { encoding: 'utf8', timeout: 20000 });
+  assert.equal(r.status, 0, r.stderr || 'did not end');
+});
