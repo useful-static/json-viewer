@@ -196,6 +196,7 @@ async function flushOnce() {
   if (formatHold) return; // (held in the editor while the worker formats: doFormat sends them)
   // (a composition under way: its text is not typed yet -- sent, the worker read "にほ" before the commit; its end sends, as onChange waits for it)
   if (code.composing) { clearTimeout(editTimer); editTimer = setTimeout(sendEdits, 300); return; }
+  let wholeLen = null;
   const delta = code.takeChanges();
   if (!delta) { if ($('insightbody').classList.contains('insight-stale')) insightFollows(); return; } // (nothing changed after all: the mark put at the key taken off -- only then: every JSONPath run re-read the panel)
   editsSent++;
@@ -214,11 +215,14 @@ async function flushOnce() {
       // parsed after it and win. A reply, stale or not, that went before the
       // load is applied: the load's own comes after it, and one that fails
       // leaves this edit's text as the document)
-      if (loading || !code.isEditor || code.isFilling()) return;
+      if (loading) { droppedEdits = true; return; }
       // (the whole text holds the changes typed since this edit was taken:
       // sent again after it, they were applied twice)
-      const whole = code.getText(); code.takeChanges();
-      count('reparseFull'); res = await reparse(whole);
+      // (Done pressed since, or Edit again: the text held has this edit in it -- let go here, the worker never had it,
+      // and the Format waiting on it wrote the text from before it over the typing)
+      if (code.isEditor) code.takeChanges();
+      const held = currentText(), whole = code.isEditor ? toLF(held) : held;
+      count('reparseFull'); wholeLen = whole.length; res = await reparse(whole);
     }
     else { count('reparseDelta'); if (res.spliced) count('reparseSpliced'); } // spliced: only the container around the edit re-parsed
   } catch (err) { tell(err.message); return; }
@@ -226,7 +230,7 @@ async function flushOnce() {
   if (gen !== newGen) return; // (New since: the empty page stays empty -- the old document came back on it)
   if (res.editMs) { const d = document.documentElement.dataset; d.editMs = (d.editMs ? d.editMs.split(';').slice(-19).join(';') + ';' : '') + JSON.stringify({ ...res.editMs, ...(res.yamlMs ? { yaml: res.yamlMs, spliced: res.yamlSpliced } : null) }); } // (the perf probe)
   const selD = state.selectedDesc, selP = state.selectedParts;
-  applyParsed(res, null, { fromEdit: true, keepTree: true, len: delta.len });
+  applyParsed(res, null, { fromEdit: true, keepTree: true, len: wholeLen ?? delta.len });
   mark('jp:reparse-applied');
   // (the selected node followed by its text: "new" put in before $[2] "c" left $[2] selected, now "b" -- its start
   // moved by the changes before it; one inside it or around it leaves the path as it is)
@@ -277,9 +281,10 @@ async function asLoad(fn) {
       hideTell(WAIT_LOAD);
       if (!ok && !state.rootDesc && !state.len && !$('search').hidden) closePanel('search'); // (opened during a load that failed or was stopped: nothing to search, the panel left open over the start page)
       if (!ok) dropEdits();
-      if (droppedEdits && !ok && code && code.isEditor && !code.isFilling()) {
-        const t = code.getText();
-        reparse(t).then((r) => applyParsed(r, null, { fromEdit: true, keepTree: true, len: t.length }), (err) => tell(err.message));
+      // (or Done or Edit pressed meanwhile: read-only, or not in the editor yet)
+      if (droppedEdits && !ok && code && docOpen()) {
+        const t = currentText(), gen = loadGen;
+        reparse(t).then((r) => { if (gen !== loadGen) return; const ro = !code.isEditor; if (ro && state.text !== t) return; applyParsed(r, ro ? t : null, { fromEdit: true, keepTree: true, len: t.length }); }, (err) => tell(err.message));
       }
       droppedEdits = false;
     }
@@ -307,6 +312,7 @@ const MODE_KEY = 'jp.mode';
 function editByDefault() { let v = null; try { v = localStorage.getItem(MODE_KEY); } catch { /* private mode */ } return v === 'read' ? false : v === 'edit' ? true : !matchMedia('(pointer: coarse)').matches; }
 function rememberMode(read) { try { localStorage.setItem(MODE_KEY, read ? 'read' : 'edit'); } catch { /* private mode: not kept */ } }
 function onEditClick() { if (!state.editMode && $('viewer').hidden && loading) return; /* (during a load on the start page: nothing -- the mode was kept as Edit's) */ rememberMode(state.editMode); toggleEdit(true); }
+let doneTyped = 0; // (Done pressed with edits not yet sent, counted: a Format or Repair under way sees them no more in an editor)
 let entering = false; // an editor is being created: a second enter must not make another
 let yamlChecking = -1; // (the loadGen a YAML check is out for)
 let lastPanelFocus = null; document.addEventListener('focusin', (e) => { const p = e.target.closest && e.target.closest('.panel'); if (p && p.id !== 'helpbox') lastPanelFocus = e.target; else if (!p && e.target.id !== 'help' && !e.target.closest('.menu-panel, #morepanel, .menu-btn, #morebtn')) lastPanelFocus = null; }); /* (a menu on the way to Help: no leaving the field) */ /* (left for the tree or the page: forgotten -- Help then sent the focus back into a panel left before it) */ // (where the focus was in a panel: Help closed over it returns there)
@@ -352,12 +358,15 @@ async function toggleEdit(ev) {
     if (hadCR) {
       // the editor holds \n line breaks only; the worker must hold the same text
       const lf = toLF(state.text);
+      // (a load under way: sent now it would be read after the new document, and the worker hold the old one under
+      // its name -- a Minify then wrote the old text into it. Sent if the load fails, as the edits dropped are)
+      if (loading) { state.text = lf; droppedEdits = true; }
       // (New while it re-parsed -- the read-only view back: that stays, the old came back over an empty page;
       // another document -- Back -- loaded into this editor meanwhile: it is there, the button still said "Edit".
       // By the text, not loadGen: a load begun and failed -- a damaged .gz -- bumped it, the editor left empty, 0 B saved)
       const t0 = state.text;
       const later = () => { if (code !== ed) return true; if (state.text === t0) return false; $('edit').setAttribute('aria-pressed', 'true'); setEditLabel(); syncEditButtons(); return true; };
-      try { const r = await reparse(lf); if (later()) return; applyParsed(r, lf, { fromEdit: true, keepTree: true, sameText: true }); } // (its line ends only)
+      if (!loading) try { const r = await reparse(lf); if (later()) return; applyParsed(r, lf, { fromEdit: true, keepTree: true, sameText: true }); } // (its line ends only)
       catch (err) { if (later()) return; tell(err.message); }
     }
     // (a key or a click while it fills -- a large document's editor came 190 ms
@@ -391,7 +400,9 @@ async function toggleEdit(ev) {
     const caret = code.cursorOffset ? code.cursorOffset() : 0;
     const unsent = code.takeChanges();
     if (!code.isFilling()) state.text = code.getText(); // mid-fill, state.text is the incoming text
-    if (unsent) {
+    if (unsent) doneTyped++;
+    if (unsent && loading) droppedEdits = true; // (as Edit's: not behind the load)
+    else if (unsent) {
       const text = state.text;
       reparse(text).then((res) => { if (state.text === text) applyParsed(res, text, { fromEdit: true, keepTree: true }); }, (err) => tell(err.message));
     }
@@ -1578,7 +1589,9 @@ async function formatOnce(minify, st = {}) {
   // reply, typing since goes first -- whole, as the worker's text is the
   // formatted one -- and the text is formatted again.
   const format = async (opts) => { formatHold++; try { return await work(what, 'format', opts); } finally { formatHold--; } };
-  const typed = () => code.isEditor && !code.isFilling() && code.hasChanges();
+  // (in the editor still, or taken out of it by Done: "typed, Done" formatted the text before, the typing gone, no question on leaving)
+  let done0 = doneTyped, clean = st.clean; st.clean = false;
+  const typed = () => doneTyped !== done0 || (code.isEditor && !code.isFilling() && code.hasChanges());
   let res;
   mark('jp:edit-format-asked');
   // editing: only the changed span comes back, and only it goes into the editor
@@ -1589,7 +1602,7 @@ async function formatOnce(minify, st = {}) {
   if (res.formatter) Object.assign(document.documentElement.dataset, { formatter: res.formatter, formatMs: res.formatMs, formatSteps: JSON.stringify(res.formatSteps) });
   if (res.mid != null) {
     // the editor must still hold the text the worker formatted (no typing since)
-    if (code.isEditor && !code.isFilling() && !code.hasChanges() && code.length() === res.base) {
+    if (code.isEditor && !code.isFilling() && !typed() && code.length() === res.base) {
       const old = code.getText();
       const sameText = old.slice(res.from, res.to) === res.mid; // (nothing to format: no stale mark)
       const mixed = mixedNote(minify); // (the text as it came: before it is the formatted one)
@@ -1601,6 +1614,7 @@ async function formatOnce(minify, st = {}) {
       // (quietly: the editor put the caret with the text -- selected again here, after a trip to the worker, it took the
       // caret from the keys typed since, or back from where a click had put it. The tree then follows the caret)
       keepNode(keepParts || []); if (!whole) onCaret();
+      st.clean = clean;
       // (nothing changed, said -- after the version step: returned before it, the next key was reparsed whole)
       tell(sameText ? (minify ? 'already minified — nothing changed' : 'already formatted — nothing changed') : (minify ? 'minified' : 'formatted') + linesNote() + mixed);
       return;
@@ -1608,10 +1622,11 @@ async function formatOnce(minify, st = {}) {
     res = null; // it does not: the whole formatted text
   }
   for (let tries = 0; res === null || typed(); tries++) {
-    if (typed()) st.clean = false;
+    if (typed()) clean = false;
     // (typing again each time: given up, the typing sent -- the worker then
     // holds the editor's text again)
     if (tries === 3) { tell('the text changed while formatting; format again'); await sendEdits(); return; }
+    done0 = doneTyped; // (Done's own is on its way to the worker, before the Format asked next)
     await sendEdits();
     if (gen !== loadGen) return;
     if (state.hasError && !(!minify && yamlInfOnly())) { tell(fixFirst()); return; } // (as the first check: a .inf was refused here, typed during the Format)
@@ -1633,6 +1648,7 @@ async function formatOnce(minify, st = {}) {
   const whole = code.isEditor && nodeWhole();
   applyParsed(res, res.text, { keepTree: true, stay: true, parts: keepParts, undoable: true, keepCrlf: true, caret: code.isEditor });
   if (code.isEditor && !whole) onCaret();
+  st.clean = clean;
   if (wasTyped || (before && before.unsaved)) typedDoc = true; // (and edits not yet saved, formatted read-only after Done: the formatted text became the saved one, leaving asked no more -- a reload lost them)
   // (a Repair's or a Format's before it kept: the oldest -- Repair then Format, Ctrl+Z gave the repaired text)
   // (a second change: Ctrl+Z gives the text before the first -- said so; "undoes it" promised one step)
@@ -2064,7 +2080,7 @@ function newDoc() {
   // (a Format or Repair still running is of the document cleared: it must not
   // put that document back; nor may Share/Schema/Validate read it)
   const push = !navigating && docOpen();
-  if (push) keepShown(); // (Back brings it back)
+  keepShown(navigating ? history.state && history.state.jp : null); // (Back brings it back) (a Back's too, its fetch failed: typed into meanwhile, it was kept as it was before)
   worker.postMessage({ cmd: 'abortFetch' }); worker.postMessage({ cmd: 'abortValidate' }); // (a fetch still going: its bar and its bytes stopped)
   worker.postMessage({ cmd: 'drop' });
   shownParts = null;
@@ -2584,8 +2600,7 @@ async function doRepair() {
   if (!state.hasError) { tell(state.errorsTotal ? 'nothing to repair — the JSON parses; the problems listed are warnings' : 'nothing to repair — the document is valid'); return; }
   // (values JSON has not, turned into others by the repair: said)
   const orig0 = currentText();
-  const before = code.isEditor ? null : docBefore(); // (its line ends as it came)
-  const sent0 = editsSent;
+  const sent0 = editsSent, done0 = doneTyped, inEditor = code.isEditor;
   let res, rep;
   if (repairStop) { tell('a repair is running — Esc stops it'); return; }
   const sentOrig = state.jsonlAs == null;
@@ -2601,17 +2616,21 @@ async function doRepair() {
   // (an empty element: pointed at, not repaired -- jsonrepair made [1,2,3,,4] [[1,2,3],4])
   try { res = await work('repairing…', 'parse', { text: rep.text, yaml: false }); } catch (err) { tell('repair failed: ' + err.message); return; }
   if (gen !== loadGen) return;
-  if (code.isEditor && !code.isFilling() && (code.hasChanges() || editsSent !== sent0)) {
+  if ((code.isEditor && !code.isFilling() && code.hasChanges()) || editsSent !== sent0 || doneTyped !== done0) {
     // (typed while it repaired -- still in the editor, or sent behind it: the repair is of the text before, and the
     // typing was dropped. The worker holds the repaired text: given the
     // editor's back, whole, and the repair asked again)
-    const whole = code.getText(); code.takeChanges();
-    try { applyParsed(await reparse(whole), null, { fromEdit: true, keepTree: true, len: whole.length }); } catch (err) { tell(err.message); }
+    // (or Done pressed after it: read-only, the typing in the text held -- the repair went over it, no Undo)
+    if (code.isEditor) code.takeChanges();
+    const whole = currentText();
+    try { const r = await reparse(whole); if (gen !== loadGen) return; const ro = !code.isEditor; if (!ro || state.text === whole) applyParsed(r, ro ? whole : null, { fromEdit: true, keepTree: true, len: whole.length }); } catch (err) { tell(err.message); }
     tell('the text changed while repairing; repair again');
     return;
   }
+  const before = code.isEditor ? null : docBefore(); // (its line ends as it came) (as it is now: Done pressed meanwhile, the editor's Undo is gone)
   const whole = code.isEditor && rep.emptyAt == null && nodeWhole();
-  applyParsed(res, rep.text, { keepTree: true, undoable: true, caret: code.isEditor && 'repair', parts: state.selectedPath !== null && rep.emptyAt == null ? state.selectedParts : null }); // (the parse's reply has no text: the repairer's) (an empty element (,,) put the items before it in an array of their own: the same path, another value -- $ then) (the selection kept, as Format keeps it: it went to $)
+  // (awaited: a text with \r into an editor opened meanwhile is read again first -- "in part" was said of the errors before)
+  if (!(await applyParsed(res, rep.text, { keepTree: true, undoable: true, keepCrlf: inEditor && !code.isEditor, caret: code.isEditor && 'repair', parts: state.selectedPath !== null && rep.emptyAt == null ? state.selectedParts : null }))) return; // (the parse's reply has no text: the repairer's) (an empty element (,,) put the items before it in an array of their own: the same path, another value -- $ then) (the selection kept, as Format keeps it: it went to $)
   if (code.isEditor) { if (whole && state.selectedParts.length) pickWhole(); else if (!whole) onCaret(); } // (the tree follows the caret, as after a Format: the node selected again moved the caret, or took the whole value for the next key to replace)
   if (!code.isEditor) typedDoc = true; // (read-only, the repaired text is nowhere else: leaving asks, as in the editor -- Ctrl+Z's reload clears it)
   // (the oldest kept, as Format's: a second Repair, the first one in part, made its Undo the half-repaired text)

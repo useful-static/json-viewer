@@ -22,7 +22,7 @@ export async function createEditor(container, opts = {}) {
   // new text replaces them), the last diagnostics and selection asked for are
   // applied when it lands, and a newer setText abandons an older one.
   let gen = 0;
-  let filling = false;
+  let filling = true; // (from the start: until its first setText it holds nothing, and the caller's copy is the document -- read as "", a document was kept for Back, copied and saved empty)
   let wantDiags = null;
   let wantSel = null;
   // The user's edits since the caller last took them, composed into one
@@ -461,7 +461,7 @@ export async function createEditor(container, opts = {}) {
       return true;
     },
     getText() { return view.state.doc.toString(); },
-    // true while a setText is still splitting: the editor does not yet hold
+    // true until the first setText, and while one is still splitting: the editor does not yet hold
     // the text the caller handed over, so the caller's copy is the document
     isFilling() { return filling; },
     hasChanges() { return !!pending; },
