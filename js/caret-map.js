@@ -85,7 +85,8 @@ export function mapRepaired(old, next, at) {
 export function mapRepairedRange(old, next, from, to) {
   let a = mapRepaired(old, next, from); if (a === null || from === to) return a === null ? null : [a, a];
   let b = mapRepaired(old, next, to); if (b === null) return null;
-  if (openerOf(old, from, to) === from) { const p = openerOf(next, a, b); if (p >= 0) a = p; }
+  // (whole read either way: {c: #fff} has no comment, {"k": 1, /* [ */ …} has one -- a broken text does not say which)
+  if (openerOf(old, from, to, true) === from || openerOf(old, from, to) === from) { const p = openerOf(next, a, b); if (p >= 0) a = p; }
   else if (!ws(N0(old, from)) && !isOpen(N0(old, from))) while (a < b && (ws(N0(next, a)) || isOpen(N0(next, a)))) a++;
   if (isQ(N0(next, a)) && !isQ(N0(old, from)) && isQ(N0(next, b)) && !isQ(N0(old, to))) b++;
   return [a, Math.max(a, b)];
@@ -95,14 +96,14 @@ const isOpen = (c) => c === 91 || c === 123;
 // where the bracket is that the one at to - 1 closes, from here on; -1: none. (Strings and comments passed over: a " anywhere, a '
 // where a value may start -- "it's" in plain text opens none. A quote kind found to have no close from one place has none later:
 // looked for at each, 63 KB of {\"escaped\": …} took 1.2 s, and four times that each doubling)
-function openerOf(s, from, to) {
+function openerOf(s, from, to, comments = false) {
   const last = N0(s, to - 1); if (last !== 93 && last !== 125) return -1;
   const open = [], none = {};
   for (let i = from; i < to; i++) {
     const c = N0(s, i), before = i === from ? 32 : N0(s, i - 1), fresh = ws(before) || isOpen(before) || before === 44 || before === 58 || before === 93 || before === 125 || before === 47;
     if (!none[c] && (c === 34 || (c === 39 && fresh))) { let q = i + 1; while (q < to && N0(s, q) !== c) q += N0(s, q) === 92 ? 2 : 1; if (q < to) i = q; else none[c] = true; }
-    else if (c === 47 && N0(s, i + 1) === 42) { const e = s.indexOf('*/', i + 2); if (e < 0 || e >= to) return -1; i = e + 1; }
-    else if (fresh && ((c === 47 && N0(s, i + 1) === 47) || c === 35)) { const e = s.indexOf('\n', i); if (e < 0 || e >= to) return -1; i = e; }
+    else if (comments && c === 47 && N0(s, i + 1) === 42 && !none['*']) { const e = s.indexOf('*/', i + 2); if (e < 0 || e >= to) none['*'] = true; else i = e + 1; }
+    else if (comments && fresh && ((c === 47 && N0(s, i + 1) === 47) || c === 35) && !none['\n']) { const e = s.indexOf('\n', i); if (e < 0 || e >= to) none['\n'] = true; else i = e; }
     else if (isOpen(c)) open.push(i);
     else if (c === 93 || c === 125) { const p = open.pop(); if (i === to - 1) return p === undefined ? -1 : p; }
   }

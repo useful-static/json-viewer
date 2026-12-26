@@ -58,3 +58,10 @@ test('mapRepairedRange: comments and apostrophes hold no brackets; escaped JSON 
   mapRepairedRange(e, e.replace(/\\/g, ''), 0, e.length);
   assert.ok(process.cpuUsage().user - t0 < 2e6);
 });
+
+test('mapRepairedRange: #, // and /* in a plain value are no comment', () => {
+  for (const [v, fixed] of [['{c: #fff}', '{"c": "#fff"}'], ['{"c": #fff, "d": [1]}', '{"c": "#fff", "d": [1]}'], ['{p: a/*.js, q: [2]}', '{"p": "a/*.js", "q": [2]}']]) {
+    const n = `[\n${fixed},\n{"z": 2}\n]`;
+    assert.equal(n.slice(...mapRepairedRange(v + '\n{"z": 2}', n, 0, v.length)), fixed);
+  }
+});

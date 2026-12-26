@@ -568,3 +568,9 @@ test('YAML: Format reads a lone CR as the page does; a list of bare dashes after
   for (const s of ['# c\n-\n  a: 1\n', '-\n\n  a: 1\n', '-\r\n  1\r\n']) assert.equal(looksLikeYaml(s), true, s);
   assert.equal(yamlDocument(Y, 'a: "x\\"\nb: "y"\n').errors[0].message, 'Missing closing "quote');
 });
+
+test('sniffYaml: a flow left open and prose with a colon stay YAML; a saved address names its kind', () => {
+  for (const s of ['items: [a, b,\nc, d, e]\n', 'Note: one, two\nThree, four\n']) assert.equal(sniffYaml(s), true, s);
+  assert.equal(sniffYaml('Time: UTC,Value\n10,1\n'), false);
+  assert.equal(isYamlName('c.yaml?ref=main'), true);
+});

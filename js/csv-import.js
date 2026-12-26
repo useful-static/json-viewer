@@ -19,13 +19,14 @@ const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 const NONE = /^(?:|n\/?a|nan|null|none|nil|unknown|tbd|[-?.]+)$/i;
 const DATEISH = /^(?:\d{4}-\d{1,2}-\d{1,2}(?:[T ]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?|\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/;
 
-// (an address without its query and hash; a file's name whole -- "Q#1.csv" was cut at its #, and no table)
-export const bareName = (name) => { const n = String(name || ''); return /^[a-z][\w+.-]*:\/\//i.test(n) ? n.replace(/[?#].*$/, '') : n; };
+// (the names to read a kind from: an address without its query and hash; a file's own, whole -- "Q#1.csv" was cut at its # -- then
+// cut so, "list.csv?raw=true" as wget saves one)
+export const namesOf = (name) => { const n = String(name || ''), cut = n.replace(/[?#].*$/, ''); return /^[a-z][\w+.-]*:\/\//i.test(n) ? [cut] : [n, cut]; };
 // a file name's table kind: TAB for .tsv/.tab, | for .psv, true (sniff it: a
 // .csv is often ;-separated) for .csv, null for none
 export const csvDelimiterOfName = (name) => {
-  const n = bareName(name);
-  return /\.(tsv|tab)$/i.test(n) ? '\t' : /\.psv$/i.test(n) ? '|' : /\.csv$/i.test(n) ? true : null;
+  const of = (n) => (/\.(tsv|tab)$/i.test(n) ? '\t' : /\.psv$/i.test(n) ? '|' : /\.csv$/i.test(n) ? true : null);
+  return namesOf(name).reduce((d, n) => d ?? of(n), null);
 };
 
 // the delimiter of a table: the one of , ; TAB seen most in its first row
@@ -35,14 +36,14 @@ export function sniffDelimiter(text, pipe = false) {
   const n = { ',': 0, ';': 0, '\t': 0, '|': 0 };
   // (a quote opens one at a field's start only, as readRows reads it: na"me;b;c
   // was a quote never closed -- nothing counted, one column; "" in one is a quote)
-  let q = false, start = true;
+  let q = false, start = true, seen = false;
   for (let i = text.charCodeAt(0) === 0xfeff ? 1 : 0; i < text.length; i++) { // (a BOM first is no field's text: \uFEFF"x;y;z",c read ; as the delimiter)
     const ch = text[i];
     if (q) { if (ch === '"') { if (text[i + 1] === '"') i++; else q = false; } continue; }
-    if (ch === '"' && start) { q = true; start = false; }
-    else if (ch === '\n' || ch === '\r') break;
-    else if (ch in n) { n[ch]++; start = true; }
-    else if (ch !== ' ') start = false; // (spaces after the delimiter kept it a field's start: in id; "Smith, John" the commas in quotes were counted, and , picked)
+    if (ch === '"' && start) { q = true; start = false; seen = true; }
+    else if (ch === '\n' || ch === '\r') { if (seen) break; continue; } // (a blank line first is no row)
+    else if (ch in n) { n[ch]++; start = true; seen = true; }
+    else if ((seen = true) && ch !== ' ') start = false; // (spaces after the delimiter kept it a field's start: in id; "Smith, John" the commas in quotes were counted, and , picked)
   }
   // (| only when none of the others is in it: "a|b|c" was one column)
   if (pipe && n['|'] && !n[','] && !n[';'] && !n['\t']) return '|';
@@ -50,15 +51,15 @@ export function sniffDelimiter(text, pipe = false) {
   if (n['\t'] > 0 && n['\t'] === n[','] && n['\t'] >= n[';']) { sniffTie = ',\t'; return tabTie(text); }
   const d = n['\t'] > n[','] && n['\t'] >= n[';'] ? '\t' : n[';'] > n[','] ? ';' : ',';
   sniffTie = d === ',' && n[','] > 0 && n[','] === n[';'] ? ',;' : false; // (the two of the tie, said)
-  return sniffTie ? tieBreak(text) : outFit(text, d, n);
+  return sniffTie ? tieBreak(text) : d;
 }
 // (the one seen most in the header fits no row under it, and another fits them all: that one -- "id;Name (last, first, middle)"
-// over "1;Smith" was split at its commas)
-function outFit(text, d, n) {
-  const others = [',', ';', '\t'].filter((x) => x !== d && n[x]); if (!others.length) return d;
-  const fit = (x) => { let rows; try { rows = readRows(text, x, 51); } catch { return [0, 0]; } return [rows.length - 1, rows.slice(1).filter((r) => r.length === rows[0].length).length]; };
-  if (fit(d)[1] > 0) return d;
-  return others.find((x) => { const [k, same] = fit(x); return k > 0 && same === k; }) ?? d;
+// over "1;Smith" was split at its commas. Of a text that is a table by its name or its other signs only: two lines of prose or
+// code with a ; in each were one by it)
+function outFit(text, d) {
+  const fit = (x) => { let rows; try { rows = readRows(text, x, 51); } catch { return [1, 0, 0]; } return [rows.length - 1, rows.slice(1).filter((r) => r.length === rows[0].length).length, rows.length ? rows[0].length : 0]; };
+  const [rows, even] = fit(d); if (even > 0 || rows < 1) return d;
+  return [',', ';', '\t'].find((x) => { if (x === d) return false; const [k, same, w] = fit(x); return w > 1 && k > 0 && same === k; }) ?? d;
 }
 // (as many , as ; in the first row -- "name;price,eur": the one whose rows keep the first row's count, of the next 50;
 // still even, ; where a field holds a comma between digits -- 1,5 is a decimal where ; separates. Said a guess:
@@ -188,7 +189,7 @@ export function csvToJson(text, delim, pipe = false, max = Infinity) {
   const sep = SEP_LINE.exec(text);
   if (sep) { text = text.slice(sep[0].length); delim = sep[1]; } // (over a .tsv's tab too: the file says it itself)
   let guessed = false;
-  if (delim === undefined) { delim = sniffDelimiter(text, pipe); guessed = sniffTie; }
+  if (delim === undefined) { delim = sniffDelimiter(text, pipe); guessed = sniffTie; if (!guessed) delim = outFit(text, delim); }
   let keys = null, oneCol = false, rows = 0, renamed = 0, extraCols = 0, shortRows = 0, numHeader = false, dateCols = null, named = 0, blankRows = 0, blankSkipped = 0; // (named: up to the header's last named column -- "a,b," a trailing comma: rows of 2 are not short) // (short rows: keys left out, said; a header of numbers only: likely data, said)
   jsonCells = 0;
   const out = [];
@@ -278,7 +279,9 @@ function fromFirstRow(text) {
 // (rows alike, 2 or more of 2 fields or more, with something in two columns at least: "1,\n2,\n3," is a list with its commas,
 // "let a = 1;\nlet b = 2;" code, "\tone\n\ttwo" lines indented)
 function evenRows(rows) {
-  if (rows.length < 2 || rows[0].length < 2 || !rows.every((r) => r.length === rows[0].length)) return false;
+  return rows.length >= 2 && rows[0].length >= 2 && rows.every((r) => r.length === rows[0].length) && twoFilled(rows);
+}
+function twoFilled(rows) {
   let one = -1;
   for (const r of rows) for (let i = 0; i < r.length; i++) if (r[i].v.trim() !== '' || r[i].q) { if (one < 0) one = i; else if (one !== i) return true; }
   return false;
@@ -321,7 +324,7 @@ export function looksLikeCsvLoosely(text) {
   if (/^\s*(?:(?:if|for|while|elif|switch|def)\b[^,;\t]*[:{]\s*$|case\b.*:\s*$|(?:if|for|while|switch|return)\s*\(|[-*+]\s|\d+[.)]\s)/.test(head) || /^[ ]*(?:<\d+>[ ]*)?(?:(?:\d{1,4}[-/.]\d{1,2}(?:[-/.]\d{1,4})?|\d{1,4}|(?:mon|tue|wed|thu|fri|sat|sun)(?:[a-z]*day)?,?|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)|(?:info|warn|warning|error|err|debug|trace|fatal|notice|crit|critical)\b:?|[IWEF]\d{4}|[\w.-]+[ ]+\|)[ ]+){0,4}T?\d\d:\d\d:\d\d(?:[.,]\d+)?(?:[ ]*\||[ ]+[^,;\t|\s]+)(?:[ ]|[,;][ ])/i.test(head.slice(0, 200).replace(/(\p{L}{3,12})\.?(?=[ ]+\d{1,2}[ ])|(?<=\d\.?[ ])(\p{L}{3,12})\.?(?=[ ]+(?:\d{4}[ ]|\d\d:))/gu, (m, a, b, at, all) => (isMonth(a || b) || (ALSO_WORDS.has(m) && /^[ ]+\d{1,2}[ ]+\d\d:\d\d:\d\d[ ]+[^,;\t|\s]+[ ](?![^,]*,\S)/.test(all.slice(at + m.length))) ? 'jan' : m))) || /^\S+\s+[\w.-]+\[\d+\]:\s/.test(head) || /^\d{1,3}(?:\.\d{1,3}){3}\s/.test(head)) return false;
   const delim = sniffDelimiter(s, false);
   let rows; try { rows = readRows(s, delim, 20); } catch { return /^[^\n,;\t]*[,;\t]/.test(s); } // (a quote never closed, after a header with a delimiter)
-  if (rows.length < 2 || rows[0].length < 2) return false;
+  if (rows.length < 2 || rows[0].length < 2 || !twoFilled(rows)) return false;
   if (/[,;\t] +"/.test(s.slice(0, 4096)) && rows.every((r) => r.length >= 2)) return true; // (John, "New York, NY": a space before its quote)
   return rows.slice(1).filter((r) => r.length === rows[0].length).length * 2 >= rows.length - 1 && rows.filter((r) => r.length >= 2).length === rows.length;
 }

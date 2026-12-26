@@ -231,7 +231,7 @@
   <textarea id="difftext" class="schemata" placeholder="Paste the second document (JSON or YAML)…" spellcheck="false"></textarea>
   <p id="diffsource" class="fine" hidden></p>
   <div class="emptyrow"><button id="diffgo" class="primary">Diff</button><button id="difffile">Compare with a file…</button></div>
-  <input id="difffilein" type="file" accept=".json,.geojson,.jsonl,.ndjson,.jsonc,.json5,.gz,.yaml,.yml,.csv,.tsv,application/json,application/geo+json,application/gzip,application/yaml,text/yaml,text/csv,text/tab-separated-values,text/plain" hidden>
+  <input id="difffilein" type="file" accept=".json,.geojson,.jsonl,.ndjson,.jsonc,.json5,.gz,.yaml,.yml,.csv,.tsv,.tab,.psv,application/json,application/geo+json,application/gzip,application/yaml,text/yaml,text/csv,text/tab-separated-values,text/plain" hidden>
   <ul id="diffresults" class="results" role="list" aria-label="Differences"></ul>
 </div>
 
@@ -249,7 +249,7 @@
 <div id="tell" class="tell" hidden></div>
 <!-- (always rendered: a live region made in the same step as its text was not heard; tell() and the result counts speak here) -->
 <div id="announce" class="sr-only" role="status" aria-live="polite"></div>
-<input id="file" type="file" accept=".json,.geojson,.jsonl,.ndjson,.jsonc,.json5,.gz,.yaml,.yml,.csv,.tsv,application/json,application/geo+json,application/gzip,application/yaml,text/yaml,text/csv,text/tab-separated-values,text/plain" hidden>
+<input id="file" type="file" accept=".json,.geojson,.jsonl,.ndjson,.jsonc,.json5,.gz,.yaml,.yml,.csv,.tsv,.tab,.psv,application/json,application/geo+json,application/gzip,application/yaml,text/yaml,text/csv,text/tab-separated-values,text/plain" hidden>
 
 <pre id="printdoc" aria-hidden="true"></pre>
 <script src="js/boot-check.js"></script>

@@ -256,3 +256,11 @@ test('CSV: cells that are JSON are still read so, those that only look it are te
   const got = JSON.parse(csvToJson('a\n' + v.map((x) => '"' + x.replace(/"/g, '""') + '"').join('\n') + '\n').text).map((o) => o.a);
   assert.deepEqual(got, v.map((x) => { try { return JSON.parse(x); } catch { return x; } }));
 });
+
+test('CSV: the rows choose the delimiter of a table, not whether a text is one; blank lines first', () => {
+  for (const s of ['We met Ann, Bob, and Carl; it went well\nThey left early; we stayed\n', 'int a, b, c; // three\nint d; // one\n', 'SELECT a, b, c FROM t; -- all\nDELETE FROM t; -- none\n']) assert.equal(looksLikeCsv(s), false, s);
+  assert.equal(looksLikeCsvLoosely('\treturn a\n\tpass\n'), false);
+  assert.deepEqual(JSON.parse(csvToJson('\n\n\tQ1\tQ2\nN\t1\t2\n').text), [{ 'column 1': 'N', Q1: 1, Q2: 2 }]);
+  assert.deepEqual(JSON.parse(csvToJson('\n\na;b\n1;2\n').text), [{ a: 1, b: 2 }]);
+  for (const [n, d] of [['list.csv?raw=true', true], ['Q#1.csv', true], ['a.tab#x', '\t'], ['https://example.com/x?f=a.csv', null]]) assert.equal(csvDelimiterOfName(n), d, n);
+});

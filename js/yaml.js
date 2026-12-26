@@ -16,7 +16,7 @@ const JSON_NUM = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/;
 const NOT_PRINTABLE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u0084\u0086-\u009f\ufeff\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 
 import { loadLib } from './lib-load.js';
-import { looksLikeCsv, startsAsJson, bareName } from './csv-import.js';
+import { looksLikeCsv, startsAsJson, namesOf } from './csv-import.js';
 import { YAML_NEST, afterComments } from './limits.js';
 import { fastYaml, decimalJson, numberKey, differs11, msg11 } from './yaml-fast.js';
 
@@ -71,12 +71,12 @@ export function sniffYaml(text) {
   if (/^\ufeff?\u001e/.test(text) && startsAsJson(text.replace(/^\ufeff?\u001e+/, ''))) return false;
   if (looksLikeCsv(text)) {
     const lines = text.trimStart().slice(0, 65536).split(/\r\n?|\n/, 21), head = lines.shift();
-    if (!/^\s*(?:-\s|#|---|%|[?!&*|>])/.test(head) && (!head.includes(':') || !lines.some((l) => /^\s|^[-#]|:(?:\s|$)/.test(l)))) return false;
+    if (!/^\s*(?:-\s|#|---|%|[?!&*|>])/.test(head) && (!head.includes(':') || (!/,\s|:\s+[[{"'&*!|>]/.test(head) /* ("items: [a, b,", "Note: one, two": YAML, or prose) */ && !lines.some((l) => /^\s|^[-#]|:(?:\s|$)/.test(l))))) return false;
   }
   return looksLikeYaml(text);
 }
 
-export const isYamlName = (name) => /\.ya?ml$/i.test(bareName(name));
+export const isYamlName = (name) => namesOf(name).some((n) => /\.ya?ml$/i.test(n));
 
 // A YAML document, held as YAML: YAML text -> { text: its JSON (pretty,
 // 2-space indent), src: where each JSON value is in the YAML, errors,
