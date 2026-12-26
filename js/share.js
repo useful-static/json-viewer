@@ -241,9 +241,11 @@ export function shareUrl(base, payload, kind = 'json') {
 // -> { payload, kind } or null
 // (and path: the fragment's path=, before the data -- or null)
 export function readShareFragment(hash) {
-  const m = /^#?(?:path=([^&]*)&)?(data|yaml)=(.*)$/i.exec(hash || ''); // (#DATA= too: typed or changed in case, an empty page, unsaid) // ("#data=" too: a link cut short, said -- an empty page, unsaid)
+  // (or after it, as a hand-made link puts it: "#data=…&path=a" was a damaged link)
+  const m = /^#?(?:path=([^&]*)&)?(data|yaml)=(.*?)(?:&path=([^&]*))?$/i.exec(hash || ''); // (#DATA= too: typed or changed in case, an empty page, unsaid) // ("#data=" too: a link cut short, said -- an empty page, unsaid)
   if (!m) return null;
   let path = null;
-  if (m[1] != null) { try { path = decodeURIComponent(m[1]); } catch { path = m[1]; } }
+  const p = m[1] != null ? m[1] : m[4];
+  if (p != null) { try { path = decodeURIComponent(p); } catch { path = p; } }
   return { payload: m[3], kind: m[2].toLowerCase() === 'yaml' ? 'yaml' : 'json', path };
 }
