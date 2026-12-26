@@ -135,6 +135,9 @@ function strayBefore(text, i, inObject) {
 //   \q, \x41 -- doubled: the repairer dropped it, "x\qy" became "xqy" unsaid;
 //   a raw control character (but tab and line ends, which it escapes) as
 //   \u00XX: "a\u0001b" written raw failed, "Invalid character";
+// - JSON5's own escapes in a '…' string -- \x41, \v, \0, which the repairer
+//   made x41, v and 0, unsaid -- as JSON's; and a line continued, a backslash
+//   at its end, joined in either kind of string: its break stayed, a problem;
 // - with hashes, a # comment -- # then a space or the line's end -- taken out
 //   to its line's end: one first on its line, whatever it holds ("  # \"y\":
 //   \"2\"," a key commented out; a JSON string spans no line); one after [ { ,
@@ -149,25 +152,43 @@ export function jsonishFixes(text, hashes = false) {
   let out = '', i = 0, last = 0, esc = 0, hash = 0, other = 0; const len = text.length;
   const put = (from, to, s) => { out += text.slice(last, from) + s; last = to; };
   let start = true; // (at a value's start: after [ { , : ( or a line start)
+  const lineOn = (j) => j + (text[j + 1] === '\r' && text[j + 2] === '\n' ? 3 : 2); // (past a backslash and its line end)
   const open = []; // (the brackets open outside strings: an object's or an array's)
   while (i < len) {
     const c = text[i];
     if (c === '[' || c === '{') open.push(c); else if ((c === ']' || c === '}') && open.length) open.pop();
     if (c === '"') {
-      let j = i + 1;
+      let j = i + 1, goesOn = null;
       for (; j < len && text[j] !== '"'; j++) {
         const d = text[j], k = d.charCodeAt(0);
         if (d === '\\') {
           const e = text[j + 1];
           if (e === 'u' ? /^[0-9a-fA-F]{4}$/.test(text.slice(j + 2, j + 6)) : e !== undefined && '"\\/bfnrt'.includes(e)) { j++; continue; }
-          if (e === undefined || e === '\n' || e === '\r') continue; // (a cut text, or a line continuation: the repairer's)
+          if (e === undefined) continue; // (a cut text: the repairer's)
+          // (a line continued, where the string ends as one on a line after: "C:\ with its quote missing is the repairer's)
+          if (e === '\n' || e === '\r') { const to = lineOn(j); if (goesOn === null) { let k = to; while (k < len && text[k] !== '"') k += text[k] === '\\' ? 2 : 1; goesOn = k < len && /^\s*(?:[,:\]}]|\/[/*]|$)/.test(text.slice(k + 1, k + 200)); } if (goesOn) { put(j, to, ''); other++; j = to - 1; } continue; }
           put(j, j + 1, '\\\\'); esc++; continue;
         }
         if (k < 32 && k !== 9 && k !== 10 && k !== 13) { put(j, j + 1, '\\u' + k.toString(16).padStart(4, '0')); other++; }
       }
       i = j + 1; start = false; continue;
     }
-    if (CLOSE[c]) { const q = CLOSE[c]; let j = i + 1; for (; j < len && !q.includes(text[j]); j++) if (text[j] === '\\') j++; if (j < len || c === '`') { i = j + 1; start = false; continue; } }
+    if (CLOSE[c]) {
+      const q = CLOSE[c]; let j = i + 1; const five = [];
+      for (; j < len && !q.includes(text[j]); j++) if (text[j] === '\\') {
+        const e = text[j + 1];
+        if (c === "'" && start) {
+          if (e === 'x' && /^[0-9a-fA-F]{2}$/.test(text.slice(j + 2, j + 4))) five.push([j, j + 4, '\\u00' + text.slice(j + 2, j + 4)]);
+          else if (e === 'v') five.push([j, j + 2, '\\u000b']);
+          else if (e === '0' && !/\d/.test(text[j + 2] || '')) five.push([j, j + 2, '\\u0000']);
+          else if (e === '\n' || e === '\r') { five.push([j, lineOn(j), '']); j = lineOn(j) - 1; continue; }
+        }
+        j++;
+      }
+      // (closed, and as a value or a key is: an apostrophe's text is not one)
+      if (five.length && j < len && /^\s*(?:[,:\]}]|\/[/*]|$)/.test(text.slice(j + 1, j + 200))) for (const [a, b, s] of five) { put(a, b, s); other++; }
+      if (j < len || c === '`') { i = j + 1; start = false; continue; }
+    }
     if (c === '/' && text[i + 1] === '/') { const e = text.indexOf('\n', i); i = e < 0 ? len : e; continue; }
     if (c === '/' && text[i + 1] === '*') { const e = text.indexOf('*/', i + 2); i = e < 0 ? len : e + 2; continue; }
     if (hashes && c === '#' && (i + 1 >= len || /[ \t\r\n]/.test(text[i + 1]))) {

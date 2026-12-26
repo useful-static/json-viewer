@@ -297,7 +297,7 @@ async function asLoad(fn) {
 }
 // The document as a string: the editor's when editing, else the loaded text.
 let origSeq = 0, shelfOrigSeq = -1; // (a load's text, numbered: the shelf entry shown is the one opened -- a Format since read as it)
-let keptShelf = null; // (the shelf's entry that keptText is in: { id, text })
+let keptShelf = null; // (the document's text on the shelf: { id, text, only: opened from there, gone: deleted since } -- a download, keptText, is kept whatever happens there)
 let keptText = null, pasteTyped = false, typedDoc = false; // (unsaved(): what the page asks about before it goes)
 function currentText() { return code && code.isEditor && !code.isFilling() ? code.getText() : state.text; }
 // (a tap in the code answered after another choice -- a tree row, another tap: the later one stands)
@@ -706,7 +706,7 @@ function applyParsed(res, text, opts = {}) {
   // Ctrl+Z -- comes as opts.bom)
   // (an undoable change in the editor -- Repair, Format -- keeps them: its own
   // Ctrl+Z gives back the original, which then went out as LF, no BOM)
-  if (!opts.fromEdit && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : came.text.includes('\r\n'); if (!opts.keepCrlf) state.crOnly = !state.crlf && came.text.includes('\r') && !came.text.includes('\n'); state.orig = opts.keepCrlf && state.crlf && !came.text.includes('\r') ? came.text.replace(/\n/g, '\r\n') : opts.keepCrlf && state.crOnly && !came.text.includes('\r') ? came.text.replace(/\n/g, '\r') : came.text; /* (CR alone too: read-only Format wrote LF) */ origSeq++; typedDoc = false; keptText = null; /* (pasteTyped kept: text typed into the box and not opened stays for New and Back -- it was cleared, unasked; unsaved() asks of it only while the box shows) */ state.bom = !!(came.bom || opts.bom || (opts.undoable && state.bom)) && !came.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
+  if (!opts.fromEdit && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : came.text.includes('\r\n'); if (!opts.keepCrlf) state.crOnly = !state.crlf && came.text.includes('\r') && !came.text.includes('\n'); state.orig = opts.keepCrlf && state.crlf && !came.text.includes('\r') ? came.text.replace(/\n/g, '\r\n') : opts.keepCrlf && state.crOnly && !came.text.includes('\r') ? came.text.replace(/\n/g, '\r') : came.text; /* (CR alone too: read-only Format wrote LF) */ origSeq++; typedDoc = false; keptText = null; keptShelf = null; /* (pasteTyped kept: text typed into the box and not opened stays for New and Back -- it was cleared, unasked; unsaved() asks of it only while the box shows) */ state.bom = !!(came.bom || opts.bom || (opts.undoable && state.bom)) && !came.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
   // (the editor holds this reply's text from here: an edit taken now is
   // against it -- the fill voids the ones before it)
   if (res.ver !== undefined) docVer = res.ver;
@@ -992,7 +992,7 @@ function keepShown(keep = null) { // keep: the entry a Back or Forward goes to -
   entryDocs.delete(shownEntry);
   // (its edits, if none is saved anywhere, kept as edits: Back brought the
   // text back as if loaded so, and a reload lost it unasked)
-  const dirty = docUnsaved(), orig = dirty ? (typedDoc ? '' : state.orig ?? '') : undefined, asShelf = shelfOrigSeq === origSeq; // (asShelf: the text the shelf entry opened -- Back to it then read as another)
+  const dirty = docUnsaved(), orig = dirty ? (typedDoc || (keptShelf && keptShelf.only && keptShelf.gone) ? '' : state.orig ?? '') : undefined, asShelf = shelfOrigSeq === origSeq; // (asShelf: the text the shelf entry opened -- Back to it then read as another)
   // (an edited one kept whatever its size, and dropped last: a 9 MB edit, or
   // one under 8 pastes after it, went unasked)
   if (dirty || text.length <= ENTRY_MAX) entryDocs.set(shownEntry, { text, bom: state.bom, kind: state.kind, name: state.name, nameUrl: state.nameUrl, parts: state.selectedParts ? [...state.selectedParts] : [], dirty, orig, asShelf, pos: posOf.get(shownEntry) ?? shownPos, jsonlAs: state.jsonlAs, jsonlFrom: state.jsonlFrom }); // (and the node selected; a JSON Lines file's lines, for Download)
@@ -1583,7 +1583,11 @@ async function doFormat(minify) {
   });
   formatRun = run;
   try { await run; } finally { if (formatRun === run) formatRun = null; }
-  if (st.clean && !(code && code.isEditor && code.hasChanges())) keptText = currentText();
+  if (st.clean && !(code && code.isEditor && code.hasChanges())) {
+    // (as kept as it was, where it was: on the shelf only, a delete there asks still)
+    if (st.shelf) keptShelf = { ...st.shelf, text: currentText() };
+    if (!st.shelf || st.kept) keptText = currentText();
+  }
 }
 // (a nesting past the parser's limit is no problem to fix: said as the limit)
 // (the limit, when it is the only error: a syntax one beside it is to fix)
@@ -1598,6 +1602,7 @@ function fixFirst() {
 async function formatOnce(minify, st = {}) {
   await sendEdits(); // format the text as typed, and judge its errors, not the last pause's
   st.clean = !unsaved();
+  { const t = currentText(); st.shelf = keptShelf && !keptShelf.gone && (t === keptShelf.text || sameButCR(t, keptShelf.text)) ? keptShelf : null; st.kept = t === keptText; }
   // (a load under way: hasError is still the old document's, and the worker
   // would format the new one -- a text with syntax errors, its values lost)
   if (loading) { tell(WAIT_LOAD); return; }
@@ -1722,6 +1727,7 @@ function copyNode() {
   if (!d0) return false;
   // (nothing on its way: at once)
   if (!loading && !flushing && !formatRun && !followP && !descAsked && !(code && code.isEditor && (code.hasChanges() || code.isFilling()))) { copyNodeAt(d0); return true; }
+  let parts = state.selectedParts || []; const pick = picks; // (the node of this press: an arrow key at once after it copied the next one. While nothing else is chosen, an edit that moves it takes the selection with it)
   const seq = copySeq; // (another copy asked meanwhile -- the path's button: that one stays on the clipboard)
   (async () => {
     for (let i = 0; loading && i < 100; i++) await new Promise((r) => { setTimeout(r, 50); }); // (an Undo of a Repair, read-only: a load)
@@ -1730,16 +1736,17 @@ function copyNode() {
     let loc;
     for (let i = 0; i < 5; i++) {
       await flushEdits(); if (followP) await followP;
-      loc = await query.locate(state.selectedParts || []);
+      if (pick === picks) parts = state.selectedParts || [];
+      loc = await query.locate(parts);
       if (gen !== loadGen) return;
       if (!(code && code.isEditor && code.hasChanges())) break; // (typed since: again)
     }
     if (seq !== copySeq) return;
-    if (loc) copyNodeAt(loc.desc); else tell('nothing copied — the selected node is no longer in the document');
+    if (loc) copyNodeAt(loc.desc, parts); else tell('nothing copied — the selected node is no longer in the document');
   })().catch(() => { if (state.selectedDesc === d0 && !(code && code.isEditor)) copyNodeAt(d0); else tell('nothing copied — the document could not be read'); }); // (the worker gone: read-only, the text has not changed)
   return true;
 }
-function copyNodeAt(d) {
+function copyNodeAt(d, parts = state.selectedParts) {
   const t = currentText().slice(d.start, d.end);
   // (the file's line ends: the editor's text is LF -- a CRLF file's value came out LF, its document CRLF)
   const le = (s) => (state.crlf && !s.includes('\r') ? s.replace(/\n/g, '\r\n') : state.crOnly && !s.includes('\r') ? s.replace(/\n/g, '\r') : s);
@@ -1751,7 +1758,7 @@ function copyNodeAt(d) {
   const copyText = (s) => {
     if (state.kind !== 'yaml') { copyText0(le(s), 'value'); return; }
     const gen = loadGen;
-    const parts = state.selectedParts; /* (the edits typed so far sent first: the worker read the value before them, "1.0" copied over the 7.5 shown) */
+    /* (the edits typed so far sent first: the worker read the value before them, "1.0" copied over the 7.5 shown) */
     flushEdits().catch(() => {}).then(() => ask('nodeJson', { parts, check: s })).then((r) => { if (gen === loadGen) copyText0(le(r && !r.same && r.text != null ? r.text : s), 'value'); }, () => copyText0(le(s), 'value'));
   };
   // (a YAML block value of several lines: each out-dented by its first
@@ -1942,6 +1949,7 @@ function unsaved() {
 function docUnsaved() {
   const t = currentText();
   if (!t || t === keptText) return false;
+  if (keptShelf && (t === keptShelf.text || sameButCR(t, keptShelf.text))) { if (!keptShelf.gone) return false; if (keptShelf.only) return true; }
   const base = typedDoc ? '' : state.orig ?? '';
   return !(t === base || sameButCR(t, base));
 }
@@ -2038,7 +2046,7 @@ function asLines(t) {
   }
   return jsonlBack(state.crlf && !t.includes('\r') ? t.replace(/\n/g, '\r\n') : t, state.jsonlFrom.endNl);
 }
-function doDownload() { if (!haveDoc()) return; keptText = currentText(); keptShelf = null; /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs))) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + jsonlBack(state.jsonlAs, state.jsonlFrom.endNl, state.jsonlFrom.marks), 'application/x-ndjson', `${docBase()}.${ext}`); return; } { const l = state.jsonlAs != null && state.kind !== 'yaml' ? editedLines(currentText()) : null; if (l != null) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + l, 'application/x-ndjson', `${docBase()}.${ext}`); return; } } if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + (/\.yml(?:\.gz)?$/i.test(docName() || '') ? '.yml' : '.yaml')); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else { const ext = (/\.(jsonc|json5|jsonl|ndjson)(\.gz)?$/i.exec(docName() || '') || [])[1]; /* (a .jsonl not read as lines -- too many broken -- its own text: as .json it was misnamed; one read as lines is an array here, .json) */ if (ext && /^(jsonl|ndjson)$/i.test(ext) && state.jsonlAs != null) { saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.json'); return; } { const keep = ext && state.hasError, name = docBase() + '.' + (keep ? ext.toLowerCase() : 'json'), seq = state.jsonlFrom && state.jsonlFrom.kind === 'JSON text sequence' && /^\s*\[/.test(currentText()); /* (still the array: edited into an object, said of it all the same) */ /* (a JSON text sequence read as an array: written as the array, said -- "saved as s1.json-seq.json" alone, its records' marks gone unsaid) */ saveAs(asLoaded(currentText(), { bom: true }), keep && /^json[c5]$/i.test(ext) ? 'text/plain' : 'application/json', name, seq ? `saved as ${name} — the JSON text sequence as the JSON array it was read as (its record marks left out)` : undefined, seq ? 8000 : undefined, true); } /* (a .jsonc kept with its comments is no JSON: not typed as it) */ } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
+function doDownload() { if (!haveDoc()) return; keptText = currentText(); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs))) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + jsonlBack(state.jsonlAs, state.jsonlFrom.endNl, state.jsonlFrom.marks), 'application/x-ndjson', `${docBase()}.${ext}`); return; } { const l = state.jsonlAs != null && state.kind !== 'yaml' ? editedLines(currentText()) : null; if (l != null) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + l, 'application/x-ndjson', `${docBase()}.${ext}`); return; } } if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + (/\.yml(?:\.gz)?$/i.test(docName() || '') ? '.yml' : '.yaml')); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else { const ext = (/\.(jsonc|json5|jsonl|ndjson)(\.gz)?$/i.exec(docName() || '') || [])[1]; /* (a .jsonl not read as lines -- too many broken -- its own text: as .json it was misnamed; one read as lines is an array here, .json) */ if (ext && /^(jsonl|ndjson)$/i.test(ext) && state.jsonlAs != null) { saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.json'); return; } { const keep = ext && state.hasError, name = docBase() + '.' + (keep ? ext.toLowerCase() : 'json'), seq = state.jsonlFrom && state.jsonlFrom.kind === 'JSON text sequence' && /^\s*\[/.test(currentText()); /* (still the array: edited into an object, said of it all the same) */ /* (a JSON text sequence read as an array: written as the array, said -- "saved as s1.json-seq.json" alone, its records' marks gone unsaid) */ saveAs(asLoaded(currentText(), { bom: true }), keep && /^json[c5]$/i.test(ext) ? 'text/plain' : 'application/json', name, seq ? `saved as ${name} — the JSON text sequence as the JSON array it was read as (its record marks left out)` : undefined, seq ? 8000 : undefined, true); } /* (a .jsonc kept with its comments is no JSON: not typed as it) */ } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
 // the document in the other language: a JSON one as YAML (worker: yaml.js
 // jsonToYaml; numbers as written, an exponent as YAML 1.1 reads it too), a YAML one as the JSON it converts to
 // (comments or white space only: an export did nothing, unsaid)
@@ -2942,7 +2950,7 @@ async function runJq(retried = null) {
       // (from 2^53 up, the value may be one jq computed and rounded onto the document's: [100000000000000000] .[0]+1 printed 1e+17, "the same values".
       // jq 1.7 writes a document's own number as its literal, E upper -- 1E+20 --, and one it computed in doubles e lower: those only)
       const computed = (x) => x.includes('e') && Math.abs(Number(x)) >= 2 ** 53 && Math.abs(Number(x)) < Number.MAX_VALUE /* (infinite, as jq writes it: said below) */;
-      if (re.length) box.append(fineLi('numbers with an exponent are written as jq writes them (1e5 as 1E+5)' + (re.some(computed) ? '' : ': the same values')));
+      if (re.length) box.append(fineLi('numbers with an exponent are written as jq writes them (1e5 as 1E+5, 0.0000001 as 1E-7)' + (re.some(computed) ? '' : ': the same values')));
       if (outEx.slice(0, 2000).some((x) => computed(x) && !spelt.has(x))) bigEx = true; } }
   // (jq computes in doubles: .big+1 on 9007199254740993 gave 9007199254740992, unsaid -- an integer of 16 digits or
   // more in the output that the document does not have)
@@ -3182,9 +3190,7 @@ async function refreshGraph(sel0) {
 // (deleted since, here or in another tab: kept nowhere, leaving asks again -- a reload lost it without a word; put back: kept)
 function shelfHas(items) {
   if (!keptShelf) return;
-  const there = items.some((it) => it.id === keptShelf.id);
-  if (!there && keptText === keptShelf.text) keptText = null;
-  else if (there && keptText === null) keptText = keptShelf.text;
+  keptShelf.gone = !items.some((it) => it.id === keptShelf.id);
 }
 onShelfChange(() => { if (!$('shelfpanel').hidden) refreshShelf(); else if (keptShelf) shelfList().then(shelfHas, () => {}); }); // (a save or delete in another tab: this list shown again)
 function toggleShelf() { const p = $('shelfpanel'); p.hidden = !p.hidden; if (!p.hidden) { if (matchMedia('(max-width: 700px)').matches && !$('search').hidden) closePanel('search'); /* (a phone: one panel -- the shelf stacked on the search's results) */ refreshShelf(); focusPanel('shelfpanel'); } syncPressed(); }
@@ -3259,7 +3265,7 @@ async function openShelfEntry(id, quiet = false, nav = false) {
   if (typeof rec.text !== 'string') { if (!quiet) tell('that shelf entry holds no document — it may be from an older version; delete it'); return false; }
   if (nav) navLoad = true; // (this entry's own: no new one)
   const ok = await loadText(rec.kind === 'jsonl' && rec.bom ? '\ufeff' + rec.text : rec.text, { name: rec.name ?? undefined, yaml: rec.kind === 'yaml', jsonl: rec.kind === 'jsonl', jsonlNamed: rec.kind === 'jsonl', bom: !!rec.bom });
-  if (ok) { history.replaceState({ ...history.state, shelf: id }, ''); shelfOrigSeq = origSeq; }
+  if (ok) { keptShelf = { id, text: currentText(), only: true }; history.replaceState({ ...history.state, shelf: id }, ''); shelfOrigSeq = origSeq; }
   // (reopened by a reload or a Back: said -- its edits since it opened are not kept, and it was shown as if they were)
   if (ok && quiet) tell(`reopened ${plainName(rec.name) || 'document'} from the shelf, as saved there`);
   return ok;
@@ -3313,7 +3319,7 @@ async function doShelfSave() {
     // one -- two identical rows; another text under the name is another row)
     const { id, replaced } = await shelfSaveReplacing(name, text, kind, { bom, same: (a, b) => plainName(a) === plainName(b) });
     if (currentText() === kept) putState(false, { ...history.state, shelf: id }, undefined); // (the entry is on the shelf now: a reload reopens it -- it said "kept only until the page was reloaded")
-    keptText = kept; keptShelf = { id, text: kept }; tell(replaced ? 'saved to shelf (in place of the same document)' : `saved to shelf as “${plainName(name).length > 60 ? cutText(plainName(name), 59) + '…' : plainName(name)}”`); /* (a new name: a new entry, said by its name -- read as a rename) */ refreshShelf();
+    keptShelf = { id, text: kept }; tell(replaced ? 'saved to shelf (in place of the same document)' : `saved to shelf as “${plainName(name).length > 60 ? cutText(plainName(name), 59) + '…' : plainName(name)}”`); /* (a new name: a new entry, said by its name -- read as a rename) */ refreshShelf();
   } catch (err) { tell('shelf: ' + shelfError(err)); }
 }
 
@@ -3387,9 +3393,9 @@ function schemaFromFile(f, more = 0) {
   if (f.type && !/^text\/|json|yaml/i.test(f.type)) { tell(`not a schema: ${saidName(f.name)} is ${f.type}`); return; }
   if (f.size > 5 * 1048576) { tell(`not a schema: ${saidName(f.name)} is ${(f.size / 1048576).toFixed(1)} MB`); return; }
   // (said at the drop: Validate then said "not JSON" of what the drop had taken)
-  if (isYamlName(f.name)) { tell(`${saidName(f.name)} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; }
+  if (isYamlName(f.name)) { tell(`${saidName(f.name)} is YAML: the validator reads a JSON schema — open it as the document and use File → Export JSON first`); return; }
   // (by its text too: a .json or a .txt of YAML, a type of application/yaml)
-  f.text().then((t) => { if (/yaml/i.test(f.type) || (!/^[{[]/.test(t.charAt(afterComments(t))) && looksLikeYaml(t))) { tell(`${saidName(f.name)} is YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first`); return; } sb.value = t; sb.dispatchEvent(new Event('input')); sb.focus(); tell('schema from ' + saidName(f.name) + (more ? ` (the first of ${more + 1} files dropped)` : '')); }, () => tell('could not read ' + saidName(f.name)));
+  f.text().then((t) => { if (/yaml/i.test(f.type) || (!/^[{[]/.test(t.charAt(afterComments(t))) && looksLikeYaml(t))) { tell(`${saidName(f.name)} is YAML: the validator reads a JSON schema — open it as the document and use File → Export JSON first`); return; } sb.value = t; sb.dispatchEvent(new Event('input')); sb.focus(); tell('schema from ' + saidName(f.name) + (more ? ` (the first of ${more + 1} files dropped)` : '')); }, () => tell('could not read ' + saidName(f.name)));
 }
 $('schemafile').addEventListener('click', () => $('schemafilein').click());
 // (the schema edited since its result: marked as a document edit marks it -- "$.a must be string" stood under another schema, unmarked)
@@ -3516,8 +3522,13 @@ function withScheme(v0, domains = true) { const v = /^(?:localhost|127(?:\.\d{1,
 // no scheme and no host, only a path or a file's name is one: "/x/y", "./x", "data.json")
 function isAddress(v0) {
   const v = withScheme(v0);
-  if (/^[a-z][a-z0-9+.-]*:/i.test(v)) return !/^["'{[<]/.test(v0) && !(/\s/.test(v0) && !/^[a-z][a-z0-9+.-]*:\/\//i.test(v0));
-  return !/[\s"'{}<>\\]/.test(v) && (/^\.{0,2}\//.test(v) || /^[^?#]*\.[a-z0-9]{1,11}(?:[?#]|$)/i.test(v)) && !/^eyJ[\w-]*\./.test(v);
+  if (/^eyJ[\w-]*\./.test(v0)) return false; // (a JWT)
+  // (its host a host: letters, digits, dots and dashes -- "token=x.abc" was looked up as one)
+  const m = /^https?:\/\/(?:[^\s/?#@]*@)?([^/?#]*)/i.exec(v);
+  if (m) return /^(?:\[[0-9a-f:.]+\]|[\p{L}\p{N}\p{M}._%-]+)(?::\d+)?$/iu.test(m[1]);
+  if (/^[a-z][a-z0-9+.-]*:/i.test(v)) return !/\s/.test(v);
+  // (on this site: a file's name by its known ending, or a path -- not base64's /9j/…==)
+  return !/[\s"'{}<>\\]/.test(v) && (/^[^?#]*\.(?:json[c5l]?|geojson|ndjson|ya?ml|csv|tsv|txt|webmanifest|gz)(?:[?#]|$)/i.test(v) || (/^\.{0,2}\//.test(v) && !/^\/9j\/|=$/.test(v.split('?')[0])));
 }
 $('emptyurlgo').addEventListener('click', () => { const v0 = $('emptyurl').value.trim(); if (!v0) { tell('type the address of a JSON or YAML file first'); $('emptyurl').focus(); return; } if (!isAddress(v0)) { tell('not a web address, so nothing was sent — a document goes in the box above'); return; } /* ("hello world" was fetched as this site's /hello%20world: HTTP 404) */ loadUrl(withScheme(v0)); }); // (a bare file name -- robots.txt, data.json -- stays this site's file; example.com is a site)
 $('paste').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); loadPasted($('paste').value); } });

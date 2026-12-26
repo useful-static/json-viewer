@@ -265,7 +265,9 @@ export function createCode(container, opts = {}) {
       const n = sel.anchorNode, r = n && n !== layer && layer.contains(n) ? (n.nodeType === 1 ? n : n.parentElement).closest('.code-row') : null;
       const off = r && r.style.visibility !== 'hidden' ? offsetAt(n, sel.anchorOffset) : null;
       // (in the row pressed still: a double click's word, dragged back, starts at its end)
+      // (a triple click's line, dragged up: from its end, the start of the row after)
       if (off != null && (dragging.row === undefined || dragging.row === r.id)) { dragging.row = r.id; extendFrom = off; }
+      else if (off != null && dragging.clicks > 2 && off === lineStarts[Number(dragging.row.slice(idBase.length)) + 1]) extendFrom = off;
       if (extendFrom != null) { anchorOff = extendFrom; extAt = [n, sel.anchorOffset]; return; }
     }
     if (extendFrom != null) {
@@ -286,6 +288,7 @@ export function createCode(container, opts = {}) {
     extendFrom = e.shiftKey && anchorOff != null ? anchorOff : null; extAt = null;
     dragging = !e.shiftKey && e.pointerType !== 'touch' && e.target !== container ? {} : null;
   }, { capture: true, signal: ac.signal });
+  container.addEventListener('mousedown', (e) => { if (dragging) dragging.clicks = e.detail; }, { capture: true, signal: ac.signal });
   // (its last selectionchange comes after it)
   for (const type of ['pointerup', 'pointercancel', 'dragend']) window.addEventListener(type, () => { const d = dragging; if (d) setTimeout(() => { if (dragging === d) dragging = null; }, 60); }, { capture: true, signal: ac.signal });
   const offsetAt = (node, off) => {

@@ -122,7 +122,7 @@
     <section class="facts">
       <h2>Questions</h2>
       <p><strong>How do I view a JSON file without uploading it?</strong> Drop the file here, or paste it. The browser parses it. The document is never uploaded.</p>
-      <p><strong>How do I open JSON from a URL?</strong> Use <code>https://json.place/?src=</code> and the address of the file. That host must send CORS headers. Add <code>&amp;path=a.b[0].c</code> to open one node. The file is fetched by your browser, not sent here — but its address becomes part of this page's address, so a reload or bookmark sends that address to this site.</p>
+      <p><strong>How do I open JSON from a URL?</strong> Use <code>https://json.place/?src=</code> and the address of the file. That host must send CORS headers. Add <code>&amp;path=a.b[0].c</code> to open one node. The file is fetched by your browser, not sent here — but its address becomes part of this page's address, so a reload or bookmark sends that address, and the path, to this site.</p>
       <p><strong>What else opens?</strong> CSV and TSV (converted to a JSON array), JSON Lines and NDJSON, GeoJSON, and gzip-compressed files. JSONC and JSON5 open as JSON: their comments and extensions are listed as problems, and Repair takes them out.</p>
       <p><strong>Can I open YAML?</strong> Yes. YAML opens as YAML: edit, format, search and query it, and share it. File → Export JSON converts it; numbers stay exact. <a href="/help/yaml">More</a></p>
       <p><strong>How do I share JSON without storing it on a server?</strong> Share copies a link whose fragment carries the document. Browsers do not send the fragment to the server.</p>

@@ -201,7 +201,7 @@ export async function createEditor(container, opts = {}) {
   // (readOnly only: editable false would take the focus from the editor, and
   // the typing after a Format would go elsewhere)
   const locked = [EditorState.readOnly.of(true)];
-  const lock = (on) => { held = on ? [] : null; view.dispatch({ effects: lockC.reconfigure(on ? locked : []) }); };
+  const lock = (on) => { held = on ? held || [] : null; view.dispatch({ effects: lockC.reconfigure(on ? locked : []) }); };
   // (what is typed, pasted or erased while it is locked -- a fifth of a second and more on a few MB -- put in once the
   // text is: up to 36 keys after a Format were lost, unsaid)
   let held = null;
@@ -432,6 +432,7 @@ export async function createEditor(container, opts = {}) {
     // (caret: a Format's, or 'repair' -- the caret kept at its place in the text)
     async setText(text, { undoable = false, caret = false } = {}) {
       const my = ++gen;
+      if (!undoable || bad) held = null; // (a Format's text overtaken by another document: its keys are not this one's -- kept waiting, the editor took no typing at all, unsaid)
       if (bad) undoable = false; // (a fresh start: what the view holds -- nothing, or the first 64 KB -- was never the document, and Undo went back to it)
       { const p = isPlain(text); if (p !== plain) { plain = p; view.dispatch({ effects: lang.reconfigure(langExt()) }); } }
       suppress = true; filling = true; pending = null; // edits to the replaced text are void
