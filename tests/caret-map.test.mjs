@@ -48,3 +48,13 @@ test('mapRepairedRange: a value picked whole is that value, all of it, when docu
   assert.equal(pick('[[], 2][5]', '[]', '[\n[[], 2],\n[5]\n]'), '[]');
   assert.equal(pick('[plain][5]', 'plain', '[\n["plain"],\n[5]\n]'), '"plain"');
 });
+
+test('mapRepairedRange: comments and apostrophes hold no brackets; escaped JSON in linear time', () => {
+  const o = '[{"k": 1, /* [ */ "l": 2}, 3]\n[4]', n = '[\n[{"k": 1,  "l": 2}, 3],\n[4]\n]', v = '{"k": 1, /* [ */ "l": 2}', i = o.indexOf(v);
+  assert.equal(n.slice(...mapRepairedRange(o, n, i, i + v.length)), '{"k": 1,  "l": 2}');
+  const o2 = "[[2, // it's ]\n 1]][5]", v2 = "[2, // it's ]\n 1]";
+  assert.equal('[\n[[2, \n 1]],\n[5]\n]'.slice(...mapRepairedRange(o2, '[\n[[2, \n 1]],\n[5]\n]', 1, 1 + v2.length)), '[2, \n 1]');
+  const e = '{' + Array.from({ length: 40000 }, (_, k) => `\\"k${k}\\":\\"v\\"`).join(',') + '}', t0 = process.cpuUsage().user;
+  mapRepairedRange(e, e.replace(/\\/g, ''), 0, e.length);
+  assert.ok(process.cpuUsage().user - t0 < 2e6);
+});

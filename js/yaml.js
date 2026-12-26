@@ -40,7 +40,7 @@ export async function loadYaml(ms) {
 // starting like JSON: an object, array or string) is never taken for YAML;
 // beyond that, a `key:` line, a `- ` item line or a `---` document start.
 export function looksLikeYaml(text) {
-  const s = text.replace(/^﻿/, '').trimStart();
+  const s = lfForCR(text.replace(/^﻿/, '').trimStart());
   if (!s || '{['.includes(s[0])) return false;
   // (JSON after comments -- "// config: prod" then {"a": 1}, a .jsonc's head -- is JSON: it was a YAML key "// config")
   if (s[0] === '/' && /^[{[]/.test(s.charAt(afterComments(s)))) return false;
@@ -60,7 +60,7 @@ export function looksLikeYaml(text) {
     return /^"(?:[^"\\\n]|\\.)*"[ \t]*:(?:[ \t]|\r?\n|$)/.test(head) && !/,[ \t]*(?:\r?\n|$)/.test(head) && !/^[^\n]*,[ \t]*"/.test(head) && !openValue;
   }
   // ("? key" then ": value": an explicit-key map, taken for broken JSON)
-  return /^---(\s|$)/.test(s) || /^[^\s#{[\]},][^\n]*?:(\s|$)/m.test(s) || /^-[ \t]*\r?\n[ \t]+\S/.test(s) /* (a list, each dash on a line of its own) */ || /^[ \t]*- \S/m.test(s) /* ([ \t], not \s: the same lines -- ^ is tried at each -- and not quadratic: 160 KB of " \n" took 14 s) */ || /^(?:(?:#[^\n]*|%[^\n]*|---[ \t]*)?\r?\n)*(?:---[ \t]+)?\?[ \t][^\n]*\r?\n[ \t]*:(\s|$)/.test(s); // (at the start only -- after comments, directives, "---": a JS ternary, a "? " line of prose was YAML)
+  return /^---(\s|$)/.test(s) || /^[^\s#{[\]},][^\n]*?:(\s|$)/m.test(s) || /^(?:(?:#[^\n]*)?\r?\n)*-[ \t]*(?:\r?\n[ \t]*)*\r?\n[ \t]+[^\s]/.test(s.slice(0, 65536)) /* (a list, each dash on a line of its own) */ || /^[ \t]*- \S/m.test(s) /* ([ \t], not \s: the same lines -- ^ is tried at each -- and not quadratic: 160 KB of " \n" took 14 s) */ || /^(?:(?:#[^\n]*|%[^\n]*|---[ \t]*)?\r?\n)*(?:---[ \t]+)?\?[ \t][^\n]*\r?\n[ \t]*:(\s|$)/.test(s); // (at the start only -- after comments, directives, "---": a JS ternary, a "? " line of prose was YAML)
 }
 
 // Is a text whose name says nothing YAML -- for a paste, a file, a drop and a
@@ -216,10 +216,11 @@ function nestBound(text) {
   }
   return max;
 }
+const lfForCR = (t) => (/\r(?!\n)/.test(t) ? t.replace(/\r(?!\n)/g, '\n') : t);
 function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan = DEFAULT_MIN_SPAN, fast = true, keepSegs = false, adopt = true, inner = false } = {}) {
   // (a lone CR ends a line in YAML, as the editor reads it; the library took it for text -- "a: 1" CR was "1\r", said valid.
   // One character for one: no offset moves)
-  if (/\r(?!\n)/.test(text)) text = text.replace(/\r(?!\n)/g, '\n');
+  const hadCR = text.includes('\r'); text = lfForCR(text);
   // (fast 'only': null where yaml-fast.js declines -- refinePiece cuts finer)
   if (fast) { const f = fastYaml(text, maxLen, { pad: rootPad, minSpan }); if (f || fast === 'only') return f; }
   // (keepSourceTokens: an entry's indicator, for yamlEdit's entry boundaries)
@@ -288,7 +289,7 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     }
     const at = [...d.errors.map((e) => {
       const o = e.code === 'MISSING_CHAR' && /quote/.test(e.message) ? opened.get(e.pos[0]) : undefined;
-      return o === undefined ? [e.pos[0], said(e.message)] : [o, `${said(e.message)}: this string runs on to line ${linePos(e.pos[0]).line}`, e.pos[0]];
+      return o === undefined ? [e.pos[0], said(e.message)] : [o, said(e.message) + (linePos(o).line === linePos(e.pos[0]).line ? '' : `: this string runs on to line ${linePos(e.pos[0]).line}`), e.pos[0]];
     }), ...dups[x].map((o) => [o, 'Map keys must be unique'])];
     parseErrors += at.length;
     for (const [o, msg, o2 = o] of at) { report(msg, o); parseStart = Math.min(parseStart, o); parseEnd = Math.max(parseEnd, o2 + 1); }
@@ -600,7 +601,7 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
   }
   put('\n');
   errors.sort((a, b) => a.offset - b.offset);
-  if (ranOut >= 0) { const p = linePos(ranOut); errors.unshift({ message: 'nested too deeply to read on from here: what is below is not in the tree', line: p.line, col: p.col, offset: ranOut, severity: 'error' }); }
+  if (ranOut >= 0) { const p = linePos(ranOut); errors.unshift({ message: 'nested too deeply to read on from here: what is below is not in the tree', line: p.line, col: p.col, offset: ranOut, severity: 'error', first: true }); }
   // (kept with warnings and values JSON cannot hold -- each one at one node)
   let segs = rootSegs && (!parseErrors || keepSegs || adopt) ? { root: rootSegs, anchors: Int32Array.from(new Set(anchors)).sort(), minSpan } : null;
   const json = out.join('');
@@ -613,7 +614,8 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
   }
   // (a text with \r: no segs, as yaml-fast.js keeps none for one -- edits are
   // the editor's, which holds \n line ends only)
-  if (segs && text.includes('\r')) segs = null;
+  // (nor one the library ran out of stack in: an edit's problems are put together by place, and that one is first)
+  if (segs && (hadCR || ranOut >= 0)) segs = null;
   // (said with an export: a value as YAML 1.1 tools read it otherwise, a !!binary kept as text)
   return { text: json, src: { start: Int32Array.from(S), end: Int32Array.from(E), key: Int32Array.from(K) }, errors, documents: docs.length, segs, y11: hinted11 || null, y11at: hinted11 ? at11 : -1, binary: binHinted };
 }
@@ -1191,6 +1193,7 @@ export function formatYaml(Y, text, indent = 2) { return formatYamlConverted(Y, 
 // it as the new document's -- not converted again. before: the text's own,
 // when the caller holds it)
 export function formatYamlConverted(Y, text, indent = 2, before = null, maxLen = Infinity) {
+  text = lfForCR(text); // (as it is read)
   const docs = quiet(() => [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: false, keepSourceTokens: true, customTags: [RAW_NUMBER], prettyErrors: false })]);
   // (the library's own first error named: one the page's reading does not list -- 700 levels of maps -- left "fix the problems" over "no problems")
   { const bad = docs.find((d) => d.errors.length || duplicateKeys(Y, d)?.length !== 0); if (bad) { const m = bad.errors.length ? String(bad.errors[0].message).split('\n')[0] : ''; if (/call stack/i.test(m)) throw new Error('the YAML nests too deeply for the YAML writer to format it — Export JSON still works'); throw new Error('YAML: fix the problems before formatting' + (m ? ` — the YAML writer reads: ${m.length > 160 ? m.slice(0, 159) + '…' : m}` : '')); } }

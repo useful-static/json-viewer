@@ -92,13 +92,17 @@ export function mapRepairedRange(old, next, from, to) {
 }
 const N0 = (s, i) => s.charCodeAt(i);
 const isOpen = (c) => c === 91 || c === 123;
-// where the bracket is that the one at to - 1 closes, from here on; -1: none
+// where the bracket is that the one at to - 1 closes, from here on; -1: none. (Strings and comments passed over: a " anywhere, a '
+// where a value may start -- "it's" in plain text opens none. A quote kind found to have no close from one place has none later:
+// looked for at each, 63 KB of {\"escaped\": …} took 1.2 s, and four times that each doubling)
 function openerOf(s, from, to) {
   const last = N0(s, to - 1); if (last !== 93 && last !== 125) return -1;
-  const open = [];
+  const open = [], none = {};
   for (let i = from; i < to; i++) {
-    const c = N0(s, i);
-    if (c === 34 || c === 39) { let q = i + 1; while (q < to && N0(s, q) !== c) q += N0(s, q) === 92 ? 2 : 1; if (q < to) i = q; }
+    const c = N0(s, i), before = i === from ? 32 : N0(s, i - 1), fresh = ws(before) || isOpen(before) || before === 44 || before === 58 || before === 93 || before === 125 || before === 47;
+    if (!none[c] && (c === 34 || (c === 39 && fresh))) { let q = i + 1; while (q < to && N0(s, q) !== c) q += N0(s, q) === 92 ? 2 : 1; if (q < to) i = q; else none[c] = true; }
+    else if (c === 47 && N0(s, i + 1) === 42) { const e = s.indexOf('*/', i + 2); if (e < 0 || e >= to) return -1; i = e + 1; }
+    else if (fresh && ((c === 47 && N0(s, i + 1) === 47) || c === 35)) { const e = s.indexOf('\n', i); if (e < 0 || e >= to) return -1; i = e; }
     else if (isOpen(c)) open.push(i);
     else if (c === 93 || c === 125) { const p = open.pop(); if (i === to - 1) return p === undefined ? -1 : p; }
   }

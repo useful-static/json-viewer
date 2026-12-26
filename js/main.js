@@ -1112,7 +1112,7 @@ function renderLint() {
   $('lint').classList.toggle('editing', !!state.editMode && !$('lintlist').hidden); // (one height while editing, whatever the count: each problem's row moved the text; folded, none -- a blank 76 px band) // (as shown: "expanded" with the bar hidden and no problems)
   // (listed by place: as raised, an unclosed bracket's said at its start after what followed it, a repeated key after its
   // value -- the first row was not the first problem in 2,449 of 23,792 broken texts. Which ones: as before)
-  $('lintlist').replaceChildren(...firstProblems(errs, 200).slice().sort((a, b) => (a.offset ?? 0) - (b.offset ?? 0)).map((e) => {
+  $('lintlist').replaceChildren(...firstProblems(errs, 200).slice().sort((a, b) => (b.first ? 1 : 0) - (a.first ? 1 : 0) || (a.offset ?? 0) - (b.offset ?? 0)).map((e) => { // (first: "what is below is not in the tree")
     const li = document.createElement('li');
     li.className = 'lint-' + e.severity;
     // (read-only: line and column as the code view counts them -- a lone \r is
@@ -2803,7 +2803,7 @@ async function runJq(retried = null) {
     if (!bigEx && jqReckons(filter)) {
       const NUM = /-?(?<![\w.])\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, lost = (x) => { try { return BigInt(Number(x)) !== BigInt(x); } catch { return false; } };
       const src = (ranOn || '').slice(0, 1 << 22).replace(/"(?:[^"\\]|\\.)*"/g, '""') /* (numbers, not the digits of a string) */;
-      if ((src.match(/(?<![\w.])\d{16,309}(?![\d.eE])/g) || []).some(lost)) { const has = new Set((src.match(NUM) || []).map(Number)); if ((text.slice(0, 1 << 18).match(NUM) || []).some((x) => !has.has(Number(x)))) box.append(fineLi('jq computes in doubles: the document holds integers past 9,007,199,254,740,992, and what is worked out from them may be off')); }
+      if ((src.match(/(?<![\w.])\d{16,309}(?![\d.eE])/g) || []).some(lost)) { const has = new Set((src.match(NUM) || []).map(Number)); const outN = raw ? text.slice(0, 1 << 18).match(/^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/gm) : text.slice(0, 1 << 18).replace(/"(?:[^"\\]|\\.)*"/g, '""').match(NUM); /* (numbers: "item 42!" is none) */ if ((outN || []).some((x) => !has.has(Number(x)))) box.append(fineLi('jq computes in doubles: the document holds integers past 9,007,199,254,740,992, and what is worked out from them may be off')); }
     }
     if (bigEx) box.append(fineLi('jq computes in doubles: an integer from 9,007,199,254,740,992 up that it worked out may be rounded')); }
   // (infinite and nan: jq 1.7 writes the largest double and null -- a Replace kept them so, unsaid)

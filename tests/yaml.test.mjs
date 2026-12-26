@@ -431,7 +431,7 @@ test('yamlDocument: repeated keys are reported where the library reports them', 
     assert.deepEqual(first('a: x\ufffey\n', fast), [1, 5, 'the character U+FFFE is ']);
     assert.deepEqual(first('a: x\ud800y\n', fast), [1, 5, 'a lone surrogate (U+D800']);
     assert.deepEqual(first('a: 1\n\ufeffb: 2\n', fast), [2, 1, 'a byte-order mark (U+FEF']);
-    assert.deepEqual(first('a: "x\\"', fast), [1, 4, 'Missing closing "quote: ']);
+    assert.deepEqual(first('a: "x\\"', fast), [1, 4, 'Missing closing "quote']);
     // (a BOM in a document's prefix: after "...", after comments at the start, BOM BOM)
     for (const ok of ['\ufeffa: 1\n', 'a: 1\n...\n\ufeff---\nb: 2\n', 'a: 1\n...\n\ufeffb: 2\n', 'a: 1\n...\n\ufeff# c\n---\nb: 2\n', '# head\n\ufeff# c\nk: 1\n', '\n\ufeffa: 1\n', 'a: 1\n...\n\ufeff\ufeffb: 2\n', 'a: "x\ty\\x07"\nb: x\u0085y\n', 'a: "x\\\\"']) assert.equal(first(ok, fast), undefined, JSON.stringify(ok));
     // (one problem a line, with how many more: a piece's and a whole conversion's the same)
@@ -560,4 +560,11 @@ test('sniffYaml: a table whose header has a colon, over rows that are no YAML', 
   for (const s of ['Time: UTC,Value\n10,1\n11,2\n', 'a,b\ndisk: low,1\n']) assert.equal(sniffYaml(s), false, s);
   for (const s of ['a: 1,2\nb: 3,4\n', 'a: x,\n  y,\n', 'k: 1, 2\n# c, d\n', 'a: 1\n']) assert.equal(sniffYaml(s), true, s);
   assert.equal(isYamlName('Q#1.yaml'), true);
+});
+
+test('YAML: Format reads a lone CR as the page does; a list of bare dashes after a comment or a blank line', () => {
+  assert.equal(formatYaml(Y, 'a: 1\rb:   [1,2]\r'), formatYaml(Y, 'a: 1\nb:   [1,2]\n'));
+  assert.equal(formatYaml(Y, 'a:   1\r'), 'a: 1\n');
+  for (const s of ['# c\n-\n  a: 1\n', '-\n\n  a: 1\n', '-\r\n  1\r\n']) assert.equal(looksLikeYaml(s), true, s);
+  assert.equal(yamlDocument(Y, 'a: "x\\"\nb: "y"\n').errors[0].message, 'Missing closing "quote');
 });

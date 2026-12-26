@@ -29,10 +29,11 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { //
     // a filter: a space before it)
     // (jq's stderr on a run that succeeds -- debug, stderr -- the library
     // writes to the console only: kept, for the page to show)
-    const out = await capture(() => jq.raw(text, /^-/.test(filter) ? ' ' + filter : filter, flags));
-    // (raw, a string's NUL is left out by the engine: asked of the run's JSON, where one can be)
+    const t0 = Date.now(), out = await capture(() => jq.raw(text, /^-/.test(filter) ? ' ' + filter : filter, flags));
+    // (raw, a string's NUL is left out by the engine: asked of the run's JSON, where one can be -- not after a
+    // slow run: a second one past the page's limit lost the first's result)
     let nul = false;
-    if (raw && text.length <= PARTIAL_MAX && (/\\u0000/.test(text) || /\\u0000|implode|@base64d/.test(filter))) { try { const j = (await capture(() => jq.raw(text, /^-/.test(filter) ? ' ' + filter : filter, []))).v; nul = typeof j === 'string' && j.split('\n').some((l) => l[0] === '"' && /[^\\](?:\\\\)*\\u0000/.test(l)); } catch { /* (said of no output, then) */ } }
+    if (raw && Date.now() - t0 < 2000 && text.length <= PARTIAL_MAX && (/\\u0000/.test(text) || /\\u0000|implode|@base64d/.test(filter))) { try { const j = (await capture(() => jq.raw(text, /^-/.test(filter) ? ' ' + filter : filter, []))).v; nul = typeof j === 'string' && j.split('\n').some((l) => l[0] === '"' && /[^\\](?:\\\\)*\\u0000/.test(l)); } catch { /* (said of no output, then) */ } }
     self.postMessage({ id, nul, none: out.v === undefined, out: out.v === undefined ? '' : typeof out.v === 'string' ? out.v : JSON.stringify(out.v, null, 2), ...stderrOf(out.err) }); // (undefined: no output -- `empty` -- which threw on the page; none: said apart from an output that is "", raw)
   } catch (err) {
     const msg = String((err && err.message) || err);
