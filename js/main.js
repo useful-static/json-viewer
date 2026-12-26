@@ -715,7 +715,7 @@ function applyParsed(res, text, opts = {}) {
   // Ctrl+Z -- comes as opts.bom)
   // (an undoable change in the editor -- Repair, Format -- keeps them: its own
   // Ctrl+Z gives back the original, which then went out as LF, no BOM)
-  if (!opts.fromEdit && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : came.text.includes('\r\n'); if (!opts.keepCrlf) state.crOnly = !state.crlf && came.text.includes('\r') && !came.text.includes('\n'); state.orig = opts.keepCrlf && state.crlf && !came.text.includes('\r') ? came.text.replace(/\n/g, '\r\n') : opts.keepCrlf && state.crOnly && !came.text.includes('\r') ? came.text.replace(/\n/g, '\r') : came.text; /* (CR alone too: read-only Format wrote LF) */ origSeq++; if (!opts.undoable) { keptIn = new Kept(); keptIn.add(state.orig); } /* (undoable: a Format or a Repair, read-only -- the same document) */ /* (pasteTyped kept: text typed into the box and not opened stays for New and Back -- it was cleared, unasked; unsaved() asks of it only while the box shows) */ state.bom = !!(came.bom || opts.bom || (opts.undoable && state.bom)) && !came.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
+  if (!opts.fromEdit && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : came.text.includes('\r\n'); if (!opts.keepCrlf) state.crOnly = !state.crlf && came.text.includes('\r') && !came.text.includes('\n'); state.orig = opts.keepCrlf && state.crlf && !came.text.includes('\r') ? came.text.replace(/\n/g, '\r\n') : opts.keepCrlf && state.crOnly && !came.text.includes('\r') ? came.text.replace(/\n/g, '\r') : came.text; /* (CR alone too: read-only Format wrote LF) */ origSeq++; if (!opts.undoable) { keptIn = new Kept(); keptIn.add(state.orig, null, true); } /* (undoable: a Format or a Repair, read-only -- the same document) */ /* (pasteTyped kept: text typed into the box and not opened stays for New and Back -- it was cleared, unasked; unsaved() asks of it only while the box shows) */ state.bom = !!(came.bom || opts.bom || (opts.undoable && state.bom)) && !came.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
   // (the editor holds this reply's text from here: an edit taken now is
   // against it -- the fill voids the ones before it)
   if (res.ver !== undefined) docVer = res.ver;
@@ -781,7 +781,7 @@ function applyParsed(res, text, opts = {}) {
     // read it: the first was selected, "$.a" one member here and the other there)
     const gen0 = loadGen;
     const want = !opts.parts && opts.path && sel.length ? heroParts(sel).then((s2) => ask('lastParts', { parts: s2 }).then((r) => (r && r.parts) || s2, () => s2)) : Promise.resolve(sel);
-    want.then((p) => { if (gen0 !== loadGen) return; const stay = !!opts.stay; /* (Format: the rows are the same, the view stays where it was scrolled; a Repair's are not) */ if (opts.caret) { keepNode(p, stay); return; } tree.select(p, { stay }).then((d) => { if (!d && p.length) { tree.select([]); if (!opts.parts) tell(BAD_LINK_PATH); } }, () => {}); /* (a kept selection a Repair took away: $, not a link's message) */ });
+    want.then((p) => { if (gen0 !== loadGen) return; const stay = !!opts.stay; /* (Format: the rows are the same, the view stays where it was scrolled; a Repair's are not) */ if (opts.caret) { keepNode(p, stay); return; } tree.select(p, { stay }).then((d) => { if (gen0 !== loadGen) return; if (!d && p.length) { tree.select([]); if (!opts.parts) tell(BAD_LINK_PATH); } }, () => {}); /* (a kept selection a Repair took away: $, not a link's message) */ });
   }
   if (state.graphView) refreshGraph(opts.fromEdit || opts.caret ? null : []); else graph.clear(); // ([]: the last document's selection is not this one's; an edit's is) // (hidden: the last document's graph was shown on reopening, until this one's came)
   // (the search list is this document's: run again on a load or an edit --
@@ -992,10 +992,16 @@ function writeView() {
 // Back gave the Table it was in before the Graph it was left in)
 function flushView() { if (viewT) { clearTimeout(viewT); viewT = 0; writeView(); } }
 function pushed() {
-  const lost = [];
-  for (const [id, e] of [...entryDocs]) if (e.pos > shownPos) { if (e.dirty) lost.push(plainName(e.name) || 'an earlier document'); entryDocs.delete(id); posOf.delete(id); }
+  const ahead = [...entryDocs].filter(([, e]) => e.pos > shownPos);
+  for (const [id] of ahead) { entryDocs.delete(id); posOf.delete(id); }
+  // (not one whose text another entry has still: a Replace undone, then Back)
+  const lost = ahead.filter(([, e]) => e.dirty && ![...entryDocs.values()].some((o) => o.text === e.text)).map(([, e]) => plainName(e.name) || 'an earlier document');
   // (Back from an edited document, then New or another file: the browser drops what was ahead -- its edits went unsaid)
-  if (lost.length) tell(`the edits of ${lost.join(', ')} are gone — it was ahead in the history (Forward), and a new document takes that place`, 10000);
+  // (with the load's own note, not over it: "converted from CSV" was never seen)
+  if (lost.length) setTimeout(() => {
+    const t = $('tell'), prev = !t.hidden && Date.now() - tellAt < 1000 ? t.textContent + '; ' : '';
+    tell(`${prev}the edits of ${lost.join(', ')} are gone — ${lost.length === 1 ? 'it was' : 'they were'} ahead in the history (Forward), and a new document takes that place`, 10000);
+  }, 300);
   shownPos++;
 }
 // (an id is this page load's: entries from before a reload keep theirs,
@@ -1014,7 +1020,7 @@ function keepShown(keep = null) { // keep: the entry a Back or Forward goes to -
   // text back as if loaded so, and a reload lost it unasked)
   // (dirty: read when asked -- its shelf entry may be deleted, or put back, while it waits here)
   const at = keptIn.where(currentText() ?? ''), dirty = !isKept(at), orig = dirty ? state.orig ?? '' : undefined;
-  let where = keptIn; if (!dirty) { where = new Kept(); for (const p of at) where.add(text, p); }
+  let where = keptIn; if (!dirty) { where = new Kept(); for (const p of at) where.add(text, p, true); }
   const asShelf = shelfOrigSeq === origSeq; // (asShelf: the text the shelf entry opened -- Back to it then read as another)
   // (an edited one kept whatever its size, and dropped last: a 9 MB edit, or
   // one under 8 pastes after it, went unasked)
@@ -1692,9 +1698,8 @@ async function formatOnce(minify, st = {}) {
   // (all CRLF: a mixed one is made CRLF by a Format)
   // (a CR-only one too)
   const curT = currentText();
-  if (!editorBroke && (res.text === curT || (state.crlf && !/(?:^|[^\r])\n/.test(curT) && res.text === toLF(curT)) || (state.crOnly && !curT.includes('\n') && res.text === curT.replace(/\r/g, '\n')))) {
-    // (the worker holds the formatted text, its line ends \n: given the page's back -- a node copied from a CRLF file then was other text, a character off for each line)
-    if (res.text !== curT) { try { const r = await reparse(curT); if (gen !== loadGen) return; if (currentText() === curT) applyParsed(r, curT, { fromEdit: true, keepTree: true, sameText: true }); } catch (err) { tell(err.message); return; } }
+  if (!editorBroke && (res.same || res.text === curT || (state.crlf && !/(?:^|[^\r])\n/.test(curT) && res.text === toLF(curT)) || (state.crOnly && !curT.includes('\n') && res.text === curT.replace(/\r/g, '\n')))) {
+    // (res.same: only the line ends differ -- the worker kept its text, as the page does)
     tell(minify ? 'already minified — nothing changed' : 'already formatted — nothing changed'); return;
   }
   // (its line ends the file's: a CRLF file formatted read-only went out LF, the editor's CRLF)
@@ -1727,13 +1732,15 @@ const waitedFor = (t0) => tellCount === t0 + 1 && $('tell').textContent === COPY
 let copySeq = 0;
 async function toClipboard(s) {
   copySeq++;
-  const t0 = tellCount, note = $('tell').hidden ? '' : $('tell').textContent; let up = false;
-  const t = setTimeout(() => { if (tellCount === t0) { up = true; tell(COPY_WAIT, 0); } }, 3000);
+  const gen = loadGen, t0 = tellCount, note = $('tell').hidden ? '' : $('tell').textContent; let up = false;
+  const t = setTimeout(() => { if (tellCount === t0 && gen === loadGen) { up = true; tell(COPY_WAIT, 0); } }, 3000);
   // (over: its words taken away, a note of the copy's own -- a surrogate escaped -- back; they stayed up for good)
   try { await navigator.clipboard.writeText(s); } finally { clearTimeout(t); if (up && tellCount === t0 + 1) { if (note && tellAt0 !== t0) tell(note); else hideTell(COPY_WAIT); } }
 }
+// (a slow clipboard, another document opened meanwhile: "copied" stood over that one)
 async function copyText(text, what) {
-  try { const t0 = tellAt0 = tellCount, out = what === 'value' ? wellFormed(text, state.kind === 'yaml' ? 'application/yaml' : 'application/json') : text; await toClipboard(out); if (tellCount === t0 || waitedFor(t0)) tell(`copied ${what}`); } // (a value's lone surrogate escaped, or said, as Copy's)
+  const gen = loadGen;
+  try { const t0 = tellAt0 = tellCount, out = what === 'value' ? wellFormed(text, state.kind === 'yaml' ? 'application/yaml' : 'application/json') : text; await toClipboard(out); if (gen === loadGen && (tellCount === t0 || waitedFor(t0))) tell(`copied ${what}`); } // (a value's lone surrogate escaped, or said, as Copy's)
   catch { tell('clipboard blocked — select the text and copy manually'); }
 }
 // (or the tree has the focus, the selection not in it: a row reached by the
@@ -1746,14 +1753,15 @@ const isNodeSelection = (sel) => {
 };
 // (looked for again once every edit is in: its old place in the new text -- Undo, then Ctrl+C at once -- copied
 // ',"target":"RI' for "RIGHT VALUE")
-// (by its kind, its length and its start, as shown)
-const sameNode = (a, b) => a.type === b.type && a.end - a.start === b.end - b.start && a.preview === b.preview;
+// (a: at the path now, b: at it before the edits. By its kind, length and value as shown; or it starts where it did and
+// has grown by what the document has -- the edit was inside it)
+const sameNode = (a, b, grown) => a.type === b.type && ((a.end - a.start === b.end - b.start && a.preview === b.preview) || (grown !== 0 && a.start === b.start && (a.end - a.start) - (b.end - b.start) === grown));
 function copyNode() {
   const d0 = state.selectedDesc;
   if (!d0) return false;
   // (nothing on its way: at once)
   if (!loading && !flushing && !formatRun && !followP && !descAsked && !(code && code.isEditor && (code.hasChanges() || code.isFilling()))) { copyNodeAt(d0); return true; }
-  let parts = state.selectedParts || []; const pick = picks; // (the node of this press: an arrow key at once after it copied the next one. While nothing else is chosen, an edit that moves it takes the selection with it)
+  let parts = state.selectedParts || []; const pick = picks, len0 = state.len; // (the node of this press: an arrow key at once after it copied the next one. While nothing else is chosen, an edit that moves it takes the selection with it)
   const seq = copySeq; // (another copy asked meanwhile -- the path's button: that one stays on the clipboard)
   (async () => {
     for (let i = 0; loading && i < 100; i++) await new Promise((r) => { setTimeout(r, 50); }); // (an Undo of a Repair, read-only: a load)
@@ -1768,7 +1776,7 @@ function copyNode() {
       if (!(code && code.isEditor && code.hasChanges())) break; // (typed since: again)
     }
     if (seq !== copySeq) return;
-    if (loc && pick !== picks && !sameNode(loc.desc, d0)) tell('nothing copied — an edit was moving the selected node; press it again'); else if (loc) copyNodeAt(loc.desc, parts); else tell('nothing copied — the selected node is no longer in the document');
+    if (loc && pick !== picks && !sameNode(loc.desc, d0, state.len - len0)) tell('nothing copied — an edit was moving the selected node; press it again'); else if (loc) copyNodeAt(loc.desc, parts); else tell('nothing copied — the selected node is no longer in the document');
   })().catch(() => { if (state.selectedDesc === d0 && !(code && code.isEditor)) copyNodeAt(d0); else tell('nothing copied — the document could not be read'); }); // (the worker gone: read-only, the text has not changed)
   return true;
 }
@@ -1935,7 +1943,8 @@ function jsonlText() {
 async function doCopy() {
   if (!haveDoc()) return;
   // (a lone surrogate written as its escape, said, as Download does: the clipboard held U+FFFD, the text changed unsaid)
-  try { const t0 = tellAt0 = tellCount, lines = jsonlText(), out = lines != null ? wellFormed(lines, 'application/json') /* (each line JSON: a lone surrogate escaped as there) */ : wellFormed(asLoaded(currentText()), state.kind === 'yaml' ? 'application/yaml' : 'application/json'); /* (JSON Lines: its lines, as Download -- the clipboard held the array the page reads them as, unsaid) */ await toClipboard(out); if (tellCount === t0 || waitedFor(t0)) tell('copied'); }
+  const gen = loadGen;
+  try { const t0 = tellAt0 = tellCount, lines = jsonlText(), out = lines != null ? wellFormed(lines, 'application/json') /* (each line JSON: a lone surrogate escaped as there) */ : wellFormed(asLoaded(currentText()), state.kind === 'yaml' ? 'application/yaml' : 'application/json'); /* (JSON Lines: its lines, as Download -- the clipboard held the array the page reads them as, unsaid) */ await toClipboard(out); if (gen === loadGen && (tellCount === t0 || waitedFor(t0))) tell('copied'); }
   catch { tell('clipboard blocked — select the text and copy manually'); }
 }
 // (a lone surrogate -- "\ud800" kept by the tree, the share link -- has no
@@ -2175,7 +2184,7 @@ function newDoc() {
   worker.postMessage({ cmd: 'drop' });
   shownParts = null;
   if (loadDone) loadDone();
-  loadGen++; newGen++; transformSeq++; dropEdits(); if (jqStop) jqStop(); dropBigJq(); state.name = null; setPre(null); ranOn = null; state.orig = null; state.jsonlAs = null; // (a 20 MB text was held past New)
+  loadGen++; newGen++; transformSeq++; dropEdits(); if (jqStop) jqStop(); dropBigJq(); state.name = null; setPre(null); ranOn = null; state.orig = null; keptIn = new Kept(); state.jsonlAs = null; // (a 20 MB text was held past New)
   searchSeq++; dropQueued(); clearTimeout(searchTimer); $('searchresults').replaceChildren(); $('searchresults').dataset.q = ''; $('searchinput').value = ''; $('search').hidden = true; // (the last document's matches -- its values -- were shown over New's empty page)
   $('schematext').value = ''; $('schematext').placeholder = SCHEMA_PH; $('validateerrors').replaceChildren(); $('transformresults').replaceChildren(); $('diffresults').replaceChildren(); diffBusy = 0; // (dropped with the panel: not said on a later load)
   setDiffOther(null); $('difftext').value = ''; $('jpathinput').value = ''; $('jqinput').value = ''; // (the queries too: a select(.secret=="…") stayed past New) // (the second document too: the next one was diffed against it, a pasted secret kept)
@@ -3707,7 +3716,8 @@ window.addEventListener('paste', (e) => {
     let p = null;
     try { p = parsePath(one); } catch { /* a query, or not a path */ }
     if (!p) { tell('the pasted text is a JSONPath query, not a path to one place — to run it, use Transform; the document is kept', 8000); return; }
-    tree.select(p).then((d) => { if (d == null) tell('the pasted path is not one this document has — the document is kept', 6000); }, () => {});
+    const gen = loadGen;
+    tree.select(p).then((d) => { if (d == null && gen === loadGen) tell('the pasted path is not one this document has — the document is kept', 6000); }, () => {});
     return;
   }
   if (text && text.trim()) { e.preventDefault(); loadPasted(text); return; }

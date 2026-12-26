@@ -345,6 +345,9 @@ function join(chunks, total) {
 // { invalid: true }: the text is known not to parse (editCompact said so),
 // so the compact attempt -- up to its syntax error -- is skipped;
 // { utf8 }: the text's own UTF-8 bytes (a load read them), for the parser
+// (a Format that changes line ends only -- a file all CRLF, or all CR: the text held stays, as the page's does. Swapped for
+// the \n one, every offset asked for after was off by a character a line)
+const onlyEnds = (old, out) => old != null && old.includes('\r') && !/(?:^|[^\r])\n/.test(old) && !(old.includes('\n') && /\r(?!\n)/.test(old)) && old.replace(/\r\n?/g, '\n') === out;
 function parseResult(t, { invalid = false, utf8 = null } = {}) {
   ysrc = null; ylast = null; // (a JSON document)
   text = t = flatText(t);
@@ -980,6 +983,7 @@ const handle = async (e) => {
       if (ysrc.length > YAML_FORMAT_MAX) { send({ id, error: `Format of YAML is for documents up to ${YAML_FORMAT_MAX / 1048576} MB — this one would take about ${Math.round(ysrc.length / 1048576 * 1.7)} s and more memory than a tab may have; export it as JSON to format it` }); return; }
       // (checked against the document's own conversion, held; its own the new document's)
       const f = formatYamlConverted(await loadYaml(), ysrc, e.data.indent ?? 2, ylast, MAX_TEXT);
+      if (onlyEnds(ysrc, f.text)) { send({ id, text: f.text, same: true }); return; }
       send({ id, text: f.text, ...(await yamlResult(f.text, f.converted)) });
     } else if (cmd === 'format') {
       const opts = { minify: !!e.data.minify, indent: e.data.indent ?? 2 };
@@ -1009,6 +1013,7 @@ const handle = async (e) => {
         // from its view, as format() writes parse()'s tree, and parsed back
         const f0 = tried(() => format(R(), opts)), out = f0 === null ? null : f0 + nl;
         if (out === null || out.length > MAX_TEXT) { big(out ? out.length : Infinity); return; }
+        if (onlyEnds(old, out)) { send({ id, text: out, same: true }); return; }
         reply(out, parseResult(out));
         return;
       }
@@ -1019,6 +1024,7 @@ const handle = async (e) => {
         if (fc === null || fc.text.length > MAX_TEXT) { big(fc ? fc.text.length : Infinity); return; }
         // which formatter ran and its ms (the perf probe prints them)
         const formatter = wasmFormat.runs > runs ? 'wasm' : 'js', formatMs = Math.round(performance.now() - t0);
+        if (onlyEnds(old, fc.text + nl)) { send({ id, text: fc.text + nl, same: true }); return; }
         if (nl) fc.compact.text = fc.text + nl; // (whitespace after the value: no offset moves)
         reply(fc.compact.text, { ...takeCompact(fc.compact), formatter, formatMs, formatSteps: formatter === 'wasm' ? wasmFormat.steps : null });
         return;
@@ -1031,8 +1037,10 @@ const handle = async (e) => {
       if (!fp) {
         const f0 = tried(() => format(root, opts)), out = f0 === null ? null : f0 + nl;
         if (out === null || out.length > MAX_TEXT) { big(out ? out.length : Infinity); return; }
+        if (onlyEnds(old, out)) { send({ id, text: out, same: true }); return; }
         reply(out, parseResult(out)); return;
       }
+      if (onlyEnds(old, fp.text + nl)) { send({ id, text: fp.text + nl, same: true }); return; }
       root = fp.root; text = fp.text + nl;
       reply(text, { ok: fp.ok, errors: fp.errors, stats: nl ? { ...fp.stats, bytes: fp.stats.bytes + 1 } : fp.stats, root: descOf(fp.root) });
     } else if (cmd === 'share') {
