@@ -13,6 +13,7 @@ import { createGraph } from './graph-view.js';
 import { collectTexts, resultDocument } from './tree-query.js';
 import { createEditor } from './editor.js';
 import { previewLabel } from './preview.js';
+import { lateWorker } from './late-worker.js';
 import { shelfSave, shelfSaveReplacing, shelfList, shelfLoad, shelfDelete, shelfDropOrphan, onShelfChange, textBytes } from './shelf.js';
 import { createFold } from './fold.js';
 import { createMenus } from './menus.js';
@@ -296,12 +297,21 @@ async function asLoad(fn) {
 }
 // The document as a string: the editor's when editing, else the loaded text.
 let origSeq = 0, shelfOrigSeq = -1; // (a load's text, numbered: the shelf entry shown is the one opened -- a Format since read as it)
+let keptShelf = null; // (the shelf's entry that keptText is in: { id, text })
 let keptText = null, pasteTyped = false, typedDoc = false; // (unsaved(): what the page asks about before it goes)
 function currentText() { return code && code.isEditor && !code.isFilling() ? code.getText() : state.text; }
 // (a tap in the code answered after another choice -- a tree row, another tap: the later one stands)
-let picks = 0, taps = 0, tapPick = null; // (tapPick: the node a tap is selecting)
+// (numbered when made, not when answered: a Search result picked, then a tap -- the result's answer came first, and the
+// tap was dropped. asked: the nodes being looked for, chosen already; tapPick: the one a tap is selecting)
+let picks = 0, tapPick = null; const asked = [];
+{ const select = tree.select; tree.select = async (parts, o = {}) => {
+  if (o.quiet) return select(parts, o);
+  if (!o.tap) picks++;
+  const key = partsKey(parts); asked.push(key);
+  try { return await select(parts, o); } finally { asked.splice(asked.indexOf(key), 1); }
+}; }
 function makeReadOnly() {
-  return createCode($('code'), { language: state.kind, splitAdvice: () => (state.kind === 'yaml' ? '' : state.hasError ? ' (Repair, then Format, splits it into lines)' : ' (Format splits it into lines)'), onPastCap: (off) => { capTold = -1; tellPastCap(off); }, onOffset: async (off) => { const p = picks, my = ++taps, r = await ask('atOffset', { offset: off }); if (p !== picks || my !== taps || !r.hit) return; const key = tapPick = partsKey(r.hit.parts); try { await tree.select(r.hit.parts); } finally { if (tapPick === key) tapPick = null; } } });
+  return createCode($('code'), { language: state.kind, splitAdvice: () => (state.kind === 'yaml' ? '' : state.hasError ? ' (Repair, then Format, splits it into lines)' : ' (Format splits it into lines)'), onPastCap: (off) => { capTold = -1; tellPastCap(off); }, onOffset: async (off) => { const my = ++picks, r = await ask('atOffset', { offset: off }); if (my !== picks || !r.hit) return; const key = tapPick = partsKey(r.hit.parts); try { await tree.select(r.hit.parts, { tap: true }); } finally { if (tapPick === key) tapPick = null; } } });
 }
 async function initCode() {
   if (code && code.destroy) code.destroy();
@@ -346,7 +356,7 @@ async function toggleEdit(ev) {
     $('code').replaceChildren();
     let ed;
     let edErr = null;
-    try { ed = await createEditor($('code'), { language: state.kind, onLoadError: (err) => { edErr = err; }, onChange: scheduleEdit, onCaret, onMove: () => { caretMoves++; }, onBusy: () => tell(editorBroke ? 'the editor could not take the text in — reload the page to edit again; Download and Copy still have all of it' : 'the text is still going in — Undo and Redo once it is in', 2500), onUndoPast: () => undoPast() || undoEnd(), onRedoPast: () => (doRedo(), true), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } catch (err) { edErr = err; $('code').replaceChildren(); /* (its file not what it was, or no memory: read-only, said -- the pane stood blank) */ } finally { entering = false; }
+    try { ed = await createEditor($('code'), { language: state.kind, onLoadError: (err) => { edErr = err; }, onChange: scheduleEdit, onCaret, onMove: () => { caretMoves++; }, onBusy: (typed) => tell(typed ? 'the text is still going in — that was not taken; do it again once it is in' : editorBroke ? 'the editor could not take the text in — reload the page to edit again; Download and Copy still have all of it' : 'the text is still going in — Undo and Redo once it is in', 2500), onUndoPast: () => undoPast() || undoEnd(), onRedoPast: () => (doRedo(), true), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } catch (err) { edErr = err; $('code').replaceChildren(); /* (its file not what it was, or no memory: read-only, said -- the pane stood blank) */ } finally { entering = false; }
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); const keptEd = navigator.onLine === false && self.caches ? await caches.match(new URL('vendor/codemirror.mjs', location.href).href).catch(() => null) : null; /* (kept, and still failing: damaged -- "not kept" was untrue) */ tell(keptEd ? 'the editor\'s files kept for offline use did not run (damaged?) — online, a reload fetches them again; read-only here' : navigator.onLine === false ? 'the editor is not available offline — it was not kept from an online visit; read-only here' : edErr && /\(HTTP \d+|not a script/.test(edErr.message) ? `${edErr.message.replace(/ — try again$/, '')} — read-only here` : 'the editor could not be loaded — try Edit again'); editLoadFailed = true; return; } // (fetch-deps.sh: the developer's words, not a visitor's)
     editLoadFailed = false; mark('jp:edit-created');
     // (a YAML past the limit opened while the editor loaded -- not asked for
@@ -567,7 +577,8 @@ function showPath(parts) {
 // (the last n characters, a surrogate pair not split)
 function tail(s, n) { let i = s.length - n; if (i > 0 && s.charCodeAt(i) >= 0xdc00 && s.charCodeAt(i) < 0xe000) i++; return s.slice(Math.max(0, i)); }
 // (the node selected, still so after the editor's text was written again: its new place read, the caret left alone; gone, the caret's node)
-function keepNode(p, stay = false) { tree.select(p, { quiet: true, stay }).then((d) => { if (!d && p.length) onCaret(); else if (d && partsKey(p) === partsKey(state.selectedParts || [])) state.selectedDesc = d; }, () => {}); }
+let descAsked = 0; // (the selected node's place in a new text, being asked for)
+function keepNode(p, stay = false) { descAsked++; tree.select(p, { quiet: true, stay }).finally(() => { descAsked--; }).then((d) => { if (!d && p.length) onCaret(); else if (d && partsKey(p) === partsKey(state.selectedParts || [])) state.selectedDesc = d; }, () => {}); }
 // (a node picked whole, then repaired: the node now where it starts, all of it selected -- a broken text's node is less than its
 // value, plain's its p, and the next key replaced only that. By its place, not its path: several documents made one array, $[1] was
 // another's, and the key replaced it. Unless a key or a click came since: the caret's node then)
@@ -592,7 +603,7 @@ async function pickWhole() {
   } catch { /* (another document since) */ }
 }
 function selectNode(parts, desc) {
-  const tap = tapPick !== null && partsKey(parts) === tapPick; if (!tap) picks++;
+  const key = partsKey(parts), tap = tapPick === key; if (!asked.includes(key)) picks++;
   state.selectedPath = formatPath(parts);
   state.selectedParts = parts; state.selectedDesc = desc;
   saveView();
@@ -811,7 +822,8 @@ function applyParsed(res, text, opts = {}) {
   if (!opts.keepTree && !opts.fromEdit) graph.resetZoom();
   if (opts.fromEdit) {
     const parts = state.selectedParts;
-    ask('locate', { parts }).then((r) => {
+    descAsked++;
+    ask('locate', { parts }).finally(() => { descAsked--; }).then((r) => {
       if (state.selectedParts !== parts) return;
       state.selectedDesc = r.loc ? r.loc.desc : null;
       // (the selected node's path gone -- its key renamed, a parent deleted:
@@ -1681,13 +1693,18 @@ function linesNote() {
 const copyText0 = (text, what) => copyText(text, what); // (copyNode's own copyText puts the file's line ends back, then this)
 // (the browser asking whether the page may, or the clipboard slow: said, a Copy with no word at all is taken for done)
 const COPY_WAIT = 'waiting for the browser to allow the copy…';
+let tellAt0 = 0; // (tellCount as the copy began)
 const waitedFor = (t0) => tellCount === t0 + 1 && $('tell').textContent === COPY_WAIT;
+let copySeq = 0;
 async function toClipboard(s) {
-  const t0 = tellCount, t = setTimeout(() => { if (tellCount === t0) tell(COPY_WAIT, 0); }, 3000);
-  try { await navigator.clipboard.writeText(s); } finally { clearTimeout(t); }
+  copySeq++;
+  const t0 = tellCount, note = $('tell').hidden ? '' : $('tell').textContent; let up = false;
+  const t = setTimeout(() => { if (tellCount === t0) { up = true; tell(COPY_WAIT, 0); } }, 3000);
+  // (over: its words taken away, a note of the copy's own -- a surrogate escaped -- back; they stayed up for good)
+  try { await navigator.clipboard.writeText(s); } finally { clearTimeout(t); if (up && tellCount === t0 + 1) { if (note && tellAt0 !== t0) tell(note); else hideTell(COPY_WAIT); } }
 }
 async function copyText(text, what) {
-  try { const t0 = tellCount, out = what === 'value' ? wellFormed(text, state.kind === 'yaml' ? 'application/yaml' : 'application/json') : text; await toClipboard(out); if (tellCount === t0 || waitedFor(t0)) tell(`copied ${what}`); } // (a value's lone surrogate escaped, or said, as Copy's)
+  try { const t0 = tellAt0 = tellCount, out = what === 'value' ? wellFormed(text, state.kind === 'yaml' ? 'application/yaml' : 'application/json') : text; await toClipboard(out); if (tellCount === t0 || waitedFor(t0)) tell(`copied ${what}`); } // (a value's lone surrogate escaped, or said, as Copy's)
   catch { tell('clipboard blocked — select the text and copy manually'); }
 }
 // (or the tree has the focus, the selection not in it: a row reached by the
@@ -1698,9 +1715,31 @@ const isNodeSelection = (sel) => {
   if (tree.contains(document.activeElement) && !(sel && s.anchorNode && tree.contains(s.anchorNode))) return true;
   return sel === '' || (!!state.selectedDesc && sel === currentText().slice(state.selectedDesc.start, state.selectedDesc.end));
 };
+// (looked for again once every edit is in: its old place in the new text -- Undo, then Ctrl+C at once -- copied
+// ',"target":"RI' for "RIGHT VALUE")
 function copyNode() {
-  const d = state.selectedDesc;
-  if (!d) return false;
+  const d0 = state.selectedDesc;
+  if (!d0) return false;
+  // (nothing on its way: at once)
+  if (!loading && !flushing && !formatRun && !followP && !descAsked && !(code && code.isEditor && (code.hasChanges() || code.isFilling()))) { copyNodeAt(d0); return true; }
+  const seq = copySeq; // (another copy asked meanwhile -- the path's button: that one stays on the clipboard)
+  (async () => {
+    for (let i = 0; loading && i < 100; i++) await new Promise((r) => { setTimeout(r, 50); }); // (an Undo of a Repair, read-only: a load)
+    if (loading) { tell(WAIT_LOAD); return; }
+    const gen = loadGen;
+    let loc;
+    for (let i = 0; i < 5; i++) {
+      await flushEdits(); if (followP) await followP;
+      loc = await query.locate(state.selectedParts || []);
+      if (gen !== loadGen) return;
+      if (!(code && code.isEditor && code.hasChanges())) break; // (typed since: again)
+    }
+    if (seq !== copySeq) return;
+    if (loc) copyNodeAt(loc.desc); else tell('nothing copied — the selected node is no longer in the document');
+  })().catch(() => { if (state.selectedDesc === d0 && !(code && code.isEditor)) copyNodeAt(d0); else tell('nothing copied — the document could not be read'); }); // (the worker gone: read-only, the text has not changed)
+  return true;
+}
+function copyNodeAt(d) {
   const t = currentText().slice(d.start, d.end);
   // (the file's line ends: the editor's text is LF -- a CRLF file's value came out LF, its document CRLF)
   const le = (s) => (state.crlf && !s.includes('\r') ? s.replace(/\n/g, '\r\n') : state.crOnly && !s.includes('\r') ? s.replace(/\n/g, '\r') : s);
@@ -1863,7 +1902,7 @@ function jsonlText() {
 async function doCopy() {
   if (!haveDoc()) return;
   // (a lone surrogate written as its escape, said, as Download does: the clipboard held U+FFFD, the text changed unsaid)
-  try { const t0 = tellCount, lines = jsonlText(), out = lines != null ? wellFormed(lines, 'application/json') /* (each line JSON: a lone surrogate escaped as there) */ : wellFormed(asLoaded(currentText()), state.kind === 'yaml' ? 'application/yaml' : 'application/json'); /* (JSON Lines: its lines, as Download -- the clipboard held the array the page reads them as, unsaid) */ await toClipboard(out); if (tellCount === t0 || waitedFor(t0)) tell('copied'); }
+  try { const t0 = tellAt0 = tellCount, lines = jsonlText(), out = lines != null ? wellFormed(lines, 'application/json') /* (each line JSON: a lone surrogate escaped as there) */ : wellFormed(asLoaded(currentText()), state.kind === 'yaml' ? 'application/yaml' : 'application/json'); /* (JSON Lines: its lines, as Download -- the clipboard held the array the page reads them as, unsaid) */ await toClipboard(out); if (tellCount === t0 || waitedFor(t0)) tell('copied'); }
   catch { tell('clipboard blocked — select the text and copy manually'); }
 }
 // (a lone surrogate -- "\ud800" kept by the tree, the share link -- has no
@@ -1999,7 +2038,7 @@ function asLines(t) {
   }
   return jsonlBack(state.crlf && !t.includes('\r') ? t.replace(/\n/g, '\r\n') : t, state.jsonlFrom.endNl);
 }
-function doDownload() { if (!haveDoc()) return; keptText = currentText(); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs))) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + jsonlBack(state.jsonlAs, state.jsonlFrom.endNl, state.jsonlFrom.marks), 'application/x-ndjson', `${docBase()}.${ext}`); return; } { const l = state.jsonlAs != null && state.kind !== 'yaml' ? editedLines(currentText()) : null; if (l != null) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + l, 'application/x-ndjson', `${docBase()}.${ext}`); return; } } if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + (/\.yml(?:\.gz)?$/i.test(docName() || '') ? '.yml' : '.yaml')); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else { const ext = (/\.(jsonc|json5|jsonl|ndjson)(\.gz)?$/i.exec(docName() || '') || [])[1]; /* (a .jsonl not read as lines -- too many broken -- its own text: as .json it was misnamed; one read as lines is an array here, .json) */ if (ext && /^(jsonl|ndjson)$/i.test(ext) && state.jsonlAs != null) { saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.json'); return; } { const keep = ext && state.hasError, name = docBase() + '.' + (keep ? ext.toLowerCase() : 'json'), seq = state.jsonlFrom && state.jsonlFrom.kind === 'JSON text sequence' && /^\s*\[/.test(currentText()); /* (still the array: edited into an object, said of it all the same) */ /* (a JSON text sequence read as an array: written as the array, said -- "saved as s1.json-seq.json" alone, its records' marks gone unsaid) */ saveAs(asLoaded(currentText(), { bom: true }), keep && /^json[c5]$/i.test(ext) ? 'text/plain' : 'application/json', name, seq ? `saved as ${name} — the JSON text sequence as the JSON array it was read as (its record marks left out)` : undefined, seq ? 8000 : undefined, true); } /* (a .jsonc kept with its comments is no JSON: not typed as it) */ } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
+function doDownload() { if (!haveDoc()) return; keptText = currentText(); keptShelf = null; /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs))) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + jsonlBack(state.jsonlAs, state.jsonlFrom.endNl, state.jsonlFrom.marks), 'application/x-ndjson', `${docBase()}.${ext}`); return; } { const l = state.jsonlAs != null && state.kind !== 'yaml' ? editedLines(currentText()) : null; if (l != null) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + l, 'application/x-ndjson', `${docBase()}.${ext}`); return; } } if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + (/\.yml(?:\.gz)?$/i.test(docName() || '') ? '.yml' : '.yaml')); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else { const ext = (/\.(jsonc|json5|jsonl|ndjson)(\.gz)?$/i.exec(docName() || '') || [])[1]; /* (a .jsonl not read as lines -- too many broken -- its own text: as .json it was misnamed; one read as lines is an array here, .json) */ if (ext && /^(jsonl|ndjson)$/i.test(ext) && state.jsonlAs != null) { saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.json'); return; } { const keep = ext && state.hasError, name = docBase() + '.' + (keep ? ext.toLowerCase() : 'json'), seq = state.jsonlFrom && state.jsonlFrom.kind === 'JSON text sequence' && /^\s*\[/.test(currentText()); /* (still the array: edited into an object, said of it all the same) */ /* (a JSON text sequence read as an array: written as the array, said -- "saved as s1.json-seq.json" alone, its records' marks gone unsaid) */ saveAs(asLoaded(currentText(), { bom: true }), keep && /^json[c5]$/i.test(ext) ? 'text/plain' : 'application/json', name, seq ? `saved as ${name} — the JSON text sequence as the JSON array it was read as (its record marks left out)` : undefined, seq ? 8000 : undefined, true); } /* (a .jsonc kept with its comments is no JSON: not typed as it) */ } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
 // the document in the other language: a JSON one as YAML (worker: yaml.js
 // jsonToYaml; numbers as written, an exponent as YAML 1.1 reads it too), a YAML one as the JSON it converts to
 // (comments or white space only: an export did nothing, unsaid)
@@ -2677,11 +2716,7 @@ async function doRepair() {
 // a later repair. Esc in the capture phase -- CodeMirror took it to clear a
 // selection -- after an open menu, Help, the editor's find bar and an IME
 // have had theirs)
-let repairStop = null, repairW = null, repairReady = false, repairId = 0;
-// (a helper's file that never answered: asked for next at a new address -- the browser holds the same one behind the stalled request)
-const tries = {};
-const helper = (url) => { if (tries[url.pathname]) url.search = '?r=' + tries[url.pathname]; return new Worker(url, { type: 'module' }); };
-const noAnswer = (url) => { tries[url.pathname] = (tries[url.pathname] || 0) + 1; };
+let repairStop = null, repairW = null, repairId = 0;
 function repairEsc(e) {
   if (e.key !== 'Escape' || !repairStop || e.isComposing) return;
   // (a menu's Escape first: ours are groups -- open while a .menu-panel shows -- and the site switcher's only with the focus in it, as escMenu reads it)
@@ -2692,23 +2727,25 @@ function repairEsc(e) {
 addEventListener('keydown', repairEsc, true);
 function repairText(text, gen) {
   return new Promise((resolve, reject) => {
-    if (!repairW) { checkVersion(true).catch(() => {}); repairW = helper(new URL('./repair-worker.js', import.meta.url)); repairReady = false; }
-    const w = repairW, id = ++repairId;
-    let done = false;
+    if (!repairW) checkVersion(true).catch(() => {});
+    let w = repairW, unwait = () => {}, done = false; const id = ++repairId;
     const end = (err, v, keep) => {
-      if (done) return; done = true; clearTimeout(timer); clearTimeout(hello); clearInterval(watch); repairStop = null;
-      if (!keep) { w.terminate(); if (repairW === w) repairW = null; }
+      if (done) return; done = true; clearTimeout(timer); unwait(); clearInterval(watch); repairStop = null;
+      if (w && !keep) { w.terminate(); if (repairW === w) repairW = null; }
       hideTell('repairing… (Esc stops it)');
-      if (err) reject(new Error(err === 'timeout' && !repairReady ? 'the repairer did not load — check the connection and try again' : err)); else resolve(v);
+      if (err) reject(new Error(err === 'timeout' && !w ? 'the repairer did not load — check the connection and try again' : err)); else resolve(v);
     };
     const timer = setTimeout(() => end('timeout'), 120000);
-    const hello = repairReady ? null : setTimeout(() => { if (!repairReady) { noAnswer(new URL('./repair-worker.js', import.meta.url)); end('timeout'); } }, 20000);
     const watch = setInterval(() => { if (gen !== loadGen) end('stopped'); }, 250);
     repairStop = () => end('stopped');
-    w.onmessage = (e) => { if (e.data.ready) { repairReady = true; return; } if (e.data.id !== id) return; if (e.data.error) end(e.data.error, null, true); else end(null, e.data, true); };
-    w.onerror = (e) => { e.preventDefault(); end(navigator.onLine === false ? 'the repairer is not available offline — it was not kept from an earlier visit' : 'the repairer could not start'); };
-    tell('repairing… (Esc stops it)', 120000);
+    const noStart = () => end(navigator.onLine === false ? 'the repairer is not available offline — it was not kept from an earlier visit' : 'the repairer could not start');
+    const run = () => {
+    w.onmessage = (e) => { if (e.data.id !== id) return; if (e.data.error) end(e.data.error, null, true); else end(null, e.data, true); };
+    w.onerror = (e) => { e.preventDefault(); noStart(); };
     w.postMessage({ id, text });
+    };
+    tell('repairing… (Esc stops it)', 120000);
+    if (w) run(); else unwait = lateWorker(new URL('./repair-worker.js', import.meta.url), 20000, (err, got) => { if (err) { if (err.message === 'no answer') end('timeout'); else noStart(); return; } w = repairW = got; run(); });
   });
 }
 const isTextControl = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
@@ -2810,35 +2847,38 @@ async function runJq(retried = null) {
   // (a YAML .inf or .nan went to jq as null, unsaid; a broken JSON one gave jq's parse error)
   if (state.hasError && !yamlValuesOnly()) { box.append(errLi(queryGuess())); return; } /* (the alert says it: announced too, twice) */ // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
   if (!jqWorker) { checkVersion(true).catch(() => {}); } // (a first use: its files the live version's)
-  if (!jqWorker) jqWorker = helper(new URL('./jq-worker.js', import.meta.url));
-  const w = jqWorker, id = ++jqSeq, btn = $('jqgo');
+  let w = jqWorker, unwait = () => {}; const id = ++jqSeq, btn = $('jqgo');
   const done = busyAfter($('status'), 'running jq…', 150, $('loadbar'));
   btn.textContent = 'Stop';
   let settle;
   const result = new Promise((res) => { settle = res; });
   const finish = (r) => {
     if (jqStop !== stop) return; // (already ended)
-    clearTimeout(limit);
+    clearTimeout(limit); unwait();
     jqStop = null; btn.textContent = 'jq'; done(); settle(r);
   };
   // (a run past JQ_MS ended, said: repeat(1) ran on, 1.1 to 1.7 GB, until Stop.
   // A worker that never answered may still be loading jq: said as either)
   // The page's other waits -- Validate's -- are as long)
-  const limit = setTimeout(() => { if (jqStop === stop) { end(); finish({ error: w.answered || w.loaded ? `stopped after ${JQ_MS / 60000} minutes — the filter may not end (repeat, a recursion with no base case); a run that long is ended` : `stopped after ${JQ_MS / 60000} minutes — jq may still have been loading (a slow or hung network), or the filter may not end; try again` }); } }, JQ_MS);
-  const end = () => { w.terminate(); if (jqWorker === w) jqWorker = null; };
+  const limit = setTimeout(() => { if (jqStop === stop) { end(); finish({ error: w && (w.answered || w.loaded) ? `stopped after ${JQ_MS / 60000} minutes — the filter may not end (repeat, a recursion with no base case); a run that long is ended` : `stopped after ${JQ_MS / 60000} minutes — jq may still have been loading (a slow or hung network), or the filter may not end; try again` }); } }, JQ_MS);
+  const end = () => { if (!w) return; w.terminate(); if (jqWorker === w) jqWorker = null; };
   const stop = () => { end(); finish({ stopped: true }); };
   jqStop = stop;
-  // (the worker's own file not come in 20 s -- lib-load's LIB_WAIT -- a network that hangs --
-  // said, the worker ended: no message ever came, the run waited on it)
-  const hello = w.alive ? null : setTimeout(() => { if (!w.alive && jqStop === stop) { noAnswer(new URL('./jq-worker.js', import.meta.url)); end(); finish({ error: 'jq could not be loaded — the network did not answer; try again' }); } }, 20000);
-  w.onmessage = (e) => { w.alive = true; clearTimeout(hello); if (e.data.loaded) w.loaded = true; if (e.data.hello || e.data.loaded || e.data.id !== id) return; w.answered = true; if (e.data.loadFailed) end(); finish(e.data); }; // (jq not loaded: a fresh worker next time -- this one keeps the failure)
-  w.onerror = (e) => { e.preventDefault(); end(); finish({ error: e.message || (navigator.onLine === false ? 'jq is not available offline — it was not kept from an earlier visit' : 'jq did not load') }); };
+  const noStart = (m) => finish({ error: m || (navigator.onLine === false ? 'jq is not available offline — it was not kept from an earlier visit' : 'jq did not load') });
+  const listen = () => {
+  w.onmessage = (e) => { if (e.data.loaded) w.loaded = true; if (e.data.hello || e.data.loaded || e.data.id !== id) return; w.answered = true; if (e.data.loadFailed) end(); finish(e.data); }; // (jq not loaded: a fresh worker next time -- this one keeps the failure)
+  w.onerror = (e) => { e.preventDefault(); end(); noStart(e.message); };
+  };
+  const up = new Promise((res) => {
+    if (w) { listen(); res(); return; }
+    unwait = lateWorker(new URL('./jq-worker.js', import.meta.url), 20000, (err, got) => { if (err) { if (err.message === 'no answer') finish({ error: 'jq could not be loaded — the network did not answer; try again' }); else noStart(err.message); return; } w = jqWorker = got; listen(); res(); });
+  });
   // (jq reads JSON: a YAML document's is the worker's)
   // (after the last keystrokes reach it)
   ranOn = currentText();
   const docText = state.kind === 'yaml' ? flushEdits().then(() => ask('json')).then((r) => r.text) : Promise.resolve(currentText());
   const raw = $('jqraw').checked; // (jq -r: a string out as its text -- @csv, @tsv, a name -- not JSON-quoted)
-  docText.then((t) => { if (jqStop === stop) { w.runs = (w.runs || 0) + 1; w.postMessage({ id, text: t, filter, raw }); } }, (err) => finish({ error: err.message }));
+  Promise.all([docText, up]).then(([t]) => { if (jqStop === stop) { w.runs = (w.runs || 0) + 1; w.postMessage({ id, text: t, filter, raw }); } }, (err) => finish({ error: err.message }));
   const r = await result;
   // (jq's wasm memory only grows: after a 100 MB document it held 1.1 GB for
   // the session -- a large run's worker ended, the next starts afresh)
@@ -2849,7 +2889,7 @@ async function runJq(retried = null) {
   const aborted = r.error != null && (/^Aborted\(\)(?:\. Build with -sASSERTIONS[^]*)?$|^Aborted\([^)]*\)\. Build with -sASSERTIONS/.test(r.error.trim()) || /^(?:RangeError: )?(?:Invalid array length|Array buffer allocation failed)$/.test(r.error.trim()));
   // (a 200-deep array's getpath ended so, on 400 bytes: past the engine's depth too)
   // (its engine never came up -- jq.wasm cut short: no memory's fault)
-  if (aborted && !w.loaded) { end(); r.error = 'could not be loaded — its engine file (jq.wasm) came damaged or cut short; try again'; }
+  if (aborted && w && !w.loaded) { end(); r.error = 'could not be loaded — its engine file (jq.wasm) did not come whole: offline, or the connection was cut; try again'; }
   else if (aborted) r.error = 'ran out of memory — the result is too large, the filter calls itself without end, or a value nests too deep for the engine (past about 40 levels)';
   // (the engine failed: this worker ended. On one that had run before, an
   // earlier run may have left it broken -- run once more, afresh)
@@ -2860,7 +2900,7 @@ async function runJq(retried = null) {
   }
   else if (r.crashed) end();
   if (!r.stopped && (state.len > 8 << 20 || aborted || (r.out && r.out.length > 8 << 20))) end();
-  else if (state.len > 1 << 20) w.big = true;
+  else if (w && state.len > 1 << 20) w.big = true;
   if (r.stopped) { if (!jqStop && lg0 === loadGen) { box.append(fineLi('jq: stopped')); announce('jq: stopped'); } return; }
   // (a JSONPath run since took the list: the later ask's -- the jq result,
   // or its error, dropped, not put under it)
@@ -3139,7 +3179,14 @@ async function refreshGraph(sel0) {
   if (!r.nodes.length && sel.length) { try { r = await ask('graph', { parts: [], maxNodes: 200, sel: [] }); } catch { return; } if (seq !== graphSeq) return; graph.setModel({ ...r, sel: [], from: 0, guess: graphGuess() }); return; }
   graph.setModel({ ...r, sel, from: from.length, guess: graphGuess() });
 }
-onShelfChange(() => { if (!$('shelfpanel').hidden) refreshShelf(); }); // (a save or delete in another tab: this list shown again)
+// (deleted since, here or in another tab: kept nowhere, leaving asks again -- a reload lost it without a word; put back: kept)
+function shelfHas(items) {
+  if (!keptShelf) return;
+  const there = items.some((it) => it.id === keptShelf.id);
+  if (!there && keptText === keptShelf.text) keptText = null;
+  else if (there && keptText === null) keptText = keptShelf.text;
+}
+onShelfChange(() => { if (!$('shelfpanel').hidden) refreshShelf(); else if (keptShelf) shelfList().then(shelfHas, () => {}); }); // (a save or delete in another tab: this list shown again)
 function toggleShelf() { const p = $('shelfpanel'); p.hidden = !p.hidden; if (!p.hidden) { if (matchMedia('(max-width: 700px)').matches && !$('search').hidden) closePanel('search'); /* (a phone: one panel -- the shelf stacked on the search's results) */ refreshShelf(); focusPanel('shelfpanel'); } syncPressed(); }
 // (one list at a time, built after it is read: three saves in another tab
 // at once listed 18 rows for 6; the row focused kept focused)
@@ -3156,7 +3203,7 @@ async function refreshShelf() {
   // deleted c)
   const f = box.contains(document.activeElement) ? document.activeElement : null;
   const had = f ? { id: f.dataset.id, x: f.classList.contains('x') } : null;
-  let items, fail = null; try { items = await shelfList(); } catch (err) { fail = err; }
+  let items, fail = null; try { items = await shelfList(); shelfHas(items); } catch (err) { fail = err; }
   if (g !== shelfGen) return;
   box.replaceChildren();
   const want = shelfFocusId; shelfFocusId = null;
@@ -3266,7 +3313,7 @@ async function doShelfSave() {
     // one -- two identical rows; another text under the name is another row)
     const { id, replaced } = await shelfSaveReplacing(name, text, kind, { bom, same: (a, b) => plainName(a) === plainName(b) });
     if (currentText() === kept) putState(false, { ...history.state, shelf: id }, undefined); // (the entry is on the shelf now: a reload reopens it -- it said "kept only until the page was reloaded")
-    keptText = kept; tell(replaced ? 'saved to shelf (in place of the same document)' : `saved to shelf as “${plainName(name).length > 60 ? cutText(plainName(name), 59) + '…' : plainName(name)}”`); /* (a new name: a new entry, said by its name -- read as a rename) */ refreshShelf();
+    keptText = kept; keptShelf = { id, text: kept }; tell(replaced ? 'saved to shelf (in place of the same document)' : `saved to shelf as “${plainName(name).length > 60 ? cutText(plainName(name), 59) + '…' : plainName(name)}”`); /* (a new name: a new entry, said by its name -- read as a rename) */ refreshShelf();
   } catch (err) { tell('shelf: ' + shelfError(err)); }
 }
 
@@ -3465,7 +3512,14 @@ $('emptysample').addEventListener('click', () => loadText(SAMPLE, { name: 'sampl
 // as a scheme "localhost:", it failed as no address)
 // (an address as typed -- a bare host, an IP address, a domain with no scheme -- its scheme added; a bare file name stays this site's)
 function withScheme(v0, domains = true) { const v = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(v0) ? 'http://' + v0 : /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}(?::\d+)?(?:[/?#]|$)/.test(v0) ? 'https://' + v0 : v0; /* (a bare IP address: a host, not a path on this site) */ return (!domains && (!/^[^/\s:?#]+\.[a-z]{2,}:\d+(?:[/?#]|$)/i.test(v) || /^[^/\s:?#]+\.(?:json[c5l]?|geojson|ndjson|ya?ml|csv|tsv|txt|xml|html?|m?js|toml|gz):/i.test(v))) /* (a link's example.com:8080/x: a host and port, as before -- "example.com:" was read as a scheme) */ || /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) || /^[./]/.test(v) || !/^[^/\s:?#]+\.[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(v) || /^[^/\s:?#]+\.(?:json[c5l]?|geojson|ndjson|ya?ml|csv|tsv|txt|webmanifest|xml|html?|m?js|toml|png|gz)(?:[?#]|$)/i.test(v) ? v : 'https://' + v; }
-$('emptyurlgo').addEventListener('click', () => { const v0 = $('emptyurl').value.trim(); if (!v0) { tell('type the address of a JSON or YAML file first'); $('emptyurl').focus(); return; } if (/\s/.test(v0) && !/[./:]/.test(v0)) { tell('not a web address — a document goes in the box above'); return; } /* ("hello world" was fetched as this site's /hello%20world: HTTP 404) */ loadUrl(withScheme(v0)); }); // (a bare file name -- robots.txt, data.json -- stays this site's file; example.com is a site)
+// (a document pasted into the box by mistake -- a token, a curl command -- was asked of this site's server as a path. With
+// no scheme and no host, only a path or a file's name is one: "/x/y", "./x", "data.json")
+function isAddress(v0) {
+  const v = withScheme(v0);
+  if (/^[a-z][a-z0-9+.-]*:/i.test(v)) return !/^["'{[<]/.test(v0) && !(/\s/.test(v0) && !/^[a-z][a-z0-9+.-]*:\/\//i.test(v0));
+  return !/[\s"'{}<>\\]/.test(v) && (/^\.{0,2}\//.test(v) || /^[^?#]*\.[a-z0-9]{1,11}(?:[?#]|$)/i.test(v)) && !/^eyJ[\w-]*\./.test(v);
+}
+$('emptyurlgo').addEventListener('click', () => { const v0 = $('emptyurl').value.trim(); if (!v0) { tell('type the address of a JSON or YAML file first'); $('emptyurl').focus(); return; } if (!isAddress(v0)) { tell('not a web address, so nothing was sent — a document goes in the box above'); return; } /* ("hello world" was fetched as this site's /hello%20world: HTTP 404) */ loadUrl(withScheme(v0)); }); // (a bare file name -- robots.txt, data.json -- stays this site's file; example.com is a site)
 $('paste').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); loadPasted($('paste').value); } });
 $('pastego').addEventListener('click', () => loadPasted($('paste').value));
 $('paste').addEventListener('input', (e) => { if (!$('paste').value) pasteTyped = false; else if (e.inputType && !/^insertFrom(?:Paste|Drop)/.test(e.inputType)) pasteTyped = true; });
@@ -3583,6 +3637,16 @@ window.addEventListener('drop', (e) => {
   if (!real.length) { tell('a folder cannot be opened — drop a file'); return; }
   openFirst(real, files.length > 1 ? (n) => `${files.length} items dropped: ${n} opened (one at a time)` : null);
 });
+// (a paste its box cannot take: 20 MB in the Search box stood the page still for 10 s; a file or an image in a text box
+// or the editor did nothing, unsaid. The paste box and Diff's take a large one their own way)
+window.addEventListener('paste', (e) => {
+  const el = e.target instanceof Element ? e.target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])') : null;
+  if (!el || !e.clipboardData) return;
+  const n = e.clipboardData.getData('text').length, no = (m) => { e.preventDefault(); e.stopPropagation(); tell(m, 8000); };
+  if (!n) { if (e.clipboardData.files && e.clipboardData.files.length) no('not pasted: a file cannot go in here — drop it on the page, or press Open'); return; }
+  if (!/^(INPUT|TEXTAREA)$/.test(el.tagName) || el.id === 'paste' || el.id === 'difftext') return;
+  if (el.id === 'validatetext') { if (n > 5 * 1048576) no(`not pasted: ${fmtBytes(n)} is too much for a schema here (5 MB at most)`); } else if (n > BIG_PASTE) no(`not pasted: ${fmtBytes(n)} is too much for this box${$('empty').hidden ? '' : ' — a document goes in the box above'}`);
+}, true);
 window.addEventListener('paste', (e) => {
   // (a paste into any text control is its own -- the editor's is a
   // contenteditable, and its paste replaced the whole document)
@@ -3590,7 +3654,8 @@ window.addEventListener('paste', (e) => {
   const el = document.activeElement, tag = el && el.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || (el && el.isContentEditable)) return;
   if (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])')) return;
-  const text = e.clipboardData.getData('text');
+  // (a file copied, its name beside it as the text: the file -- its name opened as the document)
+  const file0 = e.clipboardData.files && e.clipboardData.files[0], text0 = e.clipboardData.getData('text'), text = file0 && text0.trim().split(/[\\/]/).pop() === file0.name ? '' : text0;
   // (a link alone: fetched, as a dropped one is -- its address opened as a document)
   if (text && /^https?:\/\/\S+$/i.test(text.trim())) {
     e.preventDefault();

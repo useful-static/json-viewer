@@ -256,8 +256,18 @@ export function createCode(container, opts = {}) {
   // (extendFrom: while the browser's anchor stays where that Shift+click left it -- another selection, a drag
   // elsewhere, a new text: not -- Format, a set selection, a tree drag copied a start not shown)
   let anchorOff = null, extendFrom = null, extAt = null;
+  // (dragging: a press held. The wheel turned meanwhile takes its row out of view, and the browser moves the start to a
+  // row drawn: 518 characters copied of 6,188 -- the place pressed kept, whatever the start then is)
+  let dragging = null;
   document.addEventListener('selectionchange', () => {
     const sel = document.getSelection();
+    if (dragging && sel && sel.rangeCount) {
+      const n = sel.anchorNode, r = n && n !== layer && layer.contains(n) ? (n.nodeType === 1 ? n : n.parentElement).closest('.code-row') : null;
+      const off = r && r.style.visibility !== 'hidden' ? offsetAt(n, sel.anchorOffset) : null;
+      // (in the row pressed still: a double click's word, dragged back, starts at its end)
+      if (off != null && (dragging.row === undefined || dragging.row === r.id)) { dragging.row = r.id; extendFrom = off; }
+      if (extendFrom != null) { anchorOff = extendFrom; extAt = [n, sel.anchorOffset]; return; }
+    }
     if (extendFrom != null) {
       if (!extAt && sel) { extAt = [sel.anchorNode, sel.anchorOffset]; return; }
       if (sel && extAt && sel.anchorNode === extAt[0] && sel.anchorOffset === extAt[1]) return;
@@ -268,7 +278,16 @@ export function createCode(container, opts = {}) {
     const el = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement, row = el && el.closest && el.closest('.code-row');
     if (row && row.style.visibility !== 'hidden') anchorOff = offsetAt(sel.anchorNode, sel.anchorOffset);
   }, live);
-  container.addEventListener('pointerdown', (e) => { extendFrom = e.shiftKey && e.button === 0 && anchorOff != null ? anchorOff : null; extAt = null; }, { capture: true, signal: ac.signal });
+  // (the right button, or a Mac's Ctrl+click, opens the menu and leaves the selection: its Copy, after Ctrl+A, took the
+  // rows drawn -- 1,165 characters of 177,782, unsaid)
+  const plainPress = (e) => e.button === 0 && !(e.ctrlKey && e.pointerType === 'mouse');
+  container.addEventListener('pointerdown', (e) => {
+    if (!plainPress(e)) return;
+    extendFrom = e.shiftKey && anchorOff != null ? anchorOff : null; extAt = null;
+    dragging = !e.shiftKey && e.pointerType !== 'touch' && e.target !== container ? {} : null;
+  }, { capture: true, signal: ac.signal });
+  // (its last selectionchange comes after it)
+  for (const type of ['pointerup', 'pointercancel', 'dragend']) window.addEventListener(type, () => { const d = dragging; if (d) setTimeout(() => { if (dragging === d) dragging = null; }, 60); }, { capture: true, signal: ac.signal });
   const offsetAt = (node, off) => {
     const el = node && (node.nodeType === 1 ? node : node.parentElement);
     const row = el && el.closest && el.closest('.code-row');
@@ -304,7 +323,7 @@ export function createCode(container, opts = {}) {
     if (text == null || !e.clipboardData) return;
     e.clipboardData.setData('text/plain', text); e.preventDefault();
   }, live);
-  container.addEventListener('pointerdown', (e) => { if (e.target !== container) selectAll = false; }, live); // (on the scrollbar -- the container itself: the selection stays, so does "all"; Ctrl+C copied the rows on screen)
+  container.addEventListener('pointerdown', (e) => { if (e.target !== container && plainPress(e)) selectAll = false; }, live); // (on the scrollbar -- the container itself: the selection stays, so does "all"; Ctrl+C copied the rows on screen)
   container.addEventListener('keydown', (e) => {
     if (modKey(e) && keyLetter(e) === 'a') { // (keys.js: Ctrl+A on a Russian layout, key "ф")
       e.preventDefault(); selectAll = true;

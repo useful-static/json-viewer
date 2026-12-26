@@ -6,6 +6,7 @@ import { parse } from './json-parse.js';
 import { searchTree, jsonShown } from './fuzzy.js';
 import { format, formatParsed } from './format.js';
 import { encodeShare, decodeShare } from './share.js';
+import { lateWorker } from './late-worker.js';
 import { descOf, childrenWindow, locate, locateAll, heroWalk, atOffset, toPlain, tableWindow, graphModel, lastParts } from './tree-query.js';
 import { resolvePath, pointerParts, parsePath } from './path.js';
 import { inferSchema, inferDocumentSchema, refFanOut, REF_FANOUT, inferWithin } from './schema.js';
@@ -707,7 +708,6 @@ async function convertIn(data, t) {
 const UNIQUE_MS = 100000; // (uniqueItems: 100,000 distinct strings took 52 s, and finished; under the page's 120 s request limit -- at 120 s that came first, "worker timeout")
 const VALIDATE_MS = 30000, SMALL_DOC = 20 * 1048576; // (up to it apart, so a new load stops it -- in place, a 5.5 MB uniqueItems held a paste 4 minutes; the copy costs, the worker is kept)
 const FAN_MB_IN_PLACE = 500;
-let vTries = 0;
 let vWorker = null; // (kept between validations: a new one and its validator loaded each time cost 60 ms)
 let fetchGen = 0, fetchWhy = null;
 let abortGen = 0; // (a validation asked before a new load: not run on the document gone)
@@ -739,17 +739,14 @@ function validateApart(schemaText, doc) {
   validatedApart = true;
   if (validating) validating('validation stopped — a newer one asked'); // (not held by the queue now: two at once shared its worker)
   return new Promise((resolve, reject) => {
-    const at = new URL('./validate-worker.js', import.meta.url); if (vTries) at.search = '?r=' + vTries; // (after one that never answered, at a new address: the browser holds the same one behind it)
-    const w = vWorker || (vWorker = new Worker(at, { type: 'module' }));
-    let t = null;
-    const hello = w.here ? null : setTimeout(() => { vTries++; end(reject, new Error('the schema validator could not be loaded (no answer in 20 s) — try again')); }, 20000); // (it hung for the page's 2 minutes, "worker timeout on validate")
+    let w = vWorker, t = null, unwait = () => {};
     // (ended -- a timeout, a new load, a failure -- it is let go; done, kept)
-    const end = (f, v, keep) => { clearTimeout(t); clearTimeout(hello); if (!keep) { w.terminate(); if (vWorker === w) vWorker = null; } w.onmessage = w.onerror = null; validating = null; f(v); };
+    const end = (f, v, keep) => { clearTimeout(t); unwait(); if (w) { if (!keep) { w.terminate(); if (vWorker === w) vWorker = null; } w.onmessage = w.onerror = null; } validating = null; f(v); };
+    const noStart = (m) => new Error('the schema validator could not be started — offline? try again once online' + (m ? ` (${m})` : ''));
     validating = (why) => end(reject, new Error(why || 'validation stopped — another document'));
     if (notifyStop) self.postMessage({ validateStoppable: true }); // (the page's Stop: only for one run apart -- in place this worker reads no message till it is done, and Stop did nothing for 51 s; said only to a page that asked: one answer a request, to any other)
+    const run = () => {
     w.onmessage = (e) => {
-      w.here = true; clearTimeout(hello);
-      if (e.data && e.data.hello) return;
       // (the clock from when it is ready: the validator's own load, slow on a
       // slow link, is no pattern's cost)
       // (each cause its own limit and words: a uniqueItems stopped was blamed on a pattern it had not)
@@ -763,7 +760,7 @@ function validateApart(schemaText, doc) {
       }
       if (e.data && e.data.error) end(reject, new Error(e.data.error), true); else end(resolve, e.data, true);
     };
-    w.onerror = (e) => { e.preventDefault(); end(reject, new Error('the schema validator could not be started — offline? try again once online' + (e.message ? ` (${e.message})` : ''))); };
+    w.onerror = (e) => { e.preventDefault(); end(reject, noStart(e.message)); };
     // (past some 500 deep as text: a 900-deep object reached the worker as null -- "Cannot read
     // properties of null", no verdict; JSON.parse there is not bounded so)
     let deep = compact ? (compact.depth || 0) > 500 : false;
@@ -771,6 +768,12 @@ function validateApart(schemaText, doc) {
     // (what JSON has no word for -- 1e400 as Infinity, NaN, -0 -- by a mark of its own: as null, a
     // 1e400 under "type": "number" was an error past 500 deep and valid above)
     if (deep) { const mark = '\u0000n' + Math.random().toString(36).slice(2) + ':'; w.postMessage({ schemaText, mark, docText: JSON.stringify(doc, (k, v) => (typeof v === 'number' && (!Number.isFinite(v) || Object.is(v, -0)) ? mark + (Object.is(v, -0) ? '-0' : String(v)) : v)) }); } else w.postMessage({ schemaText, doc });
+    };
+    if (w) run();
+    else unwait = lateWorker(new URL('./validate-worker.js', import.meta.url), 20000, (err, got) => {
+      if (err) { end(reject, err.message === 'no answer' ? new Error('the schema validator could not be loaded (no answer in 20 s) — try again') : noStart(err.message)); return; } // (it hung for the page's 2 minutes, "worker timeout on validate")
+      w = vWorker = got; run();
+    });
   });
 }
 // (numbers past a double's precision are compared as doubles by the

@@ -201,7 +201,19 @@ export async function createEditor(container, opts = {}) {
   // (readOnly only: editable false would take the focus from the editor, and
   // the typing after a Format would go elsewhere)
   const locked = [EditorState.readOnly.of(true)];
-  const lock = (on) => view.dispatch({ effects: lockC.reconfigure(on ? locked : []) });
+  const lock = (on) => { held = on ? [] : null; view.dispatch({ effects: lockC.reconfigure(on ? locked : []) }); };
+  // (what is typed, pasted or erased while it is locked -- a fifth of a second and more on a few MB -- put in once the
+  // text is: up to 36 keys after a Format were lost, unsaid)
+  let held = null;
+  const typeHeld = (ops) => {
+    for (const s of ops || []) {
+      const sel = view.state.selection.main;
+      if (s !== null) { view.dispatch(view.state.replaceSelection(s), { userEvent: 'input.type', scrollIntoView: true }); continue; }
+      if (sel.empty && !sel.from) continue;
+      const from = !sel.empty ? sel.from : sel.from - (/[\ud800-\udbff][\udc00-\udfff]$/.test(view.state.doc.sliceString(Math.max(0, sel.from - 2), sel.from)) ? 2 : 1);
+      view.dispatch({ changes: { from, to: sel.to }, userEvent: 'delete.backward', scrollIntoView: true });
+    }
+  };
   // (made once for the page: each editor made its own -- a theme and a highlight
   // style each a new set of CSS classes, never removed: 56 rules each Edit on)
   look ??= [
@@ -298,6 +310,13 @@ export async function createEditor(container, opts = {}) {
   // (disconnected on destroy: it held each old view -- 20 New cycles of a 2 MB document kept 45 MB)
   let resizeObs = null;
   if (typeof ResizeObserver === 'function') { let lastH = 0; resizeObs = new ResizeObserver(() => { const h = container.clientHeight; if (h < lastH && view.hasFocus) { const c = view.coordsAtPos(view.state.selection.main.head), top = view.scrollDOM.getBoundingClientRect().top; if (c && c.bottom > top && c.top < top + lastH) view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: 'nearest' }) }); } lastH = h; }); resizeObs.observe(container); }
+  view.dom.addEventListener('beforeinput', (e) => {
+    if (!held || !view.contentDOM.contains(e.target)) return;
+    const s = e.inputType === 'insertText' ? e.data : /^insert(?:Paragraph|LineBreak)$/.test(e.inputType) ? '\n' : e.inputType === 'deleteContentBackward' ? null : undefined;
+    if (s === undefined) { if (opts.onBusy) opts.onBusy(true); return; } // (one it cannot keep: said)
+    e.preventDefault(); e.stopPropagation(); held.push(s);
+  }, true);
+  view.dom.addEventListener('paste', (e) => { const s = held && view.contentDOM.contains(e.target) && e.clipboardData ? e.clipboardData.getData('text/plain') : ''; if (s) { e.preventDefault(); e.stopPropagation(); held.push(s.replace(/\r\n?/g, '\n')); } }, true);
   view.contentDOM.addEventListener('compositionend', () => { if (composeWaiting) { composeWaiting = false; setTimeout(() => { if (opts.onChange) opts.onChange(); }, 0); } });
   // a whole-text step kept out of the history (BIG_STEP): a fresh state, the
   // text before it in the one slot (and Undo's in a redo slot), with what a
@@ -403,7 +422,7 @@ export async function createEditor(container, opts = {}) {
   // (the text did not go in: filling stays on -- the page's own copy is the document, Download gives it whole -- and
   // what the view holds takes no typing, which would be lost; the next setText that goes in clears both)
   let bad = false;
-  const broke = () => { bad = true; try { lock(true); } catch { /* (it holds nothing to lock) */ } };
+  const broke = () => { bad = true; try { lock(true); } catch { /* (it holds nothing to lock) */ } held = null; }; // (typing refused, not kept for later)
   return {
     isEditor: true,
     // A loaded document starts a new editor state: nothing to undo, and the
@@ -430,7 +449,7 @@ export async function createEditor(container, opts = {}) {
       }
       // (a throw while it is split -- out of memory: filling stays on, so the page reads its own whole
       // text, not the part shown -- set off, Download saved the first 64 KB; the page says it)
-      const doc = head ? await restOf(head, text, cut + 1, () => my === gen) : await toText(text, () => my === gen);
+      let doc; try { doc = head ? await restOf(head, text, cut + 1, () => my === gen) : await toText(text, () => my === gen); } catch (err) { if (my === gen) broke(); throw err; }
       if (my !== gen) return false;
       mark('jp:edit-fill-split');
       try {
@@ -443,10 +462,12 @@ export async function createEditor(container, opts = {}) {
         }
         else { bigUndo = []; bigRedo = []; redoN = 0; redoFloor = 0; view.setState(EditorState.create({ doc, extensions: extensions() })); }
       } catch (err) { broke(); throw err; }
+      const ops = undoable ? held : null;
       bad = false; suppress = false; filling = false; pending = null; if (undoable) lock(false);
       mark('jp:edit-fill-view');
       if (wantDiags) { applyDiags(wantDiags); wantDiags = null; }
       if (wantSel) { applySel(wantSel); wantSel = null; }
+      typeHeld(ops);
       return true;
     },
     // [from, to) of the text replaced by insert, as one step Undo takes back
@@ -456,15 +477,17 @@ export async function createEditor(container, opts = {}) {
     async replaceRange(from, to, insert) {
       const my = ++gen;
       suppress = true; filling = true; pending = null; lock(true);
-      const doc = await toText(insert, () => my === gen);
+      let doc; try { doc = await toText(insert, () => my === gen); } catch (err) { if (my === gen) broke(); throw err; }
       if (my !== gen) return false;
       // its own Undo step: a change with no user event joins the typing before it
       try { if (to - from === doc.length && view.state.doc.sliceString(from, to) === doc.toString()) { /* (the same text: no step) */ } else { const st = view.state, selection = caretAfter(from, to, insert); if (st.doc.length > BIG_STEP || doc.length > BIG_STEP) bigStep(st.doc.replace(from, to, doc), selection); else formatStep({ from, to, insert: doc }, selection); } }
       catch (err) { broke(); throw err; }
+      const ops = held;
       suppress = false; filling = false; pending = null; lock(false);
       mark('jp:edit-fill-view');
       if (wantDiags) { applyDiags(wantDiags); wantDiags = null; }
       if (wantSel) { applySel(wantSel); wantSel = null; }
+      typeHeld(ops);
       return true;
     },
     getText() { return view.state.doc.toString(); },
