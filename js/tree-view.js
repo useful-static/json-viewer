@@ -415,6 +415,8 @@ export function createTree(container, opts = {}) {
     async select(parts, { quiet = false, stay = false } = {}) {
       const moves0 = moves, doc = docs;
       const loc = await query.locate(parts);
+      // (an empty document: no root yet, its top selected all the same -- typed into, its first row stood unmarked under the bar's $)
+      if (!loc && !parts.length && doc === docs && moves === moves0) { selectedPath = partsKey(parts); selAt = { parentPath: null, index: 0, parts }; }
       if (!loc || doc !== docs) return null; // (another document since, or New: the last one's node was marked in the new tree, or drawn behind the start page)
       // (the user moved while it was looked for -- End pressed as a 10M-item
       // array showed, the load's selection of the top came after and undid it:

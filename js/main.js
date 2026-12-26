@@ -620,7 +620,15 @@ function selectNode(parts, desc) {
   // the root is the whole text: selected, it is a caret at its start, never
   // all of it (in the editor that was a whole-document selection after every
   // load, which the next keystroke replaced), and no highlight in the view
-  if (desc && parts.length) { if (code.selectAndScroll) code.selectAndScroll(desc.start, desc.end, !tap); else { code.selectRange(desc.start, desc.end); code.scrollToOffset(desc.start); } }
+  const mark = (d) => { if (code.selectAndScroll) code.selectAndScroll(d.start, d.end, !tap); else { code.selectRange(d.start, d.end); code.scrollToOffset(d.start); } };
+  // (edits not read yet: desc is a place in the text before them -- a row clicked within 300 ms of an Undo selected other
+  // text, for the next key to replace. They are sent now, and the node marked where it is then, unless a key or a choice came since)
+  if (desc && parts.length && code.isEditor && (code.hasChanges() || flushing)) {
+    const gen = loadGen, p0 = picks, m0 = caretMoves, e0 = searchEdit;
+    flushEdits().then(() => followP).then(() => query.locate(state.selectedParts)).then((loc) => {
+      if (loc && gen === loadGen && p0 === picks && m0 === caretMoves && e0 === searchEdit && code.isEditor && !code.isFilling() && !code.hasChanges()) { state.selectedDesc = loc.desc; mark(loc.desc); }
+    }).catch(() => {});
+  } else if (desc && parts.length) mark(desc);
   else if (desc) { if (code.clearSelection) code.clearSelection(); else code.selectRange(desc.start, desc.start); }
   // (past the part of a long line shown: said where -- line 1 was marked, the node 19 MB along it, unsaid)
   // (once a line, not at each key: ten arrow moves were ten messages, each read out)
@@ -1157,7 +1165,8 @@ function toldFrom(f, enc = '') {
 function caretNode(h, renamed = false) {
   const np = h && h.hit ? h.hit.parts : [];
   if (!renamed && partsKey(np) === partsKey(state.selectedParts || [])) return;
-  state.selectedParts = np; state.selectedPath = formatPath(np); state.selectedDesc = h && h.hit ? h.hit.desc || null : null;
+  // (no node there -- past the text's end: the root, its place with it -- without, Ctrl+C in the tree did nothing, unsaid)
+  state.selectedParts = np; state.selectedPath = formatPath(np); state.selectedDesc = (h && h.hit ? h.hit.desc : state.rootDesc) || null;
   showPath(np);
   // (the tree too, quietly -- the caret stays: the bar said $.bb, the tree had none selected and its keyboard row elsewhere)
   tree.select(np, { quiet: true }).catch(() => {});

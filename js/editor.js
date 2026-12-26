@@ -324,6 +324,7 @@ export async function createEditor(container, opts = {}) {
   // kept) and the scroll, highlighting re-checked, the focus, an open find box
   // and its query (it closed, the focus on the page: typing went nowhere)
   const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '');
+  let placing = null; // (a swapped text's scroll, not yet put on measured heights)
   function fresh(doc, keep, caret = null) {
     const st = view.state, head = st.selection.main.head;
     // (the caret's line kept where it was on the screen: the old scrollTop put
@@ -352,7 +353,7 @@ export async function createEditor(container, opts = {}) {
     } else { view.setState(EditorState.create({ doc, selection: sel, extensions: extensions() })); redoN = 0; redoFloor = 0; }
     const off = keep ? keep.offset : offset;
     const place = () => { view.scrollDOM.scrollTop = Math.max(0, view.lineBlockAt(sel.head).top - off); };
-    place(); requestAnimationFrame(place); // (again once measured: the first is on estimated heights)
+    place(); placing = place; requestAnimationFrame(() => { if (placing === place) placing = null; place(); }); // (again once measured: the first is on estimated heights)
     if (fields) {
       view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', keyCode: 70, ctrlKey: !IS_MAC, metaKey: IS_MAC, bubbles: true, cancelable: true }));
       const np = view.dom.querySelector('.cm-search');
@@ -550,7 +551,8 @@ export async function createEditor(container, opts = {}) {
       if (pos == null) return false;
       view.dispatch({ selection: { anchor: pos } }); return true;
     },
-    topOffset() { try { return view.lineBlockAtHeight(Math.max(0, view.scrollDOM.scrollTop)).from; } catch { return 0; } },
+    // (measured first: read in the task of a swap -- Done with keys held -- the scroll was cut at the old height, 7,000 records up)
+    topOffset() { try { view.lineBlockAtHeight(0); if (placing) { placing(); placing = null; } return view.lineBlockAtHeight(Math.max(0, view.scrollDOM.scrollTop)).from; } catch { return 0; } },
     scrollToOffset(off) { if (!filling) view.dispatch({ effects: EditorView.scrollIntoView(clamp(off), { y: 'center' }) }); },
     scrollTopTo(off) { if (!filling) view.dispatch({ effects: EditorView.scrollIntoView(clamp(off), { y: 'start', yMargin: 0 }) }); }, // (a line at the top, as it was) (no margin: 5 px of the line above showed, taken for the top line at Done -- the view went up a line each round)
     cursorOffset() { return view.state.selection.main.head; },
