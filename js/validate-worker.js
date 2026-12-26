@@ -91,7 +91,8 @@ function valueAt(doc, ptr) {
 }
 // (a value said: a string's hidden characters escaped as a key's are; long ones cut)
 function shownValue(v) {
-  let s; try { s = typeof v === 'string' ? shownName(v) : JSON.stringify(v); } catch { s = String(v); }
+  // (a number JSON has no word for -- 1e400 read as Infinity: "it is null", as JSON.stringify writes it)
+  let s; try { s = typeof v === 'string' ? shownName(v) : typeof v === 'number' && !Number.isFinite(v) ? `${v} (a number past a double's range)` : JSON.stringify(v); } catch { s = String(v); }
   if (s === undefined) s = String(v);
   if (s.length <= 80) return s;
   let c = (s.charCodeAt(78) & 0xfc00) === 0xd800 ? 78 : 79; // (not between a pair's halves: a lone \ud83d)
