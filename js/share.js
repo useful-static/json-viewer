@@ -265,7 +265,10 @@ const AUTH_CAMEL = /[a-z0-9]Auth(?:$|[A-Z_.-])|^auth(?:Header|Secret)$/; // (bas
 const NOT_SECRET_KEY = /tokeni[sz]|tokens?[_-]?(?:count|type|limit|usage|ids?)|max[_-]?(?:new[_-]?)?tokens|^(?:is|has|needs?|requires?|use|skip|no|with|enable|disable)[_-]?auth/i;
 // (a page's token in any case -- nextpagetoken, NextPageToken -- not homepage_token's; and the cursors named for paging)
 const PAGE_TOKEN = /(?:^|[_.-]|next|prev(?:ious)?|last|first|cur(?:rent)?)page[_-]?token|^(?:next|prev(?:ious)?|continuation|pagination|cursor)[_-]?token$/i; // (a page's token, not homepage_token's)
-const secretKey = (k) => STRONG_KEY.test(k) || ((TOKEN_KEY.test(k) || AUTH_CAMEL.test(k)) && !NOT_SECRET_KEY.test(k) && !PAGE_TOKEN.test(k));
+// (a key that names a secret, not one that holds it: secretName, credentialId, secret_version, passwordPolicy -- a
+// Kubernetes secretName was warned of)
+const NAMES_SECRET = /(?:name|ref|id|version|url|uri|policy|path|file|arn|type|label|length|ttl|hint|field|prompt)$/i;
+const secretKey = (k) => !NAMES_SECRET.test(k.replace(/[_.-]+$/, '')) && STRONG_KEY.test(k) || ((TOKEN_KEY.test(k) || AUTH_CAMEL.test(k)) && !NOT_SECRET_KEY.test(k) && !PAGE_TOKEN.test(k));
 // (a JWT: found at ".eyJ", where its payload starts, then checked out from there -- "\beyJ" left
 // "xeyJ…", "%3DeyJ…", a "\neyJ…" in a JSON string unsaid; a pattern from every "eyJ" took 10 s on
 // 10 MB of them. Header and payload each read as the start of a JSON object -- {"key": --
@@ -292,12 +295,15 @@ export function secretHints(t, max = 4) {
   if (hasJwt(t)) add('a JWT');
   if (/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/.test(t)) add('an AWS access key');
   if (/-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/.test(t)) add('a private key');
-  if (/:\/\/[^/\s:@"'\\]{1,256}:[^/\s@"'\\]{1,256}@/.test(t)) add('a password in a URL');
-  const re = /"([A-Za-z0-9_.-]{1,64})"[ \t]*:[ \t]*"([^"\\\s]{16,512})"|^[ \t]*(?:-[ \t]+)?([A-Za-z0-9_.-]{1,64})[ \t]*:[ \t]+["']?([^"'\s]{16,512})/gm;
+  // (\/ too: PHP's json_encode writes a URL's slashes so)
+  if (/:\\?\/\\?\/[^/\s:@"'\\]{1,256}:[^/\s@"'\\]{1,256}@/.test(t)) add('a password in a URL');
+  // (a value with its JSON escapes -- "Xk29dk3kd93kd\/k3k" was passed over; 8 characters where the key is a password's or a
+  // secret's, as people's passwords are -- "S3cret!pw9" was; 16 where it is a token's or auth's)
+  const re = /"([A-Za-z0-9_.-]{1,64})"[ \t]*:[ \t]*"((?:[^"\\\s]|\\[^\s]){8,512})"|^[ \t]*(?:-[ \t]+)?([A-Za-z0-9_.-]{1,64})[ \t]*:[ \t]+["']?([^"'\s]{8,512})/gm;
   for (const m of t.matchAll(re)) {
     if (found.length >= max) break;
     const key = m[1] || m[3], v = m[2] || m[4];
-    if (secretKey(key) && /[A-Za-z]/.test(v) && /\d/.test(v) && !v.includes('://')) add(JSON.stringify(key.length > 40 ? key.slice(0, 40) + '…' : key));
+    if (secretKey(key) && v.length >= (STRONG_KEY.test(key) ? 8 : 16) && /[A-Za-z]/.test(v) && /\d/.test(v) && !/:\\?\/\\?\//.test(v)) add(JSON.stringify(key.length > 40 ? key.slice(0, 40) + '…' : key));
   }
   return found;
 }

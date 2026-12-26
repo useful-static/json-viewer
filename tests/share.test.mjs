@@ -148,3 +148,9 @@ test('secretHints: shapes and token-like values named; names alone, labels and s
   for (const k of ['authDomain', 'prevPageToken', 'nextpagetoken', 'nextToken', 'page_token', 'tokenizer_config', 'isAuth', 'max_tokens', 'max_new_tokens', 'token_ids']) assert.deepEqual(secretHints(JSON.stringify({ [k]: 'Zx9kQ2mP8vL4nR7tAb' })), [], k);
   const t0 = Date.now(); secretHints('a: |\n  ' + '-'.repeat(200000) + 'x\n'); secretHints(('eyJ'.repeat(341) + '.eyJhIjoxfQ').repeat(2000)); assert.ok(Date.now() - t0 < 1000);
   });
+
+test('secretHints: a short password, escaped slashes, a key that names a secret', () => {
+  const said = (s) => secretHints(s).length > 0;
+  for (const s of ['{"password":"S3cret!pw9"}', '{"db":"postgres:\\/\\/user:hunter2abc@127.0.0.1\\/db"}', '{"password":"Xk29dk3kd93kd\\/k3k"}', '  password: hunter2x', '{"client_secret":"a1b2c3d4e5"}']) assert.equal(said(s), true, s);
+  for (const s of ['secretName: app-db-credentials-v2', '{"secretVersion":"v2-abcdef0123456789"}', '{"credentialId":"abc123def456ghi789"}', '{"password":"Password"}', '{"token":"abc12345"}', '{"passwordPolicy":"min8chars1"}']) assert.equal(said(s), false, s);
+});
