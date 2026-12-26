@@ -60,6 +60,7 @@ function discoverColumns(items) {
   }
   if (!objectItems) return ['value'];
   if (scalars && !seen.has('value')) cols.push('value');
+  else if (scalars) sharedCount.n += scalars; // (the objects have a "value" of their own: the items no object in it too -- 5 and {"value":5} one cell each, alike, unsaid)
   return cols;
 }
 
@@ -106,7 +107,7 @@ const FORMULA = /^[=+\-@\t\r]/;
 // (counted: the export says how many -- they came back with the ', unsaid)
 // (and, said as it is saved -- each read back otherwise, unsaid: a string that is JSON text, read back as
 // that value; an object row missing a column's key, its empty cell read back as null)
-export const defusedCount = { n: 0 }, dupCount = { n: 0 }, jsonTextCount = { n: 0 }, missingCount = { n: 0 };
+export const defusedCount = { n: 0 }, dupCount = { n: 0 }, jsonTextCount = { n: 0 }, missingCount = { n: 0 }, sharedCount = { n: 0 };
 const defused = (s) => (FORMULA.test(s) ? (defusedCount.n++, "'" + s) : s);
 
 function nestedJSON(n) {

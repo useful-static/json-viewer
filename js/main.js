@@ -2412,6 +2412,7 @@ async function doCSV() {
   const csvNote = state.hasError ? `${defusedNote || `saved as ${csvName}`} (a value JSON cannot hold — .inf, .nan, an alias to no anchor — is an empty cell, a repeated key its last value)` : dupNote || defusedNote; // ("null" said; the cell is empty)
   // (what reads back otherwise, opened again: said with the rest)
   const back = [];
+  if (r.shared) back.push(`${r.shared.toLocaleString('en-US')} item${r.shared === 1 ? '' : 's'} that ${r.shared === 1 ? 'is' : 'are'} no object written in the "value" column the objects have of their own — read back, ${r.shared === 1 ? 'it is' : 'they are'} objects with that key`);
   if (r.missing) back.push(`${r.missing.toLocaleString('en-US')} empty cell${r.missing === 1 ? '' : 's'} where a row has no such key, read back as null`);
   if (r.jsonText) back.push(`${r.jsonText.toLocaleString('en-US')} string${r.jsonText === 1 ? '' : 's'} holding JSON text, read back as that value`);
   const csvNote2 = back.length ? `${csvNote || `saved as ${csvName}`} — opened again: ${back.join('; ')}` : csvNote;

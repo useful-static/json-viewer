@@ -195,3 +195,12 @@ test('the graph: the selected node past the cap has its first members drawn, on 
   assert.deepEqual(kids(g), ['a', 'b', 'c']);
   assert.deepEqual(graphModelC(parseCompact(src), [], 200, sel), g);
 });
+
+test('table cells: a string with a space at either end quoted, as a header is; csvC counts the shared "value" column', async () => {
+  const { sharedCount } = await import('../js/csv.js');
+  const t = '[{"s":"a"},{"s":"a "},{"s":"a\u00a0"},{"s":" "},{"s":"x y"}]', c = parseCompact(t);
+  const want = [['a'], ['"a "'], ['"a\u00a0"'], ['" "'], ['x y']];
+  assert.deepEqual(tableWindow(parse(t).root, [], 0, 10).rows, want); assert.deepEqual(tableWindowC(c, [], 0, 10).rows, want);
+  const s = '[{"value":5},5,{"value":"5"},"5"]', cs = parseCompact(s);
+  sharedCount.n = 0; csvC(cs, resolveC(cs, [])); assert.equal(sharedCount.n, 2);
+});

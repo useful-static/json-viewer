@@ -17,9 +17,10 @@ export function modKey(e) {
 // layout is key "а" at KeyF: none of the page's shortcuts answered it
 export function keyLetter(e) {
   const k = e.key || '';
-  // (only for a letter of another script: a punctuation key keeps its own -- Dvorak's ";" sits at KeyZ, AZERTY's "," at
-  // KeyM: Ctrl+; undid, Ctrl+Shift+? minified)
-  if (/^[a-z]$/i.test(k) || !/^\p{L}$/u.test(k)) return k.toLowerCase();
+  // (its own key when it is a Latin letter or ASCII punctuation -- Dvorak's ";" sits at KeyZ, AZERTY's "," at KeyM: Ctrl+;
+  // undid, Ctrl+Shift+? minified; any other -- a letter of another script, a vowel sign (Hindi's at KeyS), "Process"
+  // while an IME composes -- by its place)
+  if (/^[\x21-\x7e]$/.test(k)) return k.toLowerCase();
   const m = /^Key([A-Z])$/.exec(e.code || '');
   return m ? m[1].toLowerCase() : k.toLowerCase();
 }

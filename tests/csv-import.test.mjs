@@ -166,3 +166,15 @@ test('csvToJson: a numbers-only header and short rows are reported', () => {
   assert.equal(b.numHeader, false); assert.equal(b.shortRows, 1);
   assert.equal(csvToJson('"1",2\n3,4\n', ',').numHeader, false); /* (quoted: a name) */
 });
+
+test('looksLikeCsvLoosely: a log line with a time before any delimiter, or a syslog tag, is no table', () => {
+  const rg = (h) => h + '\n1,2\n3,4,5';
+  for (const h of ['12:00:00 INFO start, a', '12-25 12:00:00.123  1234 1234 I tag: a, b', '12:00:00.123 [main] INFO x, y', 'host sshd[1234]: Accepted, key',
+    'web_1  | 12:00:00 start, a', '2026/12/25 12:00:00 start, a', 'dec 25 12:00:00 host a, b']) assert.equal(looksLikeCsvLoosely(rg(h)), false, h);
+  for (const h of ['case,status,owner', 'case id,status', 'Shift A, 09:00:00, 17:00:00', 'Data[0],Data[1],x', 'temp[C],time[s],x']) assert.equal(looksLikeCsvLoosely(rg(h)), true, h);
+});
+test('toCSV: items no object written in the objects\' own "value" column are counted', async () => {
+  const { sharedCount } = await import('../js/csv.js');
+  sharedCount.n = 0; assert.equal(toCSV(parse('[{"value":5},5,{"value":"5"},"5"]').root), 'value\n5\n5\n"5"\n"5"\n'); assert.equal(sharedCount.n, 2);
+  sharedCount.n = 0; toCSV(parse('[{"a":1},5]').root); assert.equal(sharedCount.n, 0);
+});

@@ -269,7 +269,9 @@ export function looksLikeCsvLoosely(text) {
   // (nor code, a list or a log's line: "if (a, b):", "- one, two", "1. First, second", "Jan 01 12:00:00 host …", "127.0.0.1 - - […")
   // (a keyword then a space or ( -- "case,status" is a header; a syslog line's month, day and time, not a time anywhere --
   // "Shift A, 09:00:00" is a header too)
-  if (/^\s*(?:(?:if|for|while|elif|else|switch|return|def|case)[ (]|[-*+]\s|\d+[.)]\s)/.test(head) || /^[A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d /.test(head) || /^\d{1,3}(?:\.\d{1,3}){3}\s/.test(head)) return false;
+  // (a time before any delimiter, then a space -- a log line's: "12:00:00 INFO start, a", "dec 25 12:00:00 host",
+  // "12-25 12:00:00.123  1234" -- not one after a delimiter, "Shift A, 09:00:00"; a syslog tag, "sshd[42]:")
+  if (/^\s*(?:(?:if|for|while|elif|switch|def)\b[^,;\t]*[:{]\s*$|(?:if|for|while|switch|return)\s*\(|[-*+]\s|\d+[.)]\s)/.test(head) || /^[^,;\t]*?\d\d:\d\d:\d\d(?:[.,]\d+)?\s/.test(head) || /\w\[\d+\]:/.test(head) || /^\d{1,3}(?:\.\d{1,3}){3}\s/.test(head)) return false;
   const delim = sniffDelimiter(s, false);
   let rows; try { rows = readRows(s, delim, 20); } catch { return /^[^\n,;\t]*[,;\t]/.test(s); } // (a quote never closed, after a header with a delimiter)
   if (rows.length < 2 || rows[0].length < 2) return false;

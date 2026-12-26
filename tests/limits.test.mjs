@@ -79,3 +79,13 @@ test('usesEnv: the builtins, not a field, a key, a string or a comment', async (
     assert.equal(usesEnv(f), false, f);
 });
 
+test('repairNote badNums: each rewrite of a number counted where it is, not hidden by the same spelling elsewhere', () => {
+  const n = (t) => repairNote(t, jsonrepair(t)).badNums;
+  for (const [t, want] of [
+    ['{"id": "007", "n": 007}', 1], ['{"n": 007, "id": "007"}', 1], ['{"zip": 01234} /* "01234" */', 1], ['{"ver": "5.0", "n": 5.}', 1],
+    ['{"v": "2e0", "w": 2e}', 1], ['{"note": "use -0 here", "a": -}', 1], ['["000123","000124",01,]', 1], ['build v1.0, 2.0 ok\n[2.,]', 1],
+    ['[0x1F, 2,]', 0], ['[-0x1F, 2,]', 0], ['{"a": 0X1f,}', 0], // (hex: its own note)
+    ['{"zip": "01234', 0], ['["5', 0], ['{"a": \'7', 0], ['{"a": "5\n}', 0], // (a string cut short was always text)
+    ['{"a": 1.0, "b": -0, "c": 2e0,}', 0], ['{"007": 007}', 1],
+  ]) assert.equal(n(t), want, t);
+});

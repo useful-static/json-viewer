@@ -88,25 +88,42 @@ export function cutText(s, n) {
 // scan of the original alone was wrong both ways: a line break that ended a
 // string to the repairer, “say NaN” in curly quotes.)
 const CLOSE = { 34: 34, 39: 39, 96: 96, 0x201c: 0x201d, 0x2018: 0x2019 };
-// (a number JSON has not -- 01234, a lone -, 2e, 1. -- the repairer writes as it reads it: "01234" a string, -0, 2e0, 1.0;
-// "repaired" alone hid a zip code become text and a value made up. Read from what it wrote, valid JSON: a string value of
-// a number's shape that the text never quoted, or a number the text never had. Rules on the text's own context -- after a
-// word, a comment, a ( -- missed one each round)
-const NUMBERISH = /^(?:[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d*)?|--\d[\d.]*)$/;
-function changedNumbers(before, after) {
-  const had = new Set(), quoted = new Set();
-  for (const m of before.matchAll(/[-+.\d][-+.\deE]*|0[xX][\da-fA-F]+/g)) {
-    const k = m[0];
-    if (/^0[xX]/.test(k)) { try { const v = BigInt(k); had.add(v.toString()); had.add('-' + v.toString()); } catch { /* not one */ } continue; } // (hex, said on its own)
-    had.add(k); if (k[0] === '+') had.add(k.slice(1)); if (k[0] === '.') had.add('0' + k); if (k.startsWith('-.')) had.add('-0' + k.slice(1));
+// (a number JSON has not, as the repairer writes it -- its two rewrites (vendor/jsonrepair.mjs): a number cut short, "-",
+// "1.", "2e", "1e+", gets a 0 put after it; one with a leading 0 is quoted, "01234"; and one that is no number to it, -.5,
+// 1.e5, --1, becomes text. Counted from what it wrote, per spelling, against the text's own: numbers ending in such a 0
+// and string values of a number's shape, less the same spelled in the text -- a bare word there, a quoted literal there
+// (its strings and comments lexed out, keys not counted either side). A set of every spelling in the text hid a change
+// whenever the spelling was anywhere else -- {"id": "007", "n": 007} -- and held every number of a 95 MB text)
+const JSON_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+const NUMBERISH = /^(?:[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d*)?|--\d[\d.]*)$/, ZERO_PUT = /^-0$|\.0$|[eE][+-]?0$/;
+const WORD = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 45 || c === 43 || c === 46; // ([-+.\w])
+const OPEN_Q = { '"': '"', "'": "'", '`': '`', '\u201c': '\u201d', '\u2018': '\u2019' };
+// (the candidates of a text in order: its numbers ending in such a 0, and its string values of a number's shape that the
+// repairer could have made -- a leading 0, or no JSON number -- "1.5" it never quotes; keys not; strings and comments lexed)
+function* numberCandidates(t) {
+  const isKey = (k) => { while (k < t.length && (t[k] === ' ' || t[k] === '\t' || t[k] === '\r' || t[k] === '\n')) k++; return t[k] === ':'; };
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i], q = OPEN_Q[c];
+    if (q) { // (a string to its close, or -- cut short -- to its line's end: "01234 at the end was always text)
+      let j = i + 1; while (j < t.length && t[j] !== q && t[j] !== '\n') j += t[j] === '\\' ? 2 : 1;
+      const e = Math.min(j, t.length);
+      if (e - i - 1 <= 40) { const v = t.slice(i + 1, e); if (NUMBERISH.test(v) && (/^[-+]?0\d/.test(v) || !JSON_NUMBER.test(v)) && !isKey(j + 1)) yield 'q' + v; }
+      i = t[j] === q ? j : j - 1; continue;
+    }
+    if (c === '/' && t[i + 1] === '/') { const e = t.indexOf('\n', i); i = e < 0 ? t.length : e; continue; }
+    if (c === '/' && t[i + 1] === '*') { const e = t.indexOf('*/', i + 2); i = e < 0 ? t.length : e + 1; continue; }
+    if (WORD(t.charCodeAt(i))) { let j = i + 1; while (j < t.length && WORD(t.charCodeAt(j))) j++; if (t.charCodeAt(j - 1) === 48 && j - i <= 40) { const w = t.slice(i, j); if (ZERO_PUT.test(w) && /^[-+]?[\d.]/.test(w)) yield 'b' + w; } i = j - 1; }
   }
-  for (const m of before.matchAll(/(["'`\u201c\u2018])([-+.\deE]{1,40})(?:["'`\u201d\u2019])/g)) quoted.add(m[2]);
-  let n = 0;
-  for (let i = 0; i < after.length; i++) {
-    const c = after.charCodeAt(i);
-    if (c === 34) { let j = i + 1; while (j < after.length && after.charCodeAt(j) !== 34) j += after.charCodeAt(j) === 92 ? 2 : 1;
-      const v = after.slice(i + 1, j); i = j; if (v.length <= 40 && NUMBERISH.test(v) && !quoted.has(v)) { let k = j + 1; while (k < after.length && /\s/.test(after[k])) k++; if (after[k] !== ':') n++; } continue; } // (a key is no value: {01: 1})
-    if (c === 45 || c === 46 || (c >= 48 && c <= 57)) { let j = i + 1; while (j < after.length && /[-+.\deE]/.test(after[j])) j++; if (!had.has(after.slice(i, j))) n++; i = j - 1; } // (.5 whole: its 5 alone was no number of the text's)
+}
+// (the repairer keeps values in their order: the text's and its result's candidates walked together, one matched to one;
+// one of the result's with no match among the text's next 256 is a change. Counts per spelling over the whole text held
+// every zero-padded id of a 95 MB text, +517 MB)
+function changedNumbers(before, after) {
+  const B = numberCandidates(before), buf = []; let n = 0, done = false;
+  for (const x of numberCandidates(after)) {
+    while (!done && buf.length < 256) { const r = B.next(); if (r.done) done = true; else buf.push(r.value); }
+    const k = buf.indexOf(x);
+    if (k < 0) n++; else buf.splice(0, k + 1);
   }
   return n;
 }

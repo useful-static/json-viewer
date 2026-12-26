@@ -8,7 +8,7 @@
 import { OBJ, ARR, STR, NUM, TRUE, FALSE, NUL, ERR, lineCol, settle, startC, endC, keyStartC } from './json-compact.js';
 import { partsKey, placeIn } from './path.js';
 import { fuzzyScorer, topMatches, fold, isMark, matchPreview } from './fuzzy.js';
-import { csvCell, csvString, csvHeader, dupCount, missingCount } from './csv.js';
+import { csvCell, csvString, csvHeader, dupCount, missingCount, sharedCount } from './csv.js';
 import { yamlString, yamlNumber, LONG_KEY } from './yaml.js';
 import { setMember, numberOf, graphWalk, descOf } from './tree-query.js';
 import { pickHint, HINT_SCAN } from './hint.js';
@@ -142,6 +142,7 @@ export function csvC(c, id) {
     for (let k = c.first[items[i]]; k >= 0; k = c.next[k]) { const key = keyOf(c, k) ?? ''; if (own.has(key)) { if (!own.dup) { own.dup = true; dupCount.n++; } } else own.add(key); if (!col.has(key)) { col.set(key, cols.length); cols.push(key); } }
   }
   if (objectItems && scalars && !col.has('value')) { col.set('value', cols.length); cols.push('value'); } // (csv.js: items no object, among objects)
+  else if (objectItems && scalars) sharedCount.n += scalars; // (csv.js's: the objects' own "value" shared)
   const columns = objectItems ? cols : ['value'];
   const out = [columns.map(csvHeader).join(',')];
   const cell = new Array(columns.length), seen = new Int32Array(columns.length).fill(-1);
@@ -713,7 +714,8 @@ const HIDDEN = hiddenRe(); // (hidden.js: the one list)
 const cellString = (v) => {
   const long = v.length > 120, t = long ? cutText(v, 120) : v;
   // (quoted as it is: a string in quotes itself -- "\"\"" beside "" -- and its hidden characters by code point, a BOM alone was "")
-  if (LOOKS_TYPED.test(t.trim()) || LOOKS_TYPED.test(t.replace(HIDDEN, '').trim())) { /* (its breaks and tabs as the other cells and the headers show them: "\"\t\"" was an escape beside ⇥) */ const q = '"' + t.replace(/[\\"]/g, '\\$&').replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>') + '"'; return long ? q.slice(0, -1) + '…' : q; }
+  // (a space at either end quoted too, as the headers quote a key: "a", "a " and "a\u00a0" read as one)
+  if (/^\s|\s$/.test(t) || LOOKS_TYPED.test(t.trim()) || LOOKS_TYPED.test(t.replace(HIDDEN, '').trim())) { /* (its breaks and tabs as the other cells and the headers show them: "\"\t\"" was an escape beside ⇥) */ const q = '"' + t.replace(/[\\"]/g, '\\$&').replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>') + '"'; return long ? q.slice(0, -1) + '…' : q; }
   // (the code points counted in the cut: 120 NULs drew 961 characters)
   // (line breaks and tabs shown, as the tree shows them: "a\nb", "a\tb" and "a b" were one)
   const r = t.replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
