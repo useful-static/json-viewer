@@ -46,13 +46,20 @@ export function mapRepaired(old, next, at) {
   while (k < at) {
     const a = O(k), b = N(n);
     if (a === b || (isQ(a) && isQ(b)) || (lower(a) === lower(b) && k < old.length && n < next.length)) { k++; n++; continue; }
+    // a quote put in (before the comments: #fff, given quotes, is a value)
+    if (isQ(b) && same(N(n + 1), a)) { n++; continue; }
     // a comment, not kept
     if (a === 47 && O(k + 1) === 42) { const e = old.indexOf('*/', k + 2); k = e < 0 ? old.length : e + 2; continue; }
     if ((a === 47 && O(k + 1) === 47) || a === 35) { const e = old.indexOf('\n', k); k = e < 0 ? old.length : e; continue; }
     // one character put in, or taken out; a control character written as its escape
     if (b === 92 && a < 32) { k++; n += N(n + 1) === 117 ? 6 : 2; continue; }
-    if ((isQ(b) || b === 44 || b === 58 || b === 92 || b === 48) && same(N(n + 1), a)) { n++; continue; }
+    if ((b === 44 || b === 58 || b === 91 || b === 92 || b === 48) && same(N(n + 1), a)) { n++; continue; }
     if ((isQ(a) || a === 44 || a === 92 || a === 43) && same(O(k + 1), b)) { k++; continue; }
+    // white space put in, a bracket after it: [1][2] as [\n[1],\n[2]\n]
+    if (ws(b) && !ws(a)) { let q = n; while (ws(N(q))) q++; if (same(N(q), a) || (N(q) === 91 && same(N(q + 1), a))) { n = q; continue; } }
+    // a call around a value, taken off: callback(…), ObjectId(…)
+    if (isWord(a) && !(k > 0 && isWord(O(k - 1)))) { let e = k; while (isWord(O(e))) e++; if (O(e) === 40) { k = e + 1; continue; } }
+    if (a === 41) { k++; continue; }
     // one word for another (None, undefined: null): the caret as far into it
     if (isWord(a) && isWord(b) && (k > 0 && isWord(O(k - 1))) === (n > 0 && isWord(N(n - 1)))) {
       while (k < at && isWord(O(k))) { k++; if (isWord(N(n))) n++; }
@@ -68,6 +75,7 @@ export function mapRepaired(old, next, at) {
     }
     if (!hit) { if (n >= next.length || old.slice(k, at).trim() === '') break; return null; }
   }
+  if (at > 0 && O(at - 1) === 92 && O(at) !== 92 && N(n - 1) === 92 && N(n) === 92) n++; // (a backslash doubled: not between the two)
   return Math.min(n, next.length);
 }
 

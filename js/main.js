@@ -334,7 +334,7 @@ async function toggleEdit(ev) {
     $('code').replaceChildren();
     let ed;
     let edErr = null;
-    try { ed = await createEditor($('code'), { language: state.kind, onLoadError: (err) => { edErr = err; }, onChange: scheduleEdit, onCaret, onBusy: () => tell(editorBroke ? 'the editor could not take the text in — reload the page to edit again; Download and Copy still have all of it' : 'the text is still going in — Undo and Redo once it is in', 2500), onUndoPast: () => undoPast() || undoEnd(), onRedoPast: () => (doRedo(), true), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } finally { entering = false; }
+    try { ed = await createEditor($('code'), { language: state.kind, onLoadError: (err) => { edErr = err; }, onChange: scheduleEdit, onCaret: () => { caretMoves++; onCaret(); }, onBusy: () => tell(editorBroke ? 'the editor could not take the text in — reload the page to edit again; Download and Copy still have all of it' : 'the text is still going in — Undo and Redo once it is in', 2500), onUndoPast: () => undoPast() || undoEnd(), onRedoPast: () => (doRedo(), true), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } finally { entering = false; }
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); const keptEd = navigator.onLine === false && self.caches ? await caches.match(new URL('vendor/codemirror.mjs', location.href).href).catch(() => null) : null; /* (kept, and still failing: damaged -- "not kept" was untrue) */ tell(keptEd ? 'the editor\'s files kept for offline use did not run (damaged?) — online, a reload fetches them again; read-only here' : navigator.onLine === false ? 'the editor is not available offline — it was not kept from an online visit; read-only here' : edErr && /\(HTTP \d+|not a script/.test(edErr.message) ? `${edErr.message.replace(/ — try again$/, '')} — read-only here` : 'the editor could not be loaded — try Edit again'); editLoadFailed = true; return; } // (fetch-deps.sh: the developer's words, not a visitor's)
     editLoadFailed = false; mark('jp:edit-created');
     // (a YAML past the limit opened while the editor loaded -- not asked for
@@ -550,7 +550,16 @@ function showPath(parts) {
 // (the last n characters, a surrogate pair not split)
 function tail(s, n) { let i = s.length - n; if (i > 0 && s.charCodeAt(i) >= 0xdc00 && s.charCodeAt(i) < 0xe000) i++; return s.slice(Math.max(0, i)); }
 // (the node selected, still so after the editor's text was written again: its new place read, the caret left alone; gone, the caret's node)
-function keepNode(p) { tree.select(p, { quiet: true }).then((d) => { if (!d && p.length) onCaret(); else if (d && partsKey(p) === partsKey(state.selectedParts || [])) state.selectedDesc = d; }, () => {}); }
+// (whole: the editor's text going in, where a Repair changed a node picked whole -- a broken text's node is less than its value, plain's
+// its p: all of the new one selected, unless a key or a click came since)
+let caretMoves = 0;
+function keepNode(p, whole = null) {
+  const at = caretMoves, e0 = searchEdit;
+  Promise.all([tree.select(p, { quiet: true }), whole]).then(([d]) => {
+    if (!d && p.length) onCaret();
+    else if (d && partsKey(p) === partsKey(state.selectedParts || [])) { state.selectedDesc = d; if (whole && p.length && code.isEditor && at === caretMoves && e0 === searchEdit && !code.isFilling()) code.selectRange(d.start, d.end); }
+  }, () => {});
+}
 function selectNode(parts, desc) {
   state.selectedPath = formatPath(parts);
   state.selectedParts = parts; state.selectedDesc = desc;
@@ -671,7 +680,8 @@ function applyParsed(res, text, opts = {}) {
     // (the load's own note -- JSON Lines read, a share's, a Replace's -- kept, as on a fresh open; the editor's focus to the tree)
     yamlNoted = loadGen; const yamlRo = res.kind === 'yaml'; setTimeout(() => { if ($('tell').hidden) tell(yamlRo ? yamlSlowText() : roNote(), 8000); if (hadFocus) focusLoaded(); }, 0);
   }
-  if (!opts.fromEdit) { if (code.isEditor) { editorBroke = false; code.setText(text, { undoable: !!opts.undoable, caret: opts.caret }).catch(editorFailed); } else code.setSource(text, res.errors); }
+  let filled = null;
+  if (!opts.fromEdit) { if (code.isEditor) { editorBroke = false; filled = code.setText(text, { undoable: !!opts.undoable, caret: opts.caret }).catch(editorFailed); } else code.setSource(text, res.errors); }
   else if (!code.isEditor && state.text != null) code.setSource(state.text, res.errors, { keep: true }); // (after Done: its problems, the read-only view's -- its scroll kept)
   if (code.setDiagnostics) code.setDiagnostics(res.errors);
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
@@ -708,7 +718,7 @@ function applyParsed(res, text, opts = {}) {
     // read it: the first was selected, "$.a" one member here and the other there)
     const gen0 = loadGen;
     const want = !opts.parts && opts.path && sel.length ? heroParts(sel).then((s2) => ask('lastParts', { parts: s2 }).then((r) => (r && r.parts) || s2, () => s2)) : Promise.resolve(sel);
-    want.then((p) => { if (gen0 !== loadGen) return; if (opts.caret) { keepNode(p); return; } tree.select(p).then((d) => { if (!d && p.length) { tree.select([]); if (!opts.parts) tell(BAD_LINK_PATH); } }, () => {}); /* (a kept selection a Repair took away: $, not a link's message) */ });
+    want.then((p) => { if (gen0 !== loadGen) return; if (opts.caret) { keepNode(p, opts.whole ? filled : null); return; } tree.select(p).then((d) => { if (!d && p.length) { tree.select([]); if (!opts.parts) tell(BAD_LINK_PATH); } }, () => {}); /* (a kept selection a Repair took away: $, not a link's message) */ });
   }
   if (state.graphView) refreshGraph(opts.fromEdit || opts.caret ? null : []); else graph.clear(); // ([]: the last document's selection is not this one's; an edit's is) // (hidden: the last document's graph was shown on reopening, until this one's came)
   // (the search list is this document's: run again on a load or an edit --
@@ -2514,7 +2524,7 @@ async function doRepair() {
     return;
   }
   const whole = code.isEditor && rep.emptyAt == null && nodeWhole();
-  applyParsed(res, rep.text, { keepTree: true, undoable: true, caret: code.isEditor && 'repair', parts: state.selectedPath !== null && rep.emptyAt == null ? state.selectedParts : null }); // (the parse's reply has no text: the repairer's) (an empty element (,,) put the items before it in an array of their own: the same path, another value -- $ then) (the selection kept, as Format keeps it: it went to $)
+  applyParsed(res, rep.text, { keepTree: true, undoable: true, caret: code.isEditor && 'repair', whole, parts: state.selectedPath !== null && rep.emptyAt == null ? state.selectedParts : null }); // (the parse's reply has no text: the repairer's) (an empty element (,,) put the items before it in an array of their own: the same path, another value -- $ then) (the selection kept, as Format keeps it: it went to $)
   if (code.isEditor && !whole) onCaret(); // (the tree follows the caret, as after a Format: the node selected again moved the caret, or took the whole value for the next key to replace)
   if (!code.isEditor) typedDoc = true; // (read-only, the repaired text is nowhere else: leaving asks, as in the editor -- Ctrl+Z's reload clears it)
   // (the oldest kept, as Format's: a second Repair, the first one in part, made its Undo the half-repaired text)

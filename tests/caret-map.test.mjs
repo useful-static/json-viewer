@@ -31,6 +31,7 @@ test('mapRepaired: a caret keeps its place through what a Repair changes', () =>
     ['{a|b: 1}', '{"a|b": 1}'], ["{'a': 'x|y'}", '{"a": "x|y"}'], ['{"a": pla|in}', '{"a": "pla|in"}'], ['[1, 2,|]', '[1, 2|]'], ['[1, 2|', '[1, 2|]'],
     ['{"a": 1, // no|te\n "b": 2}', '{"a": 1, |\n "b": 2}'], ['{"a": 1, /* n */ "b|": 2}', '{"a": 1,  "b|": 2}'], ['[True, None, 1|2]', '[true, null, 1|2]'], ['[undefined, 1|2]', '[null, 1|2]'],
     ['{"a": 1 "b": |2}', '{"a": 1, "b": |2}'], ['cb({"a": |1})', '{"a": |1}'], ['["a" + "b", 1|2]', '["ab", 1|2]'], ['["a\nb", 1|2]', '["a\\nb", 1|2]'], ['```json\n[1|2]\n```', '[1|2]'], ['{\n|a: 1\n}', '{\n|"a": 1\n}'],
+    ['{"c": #fff, "n": "b|ox"}', '{"c": "#fff", "n": "b|ox"}'], ['[1|1][22]', '[[1|1],[22]]'], ['[1|1][22][33,44]', '[\n[1|1],\n[22],\n[33,44]\n]'], ['{"p": "a\\|qy"}', '{"p": "a\\\\|qy"}'], ['{"n": NumberLong(9|9)}', '{"n": 9|9}'], ['x'.repeat(100) + '({"a": 2|2});', '{"a": 2|2}'],
   ]) { const [o, i] = at(a), [n, j] = at(b); assert.equal(mapRepaired(o, n, i), j, a); }
   const o = '{"a": plain, "b": 1}', n = '{"a": "plain", "b": 1}';
   assert.equal(n.slice(...mapRepairedRange(o, n, 6, 11)), '"plain"');
