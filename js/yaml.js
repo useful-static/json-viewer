@@ -111,8 +111,57 @@ const DEFAULT_MIN_SPAN = 16384;
 // 1.1's 190:20:30.15, .inf; anything else unresolved as before). Plain digits
 // never reach it: the int tags before it read them)
 const FLOAT_TAG = { tag: 'tag:yaml.org,2002:float', default: true, test: /^[-+]?[0-9]+$/, resolve: (s) => Number(s) };
+// Whether a text's aliases expand past maxLen, counted with nothing expanded:
+// nine levels of nine took 2-5 s of writing JSON up to the limit. First by the
+// text's & and * alone, a guess (a "*x" in a string is counted): only past
+// 100,000 expansions, and 20 times the aliases written, is the text parsed and
+// each anchored node counted once -- never more than its JSON has, so what is
+// refused is what the conversion refuses; anything unsure is left to it.
+const ALIAS_TOKEN = /(?:^|[\s[{,])([&*])([^\s[\]{},]+)/g;
+function aliasesPast(Y, text, maxLen) {
+  if (!(maxLen < Infinity) || !text.includes('&') || !text.includes('*')) return false;
+  const size = new Map(), open = []; let w = 0, n = 0, ls = 0, nl = text.indexOf('\n'), hit = false;
+  const close = (o) => size.set(o.name, w - o.w + 1);
+  ALIAS_TOKEN.lastIndex = 0;
+  for (let m; (m = ALIAS_TOKEN.exec(text));) {
+    const p = ALIAS_TOKEN.lastIndex - m[2].length - 1;
+    while (nl >= 0 && nl < p) { ls = nl + 1; nl = text.indexOf('\n', ls); }
+    let i = ls; while (text.charCodeAt(i) === 32) i++;
+    const col = i - ls, dash = text[i] === '-';
+    while (open.length) { const o = open[open.length - 1]; if (o.ls === ls || col > o.col || (col === o.col && dash && !o.dash)) break; close(open.pop()); }
+    if (m[1] === '&') { open.push({ name: m[2], ls, col, dash, w }); continue; }
+    // (one still open by this guess: it ended before its first use)
+    const at = open.findIndex((o) => o.name === m[2]); if (at >= 0) close(open.splice(at, 1)[0]);
+    n++; w += size.get(m[2]) || 0;
+    if (w > 100000 && w > 20 * n) { hit = true; break; }
+  }
+  if (!hit || nestBound(text) > YAML_NEST) return false;
+  const docs = quiet(() => [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: false, customTags: [FLOAT_TAG], prettyErrors: false })]);
+  let total = 0, loop = false;
+  for (const d of docs) {
+    const last = new Map(), to = new Map(), known = new Map(), busy = new Set();
+    Y.visit(d, { Node: (_, x) => { if (Y.isAlias(x)) to.set(x, last.get(x.source)); if (x.anchor) last.set(x.anchor, x); } });
+    const count = (x) => {
+      // -> [its length, its line breaks]: each line of it is two further in than its parent's
+      if (Y.isAlias(x)) x = to.get(x);
+      if (Y.isScalar(x)) return [typeof x.value === 'string' ? x.value.length + 2 : 1, 0];
+      if (!Y.isMap(x) && !Y.isSeq(x)) return [1, 0];
+      if (known.has(x)) return known.get(x);
+      if (busy.has(x)) { loop = true; return [1, 0]; }
+      busy.add(x); let c = 2, lines = 0;
+      // (a merge: what it brings is not counted)
+      if (!x.items.some((it) => Y.isPair(it) && Y.isScalar(it.key) && (it.key.value === '<<' || typeof it.key.value === 'symbol'))) for (const it of x.items) { const [l, b] = count(Y.isPair(it) ? it.value : it); c += l + 2 * b + (Y.isPair(it) ? 7 : 3); lines += b + 1; }
+      busy.delete(x); const r = [c, lines]; known.set(x, r); return r;
+    };
+    total += count(d.contents)[0];
+  }
+  return !loop && total > maxLen;
+}
 export function yamlDocument(Y, text, maxLen, opts) {
-  try { return yamlDocument0(Y, text, maxLen, opts); } catch (err) {
+  try {
+    if (aliasesPast(Y, text, maxLen)) throw new Error(`YAML: as JSON, the document is too large — past the ${maxLen >= 1048576 ? Math.round(maxLen / 1048576) + ' MB' : maxLen.toLocaleString('en') + ' char'} limit (an alias expanding?)`);
+    return yamlDocument0(Y, text, maxLen, opts);
+  } catch (err) {
     // (V8 and JavaScriptCore: a RangeError; Firefox: InternalError, too much recursion)
     if ((err instanceof RangeError && /call stack/i.test(err.message)) || (err && err.name === 'InternalError' && /recursion/i.test(err.message))) throw new Error('YAML: nested too deeply to convert — this browser ran out of room for it (some hundreds of levels are read)');
     throw err;

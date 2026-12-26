@@ -345,9 +345,9 @@ function join(chunks, total) {
 // { invalid: true }: the text is known not to parse (editCompact said so),
 // so the compact attempt -- up to its syntax error -- is skipped;
 // { utf8 }: the text's own UTF-8 bytes (a load read them), for the parser
-// (a Format that changes line ends only -- a file all CRLF, or all CR: the text held stays, as the page's does. Swapped for
+// (a Format that changes line ends only -- a file of CRLF, or CR, with no \n alone: the text held stays, as the page's does. Swapped for
 // the \n one, every offset asked for after was off by a character a line)
-const onlyEnds = (old, out) => old != null && old.includes('\r') && !/(?:^|[^\r])\n/.test(old) && !(old.includes('\n') && /\r(?!\n)/.test(old)) && old.replace(/\r\n?/g, '\n') === out;
+const onlyEnds = (old, out) => old != null && old.includes('\r') && !/(?:^|[^\r])\n/.test(old) && old.replace(/\r\n?/g, '\n') === out;
 function parseResult(t, { invalid = false, utf8 = null } = {}) {
   ysrc = null; ylast = null; // (a JSON document)
   text = t = flatText(t);
@@ -733,6 +733,8 @@ function validateApart(schemaText, doc) {
   // (an enum compares each value with each of its members: 1000 of them over 22 MB ran in place, no Stop, a paste waiting 6 s behind it)
   let enumN = 0; try { const walk = (s, d) => { if (!s || typeof s !== 'object' || d > 200) return; if (Array.isArray(s.enum)) enumN = Math.max(enumN, s.enum.length); for (const v of Object.values(s)) walk(v, d + 1); }; walk(JSON.parse(schemaText), 0); } catch { /* (not JSON: refused below) */ }
   if ((fanOut + enumN) * (compact ? compact.text.length : text.length) / 1048576 > FAN_MB_IN_PLACE) fans = true;
+  // (a large schema: compiling it takes seconds, whatever the document -- in place, no Stop)
+  if (schemaText.length > 131072) fans = true;
   // (a large document with only refs: in place, as before -- apart, its copy
   // doubled the time of a 54 MB one; a small one apart, its limit below)
   // (refs that multiply -- each $defs entry two $refs to the next, 30 deep --

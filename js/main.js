@@ -715,7 +715,7 @@ function applyParsed(res, text, opts = {}) {
   // Ctrl+Z -- comes as opts.bom)
   // (an undoable change in the editor -- Repair, Format -- keeps them: its own
   // Ctrl+Z gives back the original, which then went out as LF, no BOM)
-  if (!opts.fromEdit && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : came.text.includes('\r\n'); if (!opts.keepCrlf) state.crOnly = !state.crlf && came.text.includes('\r') && !came.text.includes('\n'); state.orig = opts.keepCrlf && state.crlf && !came.text.includes('\r') ? came.text.replace(/\n/g, '\r\n') : opts.keepCrlf && state.crOnly && !came.text.includes('\r') ? came.text.replace(/\n/g, '\r') : came.text; /* (CR alone too: read-only Format wrote LF) */ origSeq++; if (!opts.undoable) { keptIn = new Kept(); keptIn.add(state.orig, null, true); } /* (undoable: a Format or a Repair, read-only -- the same document) */ /* (pasteTyped kept: text typed into the box and not opened stays for New and Back -- it was cleared, unasked; unsaved() asks of it only while the box shows) */ state.bom = !!(came.bom || opts.bom || (opts.undoable && state.bom)) && !came.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
+  if (!opts.fromEdit && text != null && !(opts.undoable && code && code.isEditor)) { state.crlf = opts.keepCrlf ? state.crlf : came.text.includes('\r\n'); if (!opts.keepCrlf) state.crOnly = !state.crlf && came.text.includes('\r') && !came.text.includes('\n'); state.orig = opts.keepCrlf && state.crlf && !came.text.includes('\r') ? came.text.replace(/\n/g, '\r\n') : opts.keepCrlf && state.crOnly && !came.text.includes('\r') ? came.text.replace(/\n/g, '\r') : came.text; /* (CR alone too: read-only Format wrote LF) */ origSeq++; if (!opts.undoable) { keptIn = new Kept(); keptIn.add(state.orig); } /* (undoable: a Format or a Repair, read-only -- the same document) */ /* (pasteTyped kept: text typed into the box and not opened stays for New and Back -- it was cleared, unasked; unsaved() asks of it only while the box shows) */ state.bom = !!(came.bom || opts.bom || (opts.undoable && state.bom)) && !came.from; ranOn = null; } // (a Repair or Format of a BOM file keeps it)
   // (the editor holds this reply's text from here: an edit taken now is
   // against it -- the fill voids the ones before it)
   if (res.ver !== undefined) docVer = res.ver;
@@ -1000,8 +1000,9 @@ function pushed() {
   // (with the load's own note, not over it: "converted from CSV" was never seen)
   if (lost.length) setTimeout(() => {
     const t = $('tell'), prev = !t.hidden && Date.now() - tellAt < 1000 ? t.textContent + '; ' : '';
-    tell(`${prev}the edits of ${lost.join(', ')} are gone — ${lost.length === 1 ? 'it was' : 'they were'} ahead in the history (Forward), and a new document takes that place`, 10000);
-  }, 300);
+    const msg = `the edits of ${lost.join(', ')} are gone — ${lost.length === 1 ? 'it was' : 'they were'} ahead in the history (Forward), and a new document takes that place`;
+    tell(prev + msg, 10000, msg);
+  }, 0);
   shownPos++;
 }
 // (an id is this page load's: entries from before a reload keep theirs,
@@ -1020,7 +1021,8 @@ function keepShown(keep = null) { // keep: the entry a Back or Forward goes to -
   // text back as if loaded so, and a reload lost it unasked)
   // (dirty: read when asked -- its shelf entry may be deleted, or put back, while it waits here)
   const at = keptIn.where(currentText() ?? ''), dirty = !isKept(at), orig = dirty ? state.orig ?? '' : undefined;
-  let where = keptIn; if (!dirty) { where = new Kept(); for (const p of at) where.add(text, p, true); }
+  let where = keptIn; if (!dirty) { where = new Kept(); for (const p of at) where.add(text, p); }
+  where.rest();
   const asShelf = shelfOrigSeq === origSeq; // (asShelf: the text the shelf entry opened -- Back to it then read as another)
   // (an edited one kept whatever its size, and dropped last: a 9 MB edit, or
   // one under 8 pastes after it, went unasked)
@@ -1698,7 +1700,7 @@ async function formatOnce(minify, st = {}) {
   // (all CRLF: a mixed one is made CRLF by a Format)
   // (a CR-only one too)
   const curT = currentText();
-  if (!editorBroke && (res.same || res.text === curT || (state.crlf && !/(?:^|[^\r])\n/.test(curT) && res.text === toLF(curT)) || (state.crOnly && !curT.includes('\n') && res.text === curT.replace(/\r/g, '\n')))) {
+  if (res.same || (!editorBroke && res.text === curT)) {
     // (res.same: only the line ends differ -- the worker kept its text, as the page does)
     tell(minify ? 'already minified — nothing changed' : 'already formatted — nothing changed'); return;
   }
@@ -1730,18 +1732,19 @@ const COPY_WAIT = 'waiting for the browser to allow the copy…';
 let tellAt0 = 0; // (tellCount as the copy began)
 const waitedFor = (t0) => tellCount === t0 + 1 && $('tell').textContent === COPY_WAIT;
 let copySeq = 0;
+const shownDoc = () => `${origSeq}.${newGen}`; // (the document shown -- loadGen counts a load begun: "copied" pressed during one stood over what it opened)
 async function toClipboard(s) {
   copySeq++;
-  const gen = loadGen, t0 = tellCount, note = $('tell').hidden ? '' : $('tell').textContent; let up = false;
-  const t = setTimeout(() => { if (tellCount === t0 && gen === loadGen) { up = true; tell(COPY_WAIT, 0); } }, 3000);
+  const gen = shownDoc(), t0 = tellCount, note = $('tell').hidden ? '' : $('tell').textContent; let up = false;
+  const t = setTimeout(() => { if (tellCount === t0 && gen === shownDoc()) { up = true; tell(COPY_WAIT, 0); } }, 3000);
   // (over: its words taken away, a note of the copy's own -- a surrogate escaped -- back; they stayed up for good)
   try { await navigator.clipboard.writeText(s); } finally { clearTimeout(t); if (up && tellCount === t0 + 1) { if (note && tellAt0 !== t0) tell(note); else hideTell(COPY_WAIT); } }
 }
 // (a slow clipboard, another document opened meanwhile: "copied" stood over that one)
 async function copyText(text, what) {
-  const gen = loadGen;
-  try { const t0 = tellAt0 = tellCount, out = what === 'value' ? wellFormed(text, state.kind === 'yaml' ? 'application/yaml' : 'application/json') : text; await toClipboard(out); if (gen === loadGen && (tellCount === t0 || waitedFor(t0))) tell(`copied ${what}`); } // (a value's lone surrogate escaped, or said, as Copy's)
-  catch { tell('clipboard blocked — select the text and copy manually'); }
+  const gen = shownDoc();
+  try { const t0 = tellAt0 = tellCount, out = what === 'value' ? wellFormed(text, state.kind === 'yaml' ? 'application/yaml' : 'application/json') : text; await toClipboard(out); if (gen === shownDoc() && (tellCount === t0 || waitedFor(t0))) tell(`copied ${what}`); } // (a value's lone surrogate escaped, or said, as Copy's)
+  catch { if (gen === shownDoc()) tell('clipboard blocked — select the text and copy manually'); }
 }
 // (or the tree has the focus, the selection not in it: a row reached by the
 // arrow keys left the page's selection on the row before -- "5" -- and the
@@ -1943,9 +1946,9 @@ function jsonlText() {
 async function doCopy() {
   if (!haveDoc()) return;
   // (a lone surrogate written as its escape, said, as Download does: the clipboard held U+FFFD, the text changed unsaid)
-  const gen = loadGen;
-  try { const t0 = tellAt0 = tellCount, lines = jsonlText(), out = lines != null ? wellFormed(lines, 'application/json') /* (each line JSON: a lone surrogate escaped as there) */ : wellFormed(asLoaded(currentText()), state.kind === 'yaml' ? 'application/yaml' : 'application/json'); /* (JSON Lines: its lines, as Download -- the clipboard held the array the page reads them as, unsaid) */ await toClipboard(out); if (gen === loadGen && (tellCount === t0 || waitedFor(t0))) tell('copied'); }
-  catch { tell('clipboard blocked — select the text and copy manually'); }
+  const gen = shownDoc();
+  try { const t0 = tellAt0 = tellCount, lines = jsonlText(), out = lines != null ? wellFormed(lines, 'application/json') /* (each line JSON: a lone surrogate escaped as there) */ : wellFormed(asLoaded(currentText()), state.kind === 'yaml' ? 'application/yaml' : 'application/json'); /* (JSON Lines: its lines, as Download -- the clipboard held the array the page reads them as, unsaid) */ await toClipboard(out); if (gen === shownDoc() && (tellCount === t0 || waitedFor(t0))) tell('copied'); }
+  catch { if (gen === shownDoc()) tell('clipboard blocked — select the text and copy manually'); }
 }
 // (a lone surrogate -- "\ud800" kept by the tree, the share link -- has no
 // UTF-8: a Blob wrote U+FFFD for it, silently. In JSON, where one can only
@@ -2534,7 +2537,7 @@ let validateAgain = false, validatedSchema = null;
 async function doValidate() {
   if (validateBusy) {
     if ($('validatetext').value.trim() !== validatedSchema) { validateAgain = true; tell('validating — the edited schema is checked when this ends'); }
-    else tell('validating — wait for it, or open another document to stop it');
+    else tell($('validateerrors').querySelector('.validate-stop') ? 'validating — Stop, or Esc, ends it' : 'validating — wait for it, or open another document to stop it');
     return;
   }
   validateBusy = true;
@@ -2571,10 +2574,16 @@ async function validateRun() {
   const stop = document.createElement('button'); stop.type = 'button'; stop.textContent = 'Stop'; stop.className = 'validate-stop'; stopLi.append(stop);
   let canStop = false, late = false;
   const offer = () => { if (canStop && late && gen === loadGen && seq === validateSeq && !stopLi.isConnected) { box.append(stopLi); announce('still validating — Stop is in the list', { key: 'validate' }); } }; // (shown only: a reader heard nothing of it)
-  onStoppable = () => { canStop = true; offer(); };
-  stop.addEventListener('click', () => worker.postMessage({ cmd: 'abortValidate', why: 'validation stopped' }));
+  const halt = () => worker.postMessage({ cmd: 'abortValidate', why: 'validation stopped' });
+  // (its panel closed -- Escape, ×, the toolbar's button: stopped, as a jq run is with its panel. A schema of
+  // 5,000 "$ref"s compiled on for 3-16 s, its Stop in the closed panel)
+  // (New, or another document: its own load ends the run, nothing said of it there)
+  const shut = () => { if (!canStop || !$('schemapanel').hidden || gen !== loadGen) return; closed.disconnect(); validateAgain = false; halt(); tell('validation stopped'); };
+  const closed = new MutationObserver(shut); closed.observe($('schemapanel'), { attributes: true, attributeFilter: ['hidden'] });
+  onStoppable = () => { canStop = true; offer(); shut(); };
+  stop.addEventListener('click', halt);
   const stopT = setTimeout(() => { late = true; offer(); }, 400);
-  try { r = await work('validating…', 'validate', { schemaText, notifyStop: true }); if (gen !== loadGen || seq !== validateSeq) return; } // (New or another document since: not its answer)
+  try { r = await work('validating…', 'validate', { schemaText, notifyStop: true }).finally(() => closed.disconnect()); if (gen !== loadGen || seq !== validateSeq) return; } // (New or another document since: not its answer)
   catch (err) { if (gen !== loadGen || seq !== validateSeq) return; const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = err.message; box.append(li); markInvalid($('validatetext'), li); return; } /* (its alert says it: announced too, it was heard twice) */ // (announced: the live region still said the last run's "valid")
   finally { clearTimeout(stopT); onStoppable = null; const had = document.activeElement === stop; stopLi.remove(); if (had) $('validatebtn').focus(); } // (its focus not dropped to the page)
   // (what the validator does not check, said beside its verdict)
@@ -3360,17 +3369,17 @@ let tellTimer = null;
 // a pointer over it holds it; it cannot take the focus, and each is announced -- WCAG 2.2.1)
 let tellMs = 0, tellHeld = false;
 let tellCount = 0;
-function tell(msg, ms0 = /^(could not|fix |bad |no |the |not |wait |repair failed|worker|paste |editing needs|that |too |clipboard)|^\w+: |\b(refused|failed|too large|could not)\b/i.test(msg) ? 10000 : 4000) {
+function tell(msg, ms0 = /^(could not|fix |bad |no |the |not |wait |repair failed|worker|paste |editing needs|that |too |clipboard)|^\w+: |\b(refused|failed|too large|could not)\b/i.test(msg) ? 10000 : 4000, heard = msg) { // (heard: the part not yet said to a screen reader)
   // (the worker failed: that stays said -- a later message, timed, gave way to
   // nothing, the page then silent)
   tellCount++;
   const ms = workerDead && msg === WORKER_DEAD ? 0 : ms0;
-  const el = $('tell'); el.textContent = msg; el.hidden = false; clearTimeout(tellTimer); tellMs = ms; tellAt = Date.now(); announce(msg);
+  const el = $('tell'); el.textContent = msg; el.hidden = false; clearTimeout(tellTimer); tellMs = ms; tellAt = Date.now(); announce(heard);
   if (ms && !tellHeld) tellTimer = setTimeout(() => { if (workerDead && msg !== WORKER_DEAD) tell(WORKER_DEAD, 0); else el.hidden = true; }, ms); // (one coming while the pointer is over it: held too)
 }
 $('tell').addEventListener('pointerenter', (e) => { if (e.pointerType === 'touch') return; /* (a tap: no hover to hold for) */ tellHeld = true; clearTimeout(tellTimer); });
 $('tell').addEventListener('pointerleave', () => { tellHeld = false; if (tellMs && !$('tell').hidden) tellTimer = setTimeout(() => { if (workerDead && $('tell').textContent !== WORKER_DEAD) tell(WORKER_DEAD, 0); else $('tell').hidden = true; }, 2000); }); // (the worker failed: that comes back)
-function hideTell(msg) { const el = $('tell'); if (el.textContent === msg) el.hidden = true; }
+function hideTell(msg) { const el = $('tell'), t = el.textContent; if (t === msg) el.hidden = true; else if (t.startsWith(msg + '; ')) el.textContent = t.slice(msg.length + 2); } // (another said with it: that stays)
 // (in the digits of the counts beside it -- en-US, the page's -- as one: once "67.0 KB · ١٢٬٥٢٠
 // nodes" mixed two digit systems in one line under ar-EG)
 const ONE_PLACE = { minimumFractionDigits: 1, maximumFractionDigits: 1 };

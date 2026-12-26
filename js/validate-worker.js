@@ -310,7 +310,24 @@ export async function runValidate(schemaText, doc, ready) {
   // bounded allOf, not anyOf's branches (2^24: out of memory still): refused, said -- no real schema reaches it)
   let fan; try { fan = refFanout(schema); } catch (err) { if (err instanceof RangeError) throw new Error('the schema is too large or nests too deeply for the validator here to compile (it ran out of stack)' + recNote(schema)); throw err; }
   if (fan > FANOUT_CAP) throw new Error('the schema checks a place over a million times — its "$ref"s lead through allOf, anyOf or oneOf to the same subschemas again and again — too many to check here, nor would every error fit in memory');
-  try { validateFn = ajv.compile(schema); } catch (err) {
+  // (two forms this validator does not read, given to it in one it does, the same in 2020-12: a "$ref" beside the "$id"
+  // of a subschema -- it followed it from itself to itself, out of stack -- as an "allOf" of it; and a "$ref" to the
+  // root's own "$anchor", which it does not list, as one to the root)
+  const readable = (s) => {
+    if (s === null || typeof s !== 'object') return s;
+    const idRef = (o, root) => o !== root && typeof o.$id === 'string' && typeof o.$ref === 'string' && (o.allOf === undefined || Array.isArray(o.allOf));
+    if (typeof s.$anchor !== 'string' && !subschemas(s, true, (o) => idRef(o, s))) return s;
+    const c = structuredClone(s);
+    subschemas(c, true, (o, res) => {
+      if (typeof o.$ref !== 'string') return false;
+      const h = o.$ref.indexOf('#');
+      if (h >= 0 && h + 1 < o.$ref.length && o.$ref[h + 1] !== '/') { const to = refAt(c, o.$ref, res); if (to && to[0] === c) o.$ref = o.$ref.slice(0, h + 1); }
+      if (idRef(o, c)) { o.allOf = [...(o.allOf || []), { $ref: o.$ref }]; delete o.$ref; }
+      return false;
+    });
+    return c;
+  };
+  try { validateFn = ajv.compile(readable(schema)); } catch (err) {
     // (100,000 properties: said as a loop or nesting, which it had not)
     if (err instanceof RangeError && /call stack/i.test(err.message)) { const loop = refLoop(schema); throw new Error(loop ? `the schema's "$ref" leads back to itself with nothing between (${loop}): it cannot be compiled` : 'the schema is too large or nests too deeply for the validator here to compile (it ran out of stack)' + recNote(schema)); }
     // (a key under properties with half a surrogate pair: "URI malformed" was all it said)
