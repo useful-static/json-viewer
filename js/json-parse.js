@@ -221,7 +221,7 @@ class Parser {
       // "a value was expected", for the same gap was noise)
       let value;
       if (this.peek() === ':') { this.advance(); value = this.parseValue(depth + 1, '}'); }
-      else { this.error('expected ":" after object key'); value = this.peek() === ',' || this.peek() === '}' ? this.errorNode() : this.parseValue(depth + 1, '}'); }
+      else { this.error('expected ":" after object key'); if (this.peek() === ',' || this.peek() === '}') { if (depth + 1 > this.maxDepth) this.maxDepth = depth + 1; value = this.errorNode(); } else value = this.parseValue(depth + 1, '}'); } // (its depth, as json-compact.js)
       if (key !== null) {
         if (only === null && !seen) only = key;
         else {

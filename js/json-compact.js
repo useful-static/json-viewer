@@ -772,6 +772,7 @@ export function parseLoose(text, range = null) {
   const ws = () => { for (;;) { const c = text.charCodeAt(pos); if (c === 32 || c === 9 || c === 10 || c === 13) pos++; else if (c === 47 && (text.charCodeAt(pos + 1) === 47 || text.charCodeAt(pos + 1) === 42)) comment(); else return; } };
   const isDigit = (c) => c >= 48 && c <= 57;
   const digits = () => { while (isDigit(text.charCodeAt(pos))) pos++; };
+  // (its place in a container counts to the depth, as a value's there does: {"a"} read whole was depth 0, an edit's 1)
   const errorNode = (s = pos) => { const id = alloc(ERR, s); end[id] = pos; return id; };
   function skipStringRaw() {
     pos++;
@@ -947,7 +948,7 @@ export function parseLoose(text, range = null) {
       // (no ":" and no value -- {a,b}: the colon's error says it, as json-parse.js)
       let v;
       if (text.charCodeAt(pos) === 58) { pos++; v = value(depth + 1, 125); }
-      else { error('expected ":" after object key'); const ch = text.charCodeAt(pos); v = ch === 44 || ch === 125 ? errorNode() : value(depth + 1, 125); }
+      else { error('expected ":" after object key'); const ch = text.charCodeAt(pos); if (ch === 44 || ch === 125) { if (depth + 1 > maxDepth) maxDepth = depth + 1; v = errorNode(); } else v = value(depth + 1, 125); }
       keyStart[v] = ks;
       if (!keyClean) keys.set(v, key);
       if (key !== null) {
@@ -1037,7 +1038,7 @@ export function parseLoose(text, range = null) {
       // (no ":" and no value -- {a,b}: the colon's error says it, as json-parse.js)
       let v;
       if (text.charCodeAt(pos) === 58) { pos++; v = value(range.depth, 125); }
-      else { error('expected ":" after object key'); const ch = text.charCodeAt(pos); v = ch === 44 || ch === 125 ? errorNode() : value(range.depth, 125); }
+      else { error('expected ":" after object key'); const ch = text.charCodeAt(pos); if (ch === 44 || ch === 125) { if (range.depth > maxDepth) maxDepth = range.depth; v = errorNode(); } else v = value(range.depth, 125); }
       keyStart[v] = ks;
       if (!keyClean) keys.set(v, key);
       if (key !== null) { if (inRun.has(key)) return null; inRun.add(key); }

@@ -669,7 +669,7 @@ function applyParsed(res, text, opts = {}) {
   // (the worker sends the first problems: how many, and whether any is an error)
   state.errorsTotal = res.errorsTotal ?? res.errors.length; state.hasError = res.hasError ?? res.errors.some((e) => e.severity === 'error');
   table.setGuess(state.hasError ? (yamlValuesOnly() ? 'values' : true) : false); // (a YAML .inf, a repeated key: no syntax error -- the banner said one)
-  if (!opts.fromEdit) state.selectedPath = null;
+  if (!opts.fromEdit && !opts.caret) state.selectedPath = null; // (caret: the editor's Format -- its selection as it was)
   $('empty').hidden = true; $('viewer').hidden = false;
   $('urlwarn').hidden = true;
   // (a document past the editor's size opened while the editor was on, from an earlier one: read-only before its text
@@ -681,7 +681,7 @@ function applyParsed(res, text, opts = {}) {
     // (the load's own note -- JSON Lines read, a share's, a Replace's -- kept, as on a fresh open; the editor's focus to the tree)
     yamlNoted = loadGen; const yamlRo = res.kind === 'yaml'; setTimeout(() => { if ($('tell').hidden) tell(yamlRo ? yamlSlowText() : roNote(), 8000); if (hadFocus) focusLoaded(); }, 0);
   }
-  if (!opts.fromEdit) { if (code.isEditor) { editorBroke = false; code.setText(text, { undoable: !!opts.undoable }).catch(editorFailed); } else code.setSource(text, res.errors); }
+  if (!opts.fromEdit) { if (code.isEditor) { editorBroke = false; code.setText(text, { undoable: !!opts.undoable, caret: !!opts.caret }).catch(editorFailed); } else code.setSource(text, res.errors); }
   else if (!code.isEditor && state.text != null) code.setSource(state.text, res.errors, { keep: true }); // (after Done: its problems, the read-only view's -- its scroll kept)
   if (code.setDiagnostics) code.setDiagnostics(res.errors);
   if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
@@ -718,9 +718,9 @@ function applyParsed(res, text, opts = {}) {
     // read it: the first was selected, "$.a" one member here and the other there)
     const gen0 = loadGen;
     const want = !opts.parts && opts.path && sel.length ? heroParts(sel).then((s2) => ask('lastParts', { parts: s2 }).then((r) => (r && r.parts) || s2, () => s2)) : Promise.resolve(sel);
-    want.then((p) => { if (gen0 !== loadGen) return; tree.select(p).then((d) => { if (!d && p.length) { tree.select([]); if (!opts.parts) tell(BAD_LINK_PATH); } }, () => {}); /* (a kept selection a Repair took away: $, not a link's message) */ });
+    want.then((p) => { if (gen0 !== loadGen) return; if (opts.caret) { tree.select(p, { quiet: true }).then((d) => { if (d && partsKey(p) === partsKey(state.selectedParts || [])) state.selectedDesc = d; }, () => {}); return; } tree.select(p).then((d) => { if (!d && p.length) { tree.select([]); if (!opts.parts) tell(BAD_LINK_PATH); } }, () => {}); /* (a kept selection a Repair took away: $, not a link's message) */ });
   }
-  if (state.graphView) refreshGraph(opts.fromEdit ? null : []); else graph.clear(); // ([]: the last document's selection is not this one's; an edit's is) // (hidden: the last document's graph was shown on reopening, until this one's came)
+  if (state.graphView) refreshGraph(opts.fromEdit || opts.caret ? null : []); else graph.clear(); // ([]: the last document's selection is not this one's; an edit's is) // (hidden: the last document's graph was shown on reopening, until this one's came)
   // (the search list is this document's: run again on a load or an edit --
   // the last document's matches selected the wrong node)
   // (with the box closed, no search work -- it queued ahead of each edit:
@@ -752,7 +752,7 @@ function applyParsed(res, text, opts = {}) {
   }
   if (!unchanged) {
     schemaFollows(!!opts.fromEdit);
-    if (opts.fromEdit) insightFollows(); // (an edit: the panel kept the value from before it)
+    if (opts.fromEdit || opts.caret) insightFollows(); // (an edit: the panel kept the value from before it)
     if (!$('share').hidden) closePanel('share'); // (the focus, if inside, to its button or the view shown)
   }
   // after an edit the selected node moved or changed: its desc read again
@@ -1497,7 +1497,6 @@ async function formatOnce(minify) {
   if (state.hasError && !(!minify && yamlInfOnly())) { tell(fixFirst()); return; } // (a YAML .inf is valid YAML: formatted as YAML, kept -- it was refused, fixable only by changing the data)
   // (its parts, not its path: which of a repeated key is selected)
   const keepParts = state.selectedPath !== null ? state.selectedParts : null;
-  const caret0 = caretInNode(); // (put to pendingCaret only where the node is selected again: a Format refused or failed left it, and the next tree click gave a caret)
   const what = minify ? 'minifying…' : 'formatting…';
   const gen = loadGen; // (a load since: the document is another -- not this Format's)
   // Typing while the worker formats is held in the editor (flushOnce): sent
@@ -1521,12 +1520,13 @@ async function formatOnce(minify) {
       const old = code.getText();
       const sameText = old.slice(res.from, res.to) === res.mid; // (nothing to format: no stale mark)
       const mixed = mixedNote(minify); // (the text as it came: before it is the formatted one)
-      pendingCaret = caret0;
       editorBroke = false; code.replaceRange(res.from, res.to, res.mid).catch(editorFailed);
       const d = document.documentElement.dataset; d.formatSpan = String(Number(d.formatSpan || 0) + 1); // for the tests
       applyParsed(res, null, { fromEdit: true, keepTree: true, len: res.len, sameText });
       if (code.isFilling()) state.text = old.slice(0, res.from) + res.mid + old.slice(res.to); // (a large span goes in by parts: Download and Copy read this meanwhile)
-      tree.select(keepParts || []);
+      // (quietly: the editor put the caret with the text -- selected again here, after a trip to the worker, it took the
+      // caret from the keys typed since, or back from where a click had put it. The tree then follows the caret)
+      tree.select(keepParts || [], { quiet: true }).catch(() => {}); onCaret();
       // (nothing changed, said -- after the version step: returned before it, the next key was reparsed whole)
       tell(sameText ? (minify ? 'already minified — nothing changed' : 'already formatted — nothing changed') : (minify ? 'minified' : 'formatted') + linesNote() + mixed);
       return;
@@ -1555,8 +1555,8 @@ async function formatOnce(minify) {
   // (its line ends the file's: a CRLF file formatted read-only went out LF, the editor's CRLF)
   const mixed = mixedNote(minify);
   const wasTyped = typedDoc; // (a typed paste formatted read-only: still nowhere else -- leaving asked no more)
-  pendingCaret = caret0;
-  applyParsed(res, res.text, { keepTree: true, parts: keepParts, undoable: true, keepCrlf: true });
+  applyParsed(res, res.text, { keepTree: true, parts: keepParts, undoable: true, keepCrlf: true, caret: code.isEditor });
+  if (code.isEditor) onCaret();
   if (wasTyped || (before && before.unsaved)) typedDoc = true; // (and edits not yet saved, formatted read-only after Done: the formatted text became the saved one, leaving asked no more -- a reload lost them)
   // (a Repair's or a Format's before it kept: the oldest -- Repair then Format, Ctrl+Z gave the repaired text)
   // (a second change: Ctrl+Z gives the text before the first -- said so; "undoes it" promised one step)
@@ -1860,7 +1860,14 @@ function isOpenLine(l) {
 // (a line kept as its text is one of them, as it came; laid out again --
 // "[" then a line end, Format's -- is not: its values one a line no more;
 // the file's line ends as it had them: the editor's are LF)
+// (its first or last line deleted, the wrapper's "[", "]" or a comma went with it or stayed over: put right, tried after the
+// text as it is -- Download saved the broken array, ".json")
 function editedLines(t) {
+  const tail = (s) => (/\]\s*$/.test(s) ? s.replace(/,(\s*\]\s*)$/, '$1') : s.replace(/,?\s*$/, '\n]'));
+  for (const f of [(s) => s, tail, (s) => '[' + s.trimStart(), (s) => '[' + tail(s).trimStart(), (s) => s.replace(/,?\s*$/, '\n]')]) { const r = asLines(f(t)); if (r != null) return r; }
+  return null;
+}
+function asLines(t) {
   if (!/^\s*\[[^\r\n]/.test(t) || !/\]\s*$/.test(t)) return null;
   const ls = t.replace(/\s*$/, '').slice(0, -1).split(/\r?\n/).filter((l) => l.trim());
   let open = false;

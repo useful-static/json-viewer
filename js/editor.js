@@ -1,5 +1,6 @@
 import { loadLib } from './lib-load.js';
 import { yamlScalarClass, yamlIs11 } from './code-view.js';
+import { mapCaret } from './caret-map.js';
 let look = null; // (the editor's theme and highlighting: one for every editor -- the library is one)
 // (kept once by name, the last: main.js mark)
 const mark = (name) => { performance.clearMarks(name); performance.mark(name); };
@@ -303,7 +304,7 @@ export async function createEditor(container, opts = {}) {
   // kept) and the scroll, highlighting re-checked, the focus, an open find box
   // and its query (it closed, the focus on the page: typing went nowhere)
   const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '');
-  function fresh(doc, keep) {
+  function fresh(doc, keep, caret = null) {
     const st = view.state, head = st.selection.main.head;
     // (the caret's line kept where it was on the screen: the old scrollTop put
     // line 20000 off it when the text above changed height)
@@ -321,6 +322,7 @@ export async function createEditor(container, opts = {}) {
     const hadFocus = view.hasFocus || (act && view.dom.contains(act));
     let sel;
     if (keep) sel = { anchor: Math.min(keep.anchor, doc.length), head: Math.min(keep.head, doc.length) };
+    else if (caret) sel = caret;
     else { const ln = Math.min(st.doc.lineAt(head).number, doc.lines); const at = doc.line(ln).from; sel = { anchor: at, head: at }; }
     const p = isPlain(doc.toString()); plain = p;
     if (keep && keep.state && keep.state.doc === doc) {
@@ -349,7 +351,7 @@ export async function createEditor(container, opts = {}) {
     } else if (hadFocus) view.focus();
     return was;
   }
-  function bigStep(doc) { bigUndo.push(fresh(doc, null)); while (bigUndo.length > 1 && (bigUndo.length > BIG_KEEP || bigUndo.reduce((n, s) => n + s.doc.length, 0) > BIG_KEEP_CHARS)) bigUndo.shift(); bigRedo = []; }
+  function bigStep(doc, caret) { bigUndo.push(fresh(doc, null, caret)); while (bigUndo.length > 1 && (bigUndo.length > BIG_KEEP || bigUndo.reduce((n, s) => n + s.doc.length, 0) > BIG_KEEP_CHARS)) bigUndo.shift(); bigRedo = []; }
   // the slot put back -- an edit as any other: the page re-parses it
   function swapBig(slot) {
     const cs = view.state.changes({ from: 0, to: view.state.doc.length, insert: slot.doc });
@@ -368,6 +370,22 @@ export async function createEditor(container, opts = {}) {
   function undoBig() { if (filling) { if (opts.onBusy) opts.onBusy(); return true; } if (!bigUndo.length) return false; const s0 = bigUndo.pop(); bigRedo.push(swapBig(s0)); return true; }
   function redoBig() { if (filling) { if (opts.onBusy) opts.onBusy(); return true; } if (!bigRedo.length) return false; const s0 = bigRedo.pop(); bigUndo.push(swapBig(s0)); return true; }
   const clamp = (n) => Math.max(0, Math.min(n, view.state.doc.length));
+  // (and the selection once more, alone: the history joins typing beside the last change to it -- a key typed at once
+  // after a Format, its caret inside the text changed, was undone with the Format)
+  const formatStep = (changes, selection) => { view.dispatch({ changes, userEvent: 'format', ...(selection ? { selection, scrollIntoView: true } : null) }); if (selection) view.dispatch({ selection }); };
+  // (the selection as it will be once [from, to) is insert, only its white space another: read when the change goes in,
+  // not when it was asked for -- the caret may have moved since. More changed, as a YAML Format may: its line and column)
+  function caretAfter(from, to, insert) {
+    const st = view.state, m = st.selection.main, old = st.doc.sliceString(from, to), prev = from ? st.doc.sliceString(from - 1, from) : '';
+    const go = (p) => {
+      if (p < from) return p;
+      if (p > to) return p + insert.length - (to - from);
+      const i = mapCaret(old, insert, p - from, prev); if (i !== null) return from + i;
+      const l = st.doc.lineAt(p); let at = 0; for (let n = l.number - st.doc.lineAt(from).number; n > 0; n--) { const k = insert.indexOf('\n', at); if (k < 0) break; at = k + 1; }
+      const e = insert.indexOf('\n', at); return from + Math.min(at + (p - Math.max(l.from, from)), e < 0 ? insert.length : e);
+    };
+    const anchor = go(m.anchor); return { anchor, head: m.empty ? anchor : go(m.head) };
+  }
   const applyDiags = (errors) => {
     // (a warning too -- a repeated key -- as the read-only view and Problems mark it)
     const diags = (errors || []).map((e) => {
@@ -383,7 +401,8 @@ export async function createEditor(container, opts = {}) {
     // previous text is not kept alive in the history. { undoable: true } (Format,
     // Repair) replaces the text as one step Undo can take back. Resolves true
     // once the text is in, false if a newer setText overtook it.
-    async setText(text, { undoable = false } = {}) {
+    // (caret: a Format's -- the caret kept at its place in the text)
+    async setText(text, { undoable = false, caret = false } = {}) {
       const my = ++gen;
       { const p = isPlain(text); if (p !== plain) { plain = p; view.dispatch({ effects: lang.reconfigure(langExt()) }); } }
       suppress = true; filling = true; pending = null; // edits to the replaced text are void
@@ -407,8 +426,11 @@ export async function createEditor(container, opts = {}) {
       try {
         // (the same text: no step at all -- a Format of a formatted text took an Undo to pass, and its Redo away)
         if (undoable && doc.length === view.state.doc.length && doc.eq(view.state.doc)) { /* unchanged */ }
-        else if (undoable && (doc.length > BIG_STEP || view.state.doc.length > BIG_STEP)) bigStep(doc);
-        else if (undoable) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: doc }, userEvent: 'format' });
+        else if (undoable) {
+          const len = view.state.doc.length, selection = caret ? caretAfter(0, len, text) : null;
+          if (doc.length > BIG_STEP || len > BIG_STEP) bigStep(doc, selection);
+          else formatStep({ from: 0, to: len, insert: doc }, selection);
+        }
         else { bigUndo = []; bigRedo = []; redoN = 0; redoFloor = 0; view.setState(EditorState.create({ doc, extensions: extensions() })); }
       } finally { suppress = false; filling = false; pending = null; if (undoable) lock(false); }
       mark('jp:edit-fill-view');
@@ -418,14 +440,15 @@ export async function createEditor(container, opts = {}) {
     },
     // [from, to) of the text replaced by insert, as one step Undo takes back
     // (Format of a mostly formatted text: only what it changed goes in).
-    // Not an edit. Resolves true once in, false if a setText overtook it.
+    // Not an edit, the caret kept at its place in the text. Resolves true once in,
+    // false if a setText overtook it.
     async replaceRange(from, to, insert) {
       const my = ++gen;
       suppress = true; filling = true; pending = null; lock(true);
       const doc = await toText(insert, () => my === gen);
       if (my !== gen) return false;
       // its own Undo step: a change with no user event joins the typing before it
-      try { if (to - from === doc.length && view.state.doc.sliceString(from, to) === doc.toString()) { /* (the same text: no step) */ } else if (view.state.doc.length > BIG_STEP || doc.length > BIG_STEP) { const st = view.state; bigStep(st.doc.replace(from, to, doc)); } else view.dispatch({ changes: { from, to, insert: doc }, userEvent: 'format' }); }
+      try { if (to - from === doc.length && view.state.doc.sliceString(from, to) === doc.toString()) { /* (the same text: no step) */ } else { const st = view.state, selection = caretAfter(from, to, insert); if (st.doc.length > BIG_STEP || doc.length > BIG_STEP) bigStep(st.doc.replace(from, to, doc), selection); else formatStep({ from, to, insert: doc }, selection); } }
       finally { suppress = false; filling = false; pending = null; lock(false); }
       mark('jp:edit-fill-view');
       if (wantDiags) { applyDiags(wantDiags); wantDiags = null; }

@@ -211,3 +211,7 @@ test('table cells: quoted by the value\'s own ends, not the cut\'s', () => {
   assert.equal(rows[0][0].startsWith('"'), false); assert.equal(rows[1][0].startsWith('"'), true);
   assert.deepEqual(tableWindowC(c, [], 0, 10).rows, rows);
 });
+
+test('depth: a key with no value counts as one with a gap for it, in both parsers', () => {
+  for (const [t, d] of [['{"a"}', 1], ['{"a":}', 1], ['{"x": {"a"}}', 2], ['{"a": 1, "b"}', 1], ['{}', 0]]) { assert.equal(parse(t).stats.depth, d, t); assert.equal(parseLoose(t).depth, d, t); }
+});
