@@ -132,7 +132,9 @@ function walk(a, b, parts, out, cap) {
     // changes, every item after it "changed". Between two matched items the
     // rest pair up by position -- a changed item walked into, its own change
     // said -- and the extra ones are added or removed)
-    for (const [i, j] of flat > 1 ? byPosition(a.length, b.length) : align(a, b, out)) {
+    // (inside a cost walk, by position: each level's walk aligned every array under it again --
+    // two-item arrays 400 deep took 14.7 s, no Stop; the walk counts, the alignment is the outer one's)
+    for (const [i, j] of flat > 0 ? byPosition(a.length, b.length) : align(a, b, out)) {
       if (j < 0) { parts.push({ index: i }); push(out, flat ? 0 : { parts: parts.slice(), kind: 'removed', old: a[i] }, cap); }
       else if (i < 0) { parts.push({ index: j }); push(out, flat ? 0 : { parts: parts.slice(), kind: 'added', new: b[j] }, cap); }
       else { parts.push({ index: i }); walk(a[i], b[j], parts, out, cap); }

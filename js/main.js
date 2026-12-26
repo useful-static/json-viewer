@@ -2143,6 +2143,9 @@ for (const id of ['diffresults', 'validateerrors']) { const b = document.getElem
 function rovingRows(rows) {
   rows.forEach((li, i) => {
     li.tabIndex = i === 0 ? 0 : -1;
+    // (options of a listbox: the one in focus said selected -- none was, to a screen reader)
+    li.setAttribute('aria-selected', 'false');
+    li.addEventListener('focus', () => { for (const r of rows) r.setAttribute('aria-selected', r === li ? 'true' : 'false'); });
     li.addEventListener('keydown', (e) => {
       const j = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : null;
       if (j == null || j < 0 || j >= rows.length || e.altKey || e.ctrlKey || e.metaKey) return;
