@@ -88,7 +88,7 @@ export function cutText(s, n) {
 // scan of the original alone was wrong both ways: a line break that ended a
 // string to the repairer, “say NaN” in curly quotes.)
 const CLOSE = { 34: 34, 39: 39, 96: 96, 0x201c: 0x201d, 0x2018: 0x2019 };
-const JSON_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/, BAD_NUMBER = /^-?(?:0\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\d+\.|\d+(?:\.\d+)?[eE][+-]?|)$/;
+const JSON_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/, BAD_NUMBER = /^-?(?:0\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\d+\.|\d+(?:\.\d+)?[eE][+-]?|\d+\.[eE][+-]?\d*|\.\d+(?:[eE][+-]?\d+)?|-\d+(?:\.\d+)?|)$/; // (-.5 and 1.e5 became strings; --1 too)
 function scanRepair(t) {
   let odd = 0, nulls = 0, undef = false, badNums = 0;
   const word = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36 || (c >= 0x80 && !/\s/.test(String.fromCharCode(c))); // (é before NaN: one word; a no-break space is none)
@@ -105,13 +105,17 @@ function scanRepair(t) {
     if (c === 47 && t.charCodeAt(i + 1) === 42) { const e = t.indexOf('*/', i + 2); i = e < 0 ? t.length : e + 1; continue; }
     // (a number JSON has not -- 01234, a lone -, 2e, 1. -- the repairer writes as it reads it: "01234" a string, -0, 2e0, 1.0;
     // counted, said: "repaired" alone hid a zip code become text and a value made up)
-    // (a # comment passed over, as Repair takes it out: "# version 1.2.3, build 007" was two numbers)
-    if (c === 35 && (i === 0 || /[\s,[{]/.test(t[i - 1]))) { const e = t.indexOf('\n', i); i = e < 0 ? t.length : e; continue; }
+    // (#… passed over to where the repairer ends it -- a , ] } or the line's end: it quotes it, "#fff"; to the line's end hid
+    // {"color": #fff, "n": 01}'s 01)
+    if (c === 35 && (i === 0 || /[\s,[{]/.test(t[i - 1]))) { let e = i + 1; while (e < t.length && !/[,\]}\n]/.test(t[e])) e++; i = e - 1; continue; }
     // (one number's shape only -- a leading 0, a lone sign, a last . or e: 1.2.3, 192.0.2.1, 555-123-4567 and a key, {01: 1}, are
     // no numbers changed; a lone sign before a space or a line end too: "[1,-\n2]" became [1,-0,2])
     if ((c === 45 || (c >= 48 && c <= 57)) && !(i > 0 && (word(t.charCodeAt(i - 1)) || /[.+-]/.test(t[i - 1])))) {
       let e = i + 1; while (e < t.length && /[0-9.eE+-]/.test(t[e])) e++;
-      if (e === t.length || (e - i === 1 && c === 45 ? /[\s,\]}]/ : /[\s,\]})]/).test(t[e])) { const n = t.slice(i, e); if (!JSON_NUMBER.test(n) && BAD_NUMBER.test(n)) badNums++; i = e - 1; continue; }
+      // (where a value starts -- after [ , : or a line's start -- and no key's: "a - b" and {- : 1} are text)
+      const at = (k, d) => { while (k >= 0 && k < t.length && (t[k] === ' ' || t[k] === '\t')) k += d; return k < 0 || k >= t.length ? '' : t[k]; };
+      // (any of them only where a value starts: "build 007" -- text after a word -- is no number)
+      if (/^(?:[[,:\n\r]|)$/.test(at(i - 1, -1)) && at(e, 1) !== ':' && (e === t.length || /[\s,\]})]/.test(t[e]))) { const n = t.slice(i, e); if (!JSON_NUMBER.test(n) && BAD_NUMBER.test(n)) badNums++; i = e - 1; continue; }
     }
     if (!word(c) || (i > 0 && word(t.charCodeAt(i - 1)))) continue;
     let e = i; while (e < t.length && word(t.charCodeAt(e))) e++;

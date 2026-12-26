@@ -167,7 +167,7 @@ function scheduleEdit() {
   searchEdit++; { const box = $('searchresults'); if (box.children.length && box.dataset.q) box.dataset.stale = '1'; } // (stale from the key: a row clicked before the re-parse selected the text where its node was)
   clearTimeout(editTimer);
   editTimer = setTimeout(sendEdits, 300);
-  insightFollows(); // (marked at the key: the value before it showed unmarked until the edit's parse came back)
+  if (!$('insightpanel').hidden) { $('insightbody').classList.add('insight-stale'); $('insightbody').setAttribute('aria-busy', 'true'); } // (marked at the key: the value before it showed unmarked until the edit's parse came back; asked again after it -- asked at the key too, each edit was read twice)
 }
 // One edit in flight at a time: changes made meanwhile collect in the editor
 // and go together when it lands (a YAML edit that converts the whole text
@@ -195,7 +195,7 @@ async function flushOnce() {
   // (a composition under way: its text is not typed yet -- sent, the worker read "にほ" before the commit; its end sends, as onChange waits for it)
   if (code.composing) { clearTimeout(editTimer); editTimer = setTimeout(sendEdits, 300); return; }
   const delta = code.takeChanges();
-  if (!delta) return;
+  if (!delta) { insightFollows(); return; } // (nothing changed after all: the mark put at the key taken off)
   editsSent++;
   const gen = newGen;
   mark('jp:reparse-start');
