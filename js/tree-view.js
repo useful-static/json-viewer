@@ -146,7 +146,7 @@ export function createTree(container, opts = {}) {
   }
 
   function render() {
-    if (tall.k !== 1) sizeSpacer(); // (the view's height is in k)
+    sizeSpacer(); // (the view's height and the zoom are in it)
     const top = viewTop(), h = container.clientHeight, shift = container.scrollTop - top;
     const first = Math.max(0, Math.floor(top / ROW_H) - 4);
     const last = Math.min(model.totalRows, Math.ceil((top + h) / ROW_H) + 4);

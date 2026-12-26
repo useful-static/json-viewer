@@ -51,3 +51,42 @@ test('a change of ratio (a resize, rows opened) keeps the same rows at the top',
   t.size(100 * ROW); // (below the cap: k = 1)
   assert.equal(t.k, 1);
 });
+
+// (a view that takes wheel and finger events, and a browser's clamp as it grows)
+function live(h) {
+  const f = fake(h), on = {}; f.container.addEventListener = (t, fn) => { (on[t] ||= []).push(fn); };
+  f.fire = (t, e = {}) => { for (const fn of on[t] || []) fn(e); };
+  f.by = (d) => { f.container.scrollTop += d; };
+  return f;
+}
+test('the wheel moves the rows by its own pixels, both ways, to either end', () => {
+  const ROW = 20, rows = 9e6, { container, spacer, fire, by } = live(840), t = tallScroll(container, spacer);
+  t.size(rows * ROW); t.scrollTo(4e6 * ROW); fire('wheel');
+  let was = t.top();
+  for (let i = 0; i < 200; i++) { const d = i % 3 ? 100 : -100; by(d); assert.equal(t.top(), was + d); was += d; }
+  const end = rows * ROW - 840;
+  t.scrollTo(end - 10000);
+  let n = 0; for (was = t.top(); was < end && n < 500; n++) { by(100); const at = t.top(); assert.ok(at - was <= 100 && at > was, `${was} to ${at}`); was = at; }
+  assert.equal(was, end); assert.equal(n, 100);
+  t.scrollTo(10000);
+  for (n = 0, was = t.top(); was > 0 && n < 500; n++) { by(-100); const at = t.top(); assert.ok(was - at <= 100 && at < was); was = at; }
+  assert.equal(n, 100); assert.equal(container.scrollTop, 0);
+  t.reset();
+});
+test('after the wheel a drag of the scrollbar still goes by the ratio, to the last row', () => {
+  const { container, spacer, fire, by } = live(840), t = tallScroll(container, spacer);
+  t.size(180e6); fire('wheel'); by(100); t.top(); fire('pointerdown', { pointerType: 'mouse' });
+  container.scrollTop = 14.9e6; assert.equal(t.top(), 14.9e6 * t.k);
+  container.scrollTop = 15e6 - 1500; t.top(); container.scrollTop = 1e9; assert.equal(t.top(), 180e6 - 840);
+  t.reset();
+});
+test('at the end, the view shorter then taller: still at the end', () => {
+  const { container, spacer } = live(840), t = tallScroll(container, spacer);
+  t.size(180e6); container.scrollTop = 1e9; assert.equal(t.top(), 180e6 - 840);
+  for (const h of [540, 840, 1040, 440, 940]) { container.clientHeight = h; container.scrollTop = container.scrollTop; t.size(180e6); }
+  assert.equal(t.top(), 180e6 - 1040); // (as below the cap: the tallest view's top)
+});
+test('a dense screen: the spacer within what the browser gives, the last row reached', () => {
+  globalThis.devicePixelRatio = 3;
+  try { const { container, spacer } = live(840), t = tallScroll(container, spacer); t.size(14e6); assert.ok(t.k > 1.3); container.scrollTop = 1e9; assert.ok(container.scrollTop <= 33554432 / 3); assert.equal(t.top(), 14e6 - 840); } finally { delete globalThis.devicePixelRatio; }
+});

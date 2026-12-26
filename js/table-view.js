@@ -323,7 +323,7 @@ export function createTable(container, opts = {}) {
   let staleW = false;
   function render() {
     if (staleW && body.scrollLeft === 0 && columns.length) { staleW = false; sizeColumns(); } // (sized here: no fetch comes to size them) // (an edit made while scrolled sideways: its widths, back at the start -- a narrowed column stayed 320 px)
-    if (tall.k !== 1) tall.size(total * ROW_H); // (the view's height is in k)
+    tall.size(total * ROW_H); // (the view's height and the zoom are in it)
     const top = tall.top(), h = body.clientHeight, shift = body.scrollTop - top;
     const first = Math.max(0, Math.floor(top / ROW_H) - 4);
     const last = Math.min(total, Math.ceil((top + h) / ROW_H) + 4);

@@ -18,18 +18,28 @@ import { detectKind } from './preview.js';
 const INFER_DEPTH = 128;
 const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 
+const HALF = /[\ud800-\udfff]/; // (such a key may be left out of properties: not counted)
+
 export function inferDocumentSchema(root, opts = {}) {
   return { $schema: 'https://json-schema.org/draft/2020-12/schema', ...inferSchema(root, opts) };
 }
 
 export function inferSchema(node, opts = {}) {
   if (!node) return {};
-  const run = {};
+  const run = opts.run || {};
   const acc = newAcc();
   add(acc, node, run);
   const s = write(acc);
   if (run.deep) s.$comment = (s.$comment ? s.$comment + '; ' : '') + `nested past ${INFER_DEPTH} levels: deeper values are not described`; // (the root's own note kept: a half-surrogate key's)
   return s;
+}
+
+// (null at once for a schema sure to be longer than limit written out -- each key, its quotes and "{}": a million
+// keys were 5 s of a schema then refused, the next file opened waiting behind it)
+const OVER = {};
+export function inferWithin(limit, node, whole) {
+  const run = { left: limit };
+  try { return whole ? inferDocumentSchema(node, { run }) : inferSchema(node, { run }); } catch (err) { if (err === OVER) return null; throw err; }
 }
 
 // an accumulator: per type (first seen first), what was seen of it
@@ -69,7 +79,7 @@ function add(acc, node, run, depth = 0) {
       for (const c of node.children) {
         const key = c.key ?? '';
         let p = x.props.get(key);
-        if (!p) { p = { acc: newAcc(), count: 0 }; x.props.set(key, p); }
+        if (!p) { p = { acc: newAcc(), count: 0 }; x.props.set(key, p); if (run.left !== undefined && !HALF.test(key) && (run.left -= key.length + 5) < 0) throw OVER; }
         if (!here.has(key)) { here.add(key); p.count++; }
         add(p.acc, c.node, run, depth + 1);
       }

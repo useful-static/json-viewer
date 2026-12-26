@@ -288,7 +288,9 @@ export function createCode(container, opts = {}) {
     if (selectAll && r0 && r0.startContainer === layer && r0.endContainer === layer) text = src;
     else if (selectAll) selectAll = false;
     if (text == null && sel && sel.rangeCount && !sel.isCollapsed) {
-      const a = (layer.contains(sel.anchorNode) ? extendFrom : null) ?? offsetAt(sel.anchorNode, sel.anchorOffset), b = offsetAt(sel.focusNode, sel.focusOffset);
+      // (extendFrom whatever the anchor is in: its row hidden, out of view, the browser moved it out of the lines -- extended
+      // upward, only the rows on screen were copied; the focus is in them, or b is null)
+      const a = extendFrom ?? offsetAt(sel.anchorNode, sel.anchorOffset), b = offsetAt(sel.focusNode, sel.focusOffset);
       if (a != null && b != null) text = src.slice(Math.min(a, b), Math.max(a, b));
     }
     if (text == null || !e.clipboardData) return;
@@ -391,7 +393,7 @@ export function createCode(container, opts = {}) {
 
   function render() {
     yaml11 = isY11;
-    if (tall.k !== 1) sizeSpacer(); // (the view's height is in k)
+    sizeSpacer(); // (the view's height and the zoom are in it)
     const top = viewTop(), shift = container.scrollTop - top;
     const h = container.clientHeight;
     const first = Math.max(0, Math.floor(top / ROW_H) - 4);

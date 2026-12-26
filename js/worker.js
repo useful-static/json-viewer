@@ -8,7 +8,7 @@ import { format, formatParsed } from './format.js';
 import { encodeShare, decodeShare } from './share.js';
 import { descOf, childrenWindow, locate, locateAll, heroWalk, atOffset, toPlain, tableWindow, graphModel, lastParts } from './tree-query.js';
 import { resolvePath, pointerParts, parsePath } from './path.js';
-import { inferSchema, inferDocumentSchema, refFanOut, REF_FANOUT } from './schema.js';
+import { inferSchema, inferDocumentSchema, refFanOut, REF_FANOUT, inferWithin } from './schema.js';
 import { relatedValues } from './census.js';
 import { toCSV, defusedCount, dupCount, jsonTextCount, missingCount, sharedCount } from './csv.js';
 import { detectKind } from './preview.js';
@@ -1035,7 +1035,9 @@ const handle = async (e) => {
       send({ id, desc: descOf(node), value: cut ? cutText(value, 4095) + '…' : value, preview });
     } else if (cmd === 'schema') {
       const node = resolve(e.data.parts, { all: true });
-      const schema = e.data.parts.length ? inferSchema(node) : inferDocumentSchema(R());
+      const top = !e.data.parts.length, of = top ? R() : node;
+      const schema = e.data.whole ? (top ? inferDocumentSchema(of) : inferSchema(of)) : inferWithin(SCHEMA_MAX, of, top);
+      if (!schema) { send({ id, error: `the schema is over ${SCHEMA_MAX / 1024} KB — too large to show here (it lists every member, and nests as deep as the document); Tools → Schema, Download schema saves it` }); return; }
       // (written here: 1000 levels of data are some 3000 of schema, past
       // JSON.stringify's stack -- an error said, not a RangeError in the page)
       let text;
