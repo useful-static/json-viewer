@@ -156,3 +156,16 @@ export function placeAfter(changes, start, end) {
   }
   return [start + ds, Math.max(start + ds, end + de), how];
 }
+// Whether [s, e) of text reaches past [a, b) only over what these edits put in, and white space: a list with a first item
+// typed has grown; a list that took in the rest of the text -- a quote left open -- has not. (each edit's changes in the
+// order read, their places in the text before it)
+export function grownBy(edits, text, a, b, s, e) {
+  let put = [];
+  for (const c of edits) {
+    const by = [0]; for (const [from, to, ins] of c) by.push(by[by.length - 1] + ins.length - (to - from));
+    const map = (p, end) => { let lo = 0, hi = c.length; while (lo < hi) { const m = (lo + hi) >> 1; if (c[m][1] < p) lo = m + 1; else hi = m; } return lo < c.length && c[lo][0] < p ? c[lo][0] + by[lo] + (end ? c[lo][2].length : 0) : p + by[lo]; };
+    put = put.map(([x, y]) => [map(x, false), map(y, true)]).concat(c.map(([from, , ins], i) => [from + by[i], from + by[i] + ins.length])).sort((x, y) => x[0] - y[0]);
+  }
+  const own = (x, y) => { for (const [f, g] of put) { if (g <= x) continue; if (f >= y) break; if (f > x && /\S/.test(text.slice(x, f))) return false; x = g; if (x >= y) return true; } return x >= y || !/\S/.test(text.slice(x, y)); };
+  return own(s, Math.min(e, a)) && own(Math.max(s, b), e);
+}

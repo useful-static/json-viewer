@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mapCaret, mapRepaired, mapRepairedRange, insideEscape, placeAfter } from '../js/caret-map.js';
+import { mapCaret, mapRepaired, mapRepairedRange, insideEscape, placeAfter, grownBy } from '../js/caret-map.js';
 
 const go = (a, b) => { const at = a.indexOf('|'), i = mapCaret(a.replace('|', ''), b, at); return i === null ? null : b.slice(0, i) + '|' + b.slice(i); };
 
@@ -100,4 +100,19 @@ test('a value\'s place after changes typed since it was read', () => {
   // how sure: untouched, touched, written over, deleted
   const how = (...ch) => placeAfter(ch, s, e)[2];
   assert.deepEqual([how([1, 1, 'x']), how([e + 1, e + 2, '']), how([s, s, '1']), how([s, s, '7, ']), how([s + 1, s + 1, ',']), how([s, e, '9']), how([0, T.length, T]), how([s, e + 2, '9']), how([s, e, '']), how([s - 5, e + 2, ''])], [0, 0, 1, 0, 1, 1, 2, 2, 3, 3]);
+});
+
+test('a node grown by the edits alone, or over text that was there', () => {
+  const grown = (T, edits, a, b, s, e) => { for (const c of edits) { let o = '', i = 0; for (const [f, t, x] of c) { o += T.slice(i, f) + x; i = t; } T = o + T.slice(i); } return grownBy(edits, T, a, b, s, e); };
+  const Y = 'l:\n  - 11\n  - 22\nz: 3\n'; // "- 5" and its line typed first in l, at once or a key at a time
+  assert.equal(grown(Y, [[[2, 2, '\n  - 5']]], 11, 22, 5, 22), true);
+  assert.equal(grown(Y, [[[2, 2, '\n  ']], [[5, 5, '-']], [[6, 6, ' 5']]], 11, 22, 5, 22), true);
+  assert.equal(grown(Y, [], 5, 16, 5, 16), true);
+  const J = '{"a": "box", "b": 7}'; // the quote after box taken out, a comment left open: 7 picked
+  assert.equal(grown(J, [[[10, 11, '']]], 17, 18, 6, 19), false);
+  assert.equal(grown(J, [[[12, 12, ' /*']]], 21, 22, 0, 23), false);
+  assert.equal(grown(J, [[[18, 19, '[1, 2]']]], 18, 18, 18, 24), true); // written over
+  assert.equal(grown('a: 1\n---\nb: 2\n', [[[5, 9, '']]], 5, 9, 0, 9), false); // two documents made one
+  // put in, then changed within, before and over its end
+  assert.equal(grown('[1]', [[[1, 1, '22, 33, ']], [[0, 0, ' '], [3, 4, 'x'], [8, 9, '9 ']]], 11, 12, 2, 12), true);
 });

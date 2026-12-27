@@ -3,7 +3,7 @@
 // file, URL, share fragment), drives the worker, and keeps code, tree, search
 // and lint in sync. Nothing is uploaded; inputs are capped.
 import { parsePath, formatPath, jsonPath, partsKey } from './path.js';
-import { placeAfter } from './caret-map.js';
+import { placeAfter, grownBy } from './caret-map.js';
 import { shownText, jsonShown } from './fuzzy.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP, secretHints } from './share.js';
 import { afterComments, MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_VALUE_ERR, tooLarge, firstProblems, cutText, repairNote, usesEnv } from './limits.js';
@@ -626,7 +626,7 @@ async function settleMark() {
     if (followP) await followP;
     if (!mine()) return;
     let parts = state.selectedParts;
-    if (!m.over) { // (its place first: its path is the one before the edits)
+    if (m.how !== 2) { // (its place first: its path is the one before the edits)
       const n = await nodeAt(m.from, m.to, parts.length);
       if (!mine() || code.hasChanges() || flushing) return;
       if (n) { caretNode({ hit: n }); parts = state.selectedParts; }
@@ -638,7 +638,10 @@ async function settleMark() {
     if (partsKey(parts) !== partsKey(state.selectedParts)) return;
     state.selectedDesc = loc.desc;
     if (m.behind) tree.select(parts, { quiet: true, stay: true }).catch(() => {}); // (its row by its place now)
-    if (loc.desc.start !== m.from || loc.desc.end !== m.to) { const still = code.inSight(m.from); code.selectRange(loc.desc.start, loc.desc.end, !still); if (m.over && still) code.scrollToOffset(loc.desc.start); } // (scrolled away since the pick: the view left there)
+    // (not over text neither picked nor put in by the edit: a quote left open, a "/*" -- the node there is the rest of the
+    // text, or the root, and the next key replaced it all. The bar says that node; the value picked stays selected)
+    const { start, end } = loc.desc;
+    if ((start !== m.from || end !== m.to) && parts.length && ((m.how && !state.hasError) || grownBy(m.edits, currentText(), m.from, m.to, start, end))) { const still = code.inSight(m.from); code.selectRange(start, end, !still); if (m.how === 2 && still) code.scrollToOffset(start); } // (scrolled away since the pick: the view left there)
   } catch { /* (another document since) */ }
 }
 // (the node whose text is just there, as deep as the one asked for: a YAML map begins where its first key does, and
@@ -665,12 +668,12 @@ function pickBehind(parts, desc, reads) {
     }, () => {});
     return;
   }
-  let at = [desc.start, desc.end], how = 0;
-  for (const c of by.flat()) { at = placeAfter(c, at[0], at[1]); how = Math.max(how, at[2]); }
-  selectNode(parts, { ...desc, start: at[0], end: at[1] }, how);
+  let at = [desc.start, desc.end], how = 0; const edits = by.flat();
+  for (const c of edits) { at = placeAfter(c, at[0], at[1]); how = Math.max(how, at[2]); }
+  selectNode(parts, { ...desc, start: at[0], end: at[1] }, how, edits);
 }
-// (behind: how sure the place is of a row not read again yet, as placeAfter says it)
-function selectNode(parts, desc, behind = -1) {
+// (behind: how sure the place is of a row not read again yet, as placeAfter says it; edits: those it was moved by)
+function selectNode(parts, desc, behind = -1, edits = []) {
   clearTimeout(caretTimer); caretAsk++; marked = null; // (the caret's node, being asked for from before: this one is chosen since)
   const key = partsKey(parts), tap = tapPick === key; if (!asked.includes(key)) picks++;
   state.selectedPath = formatPath(parts);
@@ -685,11 +688,11 @@ function selectNode(parts, desc, behind = -1) {
   // node had taken the bar and the tree back, and a scroll made since was undone. selectedDesc stays the old text's, as copyNode and the edit's own follow read it)
   if (desc && parts.length) {
     let at = [desc.start, desc.end], how = Math.max(0, behind), unread = behind >= 0;
-    if (code.isEditor && !code.isFilling()) for (const c of [...(flushing && sentNow || []), code.changesNow()]) if (c) { unread = true; at = placeAfter(c, at[0], at[1]); how = Math.max(how, at[2]); }
+    if (code.isEditor && !code.isFilling()) for (const c of [...(flushing && sentNow || []), code.changesNow()]) if (c) { unread = true; edits = [...edits, c]; at = placeAfter(c, at[0], at[1]); how = Math.max(how, at[2]); }
     mark({ start: at[0], end: at[1] });
     if (how === 3) onCaret(); // (deleted by them: its path is another's then -- the caret's node, once they are read)
     else if (unread && code.isEditor) { // (whatever they touched: a list's first item typed is before its old start, a YAML map's last key after its end)
-      marked = { gen: loadGen, moves: caretMoves, from: code.selectionFrom(), to: code.selectionTo(), over: how === 2, behind: behind >= 0 };
+      marked = { gen: loadGen, moves: caretMoves, from: code.selectionFrom(), to: code.selectionTo(), how, edits, behind: behind >= 0 };
       if (!flushing && !code.hasChanges()) settleMark(); // (else as the edit is in)
     }
   }
@@ -1100,7 +1103,7 @@ function keepShown(keep = null) { // keep: the entry a Back or Forward goes to -
   const at = keptIn.where(currentText() ?? ''), dirty = !isKept(at), orig = dirty ? state.orig ?? '' : undefined;
   let where = keptIn; if (!dirty) { where = new Kept(); for (const p of at) where.add(text, p); }
   where.rest();
-  const now = currentText() ?? '', asCame = origSeq === cameSeq && state.orig != null && (now === state.orig || sameButCR(now, state.orig)), asShelf = shelfOrigSeq === origSeq; // (asShelf: the text the shelf entry opened -- Back to it then read as another)
+  const now = currentText() ?? '', asCame = origSeq === cameSeq && (dirty || (state.orig != null && (now === state.orig || sameButCR(now, state.orig)))), asShelf = shelfOrigSeq === origSeq; // (asShelf: the text the shelf entry opened -- Back to it then read as another)
   // (an edited one kept whatever its size, and dropped last: a 9 MB edit, or
   // one under 8 pastes after it, went unasked)
   if (dirty || text.length <= ENTRY_MAX) entryDocs.set(shownEntry, { text, bom: state.bom, kind: state.kind, name: state.name, nameUrl: state.nameUrl, parts: state.selectedParts ? [...state.selectedParts] : [], get dirty() { return !!text && !isKept(at); }, keptIn: where, orig, asShelf, asCame, pos: posOf.get(shownEntry) ?? shownPos, jsonlAs: state.jsonlAs, jsonlFrom: state.jsonlFrom }); // (and the node selected; a JSON Lines file's lines, for Download)
@@ -1604,7 +1607,7 @@ async function onNav1() {
       if (hs0 && 'view' in hs0) { const v = hs0.view; if (v === 'table' && !state.tableView) toggleTable(); else if (v === 'graph' && !state.graphView) toggleGraph(); else if (!v && state.tableView) toggleTable(); else if (!v && state.graphView) toggleGraph(); }
       keptIn = kept.keptIn; if (kept.orig !== undefined) state.orig = kept.orig; // (still edited: leaving asks)
       if (kept.asShelf) shelfOrigSeq = origSeq;
-      if (!kept.asCame) cameSeq = -1; // (its Format was not the link's text)
+      if (!kept.asCame) cameSeq = -1; // (its Format was not the link's text; an edited one has the link's in orig, and edited back is it)
       if (kept.jsonlFrom) { state.jsonlAs = kept.jsonlAs; state.jsonlFrom = kept.jsonlFrom; } // (Back to a JSON Lines file: it downloaded as a .json array)
     }
   } else if (frag) {
@@ -2802,7 +2805,7 @@ function linesForRepair(t) {
 async function doRepair() {
   if (!haveDoc()) return;
   // (pressed again: stopped, as Esc does -- a phone has no Esc. Not by a double press)
-  if (repairStop) { if (performance.now() - repairFrom > 600) repairStop(); else tell(REPAIRING); return; }
+  if (repairStop) { if (performance.now() - repairFrom > 600) repairStop(); else tell(REPAIRING, 120000); return; }
   const gen = loadGen;
   await flushEdits(); // the worker repairs its copy: give it the last keystrokes
   if (state.kind === 'yaml') { tell('Repair is for JSON documents' + (state.errorsTotal ? ' — YAML problems are listed in Problems' : '')); return; }
