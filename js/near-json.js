@@ -14,7 +14,9 @@ const LITERAL = { true: 'true', false: 'false', null: 'null', True: 'true', Fals
 const CALL = /(?:new\s+Date|ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal)\s*\(\s*("(?:[^"\\\n]|\\.)*"|'[^'"\\\n]*'|-?\d+(?:\.\d+)?)\s*\)/y;
 const KEY = /(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[A-Za-z_$][\w$-]*|[\u201c\u2018][^\u201d\u2019\n]*[\u201d\u2019])\s*(?::|=)/y;
 // (PHP's array with keys, ['a' => 1] -- was ["a", "=> 1"], unsaid -- and Python's set, {'x', 'y'}: {"x', 'y": …})
-const PAIRS = /\[\s*(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|-?\d+)\s*=>/y, SET = /\{\s*(?:'(?:[^'\\\n]|\\.)*'|-?\d+(?:\.\d+)?)\s*[,}]/y;
+// (a key to 1,000 characters: a list's 10 MB text, an image in base64, was past the pattern's stack -- "nests too deeply")
+const PAIRS = /\[\s*(?:'(?:[^'\\]|\\.){0,1000}'|"(?:[^"\\]|\\.){0,1000}"|-?\d+)\s*=>/y, SET = /\{\s*(?:'(?:[^'\\\n]|\\.){0,1000}'|-?\d+(?:\.\d+)?)\s*[,}]/y;
+const NUMKEY1 = /-?\d+(?:\.\d+)?\s*:\s*['"[{]/y; // (the first such key, by the value after it: {'a': 'x', 5: 'y'} was {"a": "x', 5: 'y"})
 const NUMKEY = /(-?\d+(?:\.\d+)?)\s*(?::|=)/y; // (a number for a key, as JavaScript, Python and PHP write one)
 // (what console.log prints for the parts it leaves out: "... 98 more items" was the values 98 and "more items"; [Object], [Circular *1] a list of a word)
 const MORE = /(?:\.\.\.|\u2026)\s*\d+ more (?:item|character)s?\b/y;
@@ -41,7 +43,7 @@ function read(t, mode, two) {
   const stack = []; // '{' '['
   const c = { inner: 0, quote2: 0, colon2: 0, equals: 0, semi: 0, extra: 0, kind: 0, missing: 0, dots: 0, date: 0, keyNull: 0, word: 0 };
   c.pairs = c.set = 0; const own = []; let numKeys = false; // (own: by depth, a bracket written as the other kind, its closer too)
-  c.shown = c.joined = c.other = 0;
+  c.shown = c.joined = 0; const words = new Set();
   let cutKey = null, cut = false, undone = false, changed = false, rootAt = -1, comma = -1;
   // (white space -- a non-breaking one too, written as a space -- and comments)
   const blank = (j) => {
@@ -53,7 +55,7 @@ function read(t, mode, two) {
   const space = () => { const j = blank(i); if (j > i) { const s = t.slice(i, j); if (/[^ \t\r\n]/.test(s)) { put(i, j, s.replace(/\/\/[^\n]*|\/\*[^]*?(?:\*\/|$)/g, '').replace(/[^ \t\r\n]/g, ' ')); changed = true; } i = j; } };
   const dots = (j) => { const m = at(MORE, t, j); return m ? m[0].length : t.startsWith('...', j) ? 3 : t[j] === '\u2026' ? 1 : 0; };
   const starts = (j) => j >= n || QUOTES[t[j]] || '[{-'.includes(t[j]) || (t[j] >= '0' && t[j] <= '9') || dots(j) || at(OTHER, t, j) || /^(?:true|false|null|True|False|None|undefined|new\s+Date\b|[A-Z]\w+\()/.test(t.slice(j, j + 24));
-  const keyAt = (j) => j >= n || QUOTES[t[j]] || dots(j) || at(KEY, t, j) || (numKeys && at(NUMKEY, t, j));
+  const keyAt = (j) => j >= n || QUOTES[t[j]] || dots(j) || at(KEY, t, j) || at(numKeys ? NUMKEY : NUMKEY1, t, j);
   // is the quote at j its string's end: 1 yes, 0 a character of the string, 2 yes and the one after it is one too many, -1 cannot say
   const ends = (j, where) => {
     const k = blank(j + 1), d = t[k], gap = k > j + 1;
@@ -84,6 +86,7 @@ function read(t, mode, two) {
     if (plain && DRIVE.test(t.slice(j, j + 5))) return false; // (a Windows path, its \t no tab: repair-worker.js jsonishFixes first)
     for (; j < n; j++) {
       const d = t[j];
+      if (d === '\n' || d === '\r') c.lines = 1;
       if (d === '\n' || d === '\r') { const tpl = t[q] === '`' && stack.length; if (!c.pairs && !tpl) return false; const w = d === '\r' && t[j + 1] === '\n' ? 2 : 1; put(j, j + w, tpl ? '\\n' : w === 2 ? '\\r\\n' : d === '\r' ? '\\r' : '\\n'); changed = true; j += w - 1; continue; } // (PHP's string and a `…` go over lines: the repairer made `it's⏎` it"s)
       if (d === '\\' && c.pairs && t[q] === "'" && !"'\\".includes(t[j + 1])) { put(j, j + 1, '\\\\'); continue; } // (in its '…' only \' and \\ are escapes)
       if (c.pairs && close.includes(d) && /^[ \t]*\.\s*['"$A-Za-z]/.test(t.slice(j + 1, j + 40))) return false; // ('a' . 'b', two texts joined: not read here)
@@ -110,6 +113,7 @@ function read(t, mode, two) {
         // (its own quote inside it: not after a , : [ { -- "Dev,"followers": 12 is a string whose end is missing, all after it taken in)
         if (d === '"' && (/[,:[{]\s*$/.test(t.slice(Math.max(q + 1, j - 20), j)) || /^\s*[:=]/.test(t.slice(j + 1, j + 20)))) return false;
         if (/^\s*\+\s*["'`\u201c\u2018\u00b4]/.test(t.slice(j + 1, j + 50))) return false; // ("a" + "b": the repairer joins them)
+        if (!/\p{L}/u.test(t[j - 1]) || !/\p{L}/u.test(t[j + 1] || '')) c.loose = 1; // (no apostrophe within a word: it may as well be another string's)
         inner++; if (d === '"') { put(j, j + 1, '\\"'); changed = true; }
       } else if (d === '"') { put(j, j + 1, '\\"'); changed = true; }
     }
@@ -134,7 +138,7 @@ function read(t, mode, two) {
     if (m && m[0]) { i += m[0].length; return 'done'; }
     if ((m = at(NUM_CUT, t, i)) && m[0]) { const s = m[0].replace(/(?:\.|[eE][+-]?|-)$/, ''); if (s) put(i + s.length, n, ''); else { put(i, n, 'null'); c.keyNull++; } i = n; cut = changed = true; return 'done'; }
     if ((m = at(CALL, t, i))) { const v = m[1][0] === "'" ? `"${m[1].slice(1, -1)}"` : m[1]; put(i, i + m[0].length, v); if (/^new/.test(m[0])) c.date++; changed = true; i += m[0].length; return 'done'; }
-    if ((m = at(OTHER, t, i))) { put(i, i + m[0].length, OTHERS[m[0]]); c.other++; changed = true; i += m[0].length; return 'done'; }
+    if ((m = at(OTHER, t, i))) { put(i, i + m[0].length, OTHERS[m[0]]); words.add(m[0]); changed = true; i += m[0].length; return 'done'; }
     if ((m = at(WORD, t, i))) {
       const e = i + m[0].length;
       if (Object.hasOwn(LITERAL, m[0]) && (e >= n || /[\s,;\]}"/]/.test(t[e]))) { if (LITERAL[m[0]] !== m[0]) { put(i, e, LITERAL[m[0]]); changed = true; } i = e; return 'done'; }
@@ -176,6 +180,8 @@ function read(t, mode, two) {
     if (want === 'after') {
       const dd = dots(i);
       if (dd) { put(i, i + dd, ''); c.dots++; changed = true; i += dd; continue; }
+      // (PHP's last comma, a comment after it before the closer, as its config files have: read as no pairs, ["a\" => \"x"] came of it)
+      if (d === ',' && c.pairs) { const k = blank(i + 1); if (t[k] === ']' || t[k] === '}') { put(i, i + 1, ''); changed = true; comma = -1; i++; continue; } }
       if (d === ',' || d === ';') { if (d === ';') { put(i, i + 1, ','); c.semi++; changed = true; comma = -1; } else comma = i; i++; space(); if (t[i] === ',' || t[i] === ';') return null; if (d === ';' && (t[i] === '}' || t[i] === ']')) return null; want = top === '{' ? 'key' : 'value'; continue; }
       if (top === '{' ? !at(KEY, t, i) : !starts(i)) return null;
       if (last <= past) put(past, past, ','); else put(i, i, ','); comma = -1; changed = true; want = top === '{' ? 'key' : 'value'; continue; // (a comma missing)
@@ -205,6 +211,9 @@ function read(t, mode, two) {
   // out -- no one can say what it was -- one whole with no value is given null
   if (undone && stack.length) return null; // (two documents, a comma between: no closer too many)
   if (c.extra && c.keyNull) return null; // ({"a":}}: its opening bracket is missing, the closers are right)
+  // (its own quote kept inside a string, in a text with a string over several lines, numbers for keys or PHP's pairs: the string's
+  // end is missing as likely -- {a: `x,⏎ b: `y`} was {"a": "x,⏎ b: `y"}, b gone unsaid. The repairer's, as before those were read here)
+  if (c.loose && (c.lines || numKeys || c.pairs || c.set)) return null;
   if (want === 'value' && !stack.length) return null;
   if (stack.length) {
     const inObj = stack[stack.length - 1] === '{'; cut = changed = true; let end = '';
@@ -228,14 +237,14 @@ function read(t, mode, two) {
     some(c.semi, 'a semicolon read as a comma', '# semicolons read as commas'),
     some(c.extra, 'a closing bracket too many taken out', '# closing brackets too many taken out') + (undone ? ' — check that what follows it is where it belongs' : ''),
     some(c.kind, 'a closing bracket of the wrong kind put right', '# closing brackets of the wrong kind put right'),
-    some(c.dots, 'a "…" placeholder taken out', '# "…" placeholders taken out'),
+    !/(?:\.\.\.|\u2026)\s*\d+ more (?:item|character)/.test(t) && some(c.dots, 'a "…" placeholder taken out', '# "…" placeholders taken out'),
     some(c.date, 'new Date(…) became the text or number in it', '# new Date(…) became the text or number in them'),
     some(c.pairs, 'an array written with => (PHP) became an object', '# arrays written with => (PHP) became objects'),
     some(c.set, 'a Python set {…} became an array', '# Python sets {…} became arrays'),
-    c.dots && /(?:\.\.\.|\u2026)\s*\d+ more (?:item|character)/.test(t) && `what “${/(?:\.\.\.|\u2026)\s*\d+ more (?:item|character)s?/.exec(t)[0]}” stands for was not in the text`,
+    c.dots && /(?:\.\.\.|\u2026)\s*\d+ more (?:item|character)/.test(t) && `what “${/(?:\.\.\.|\u2026)\s*\d+ more (?:item|character)s?/.exec(t)[0]}” stands for was not in the text: it is taken out`,
     some(c.shown, 'a value printed only as its kind ([Object], [Function]) kept as that text', '# values printed only as their kind ([Object], [Function]) kept as that text'),
     c.joined && 'a text written in pieces (\'…\' \'…\') joined into one',
-    c.other && 'NULL, nil, TRUE and FALSE became null, true and false',
+    words.size && [...words].map((w) => `${w} became ${OTHERS[w]}`).join(', '),
   ].filter(Boolean);
   return { text, cut, did, undone };
 }

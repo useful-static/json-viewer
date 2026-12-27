@@ -53,6 +53,10 @@ const shownKey = (k0, strict) => ((k) => (k.length > 200 ? cutText(String(k), 20
 const NOT_ARRAY = 'Not an array. Close the table, select an array in the tree or the code, then open the table again.'; // (the table covers the tree: "select one in the tree" pointed at what it hid)
 let tableSeq = 0;
 
+// a grid of cells as a spreadsheet pastes it: a tab between cells, a line a row; a
+// cell holding one of them, or a quote first, in quotes
+const gridCell = (s) => (/[\t\n\r]|^"/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s);
+export const gridText = (rows) => rows.map((r) => r.map((c) => gridCell(c ? c.text : '')).join('\t')).join('\n');
 export const headerQuote = { quoted, clashes }; // (for the tests)
 export function createTable(container, opts = {}) {
   const query = opts.query;
@@ -107,7 +111,7 @@ export function createTable(container, opts = {}) {
   // a cell clicked: its item (and member) selected in the tree and code --
   // the table only followed them
   layer.addEventListener('click', (e) => {
-    const rowEl = e.target.closest && e.target.closest('.table-row'); if (!rowEl || !opts.onPick || !parts) return;
+    const rowEl = e.target.closest && e.target.closest('.table-row'); if (!rowEl || !opts.onPick || !parts || selectedBlock(getSelection())) return; /* (the end of a drag over a row's cells: no pick -- its rows drawn again, the selection was gone, and Ctrl+C took one cell) */
     const row = Number(rowEl.getAttribute('aria-rowindex')) - 2, cellEl = e.target.closest('.table-td');
     const j = cellEl ? Number(cellEl.getAttribute('aria-colindex')) - 1 : -1;
     if (j >= 0) cur = { r: row, c: j };
@@ -139,6 +143,31 @@ export function createTable(container, opts = {}) {
     else if (colX && colX.length > cur.c + 1) { const L = colX[cur.c], R = colX[cur.c + 1]; if (L < body.scrollLeft) body.scrollLeft = L; else if (R > body.scrollLeft + body.clientWidth) body.scrollLeft = R - body.clientWidth; }
     render();
   });
+  // the cells a text selection takes in, as rows of equal length (null: not in it, or no such
+  // member); null for a selection within one cell -- that is its text -- or one not all in the grid
+  function selectedBlock(sel) {
+    if (!parts || !sel || !sel.rangeCount || sel.isCollapsed || !container.contains(sel.anchorNode) || !container.contains(sel.focusNode)) return null;
+    const r0 = sel.getRangeAt(0), rows = []; let c0 = Infinity, c1 = -1, n = 0;
+    const taken = (el) => {
+      if (!r0.intersectsNode(el)) return false;
+      if (!el.textContent) return !el.contains(r0.startContainer) && !el.contains(r0.endContainer);
+      const x = document.createRange(); x.selectNodeContents(el);
+      if (r0.compareBoundaryPoints(Range.START_TO_START, x) > 0) x.setStart(r0.startContainer, r0.startOffset);
+      if (r0.compareBoundaryPoints(Range.END_TO_END, x) < 0) x.setEnd(r0.endContainer, r0.endOffset);
+      return String(x) !== ''; // (a triple click ends at the start of the next cell: that one is not in it)
+    };
+    for (const line of [head, ...layer.children]) {
+      const row = line === head ? -1 : Number(line.getAttribute('aria-rowindex')) - 2, cells = new Map();
+      for (const el of line.children) {
+        const j = Number(el.getAttribute('aria-colindex')) - 1;
+        if (j < 0 || j >= shownCols || !taken(el)) continue;
+        cells.set(j, row < 0 ? { head: true, text: String(columns[j]) } : { parts, row, col: columns[j], index: j, text: cellText(row, j), rowsMode });
+        n++; c0 = Math.min(c0, j); c1 = Math.max(c1, j);
+      }
+      if (cells.size) rows.push(cells);
+    }
+    return n < 2 ? null : rows.map((m) => Array.from({ length: c1 - c0 + 1 }, (_, i) => m.get(c0 + i) || null));
+  }
   // (Copy with no text selected in it: the cursor's cell -- heard on the
   // document while the grid has focus: a copy goes where the page's text
   // selection is, and one left in the editor took it -- Ctrl+C on a cell
@@ -147,6 +176,8 @@ export function createTable(container, opts = {}) {
   (onDoc ? document : container).addEventListener('copy', (e) => {
     if (onDoc && !(document.activeElement === container || container.contains(document.activeElement))) return;
     // (a selection in it, or one over it -- Select All with the grid focused: the page's text, not the cell)
+    // (over several cells: a grid of them, as a spreadsheet takes one -- each cell came on a line of its own, cut and marked as drawn)
+    { const block = selectedBlock(getSelection()); if (block && e.clipboardData) { e.clipboardData.setData('text/plain', gridText(block)); e.preventDefault(); if (opts.onCopyBlock) opts.onCopyBlock(block); return; } }
     const sel = getSelection(); if (sel && !sel.isCollapsed && (container.contains(sel.anchorNode) || (sel.containsNode && sel.containsNode(container, true)))) return;
     const t = cur.r >= 0 ? cellText(cur.r, cur.c) : '';
     // (a missing member's cell: said -- nothing was, the clipboard keeping what it had)

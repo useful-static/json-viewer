@@ -223,6 +223,8 @@ export function jsonishFixes(text, hashes = false, withTuples = false) {
     }
     if (c === '/' && text[i + 1] === '/') { const e = text.indexOf('\n', i); i = e < 0 ? len : e; continue; }
     if (c === '/' && text[i + 1] === '*') { const e = text.indexOf('*/', i + 2); i = e < 0 ? len : e + 2; continue; }
+    // (a text with a "#" first and a ":" in it, as the parser reads it: the repairer took {"a": # TODO: fill in⏎} for a key, and failed)
+    if (hashes && c === '#' && /:[ \t]*$/.test(text.slice(Math.max(0, i - 40), i))) { const e = hashText(text, i); if (e > 0 && text.slice(i, e).includes(':')) { put(i, e, JSON.stringify(text.slice(i, e))); other++; start = false; i = e; continue; } }
     let b = i - 1; if (hashes && c === '#') while (b >= 0 && (text[b] === ' ' || text[b] === '\t')) b--;
     // (after a ":" with no space beside it too, where the parser reads a comment: #the port, default 80 over 8080 was a text and a key)
     if (hashes && c === '#' && (i + 1 >= len || /[ \t\r\n]/.test(text[i + 1]) || (text[b] === ':' && hashText(text, i) < 0 && /^[^"\n]*\n/.test(text.slice(i, i + 2000))))) { /* (no quote in it: "color": #ff6600" lacks its first) */
@@ -305,14 +307,19 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
 // (counted before and after: a text that holds "=> 2" itself is no such)
 function pairsLost(before, after) {
   const n = (s, re) => (s.match(re) || []).length;
-  if (n(after, /[[,]\s*"=>/g) > n(before, /["'`\u201c\u2018]=>/g)) return '=>';
-  return n(after, /[{,]\s*"[A-Za-z_][\w.-]* = [^"\n]*"\s*:/g) > n(before, /["'`\u201c\u2018][A-Za-z_][\w.-]* = [^\n]*?["'`\u201d\u2019]\s*[:=]/g) ? '=' : '';
+  // (or a ['a' => of the text no longer there: ["a\" => \"x"])
+  const KEYED = /\[\s*(\\?['"])(?:[^'"\\\n]|\\[^'"\n]){0,200}\1\s*=>/g;
+  if (n(after, /[[,]\s*"=>/g) > n(before, /["'`\u201c\u2018]=>/g) || n(before, KEYED) > n(after, KEYED)) return '=>';
+  // (each looked for within 200 characters: a line of 'a = 1', 'b = 2', … read to its end from every one took minutes for 1 MB)
+  const k = n(after, /[{,]\s*"[A-Za-z_][\w.-]* = [^"\n]{0,200}"\s*:/g); return k && k > n(before, /["'`\u201c\u2018][A-Za-z_][\w.-]* = [^\n]{0,200}?["'`\u201d\u2019]\s*[:=]/g) ? '=' : '';
 }
 // Values one after another that the repairer put in one array: more brackets at its start than the text had
 const opening = (s) => /^[[{]*/.exec(s.slice(0, 20000).replace(/^(?:\s|\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)+/, '').slice(0, 1000).replace(/\s+/g, ''))[0].length;
 const severalIn = (before, after) => /^\s*\[\n/.test(after) && opening(after) > opening(before);
 // (the names of calls left out, their values kept: Decimal('1.10'), t('hello'), fn(1) were "1.10", "hello" and 1, unsaid)
-const callNames = (s) => s.match(/(?<![\w$.'"`-])(?!(?:ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal|Timestamp|BinData|UUID|DBRef|Date|MinKey|MaxKey)\b)[A-Za-z_$][\w$.]*(?=\s*\(\s*(?:["'\d[{-]|[A-Za-z_]))/g) || [];
+// (in texts too, before and after alike; not in comments: "// optional (see docs)" was said as a call's name left out)
+const callNames = (s) => s.match(/(?<![\w$.-])(?!(?:ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal|Timestamp|BinData|UUID|DBRef|Date|MinKey|MaxKey)\b)[A-Za-z_$][\w$.]*(?=\s*\(\s*(?:["'\d[{-]|[A-Za-z_]))/g) || [];
+const uncommented = (s) => s.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`|\/\/[^\n]*|\/\*(?:[^]*?\*\/|[^]*)|#(?=\s)[^\n]*/g, (m) => (m[0] === '/' || m[0] === '#' ? ' ' : m));
 // (one text repaired: post({ text, … } | { error }); x: what near-json.js did in it)
 const repairDoc = (jsonrepair, text, x, post) => {
   const id = 0;
@@ -330,7 +337,7 @@ const repairDoc = (jsonrepair, text, x, post) => {
     // (the fixes first, # comments with them where what is left starts as a JSON value -- "# Title\nSome text" is markdown's, kept; then the text as it was)
     const run = (t0) => { try { return runPlain(t0); } catch (err) { if (!emptySeen) { const g = jsonishFixes(t0, true, true); if (g.tuples && !g.stray) { try { return [...run1(g.text), g]; } catch { /* the first failure said */ } } } throw err; } };
     // (slips of one plain reading, and a text cut off: near-json.js -- first on the text as it is, then with the fixes in)
-    const near = (t1, f) => { const r = nearJson(t1); if (!r) return null; x.cut = r.cut; x.did = r.did; return [r.text, 0, 0, f]; };
+    const near = (t1, f) => { const r = nearJson(t1); if (!r) return null; x.near = true; x.cut = r.cut; x.did = r.did; return [r.text, 0, 0, f]; };
     const runPlain = (t0) => {
       { const r = near(t0, null); if (r) return r; }
       let f = jsonishFixes(t0, true); if (f.hash && !/^(?:\s|\/\/[^\n]*|\/\*[^]*?\*\/)*(?:[[{"\d-]|true\b|false\b|null\b)/.test(f.text.replace(/^\ufeff/, ''))) f = jsonishFixes(t0);
@@ -414,8 +421,11 @@ const repairDoc = (jsonrepair, text, x, post) => {
       if (err instanceof RangeError || (err && err.name === 'InternalError')) throw new Error('the document nests too deeply to repair here'); const msg0 = String(err && err.message || err), m = /position (\d+)/.exec(msg0), b = text.slice(0, at); const msg = m ? msg0.replace(/at position \d+/, () => { const p = back(+m[1]), q = text.slice(0, p); return `at ${lineCol(q)}`; }) : msg0; /* (a character count said as the Problems list says places) */ throw new Error(msg + (at >= 0 && (!m || back(+m[1]) >= at) ? ` — perhaps the empty element (,,) at ${lineCol(b)}: remove it, then Repair` : '')); }
     // (what it did, read here: on the page's thread, a 95 MB text's scan held it 3 s)
     if (!x.did.length) { const lost = pairsLost(src, out); if (lost) { post({ id, error: `keys and values written with ${lost} could not be read here — write them as "key": value, then Repair` }); return; } }
-    if (!(docs > 1) && severalIn(fix ? fix.text : src, out)) x.did = [...x.did, 'values one after another became one array, what is no JSON among them as texts'];
-    { const s0 = src.replace(/^\s*[A-Za-z_$][\w$.]*\s*\(/, ''), a = callNames(s0), b = callNames(out).length; if (a.length > b && a.length < 1e5) x.did = [...x.did, `${a.length - b === 1 ? 'a call’s name' : `${(a.length - b).toLocaleString('en-US')} calls’ names`} (${a[0]}(…)) left out, the value in it kept`]; }
+    const inCall = (s) => s.replace(/^\s*[A-Za-z_$][\w$.]*\s*\(/, ''); // (JSONP's own call: said as such)
+    if (!(docs > 1) && severalIn(inCall(fix ? fix.text : src), out)) x.did = [...x.did, 'values one after another became one array, what is no JSON among them as texts'];
+    { const s0 = inCall(src), b = callNames(out); let a = callNames(s0); if (a.length > b.length) { try { a = callNames(uncommented(s0)); } catch { a = []; /* (a text of many MB, past the pattern's stack: not said, no failed repair) */ } } const more = a.length - b.length; if (more > 0 && a.length < 1e5) x.did = [...x.did, `${more === 1 ? 'a call’s name' : `${more.toLocaleString('en-US')} calls’ names`} (${a.find((w) => !b.includes(w)) || a[0]}(…)) left out, the value in it kept`]; }
+    // (near-json.js keeps every number as written: of ['a' => 1.0] the note read a number changed)
+    if (x.near) { const post0 = post; post = (m) => post0(m.note ? { ...m, note: { ...m.note, badNums: 0, ellipsis: false /* (its own did says it) */ } } : m); }
     post({ id, text: out, note: repairNote(fix && fix.tuples ? fix.text : fence ? src : text, out), /* (fenced: the text inside -- the fence's ``` read as cut off) */ ...(at >= 0 ? { emptyAt: at } : null), ...(fence ? { fence } : null), ...(docs > 1 ? { docs } : null), ...(hex ? { hex } : null), ...(bom ? { bom } : null), ...(fix && fix.esc ? { escapes: fix.esc } : null), ...(fix && fix.hash ? { hashes: fix.hash } : null), ...(fix && fix.tuples ? { tuples: fix.tuples } : null) });
   } catch (err) {
     post({ id, error: String(err && err.message || err) });

@@ -326,6 +326,18 @@ export function createCode(container, opts = {}) {
     if (text == null || !e.clipboardData) return;
     e.clipboardData.setData('text/plain', text); e.preventDefault();
   }, live);
+  // (dragged out: the text a copy takes -- all of it after Ctrl+A was the rows on screen, 10,847 of 153,892
+  // characters, unsaid. The press that begins the drag had let "all" go; the selection is still there)
+  container.addEventListener('dragstart', (e) => {
+    const sel = document.getSelection(), r0 = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
+    if (!r0 || sel.isCollapsed || !e.dataTransfer) return;
+    let text = null;
+    if (r0.startContainer === layer && r0.endContainer === layer) { if (!wasAll) return; selectAll = true; text = src; }
+    else { const a = extendFrom ?? offsetAt(sel.anchorNode, sel.anchorOffset), b = offsetAt(sel.focusNode, sel.focusOffset); if (a != null && b != null) text = src.slice(Math.min(a, b), Math.max(a, b)); }
+    if (text != null) { e.dataTransfer.clearData(); e.dataTransfer.setData('text/plain', text); }
+  }, live);
+  let wasAll = false;
+  container.addEventListener('pointerdown', () => { wasAll = selectAll; }, { capture: true, signal: ac.signal });
   container.addEventListener('pointerdown', (e) => { if (e.target !== container && plainPress(e)) selectAll = false; }, live); // (on the scrollbar -- the container itself: the selection stays, so does "all"; Ctrl+C copied the rows on screen)
   container.addEventListener('keydown', (e) => {
     if (modKey(e) && keyLetter(e) === 'a') { // (keys.js: Ctrl+A on a Russian layout, key "ф")

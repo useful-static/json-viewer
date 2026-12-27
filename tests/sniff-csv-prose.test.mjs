@@ -19,3 +19,5 @@ test('two-line tables under a header that reads as a sentence', () => { for (con
 test('a two-line letter is no table', () => { for (const s of ['Dear Ann, I will be there at noon.\nThanks, Bob', 'Dear Ann, I will be there at noon.\nRegards, Bo Li\n']) assert.equal(looksLikeCsv(s), false, s); });
 
 test('a two-line table whose header ends in a point', () => { for (const s of ['Name, Place of birth approx.\nAnn, Oslo\n', 'Item, Price in USD incl. tax.\nTea, $5\n']) assert.equal(looksLikeCsv(s), true, s); });
+
+test('a two-line table with a column named as a greeting', () => { assert.equal(looksLikeCsv('Dag, Omzet in EUR incl. btw.\nmaandag, Jan\n'), true); assert.equal(looksLikeCsv('Beste Jan, Ik ben er morgen om negen.\nGroeten, Piet\n'), false); });

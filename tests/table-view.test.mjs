@@ -16,7 +16,7 @@ globalThis.document = { createElement: el, createDocumentFragment: () => el('fra
 const bodyOf = (c) => c.children.find((x) => x.className === 'table-body'); // (by its class: a note above it moved it)
 globalThis.getComputedStyle = () => ({ font: '12px monospace' });
 globalThis.requestAnimationFrame = (f) => f();
-const { createTable, headerQuote } = await import('../js/table-view.js');
+const { createTable, headerQuote, gridText } = await import('../js/table-view.js');
 
 test('a target selected before the last one answered gets its rows', async () => {
   const pending = [];
@@ -56,4 +56,8 @@ test('header quoting: joiners and selectors that join kept, look-alike spaces to
   const cl = clashes(cols);
   assert.deepEqual([...cl], ['a b', 'a b', 'a b']);
   assert.deepEqual(cols.map((c) => quoted(c, cl.has(c))), ['"a b"', '"a\\u00a0b"', '"a\\u2000b"', 'Prix HT']);
+});
+
+test('gridText: cells as a spreadsheet pastes them', () => {
+  assert.equal(gridText([[{ text: 'id' }, { text: 'note' }], [{ text: '007' }, { text: 'a\tb\n"c"' }], [null, { text: '"q"' }], [{ text: '' }, { text: 'x "y" z' }]]), 'id\tnote\n007\t"a\tb\n""c"""\n\t"""q"""\n\tx "y" z');
 });

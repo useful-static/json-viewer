@@ -9,7 +9,7 @@ import { shareUrl, readShareFragment, SHARE_SOFT_CAP, secretHints } from './shar
 import { afterComments, MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_VALUE_ERR, tooLarge, firstProblems, cutText, repairNote, usesEnv } from './limits.js';
 import { createTree, showHidden } from './tree-view.js';
 import { createCode, LINE_CAP as CODE_LINE_CAP } from './code-view.js';
-import { createTable } from './table-view.js';
+import { createTable, gridText } from './table-view.js';
 import { createGraph } from './graph-view.js';
 import { collectTexts, resultDocument } from './tree-query.js';
 import { createEditor } from './editor.js';
@@ -149,12 +149,12 @@ const table = createTable($('tablepane'), { query, onNotArray: async (note) => {
   // (a string as its text, any other value as its JSON -- as a spreadsheet takes a
   // cell. The text shown is already on the clipboard (table-view.js): written over
   // when the value is read, kept when it is not or the clipboard refuses)
-  const gen = loadGen, c = cellNode(cell, true);
+  const gen = loadGen, seq = ++copySeq, c = cellNode(cell, true);
   // (a scalar item is its row's one cell -- "value", or column 1 of rows: that member is none, the item is)
   const itself = cell.rowsMode ? cell.index === 0 : cell.col === 'value';
   const json = (p) => ask('nodeJson', { parts: p }).then((r) => (r && r.text != null ? r.text : null));
   c.want.then(json).then((j) => (j == null && itself ? json(c.item) : j)).then((j) => {
-    if (gen !== loadGen) return;
+    if (gen !== loadGen || seq !== copySeq) return; // (another copy asked meanwhile: that one stays on the clipboard)
     // (an unpaired surrogate: the clipboard holds U+FFFD for it -- "copied cell" said nothing of it)
     const copied = (s) => (typeof s === 'string' && typeof s.isWellFormed === 'function' && !s.isWellFormed() ? 'copied cell — an unpaired surrogate in it is U+FFFD on the clipboard (Copy the document keeps it as an escape)' : 'copied cell');
     if (j == null) { tell(copied(cell.text)); return; }
@@ -167,6 +167,27 @@ const table = createTable($('tablepane'), { query, onNotArray: async (note) => {
   const { item, at, want } = cellNode(cell), from = codeMoves();
   tablePick = { arr: cell.parts, row: cell.row };
   want.then((p) => tree.select(p, { from })).then((d) => (d || at === item ? d : tree.select(item, { from }))).then((d) => { if (!d) tablePick = null; }, () => { tablePick = null; }); // (nothing selected: not left for the next selection to take)
+}, onCopyBlock: (rows) => {
+  // (several cells: the text shown is on the clipboard already, as onCopy's; written over by their
+  // values. A string a spreadsheet would run as a formula has a ' first, as in Export CSV, and that is said)
+  const gen = loadGen, seq = ++copySeq; let quoted = 0;
+  const json = (p) => ask('nodeJson', { parts: p }).then((r) => (r && r.text != null ? r.text : null));
+  const value = async (cell) => {
+    if (!cell || cell.head || cell.text === '') return cell;
+    const c = cellNode(cell, true); let j = await c.want.then(json);
+    if (j == null && (cell.rowsMode ? cell.index === 0 : cell.col === 'value')) j = await json(c.item);
+    if (j == null) return cell;
+    if (j[0] !== '"') return { text: j };
+    let s; try { s = JSON.parse(j); } catch { return { text: j }; }
+    if (/^[=+\-@\t\r]/.test(s) && !/^-\d[\d.,]*(?:[eE][+-]?\d+)?$/.test(s)) { quoted++; s = "'" + s; }
+    return { text: s };
+  };
+  const n = (k, w) => `${k.toLocaleString('en-US')} ${w}${k === 1 ? '' : 's'}`, size = `${n(rows.length, 'row')} × ${n(rows[0].length, 'column')}`;
+  Promise.all(rows.map((r) => Promise.all(r.map(value)))).then(async (vals) => {
+    if (gen !== loadGen || seq !== copySeq) return;
+    await navigator.clipboard.writeText(gridText(vals));
+    if (gen === loadGen && seq === copySeq) tell(`copied ${size}, for a spreadsheet${quoted ? ` — ${n(quoted, 'cell')} that would run as a formula ${quoted === 1 ? 'has' : 'have'} a ' put first` : ''} — Export CSV has the whole table`, 8000);
+  }).catch(() => { if (gen === loadGen && seq === copySeq) tell(`copied ${size} as shown — long values are cut; Export CSV has them whole`, 8000); });
 } });
 const graph = createGraph($('graphpane'), { announce: (s, o) => announce(s, o), onSelect: (parts) => tree.select(parts), onClose: () => { if (state.graphView) toggleGraph(); } });
 
@@ -1948,7 +1969,7 @@ async function toClipboard(s) {
 // (a slow clipboard, another document opened meanwhile: "copied" stood over that one)
 async function copyText(text, what) {
   const gen = shownDoc();
-  try { const t0 = tellAt0 = tellCount, out = what === 'value' ? wellFormed(text, state.kind === 'yaml' ? 'application/yaml' : 'application/json') : text; await toClipboard(out); if (gen === shownDoc() && (tellCount === t0 || waitedFor(t0))) tell(`copied ${what}`); } // (a value's lone surrogate escaped, or said, as Copy's)
+  try { const t0 = tellAt0 = tellCount, out = what === 'value' ? wellFormed(text, state.kind === 'yaml' ? 'application/yaml' : 'application/json') : text; await toClipboard(out); if (gen === shownDoc() && (tellCount === t0 || waitedFor(t0))) tell(`copied ${what}${what === 'text' && typeof out.isWellFormed === 'function' && !out.isWellFormed() ? ' — an unpaired surrogate in it is U+FFFD on the clipboard' : ''}`); } // (a value's lone surrogate escaped, or said, as Copy's)
   // (a jq result past what is shown: its text selected was the first part alone, unsaid)
   catch { if (gen === shownDoc()) tell(what === 'jq result' ? 'clipboard blocked — Download result saves all of it as a file' : 'clipboard blocked — select the text and copy manually'); }
 }
@@ -2014,7 +2035,8 @@ function copyNodeAt(d, parts = state.selectedParts) {
     if (state.kind !== 'yaml') { copyText0(le(s), 'value'); return; }
     const gen = loadGen;
     /* (the edits typed so far sent first: the worker read the value before them, "1.0" copied over the 7.5 shown) */
-    flushEdits().catch(() => {}).then(() => ask('nodeJson', { parts, check: s })).then((r) => { if (gen === loadGen) copyText0(le(r && !r.same && r.text != null ? r.text : s), 'value'); }, () => copyText0(le(s), 'value'));
+    const seq = ++copySeq; // (another copy asked meanwhile: that one stays on the clipboard)
+    flushEdits().catch(() => {}).then(() => ask('nodeJson', { parts, check: s })).then((r) => { if (gen === loadGen && seq === copySeq) copyText0(le(r && !r.same && r.text != null ? r.text : s), 'value'); }, () => { if (seq === copySeq) copyText0(le(s), 'value'); });
   };
   // (a YAML block value of several lines: each out-dented by its first
   // line's column -- "x: 1\n  y: [1, 2]" kept the others' indent, and
@@ -2167,7 +2189,7 @@ async function doCopy() {
   if (!haveDoc()) return;
   // (a lone surrogate written as its escape, said, as Download does: the clipboard held U+FFFD, the text changed unsaid)
   const gen = shownDoc();
-  try { const t0 = tellAt0 = tellCount, lines = jsonlText(), out = lines != null ? wellFormed(lines, 'application/json') /* (each line JSON: a lone surrogate escaped as there) */ : wellFormed(asLoaded(currentText()), state.kind === 'yaml' ? 'application/yaml' : 'application/json'); /* (JSON Lines: its lines, as Download -- the clipboard held the array the page reads them as, unsaid) */ await toClipboard(out); if (gen === shownDoc() && (tellCount === t0 || waitedFor(t0))) tell('copied'); }
+  try { const t0 = tellAt0 = tellCount, lines = jsonlText(), out = lines != null ? wellFormed(lines, 'application/json') /* (each line JSON: a lone surrogate escaped as there) */ : wellFormed(asLoaded(currentText()), state.kind === 'yaml' ? 'application/yaml' : 'application/json'); /* (JSON Lines: its lines, as Download -- the clipboard held the array the page reads them as, unsaid) */ const before = loading ? docName() || 'the document shown' : ''; /* (another one opening: "copied" stood over that one, the clipboard holding this) */ await toClipboard(out); if (gen === shownDoc() && (tellCount === t0 || waitedFor(t0))) tell(before ? `copied ${saidName(before)} — the document being opened is not in it` : 'copied'); }
   catch { if (gen === shownDoc()) tell('clipboard blocked — select the text and copy manually'); }
 }
 // (a lone surrogate -- "\ud800" kept by the tree, the share link -- has no
@@ -2986,6 +3008,8 @@ async function repairYaml(gen) {
   keptIn = new Kept(); setPre(before); preRepair.after = currentText();
   // (all it did, as doRepair says it: "Here it is:⏎{"a": NaN}" said the words left out, not that NaN became a text)
   const note = rep.note || {}, more = [(rep.cutOff || note.cut) && 'the text ended early: what was open is closed — check the end', ...Object.keys(REPAIR_SAID).map((k) => (note[k] || (k === 'comments' && rep.hashes)) && REPAIR_SAID[k])].filter(Boolean);
+  // (and what was put right before the repairer: 0x1F became 31, (1, 2) a list, unsaid)
+  if (rep.escapes) more.push('backslashes before characters JSON does not escape kept as text'); if (rep.hex) more.push('hex numbers (0x…) written in decimal'); if (rep.tuples) more.push('Python tuples (…) became arrays');
   tell(`${state.hasError ? 'repaired in part — problems remain, listed in Problems' : 'repaired'}, as JSON, not YAML — ${UNDO} puts the original back; ${[...rep.did, ...more].join('; ')}`, 12000);
 }
 async function doRepair() {

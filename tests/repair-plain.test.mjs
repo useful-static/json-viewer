@@ -126,3 +126,11 @@ test('nearJson: PHP pairs, Python sets and pieces, console.log, templates, other
   ]) { const r = nearJson(t); assert.ok(r, t); assert.deepEqual(JSON.parse(r.text), want, t); assert.match(r.did.join('; '), said, t); }
   assert.ok(!/= read as/.test(nearJson("['a' => 1]").did.join()));
 });
+
+test('nearJson: a string whose end is missing takes no member with it; long texts, last commas, number keys', () => {
+  assert.equal(nearJson('{a: `x, \\n b: `y`}'.replace('\\n', '\n')), null);
+  const k = nearJson("{'a': 'x', 5: 'y'}"); assert.deepEqual(JSON.parse(k.text), { a: 'x', 5: 'y' });
+  const p = nearJson("[\n 'a' => 'x', // the last\n]"); assert.deepEqual(JSON.parse(p.text), { a: 'x' });
+  const big = nearJson('["' + 'A'.repeat(9e6) + '", 1,]'); assert.equal(JSON.parse(big.text).length, 2);
+  assert.deepEqual(nearJson('{"a": NULL}').did, ['NULL became null']); assert.equal(nearJson('[1, 2, ... 98 more items]').did.length, 1);
+});
