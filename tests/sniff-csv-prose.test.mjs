@@ -17,3 +17,5 @@ test('two lines of prose, a capital after the comma', () => { for (const s of ['
 test('two-line tables under a header that reads as a sentence', () => { for (const s of ['Name, Rating out of 5 max.\nAnn, 4\n', 'Nr, Preis in EUR inkl. MwSt.\n1, 20\n']) assert.equal(looksLikeCsv(s), true, s); });
 
 test('a two-line letter is no table', () => { for (const s of ['Dear Ann, I will be there at noon.\nThanks, Bob', 'Dear Ann, I will be there at noon.\nRegards, Bo Li\n']) assert.equal(looksLikeCsv(s), false, s); });
+
+test('a two-line table whose header ends in a point', () => { for (const s of ['Name, Place of birth approx.\nAnn, Oslo\n', 'Item, Price in USD incl. tax.\nTea, $5\n']) assert.equal(looksLikeCsv(s), true, s); });

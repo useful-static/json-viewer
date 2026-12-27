@@ -140,13 +140,16 @@ const OTHER_NAMES = {
   delete: 'del(…)', remove: 'del(…)', to_csv: '@csv', tocsv: '@csv', distinct: 'unique', startsWith: 'startswith(…)', endsWith: 'endswith(…)', includes: 'contains(…)',
 };
 const otherName = (n) => (Object.hasOwn(OTHER_NAMES, n) ? OTHER_NAMES[n] : null);
+// (functions jq has, or the filter defines, asked for with another number of things in the brackets: of .users | map it said "jq has no such function")
+const TAKES_NONE = new Set('length keys keys_unsorted values type tostring tonumber tojson fromjson ascii_downcase ascii_upcase reverse add to_entries from_entries not floor ceil round sqrt fabs min max unique sort transpose explode implode now fromdate todate utf8bytelength empty'.split(' '));
+const TAKES_SOME = new Set('map select sort_by group_by unique_by min_by max_by has in inside contains test match capture scan split splits sub gsub startswith endswith ltrimstr rtrimstr join range del path paths map_values with_entries walk getpath setpath delpaths index rindex indices limit until while repeat nth strptime strftime pick flatten first last any all recurse'.split(' '));
 export function jqHint(filter, said, text = '') {
   if (/^\s*\$(?:\.|\[)/.test(filter)) return ''; // (a JSONPath: the page says so)
   const h = hintOf(filter, said, text);
   return h ? ' — ' + h : '';
 }
 function hintOf(filter, said, text) {
-  const bare = filter.replace(/"(?:[^"\\]|\\.)*"/g, '""'); // (its strings emptied)
+  const bare = filter.replace(/"(?:[^"\\]|\\.)*"/g, '""').replace(/#[^\n]*/g, ''); // (its strings emptied, its comments out: "# it's …" was a text in single quotes)
   const undef = /^([A-Za-z_]\w*)\/(\d+) is not defined at line \d/.exec(said), syntax = /^syntax error[^]* at line \d/.test(said);
   if (undef || syntax) {
     if (/^\s*jq\s|^\s*'[^]*'\s*$/.test(filter)) return 'type the filter alone: no "jq" before it, no quotes around it, no file name after it';
@@ -157,12 +160,20 @@ function hintOf(filter, said, text) {
     let m = /\.([A-Za-z_]\w*)\(\s*(\))?/.exec(bare);
     if (m) return `a function goes after a |, not after a dot: | ${otherName(m[1]) || m[1] + (m[2] ? '' : '(…)')}`;
     m = /\.([A-Za-z_]\w*(?:-\w+)+)/.exec(bare);
-    if (m) return `a key with a hyphen goes in quotes: ."${m[1]}"`;
-    m = /\[([A-Za-z_][\w-]*)\]/.exec(bare);
-    if (m) return `a key in brackets goes in quotes: ["${m[1]}"]`;
+    if (m && (syntax || m[1].split('-').slice(1).includes(undef[1]))) return `a key with a hyphen goes in quotes: ."${m[1]}"`; // (.count-1 | len: the "len" is what is not defined)
+    m = /[\w.\])?]\[([A-Za-z_][\w-]*)\]/.exec(bare); // (after a value: [keys] is a list)
+    if (m && (syntax || m[1].split('-')[0] === undef[1])) return `a key in brackets goes in quotes: ["${m[1]}"]`;
   }
   if (undef) {
     const n = undef[1], first = new RegExp(`^\\s*${n}\\b`).test(bare), other = otherName(n);
+    const own = new RegExp(`\\bdef\\s+${n}\\b`).test(bare), none = undef[2] === '0';
+    if (own || TAKES_NONE.has(n) || TAKES_SOME.has(n)) {
+      if (none && first && !own && new RegExp(`"${n}"\\s*:`).test(text)) return `a key begins with a dot: .${n}`;
+      if (n === 'join' && none) return 'it needs what goes between the items: join(",")';
+      if (undef[2] === '1' && /^(?:unique|sort|max|min)$/.test(n)) return `with something in the brackets it is ${n}_by(…)`;
+      if (none) return `it needs something in its brackets: ${n}(…)`;
+      return own || TAKES_SOME.has(n) ? `${n} takes another number of things in its brackets, with a ; between them` : `nothing goes in its brackets: the value goes before it, as .key | ${n}`;
+    }
     if (other && !first) return `jq’s name for it is ${other}`;
     if (new RegExp(`"${n}"\\s*:`).test(text)) return `a key begins with a dot: .${n}`;
     if (other) return `jq’s name for it is ${other}`;
@@ -191,7 +202,7 @@ function hintOf(filter, said, text) {
   // (a document that is an array itself: the page gives the filter for it)
   if (m && !/^\s*\[/.test(text)) return `an array is in the way: put [] after its name for each of its items, or [0] for the first, then .${/^[A-Za-z_]\w*$/.test(m[1]) ? m[1] : JSON.stringify(m[1])}`;
   if (/^Cannot index object with number$/.test(said)) return 'an object has keys, not numbers: a dot and the key, or .[] for every value';
-  if (/^Cannot iterate over null\b/.test(said)) return 'the value before [] is null, or there is no such key (capitals count); []? passes over it';
+  if (/^Cannot iterate over null\b/.test(said)) return /\[\s*\]/.test(bare) ? 'the value before [] is null, or there is no such key (capitals count); []? passes over it' : 'the value it goes through is null, or there is no such key (capitals count)';
   m = /^(string|number) \([^]*\) and (string|number) \([^]*\) cannot be added$/.exec(said);
   if (m && m[1] !== m[2]) return 'to put a number into text: (.key | tostring)';
   return '';

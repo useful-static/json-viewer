@@ -304,10 +304,13 @@ function twoFilled(rows) {
 // sentence in two words or more, each part after a comma in a small letter ("City, Avg. temp. max." is a header): "Nr, Bez." is a header, and so is a survey's question, or one over two answers)
 // (or the last part four words or more, "Dear Ann, I hope you are well." -- three, where the second line ends so too: names, German nouns and "I" begin with a capital)
 // (only over a second line with no number of its own: "Nr, Preis in EUR inkl. MwSt." over "1, 20" is a table -- "Dear Ann, I will be there at noon." over "Thanks, Bob" is none)
+// (and its second line begins with two words or more, or one of the two is a letter's own: "Name, Place of birth approx." over "Ann, Oslo" is a table)
+const GREETING = /^\s*(?:dear|hi|hello|hey|good (?:morning|afternoon|evening)|liebe[rs]?|hallo|sehr geehrte[rs]?|cher|ch\u00e8re|bonjour|salut|hola|querid[oa]|estimad[oa]|ciao|car[oa]|ol\u00e1)(?![\p{L}\d])/iu;
+const SIGN_OFF = /^\s*(?:thanks|thank you|many thanks|regards|best|cheers|yours|sincerely|love|see you|bye|(?:viele|liebe|beste|sch\u00f6ne) gr\u00fc\u00dfe|gru\u00df|danke|merci|cordialement|saludos|gracias|grazie|saluti|obrigad[oa])(?![\p{L}\d])/iu;
 function noTable(rows, delim) {
   if (rows.every((r) => !r[0].q && /^\s*(?:export\s+)?[A-Za-z_][\w.]*=/.test(r[0].v))) return true;
   const h = rows[0];
-  const prose = () => !rows[1].some((f) => /^\s*[-+]?\d[\d.,%]*\s*$/.test(f.v)) && h[h.length - 1].v.trim().split(/\s+/).length > (/[.!\u2026\u3002]\s*$/.test(rows[1][rows[1].length - 1].v) ? 2 : 3);
+  const prose = () => (/\S\s+\S/.test(rows[1][0].v) || GREETING.test(h[0].v) || SIGN_OFF.test(rows[1][0].v)) && !rows[1].some((f) => /^\s*[-+]?\d[\d.,%]*\s*$/.test(f.v)) && h[h.length - 1].v.trim().split(/\s+/).length > (/[.!\u2026\u3002]\s*$/.test(rows[1][rows[1].length - 1].v) ? 2 : 3);
   return delim === ',' && rows.length === 2 && (h.every((f, i) => !i || /^\s+\p{Ll}/u.test(f.v)) || prose()) && rows.every((r) => r.every((f, i) => !f.q && (!i || /^\s/.test(f.v)))) && /\S\s+\S.*[.!\u2026\u3002]\s*$/.test(h[h.length - 1].v);
 }
 // (month names, short and whole, as the browser's own locale data has them -- a list by hand had "okt", not "Oktober"; not those

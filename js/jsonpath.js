@@ -79,8 +79,9 @@ function parseQuery(expr) {
     if (!(e instanceof Syntax)) throw e;
     const t = String(expr).trim(), bare = t.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, '""');
     const jq = /(?:^|[^|])\|(?!\|)|\b(?:map|select|sort_by|group_by|del|to_entries)\s*\(/.test(bare);
-    if (jq) throw new Syntax(e.message + ' — this reads as a jq filter: type it in the jq box below');
-    if (/\[\]/.test(bare)) throw new Syntax(e.message + ' — each item is [*] here, not []' + (t === bare && t.length <= 200 ? `: ${t.replace(/\[\]/g, '[*]')}` : ''));
+    if (jq) throw new Syntax(e.message + ' — this reads as a jq filter: type it in the jq box below' + (t[0] === '$' ? ', without the $' : '')); // (with it, that box says it is a JSONPath)
+    // (jq's dot before the [ goes too: .[*] is no JSONPath)
+    if (/\[\]/.test(bare)) throw new Syntax(e.message + ' — each item is [*] here, not []' + (t === bare && t.length <= 200 ? `: ${t.replace(/(?<!\.)\.\[\]|\[\]/g, '[*]')}` : ''));
     throw e;
   }
 }
@@ -104,7 +105,7 @@ function parse(expr) {
 // (by character as typed: an emoji before it counted 2 -- "at character 8" over the note's "at 7")
 // (what was expected, said so: "a name after "." at character 3" read as what is there)
 const EXPECTED = /^(?:an? (?!comparison after|low surrogate \(\\u[0-9a-fA-F]{4}\) only)|the closing |four hex |"==")/;
-const saidOf = (msg) => (/^match\(/.test(msg) ? 'use ' : EXPECTED.test(msg) ? 'expected ' : '') + msg;
+const saidOf = (msg) => (/^match\(@/.test(msg) ? 'use ' : EXPECTED.test(msg) ? 'expected ' : '') + msg; // ("use match() takes 2 arguments")
 function fail(p, msg) { const k = p.i + (p.off || 0); throw new Syntax(`JSONPath: ${saidOf(msg)} at character ${k <= 0 ? 1 : p.raw ? [...p.raw.slice(0, k)].length + 1 : k + 1}`); }
 function ws(p) { while (p.i < p.s.length && ' \t\n\r'.includes(p.s[p.i])) p.i++; }
 

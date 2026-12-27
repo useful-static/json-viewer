@@ -52,7 +52,9 @@ function isoDate(v) {
   if (m[4] === undefined) return { text: `${v} (${weekday})` };
   if (!m[7]) return { text: `${v} (${weekday}; no time zone given)` };
   const at = new Date(v.replace(' ', 'T').replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));
-  return isNaN(at.getTime()) ? null : { text: at.toISOString().replace('T', ' ').replace(/(?:\.000)?Z$/, '') + ' UTC', date: at };
+  // (the fraction as written: a Date keeps milliseconds -- 10:00:00.123456Z read 10:00:00.123, .0004Z 10:00:00)
+  const frac = /\.(\d*[1-9])/.exec(v);
+  return isNaN(at.getTime()) ? null : { text: at.toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, '') + (frac ? '.' + frac[1] : '') + ' UTC', date: at };
 }
 
 const isObj = (x) => typeof x === 'object' && x !== null && !Array.isArray(x);

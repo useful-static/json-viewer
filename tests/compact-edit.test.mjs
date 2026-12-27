@@ -379,3 +379,11 @@ test('a slip keeps what stands around it, and says what to write', () => {
   assert.ok(!val('{"n": +007}')[1].some((m) => /write 007$/.test(m)));
   for (const t of ['{"a": ' + ':'.repeat(20000) + '1}', '{' + ','.repeat(100000) + '"a": 1}', '{"a": x' + ' '.repeat(50000) + 'y}']) { const t0 = performance.now(); val(t); assert.ok(performance.now() - t0 < 1500); }
 });
+
+test('a "#" comment with a comma keeps the value on the next line; a wrong closer keeps the lines after it', () => {
+  const c = parseLoose('{"port": # the port, default 80\n 8080, "b": 2}'); assert.equal(c.count[0], 2); assert.match(c.errors[0].message, /^a comment/);
+  const l = parseLoose('[{"k":[{"a":1]]}\n,{"k":[{"a":2}]}\n,{"k":[{"a":3}]}\n]'); assert.equal(l.count[0], 3);
+  const says = (t, w) => { const m = parseLoose(t).errors.map((e) => e.message); assert.ok(m.length === 1 && m[0].endsWith(`write "${w}"`), `${t}: ${m.join(' | ')}`); };
+  for (const w of ['localhost:8080', '127.0.0.1:8080', 'mailto:a@example.com', 'C:/temp', '16:9', '10:30 PM']) says(`{"a": ${w}, "b": 1}`, w);
+  const p = parseLoose('{"p": C:\\temp // note\n, "b": 1}').errors.map((e) => e.message); assert.ok(p[0].endsWith('write "C:\\\\temp"') && /comment/.test(p[1]), p.join(' | '));
+});

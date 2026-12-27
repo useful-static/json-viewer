@@ -1,3 +1,4 @@
+import { hashText } from './json-parse.js';
 // json.place repair worker: jsonrepair, off the document's worker. A repair
 // slows with size squared -- minutes on a few MB with many problems -- and
 // run on the document's worker it held every query and edit behind it, could
@@ -225,7 +226,7 @@ export function jsonishFixes(text, hashes = false, withTuples = false) {
     if (hashes && c === '#' && (i + 1 >= len || /[ \t\r\n]/.test(text[i + 1]))) {
       let b = i - 1; while (b >= 0 && (text[b] === ' ' || text[b] === '\t')) b--;
       const p = b < 0 ? '\n' : text[b], word = /[\w$]/.test(p) ? /([\w$.+-]+)$/.exec(text.slice(Math.max(0, b - 40), b + 1))[1] : '';
-      const after = p === '\n' || p === '\r' || '[{,"]}'.includes(p) || (word && /^(?:-?\d[\d.eE+-]*|true|false|null|Infinity|NaN)$/.test(word));
+      const after = p === '\n' || p === '\r' || '[{,"]}'.includes(p) || (p === ':' && hashText(text, i) < 0) || (word && /^(?:-?\d[\d.eE+-]*|true|false|null|Infinity|NaN)$/.test(word)); // (after a ":" as the parser reads it: "port": # the port, default 80 became the text "# the port", unsaid)
       let e = text.indexOf('\n', i); if (e < 0) e = len; if (text[e - 1] === '\r') e--;
       // (a line's own: always -- a key commented out, '# "y": "2",', is JSON's shape and a comment; a string spans no line.
       // After [ { , : no space needed but the cut not ending in a closer -- "[# -1.5e-3, -0.5]" lost the line. After a value

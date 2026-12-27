@@ -461,3 +461,10 @@ test('JSONPath: what was expected is said as expected, and a jq filter as one', 
   const e = (q) => { try { jsonPath({ users: [{ name: 'Ann' }] }, q); return ''; } catch (x) { return x.message; } };
   assert.match(e('$.'), /expected a name/); assert.match(e('$.users[].name'), /\[\*\] here, not \[\]: \$\.users\[\*\]\.name$/); assert.match(e('.users | map(.name)'), /jq box/);
 });
+
+test('jqHint and JSONPath: advice that works when typed as told', () => {
+  assert.match(jqHint('.users | map', 'map/0 is not defined at line 1 — in: .users | map'), /needs something in its brackets: map\(…\)$/);
+  assert.match(jqHint('.count-1 | len', 'len/0 is not defined at line 1'), /length$/);
+  const e = (q) => { try { jsonPath([{ name: 'Ann' }], q); return ''; } catch (x) { return x.message; } };
+  const told = / (\S+)$/.exec(e('.[].name'))[1]; assert.equal(e(told), '', told); assert.match(e('$.users[] | .name'), /without the \$$/);
+});

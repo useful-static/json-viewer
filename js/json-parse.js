@@ -28,11 +28,15 @@ const LITERAL = /(?:true|false|null|NaN|Infinity)(?![\w$])/y, BARE = /[^,:{}[\]"
 // (2026-12-27, 10px, 1_000: from its first digit on; 1e and 0x1F have their own words)
 const NUMBERISH = /-?\d+(?:\.\d+){2,}[^\s,:{}[\]"']*|-?\d[\d.]*(?:[eE][+-]?\d+)?(?=[\p{L}_%-])[^\s,:{}[\]"']*/uy;
 // (a time, a URL, a Windows path: their ":" is their own -- of 2026-12-27T10:30:00Z it said to write "2026-12-27T10", of http://… "http")
-const TIME = /(?:\d{4}-\d\d-\d\d[T ])?\d{1,2}:\d\d(?!\d)[^\s,{}[\]"']*/y, PLACE = /[A-Za-z][\w+.-]*:\/\/[^\s",{}[\]]*|[A-Za-z]:\\[^\n\r",{}[\]]*/y;
+// (and 127.0.0.1:8080, 16:9, localhost:8080, mailto:…: whole up to a , } ] or the line's end; a comment after a path is none of it)
+const TIME = /(?:\d{4}-\d\d-\d\d[T ])?\d{1,2}:\d\d(?!\d)[^\s,{}[\]"']*(?: ?[AaPp]\.?[Mm]\b\.?)?|\d+(?:\.\d+){3}:\d+(?=\s*(?:[,}\]]|$))|\d{1,5}:\d{1,5}(?=[ \t]*(?:[,}\]\r\n]|$))/y;
+const PLACE = /[A-Za-z][\w+.-]*:\/\/[^\s",{}[\]]*|[A-Za-z]:[\\/](?:(?!\s+(?:\/[/*]|#\s))[^\n\r",{}[\]])*|mailto:[^\s",{}[\]]+|[A-Za-z][\w.-]*:\d{2,5}(?=[ \t]*(?:[,}\]\r\n]|$))/y;
 // "#": a comment to its line's end -- but {"color": #fff, "id": #42} are texts without quotes, and what follows them on the
 // line is read: a word after a ":", or a colour anywhere, and then , } ] or the line's end. Where it ends, or -1
 // (after a ":" several words too, up to a , } ] on the line -- "#general chat", "#café": as a comment they took the members after them along)
-const HASH = /#[^\n\r"{}[\],]*(?=[,}\]])|#[\w-]+(?=[ \t]*(?:[\r\n]|$))/y, COLOUR = /#[\da-fA-F]{3,8}(?=[ \t]*[,}\]])/y;
+// (its comma one the object goes on after -- a key, a comment or the line's end next; a key with no quotes only where no space
+// follows the "#": of "port": # the port, default 80 over 8080 the port was lost, "default 80" a key)
+const HASH = /#[^\n\r"{}[\],]*(?=[}\]]|,[ \t]*(?:["'“}/#]|[\r\n]|$))|#[^\s"{}[\],][^\n\r"{}[\],]*(?=,[ \t]*[\w$-]+[ \t]*:(?!\/\/))|#[\w-]+(?=[ \t]*(?:[\r\n]|$))/y, COLOUR = /#[\da-fA-F]{3,8}(?=[ \t]*[,}\]])/y;
 export function hashText(t, p) {
   let b = p - 1; while (b >= 0 && (t[b] === ' ' || t[b] === '\t')) b--;
   const re = t[b] === ':' ? HASH : COLOUR; re.lastIndex = p; const m = re.exec(t);
@@ -51,7 +55,7 @@ function callEnd(t, o) {
   return -1;
 }
 // (a curly quote's text ends at a quote before , } ] or the line's end: at any quote, “the "big" one” ended within, and a “x with none took the next key's)
-const CURLY_END = /[^\n]{0,2000}?[“”„‟«»`"](?=[ \t]*(?:[,}\]\r\n]|$))/y;
+const CURLY_END = /[^\n]{0,2000}?[“”„‟«»`"](?=[ \t]*(?:[,}\]\r\n]|\/[/*]|$))/y;
 // a value that is none, read whole: { message, end, wide: it ends by what is past the next , or bracket }, or null (a value, or nothing this names)
 export function slipValue(t, p) {
   const c = t[p];
@@ -103,13 +107,15 @@ export function slipAfter(obj, t, p) {
 const NEXT_KEY = /[}\]]\s*,\s*"[^"\\\n]*(?:\\.[^"\\\n]*)*"\s*:/y, NEXT_VALUE = /[}\]]\s*(?:,\s*[^"\s]|\])/y, KEY = /"[^"\\\n]*(?:\\.[^"\\\n]*)*"\s*:/y;
 const isAt = (re, t, p) => { re.lastIndex = p; return re.test(t); };
 export const keyAhead = (t, p) => isAt(KEY, t, p);
-const THEN_OBJ_END = /\]\s*\}/y, MORE = /[}\]]\s*\S/y;
+const THEN_OBJ_END = /\]\s*\}/y, MORE = /[}\]]\s*\S/y, LIST_ON = /\]\s*(?:\]|,\s*(?:[{[\d-]|"[^"\\\n]*(?:\\.[^"\\\n]*)*"\s*[,\]]))/y;
 export function slipCloser(obj, t, p, par, grand) {
   const w = t[p], own = obj ? '}' : ']', key = isAt(NEXT_KEY, t, p);
   let b = p - 1; while (b > 0 && ' \t\r\n'.includes(t[b])) b--;
-  if (t[b] === w && (obj ? key || par === true && isAt(THEN_OBJ_END, t, p) : isAt(NEXT_VALUE, t, p))) return { how: 'extra', message: `one "${w}" too many: delete it` };
+  if (t[b] === w && (obj ? key || par !== false && isAt(THEN_OBJ_END, t, p) : isAt(NEXT_VALUE, t, p))) return { how: 'extra', message: `one "${w}" too many: delete it` };
   // (the text's own object with members after it, and a list's "[" lost: ended here, all after it was outside the tree)
-  if (obj && par === undefined && key) return { how: 'extra', message: `one "]" too many, or its "[" is missing above` };
+  if (obj && par === undefined && (key || isAt(THEN_OBJ_END, t, p))) return { how: 'extra', message: `one "]" too many, or its "[" is missing above` };
+  // (an object in a list in an object, and the list goes on or ends after it: a "]" for its "}" -- as the list's end, the list's own "]" closed the object around it, and the lines after it were gone)
+  if (obj && par === false && grand === true && isAt(LIST_ON, t, p)) return { how: 'typed', message: `"]" where a "}" closes the object: write "}"` };
   // (an object right in the text's own list, and more after it: a "]" for its "}" -- as that list's end, every JSON Lines line after {"id": 2] was gone)
   if (par !== undefined && par !== obj && !(key && !obj && !grand) && !(obj && grand === undefined && isAt(MORE, t, p))) return { how: 'missing', message: `a "${own}" is missing before this "${w}"` };
   return { how: 'typed', message: `"${w}" where a "${own}" closes the ${obj ? 'object' : 'array'}: write "${own}"` };

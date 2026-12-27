@@ -142,7 +142,8 @@ const table = createTable($('tablepane'), { query, onNotArray: async (note) => {
   // (none to select: "select an array" could not be done)
   if (!arrs.length && !r.cut) { note.textContent = 'Not an array, and no array with items is in this document — the table shows arrays only. Table again, or Esc, closes it.'; return; }
   if (!arrs.length) { if (r.cut) note.textContent = 'Not an array, and the document is too large to look for its arrays here. Select one in the tree or the code.'; return; }
-  note.textContent = `Not an array. ${r.cut ? 'Some arrays' : r.of > arrs.length ? `The largest of ${r.of.toLocaleString('en-US')} arrays` : 'Arrays'} in this document: `;
+  // (which are counted, said: "The largest of 8 arrays in this document" named seven of 1 item, $.groups[0].members of 50 unsaid)
+  note.textContent = `Not an array. ${r.cut ? 'Some arrays' : r.of > arrs.length ? `The largest of ${r.of.toLocaleString('en-US')} arrays` : 'Arrays'} with items in this document, not counting any inside another array: `;
   for (const n of arrs) { const b = document.createElement('button'); b.type = 'button'; b.className = 'preview-load'; b.textContent = `${cutLabel(jsonPath(n.parts), 80)} [${n.size.toLocaleString('en-US')}]`; b.addEventListener('click', () => { Promise.resolve(tree.select(n.parts)).then(() => $('tablepane').focus()); }); note.append(b, ' '); }
 }, onClose: () => { if (state.tableView) { toggleTable(); $('tree').focus(); } }, onCopyEmpty: () => tell('the cell is empty (no such member) — nothing copied'), onCopy: (cell) => {
   // (a string as its text, any other value as its JSON -- as a spreadsheet takes a
