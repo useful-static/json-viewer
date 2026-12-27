@@ -1342,7 +1342,12 @@ function unwrapPasted(text) {
 // a share link of this page, pasted: opened as the link is, by its fragment
 // (fetched, it was "the server sent a web page"; in the paste box, a broken document)
 function openOwnShare(text) {
-  let u; try { u = new URL(String(text).trim()); } catch { return false; }
+  let u; try { u = new URL(String(text).trim()); } catch {
+    // (a link made in another browser, too long an address for this one -- Firefox's 1,048,576 characters: "that is not a web address")
+    const s = String(text).trim(); if (!s.startsWith(location.origin + location.pathname) || !/^[^#\s]*#(?:path=[^&\s]*&)?(?:data|yaml)=\S*$/i.test(s)) return false;
+    tell(`that share link is too long for this browser to open (${s.length.toLocaleString('en-US')} characters) — open it in another one (Chrome, Edge or Safari), or ask for the file`, 10000);
+    return true;
+  }
   if (u.origin !== location.origin || u.pathname !== location.pathname) return false;
   // (this page's ?src= link: followed as a link is -- a local address in it asked first -- not fetched: "the server sent a web page")
   if (!readShareFragment(u.hash)) { if (!srcParam(u.searchParams)) return false; u.hash = ''; history.pushState(null, '', u.href); onNav(); return true; } // (in the page, an entry of its own: loaded anew, the document before and its edits were lost past the browser's own cache -- the same link again put the file over them, no Back to them)
@@ -2045,9 +2050,25 @@ async function toClipboard(s) {
   copySeq++;
   const gen = shownDoc(), t0 = tellCount, note = $('tell').hidden ? '' : $('tell').textContent; let up = false;
   const t = setTimeout(() => { if (tellCount === t0 && gen === shownDoc()) { up = true; tell(COPY_WAIT, 0); } }, 3000);
+  // (a NUL: WebKit's clipboard ended at it, the rest of the document or the cell gone under "copied"; Firefox's left it out.
+  // As U+FFFD the text after it is kept, and it is said, after the copy's own word)
+  const nul = typeof s === 'string' && s.includes('\0') ? s.split('\0').length - 1 : 0; if (nul) s = s.replaceAll('\0', '\ufffd');
   // (over: its words taken away, a note of the copy's own -- a surrogate escaped -- back; they stayed up for good)
   try { await navigator.clipboard.writeText(s); } finally { clearTimeout(t); if (up && tellCount === t0 + 1) { if (note && tellAt0 !== t0) tell(note); else hideTell(COPY_WAIT); } }
+  if (nul) setTimeout(() => {
+    if (gen !== shownDoc()) return;
+    const own = $('tell').hidden || tellCount === t0 ? '' : $('tell').textContent + ' — ';
+    const words = `${nul.toLocaleString('en-US')} NUL character${nul === 1 ? '' : 's'} (U+0000) in it ${nul === 1 ? 'is' : 'are'} U+FFFD on the clipboard`;
+    tell(own + words, 10000, words);
+  }, 0);
 }
+// (text marked and copied, in the source or the editor: the same, once its own part has written it)
+window.addEventListener('copy', (e) => {
+  if (!e.defaultPrevented || !e.clipboardData) return;
+  const s = e.clipboardData.getData('text/plain'); if (!s.includes('\0')) return;
+  const n = s.split('\0').length - 1; e.clipboardData.setData('text/plain', s.replaceAll('\0', '\ufffd'));
+  tell(`copied — ${n.toLocaleString('en-US')} NUL character${n === 1 ? '' : 's'} (U+0000) in it ${n === 1 ? 'is' : 'are'} U+FFFD on the clipboard`, 10000);
+});
 // (a slow clipboard, another document opened meanwhile: "copied" stood over that one)
 async function copyText(text, what) {
   const gen = shownDoc();
@@ -2533,6 +2554,8 @@ async function doShare() {
   // (the whole link counts: Chromium refuses one past 2 MiB chars -- the
   // fragment at the cap made a link that opened nothing)
   if (url.length > URL_MAX) { tell('too large to share as a link — download the file and share that instead'); return; }
+  // (an address this browser itself does not take -- Firefox's, 1,048,576 characters -- opens nothing in it)
+  { let taken = false; try { taken = new URL(url).hash.length > 1; } catch { /* (refused) */ } if (!taken) { tell(`too large to share as a link from this browser: it opens no link of ${url.length.toLocaleString('en-US')} characters — download the file and share that instead`, 10000); return; } }
   let copied = true;
   // (no answer -- a permission asked, not given: the link shown all the same; Share did nothing, unsaid)
   try { await Promise.race([navigator.clipboard.writeText(url), new Promise((_, rej) => { setTimeout(() => rej(new Error('no answer')), 2000); })]); } catch { copied = false; }
@@ -2540,6 +2563,8 @@ async function doShare() {
   $('shareurl').value = shareLink = url; $('share').hidden = false;
   { const m = /[#&](?!path=)([a-z]+)=/i.exec(url.slice(url.indexOf('#'))); if (m) $('sharemark').textContent = '#' + m[1] + '='; } /* (not path=: first with a node selected) */ // (a YAML one's is #yaml=, not the #data= said)
   $('sharewarn').hidden = payload.length <= SHARE_SOFT_CAP;
+  // (a link Chromium and Safari open, and Firefox does not: a press on it does nothing there, unsaid)
+  { const w = $('sharewarn'); w.dataset.words = w.dataset.words || w.textContent; w.textContent = w.dataset.words + (url.length > 1048576 ? ' Firefox does not open a link this long.' : ''); }
   // (what looks like a secret, named: a token went out in a link, unsaid -- a word
   // only, the link made either way; heard with the link, its field focused)
   { const found = secretHints(currentText()); const el = $('sharesecret'); el.hidden = !found.length;
@@ -4283,12 +4308,21 @@ window.addEventListener('drop', (e) => {
 });
 // (a paste its box cannot take: 20 MB in the Search box stood the page still for 10 s; a file or an image in a text box
 // or the editor did nothing, unsaid. The paste box and Diff's take a large one their own way)
+// (WebKit -- Safari -- keeps 524,288 characters of an <input>, the rest cut with no event and no word: a share link of 600,000
+// pasted into Load URL was "damaged: cut short", a query ran as another. This page's own link is opened from the paste, whole)
+const INPUT_MAX = 524288;
 window.addEventListener('paste', (e) => {
   const el = e.target instanceof Element ? e.target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])') : null;
   if (!el || !e.clipboardData) return;
-  const n = e.clipboardData.getData('text').length, no = (m) => { e.preventDefault(); e.stopPropagation(); tell(m, 8000); };
+  const t = e.clipboardData.getData('text'), n = t.length, no = (m) => { e.preventDefault(); e.stopPropagation(); tell(m, 8000); };
   if (!n) { if (e.clipboardData.files && e.clipboardData.files.length) no('not pasted: a file cannot go in here — drop it on the page, or press Open'); return; }
   if (!/^(INPUT|TEXTAREA)$/.test(el.tagName) || el.id === 'paste' || el.id === 'difftext') return;
+  if (el.tagName === 'INPUT' && el.value.length - ((el.selectionEnd || 0) - (el.selectionStart || 0)) + n > INPUT_MAX) {
+    // (stopped first: its own words, if it has any, are the ones to stand)
+    if (el.id === 'emptyurl' && n <= URL_MAX + 1024) { const own = typedAddress(t); if (own.startsWith(location.origin) && openOwnShare(own)) { e.preventDefault(); e.stopPropagation(); return; } }
+    no(`not pasted: ${fmtBytes(n)} is too much for this box${$('empty').hidden ? '' : ' — a document goes in the box above'}`);
+    return;
+  }
   if (el.id === 'validatetext') { if (n > 5 * 1048576) no(`not pasted: ${fmtBytes(n)} is too much for a schema here (5 MB at most)`); } else if (n > BIG_PASTE) no(`not pasted: ${fmtBytes(n)} is too much for this box${$('empty').hidden ? '' : ' — a document goes in the box above'}`);
 }, true);
 window.addEventListener('paste', (e) => {

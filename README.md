@@ -40,7 +40,7 @@ image preview loads only when asked, contacting that image's host. The app
 works offline after one online visit (installable PWA; an installed app opens
 `.json`, `.yaml`, `.csv` and `.tsv` files).
 
-Limits: a document up to 100 MiB; a share link up to 2 MiB (a warning past
+Limits: a document up to 100 MiB; a share link up to 2 MiB (Firefox: 1 MiB; a warning past
 32 KiB, which chat apps may cut); documents up to 10 MiB open in the editor,
 larger ones read-only (Edit edits them; a YAML one past 1 MiB, as an edit
 that makes a parse error converts all of it -- 28 s at 10 MiB); past 2 MiB the

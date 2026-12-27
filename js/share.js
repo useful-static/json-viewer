@@ -233,9 +233,10 @@ export function shareUrl(base, payload, kind = 'json') {
   // document's own words, "customers["alice@corp"].ssn" -- went to the
   // server with every open of the link)
   const path = u.searchParams.get('path');
-  u.search = '';
-  u.hash = (path ? 'path=' + encodeURIComponent(path) + '&' : '') + (kind === 'yaml' ? 'yaml=' : 'data=') + payload;
-  return u.toString();
+  u.search = ''; u.hash = '';
+  // (written on, not set as u.hash: Firefox takes no address past 1,048,576 characters, and setting one did nothing,
+  // unsaid -- "link copied (23 characters)", the start page's address with no document in it)
+  return u.toString() + '#' + (path ? 'path=' + encodeURIComponent(path) + '&' : '') + (kind === 'yaml' ? 'yaml=' : 'data=') + payload;
 }
 
 // -> { payload, kind } or null
