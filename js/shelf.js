@@ -56,7 +56,9 @@ function said(err) {
 }
 // (the other tabs' shelf lists told of a save or a delete here: an open list
 // in another tab said "no saved documents" after one was saved)
-const chan = typeof BroadcastChannel === 'function' ? new BroadcastChannel('jp-shelf') : null;
+// (Firefox, cookies blocked for the site: a SecurityError here -- the module failed, and the whole page with it)
+let chan = null;
+try { if (typeof BroadcastChannel === 'function') chan = new BroadcastChannel('jp-shelf'); } catch { /* (storage refused: this tab alone) */ }
 export function onShelfChange(fn) { if (chan) chan.onmessage = () => fn(); }
 const changed = () => { try { if (chan) chan.postMessage('changed'); } catch { /* (closed) */ } };
 // (size in UTF-8 bytes, as a file's: its characters were said as bytes -- 14 B for 26)

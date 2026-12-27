@@ -67,6 +67,8 @@ function badPattern(s, want = null, at = '#', seen = new Set(), names = false) {
   for (const [k, v] of Object.entries(s)) { if (!names && (k === 'enum' || k === 'const' || k === 'examples' || k === 'default')) continue; const r = badPattern(v, want, `${at}/${k.replace(/~/g, '~0').replace(/\//g, '~1')}`, seen, !names && NAMED.has(k)); if (r) return r; }
   return null;
 }
+// (the stack run out, in each engine's words -- V8 and JavaScriptCore: a RangeError; Firefox: InternalError, "too much recursion", which was all it said)
+const outOfStack = (err) => (err instanceof RangeError && /call stack/i.test(err.message)) || (!!err && err.name === 'InternalError' && /recursion/i.test(err.message));
 // (2019-09's recursion words anywhere in it: named with any error they bring -- a stack overflow from $recursiveRef too)
 // (as keywords, not in data -- const, enum, examples, default -- as badPattern walks)
 function usesRecursive(s, seen = new Set(), names = false) {
@@ -343,7 +345,7 @@ export async function runValidate(schemaText, doc, ready) {
   // (a schema whose $refs fan out -- 30 levels of allOf [$ref next, $ref next], 1.3 KB -- checks a place 2^30 times, and
   // every failing path keeps its error: the tab ran out of memory and died with the document. The first error only
   // bounded allOf, not anyOf's branches (2^24: out of memory still): refused, said -- no real schema reaches it)
-  let fan; try { fan = refFanout(schema); } catch (err) { if (err instanceof RangeError) throw new Error('the schema is too large or nests too deeply for the validator here to compile (it ran out of stack)' + recNote(schema)); throw err; }
+  let fan; try { fan = refFanout(schema); } catch (err) { if (err instanceof RangeError || (err && err.name === 'InternalError')) throw new Error('the schema is too large or nests too deeply for the validator here to compile (it ran out of stack)' + recNote(schema)); throw err; }
   if (fan > FANOUT_CAP) throw new Error('the schema checks a place over a million times — its "$ref"s lead through allOf, anyOf or oneOf to the same subschemas again and again — too many to check here, nor would every error fit in memory');
   // (two forms this validator does not read, given to it in one it does, the same in 2020-12: a "$ref" beside the "$id"
   // of a subschema -- it followed it from itself to itself, out of stack -- as an "allOf" of it; and a "$ref" to the
@@ -394,7 +396,7 @@ export async function runValidate(schemaText, doc, ready) {
   };
   try { validateFn = ajv.compile(readable(schema)); } catch (err) {
     // (100,000 properties: said as a loop or nesting, which it had not)
-    if (err instanceof RangeError && /call stack/i.test(err.message)) { const loop = refLoop(schema); throw new Error(loop ? `the schema's "$ref" leads back to itself with nothing between (${loop}): it cannot be compiled` : 'the schema is too large or nests too deeply for the validator here to compile (it ran out of stack)' + recNote(schema)); }
+    if (outOfStack(err)) { const loop = refLoop(schema); throw new Error(loop ? `the schema's "$ref" leads back to itself with nothing between (${loop}): it cannot be compiled` : 'the schema is too large or nests too deeply for the validator here to compile (it ran out of stack)' + recNote(schema)); }
     // (a key under properties with half a surrogate pair: "URI malformed" was all it said)
     if (err instanceof URIError) { const k = loneKey(schema); throw new Error(`the validator here cannot compile a property name with half of a surrogate pair${k != null ? ` — ${shownName(k)}` : ''}: describe it under "patternProperties", or leave it out`); }
     // (a $ref elsewhere: not fetched, said so)
@@ -408,7 +410,8 @@ export async function runValidate(schemaText, doc, ready) {
     // (each failing place said once -- "data/items must be object,boolean" came
     // eight times -- and an items array named as the older drafts' form)
     // (a pattern this engine cannot read: named with its place, not "/[/u: Unterminated character class" alone)
-    if (err instanceof SyntaxError && /regular expression/i.test(err.message)) { const src = /Invalid regular expression: \/(.*)\/[a-z]*: /s.exec(err.message); const b = badPattern(schema, src ? src[1] : null) || (src ? badPattern(schema) : null); throw new Error(`a pattern in the schema is not a regular expression this validator reads${b ? ` — ${b}` : ''}: ${err.message}`); }
+    // (Firefox's words name no regular expression -- "unterminated character class", "nothing to repeat": known by the pattern found)
+    if (err instanceof SyntaxError) { const src = /Invalid regular expression: \/(.*)\/[a-z]*: /s.exec(err.message); const b = badPattern(schema, src ? src[1] : null) || (src ? badPattern(schema) : null); if (b || /regular expression/i.test(err.message)) throw new Error(`a pattern in the schema is not a regular expression this validator reads${b ? ` — ${b}` : ''}: ${err.message}`); }
     const m = /^schema is invalid: (.*)$/s.exec(String(err && err.message));
     if (!m) { const n = recNote(schema); if (n && err && err.message) throw new Error(err.message + n); if (err && err.constructor === Error && err.message && !/^(?:the )?schema is invalid/.test(err.message)) throw new Error('schema is invalid: ' + err.message); throw err; } // ("enum must have non-empty array" alone, said as the schema's)
     // (each part with its place from Ajv's error object when it has one -- the joined text split at " must " cut a key "a must b")
@@ -437,7 +440,7 @@ export async function runValidate(schemaText, doc, ready) {
   }
   if (ready) ready();
   // (no $ref in it: not a loop -- 50,000 properties on a flat document were said as one, or as the document's depth)
-  let valid, capped = null; keepMore = 1000; placesKept = new Set(); kept = new WeakSet(); globalThis.jpPast = jpPast; globalThis.jpJoin = jpJoin; try { valid = validateFn(doc); } catch (err) { if (!(err && Array.isArray(err.jpCap))) { if (err instanceof RangeError && /call stack/i.test(err.message)) { const loop = refLoop(schema); if (loop) throw new Error(`the schema's "$ref" leads back to itself with nothing between (${loop}): it cannot be checked`); } if (err instanceof RangeError && /call stack/i.test(err.message) && !hasRef(schema)) throw new Error(depthOf(doc) < 1000 ? 'the schema is too large for the validator here (it ran out of stack checking it)' : 'the document nests too deeply for the validator here (it ran out of stack)'); if (err instanceof RangeError && /call stack/i.test(err.message)) throw new Error('the validator ran out of stack on this document — the schema refers to itself without end (a $ref to itself, with nothing to stop it), or the document nests too deeply for it' + recNote(schema)); throw err; } capped = err.jpCap; } // ("Maximum call stack size exceeded" alone)
+  let valid, capped = null; keepMore = 1000; placesKept = new Set(); kept = new WeakSet(); globalThis.jpPast = jpPast; globalThis.jpJoin = jpJoin; try { valid = validateFn(doc); } catch (err) { if (!(err && Array.isArray(err.jpCap))) { if (outOfStack(err)) { const loop = refLoop(schema); if (loop) throw new Error(`the schema's "$ref" leads back to itself with nothing between (${loop}): it cannot be checked`); } if (outOfStack(err) && !hasRef(schema)) throw new Error(depthOf(doc) < 1000 ? 'the schema is too large for the validator here (it ran out of stack checking it)' : 'the document nests too deeply for the validator here (it ran out of stack)'); if (outOfStack(err)) throw new Error('the validator ran out of stack on this document — the schema refers to itself without end (a $ref to itself, with nothing to stop it), or the document nests too deeply for it' + recNote(schema)); throw err; } capped = err.jpCap; } // ("Maximum call stack size exceeded" alone)
   // (past HARD_ERRORS: no verdict -- the count held branches' errors that a match would drop)
   const unchecked = !!capped;
   const raw = unchecked ? [] : validateFn.errors || [], all = raw.filter((x) => x !== HOLE && x !== HIDDEN), holes = raw.filter((x) => x === HOLE).length;
@@ -624,7 +627,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && typeof self !== 'undefined' && !
       self.postMessage(await runValidate(e.data.schemaText, doc, () => self.postMessage({ ready: true })));
     } catch (err) {
       // (a schema's $ref loop or a schema nested past the stack: the schema's, not the document's)
-      if (err instanceof RangeError && /call stack/i.test(err.message)) self.postMessage({ error: 'validation ran out of stack — the schema refers to itself in a loop or nests too deeply, or the document nests too deeply' });
+      if (outOfStack(err)) self.postMessage({ error: 'validation ran out of stack — the schema refers to itself in a loop or nests too deeply, or the document nests too deeply' });
       else self.postMessage({ error: String((err && err.message) || err) });
     }
   };

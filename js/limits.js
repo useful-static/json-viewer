@@ -337,7 +337,7 @@ export function usesEnv(f) {
     }
     return out;
   };
-  let s; try { s = code(false); } catch (err) { if (!(err instanceof RangeError)) throw err; return /(?:^|[^\w$.])(?:env|\$ENV|input_filename)(?![\w$])/.test(f); } // (12,000 nested interpolations: past the stack -- the plain test)
+  let s; try { s = code(false); } catch (err) { if (!(err instanceof RangeError || (err && err.name === 'InternalError'))) throw err; return /(?:^|[^\w$.])(?:env|\$ENV|input_filename)(?![\w$])/.test(f); } // (12,000 nested interpolations: past the stack -- the plain test)
   const re = /(?:env|\$ENV|input_filename)(?![\w$])/g;
   // the innermost bracket open before i: '{' makes "{env}" and "{a, env}" shorthand
   const opener = (i) => { let d = 0; for (let k = i - 1; k >= 0; k--) { const c = s[k]; if (c === '}' || c === ']' || c === ')') d++; else if (c === '{' || c === '[' || c === '(') { if (!d) return c; d--; } } return ''; };

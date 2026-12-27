@@ -1022,7 +1022,7 @@ const handle = async (e) => {
       // (formatted, a text past MAX_TEXT -- or past the longest string a JS
       // engine makes, deep nesting's indents -- is refused, the document kept)
       const big = (n) => send({ id, error: n === Infinity ? `formatted, the document would be longer than a browser holds in one text; the limit is ${MAX_TEXT / 1048576} MB` : `formatted, ${tooLarge(n).replace(/^document is/, 'the document would be')}` });
-      const tried = (f) => { try { return f(); } catch (err) { if (err instanceof RangeError || /string length|string longer|too long/i.test(err && err.message)) return null; throw err; } };
+      const tried = (f) => { try { return f(); } catch (err) { if (err instanceof RangeError || (err && err.name === 'InternalError') || /string length|string longer|too long/i.test(err && err.message)) return null; /* (Firefox's name for its stack, or its room, run out) */ throw err; } };
       // (a recovered tree with an error in it: written out, the values the
       // errors cut short are lost -- [1, 2,, 3] as [1,2,,] -- refused)
       if (compact && compact.errors && !compact.ok) { send({ id, error: 'fix the syntax errors before formatting' }); return; }
@@ -1078,7 +1078,7 @@ const handle = async (e) => {
       // (written here: 1000 levels of data are some 3000 of schema, past
       // JSON.stringify's stack -- an error said, not a RangeError in the page)
       let text;
-      try { text = JSON.stringify(schema, null, 2); if (text.length > (e.data.whole ? MAX_TEXT : SCHEMA_MAX)) text = JSON.stringify(schema); text = jsonShown(text); /* (a key's U+202E or U+200B as \u escapes, as jq's output and the paths: raw, "x\u202ey" read backwards) */ } catch (err) { if (!(err instanceof RangeError)) throw err; send({ id, error: 'the schema nests too deeply to write out' }); return; } // (too large indented -- 300 levels: 1.4 MB of spaces for 16 KB -- written on one line)
+      try { text = JSON.stringify(schema, null, 2); if (text.length > (e.data.whole ? MAX_TEXT : SCHEMA_MAX)) text = JSON.stringify(schema); text = jsonShown(text); /* (a key's U+202E or U+200B as \u escapes, as jq's output and the paths: raw, "x\u202ey" read backwards) */ } catch (err) { if (!(err instanceof RangeError || (err && err.name === 'InternalError'))) throw err; send({ id, error: 'the schema nests too deeply to write out' }); return; } // (too large indented -- 300 levels: 1.4 MB of spaces for 16 KB -- written on one line)
       if (text.length > (e.data.whole ? MAX_TEXT : SCHEMA_MAX)) { send({ id, error: `the schema is ${(text.length / 1048576).toFixed(1)} MB${e.data.whole ? '' : ' or more'} — too large to show here (it lists every member, and nests as deep as the document)${e.data.whole ? '' : '; Tools → Schema, Download schema saves it'}` }); return; } // (its size on one line, the download's indented: "or more")
       send({ id, text });
     } else if (cmd === 'census') {
@@ -1224,7 +1224,7 @@ const handle = async (e) => {
   } catch (err) {
     // (a document nested past what a step can recurse -- Validate's, Diff's:
     // said as that, not as the engine's "Maximum call stack size exceeded")
-    if (err instanceof RangeError && /call stack/i.test(err.message)) { send({ id, error: cmd === 'jsonpath' ? 'the query nests too deeply — fewer parentheses or nested filters' : cmd === 'validate' ? 'validation ran out of stack — the schema refers to itself in a loop or nests too deeply, or the document nests too deeply' : (cmd === 'diff' ? 'the second document has a problem — nesting deeper than 1000 levels; fix it before diffing (its tree is a guess at what was meant)' /* (this one is capped at 1000 by its parse: the overflow is the second's, read by the fast path -- "one of the documents" named neither) */ : cmd === 'format' && ysrc !== null ? 'the YAML nests too deeply for the YAML writer to format it — Export JSON still works' /* ("for this" named no way out: 300 levels of block maps) */ : 'the document nests too deeply for this') }); return; }
+    if ((err instanceof RangeError && /call stack/i.test(err.message)) || (err && err.name === 'InternalError' && /recursion/i.test(err.message)) /* (Firefox's: "too much recursion") */) { send({ id, error: cmd === 'jsonpath' ? 'the query nests too deeply — fewer parentheses or nested filters' : cmd === 'validate' ? 'validation ran out of stack — the schema refers to itself in a loop or nests too deeply, or the document nests too deeply' : (cmd === 'diff' ? 'the second document has a problem — nesting deeper than 1000 levels; fix it before diffing (its tree is a guess at what was meant)' /* (this one is capped at 1000 by its parse: the overflow is the second's, read by the fast path -- "one of the documents" named neither) */ : cmd === 'format' && ysrc !== null ? 'the YAML nests too deeply for the YAML writer to format it — Export JSON still works' /* ("for this" named no way out: 300 levels of block maps) */ : 'the document nests too deeply for this') }); return; }
     send({ id, error: String(err && err.message || err) });
   }
 };

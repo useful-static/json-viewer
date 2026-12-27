@@ -989,7 +989,8 @@ function applyParsed(res, text, opts = {}) {
   // (the Transform list is the last document's: a load drops it -- its
   // matches selected nodes of this one; a jq result replaced this one)
   // (a Format, a Repair or its Undo of a large one is a load too: said, the lists went without a word)
-  if (!opts.fromEdit) { const same = opts.undoable || opts.inPlace, gone = (id, words) => (same && $(id).children.length ? [fineLi(words)] : []); $('transformresults').replaceChildren(...gone('transformresults', 'the document changed since — run it again')); $('diffresults').replaceChildren(...(diffBusy && diffBusy === diffSeq ? [fineLi('the diff was dropped: a document was opened while it ran — Diff again')] : gone('diffresults', 'the document changed since — compare it again'))); diffBusy = 0; } // (another document's diff: not shown over this one)
+  // (marked stale, as an edit's own line: the next key typed said it a second time over it)
+  if (!opts.fromEdit) { const same = opts.undoable || opts.inPlace, gone = (id, words) => { if (!same || !$(id).children.length) return []; const li = fineLi(words); li.classList.add('stale'); return [li]; }; $('transformresults').replaceChildren(...gone('transformresults', 'the document changed since — run it again')); $('diffresults').replaceChildren(...(diffBusy && diffBusy === diffSeq ? [fineLi('the diff was dropped: a document was opened while it ran — Diff again')] : gone('diffresults', 'the document changed since — compare it again'))); diffBusy = 0; } // (another document's diff: not shown over this one)
   // (an edit: the list is the text before it, said -- shown as current, a
   // match clicked selected what was gone)
   else if (!opts.sameText) {
@@ -1516,7 +1517,7 @@ function renderLint() {
 // parser takes them as they are, and the decoded text comes back with the tree.
 function loadBytes(src, opts, failed) { return asLoad(() => loadBytes1(src, opts, failed)); }
 let loadNote = ''; // (what the last file or address said of itself as it opened: openFile's words go after it)
-const NO_MEMORY = /allocation failed|out of memory|invalid (?:array|string) length|string longer than/i; // (the engines' words)
+const NO_MEMORY = /allocation failed|allocation size overflow|out of memory|invalid (?:array|string) length|string longer than/i; // (the engines' words)
 async function loadBytes1(src, opts, failed) {
   let res;
   mark('jp:load-asked');
@@ -2319,8 +2320,9 @@ addEventListener('pageshow', (e) => { if (e.persisted) openMark(docOpen()); }); 
   const how = performance.getEntriesByType('navigation')[0];
   if (was && ((how && how.type === 'reload') || document.wasDiscarded)) {
     const p = document.createElement('p'), x = document.createElement('button');
-    p.id = 'endednote'; p.className = 'updatenote'; p.setAttribute('role', 'status');
-    p.textContent = 'the browser ended this page while a document was open (a crash, or its memory was needed) — edits to it not downloaded or saved to the shelf are gone';
+    p.id = 'endednote'; p.className = 'updatenote';
+    p.textContent = 'the browser ended this page (a crash, or low memory) — edits not downloaded or saved to the shelf are gone';
+    { const words = p.textContent; setTimeout(() => announce(words), 1000); } // (a live region that comes with its text is not heard: said by the page's own, once it is up)
     x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label', 'Dismiss'); x.addEventListener('click', () => { p.remove(); focusShownView(); });
     p.append(x); document.body.append(p);
   }
@@ -3522,7 +3524,9 @@ async function runJq(retried = null) {
     const crlf = state.crlf && before.kind !== 'yaml', out = resultDocument(vals);
     // (named as a result: it kept "ryd.yaml" -- Download then saved ryd.json, a
     // re-save over the source's name; Undo gives the name back)
-    loadText(crlf ? out.replace(/\r?\n/g, '\r\n') : out, { name: jqBase() + '.jq.json', nameUrl: null }).then((ok) => { if (ok) { keptIn = new Kept(); setPre(before); preRepair.after = currentText(); tell('replaced' + (before.kind === 'yaml' ? ` (as JSON: jq writes JSON${/(?:^|[ \t])#/m.test(before.text) ? ', which has no comments' : ''})` : '') + (vals.length > 1 ? ` (its ${vals.length.toLocaleString('en-US')} outputs as one array)` : '') + ` — ${UNDO} puts the document back`, 8000); } }); // (numbers as jq wrote them)
+    // (Compare's list was of the text before: said, as after a Format -- it went without a word)
+    const compared = $('diffresults').children.length > 0;
+    loadText(crlf ? out.replace(/\r?\n/g, '\r\n') : out, { name: jqBase() + '.jq.json', nameUrl: null }).then((ok) => { if (ok) { if (compared && !$('diffresults').children.length) { const li = fineLi('the document changed since — compare it again'); li.classList.add('stale'); $('diffresults').append(li); } keptIn = new Kept(); setPre(before); preRepair.after = currentText(); tell('replaced' + (before.kind === 'yaml' ? ` (as JSON: jq writes JSON${/(?:^|[ \t])#/m.test(before.text) ? ', which has no comments' : ''})` : '') + (vals.length > 1 ? ` (its ${vals.length.toLocaleString('en-US')} outputs as one array)` : '') + ` — ${UNDO} puts the document back`, 8000); } }); // (numbers as jq wrote them)
     focusShownView(); // (the button goes with the results it replaced; the tree is hidden under Table and Graph)
   });
   // (the result out without replacing the document: a 20 MB result showed its

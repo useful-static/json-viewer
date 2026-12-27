@@ -1456,7 +1456,7 @@ function formatYamlOnce(Y, text, indent, before, maxLen, folded = true, openEnd 
   // (comments alone: no document to write -- an empty text came back, "formatted")
   if (!docs.length) return { text, converted: before ?? yamlDocument(Y, text, maxLen) };
   // (the library's own first error named: one the page's reading does not list -- 700 levels of maps -- left "fix the problems" over "no problems")
-  { const bad = docs.find((d) => d.errors.length || duplicateKeys(Y, d)?.length !== 0); if (bad) { const m = bad.errors.length ? String(bad.errors[0].message).split('\n')[0] : ''; if (/call stack/i.test(m)) throw new Error('the YAML nests too deeply for the YAML writer to format it — Export JSON still works'); throw new Error('YAML: fix the problems before formatting' + (m ? ` — the YAML writer reads: ${m.length > 160 ? m.slice(0, 159) + '…' : m}` : '')); } }
+  { const bad = docs.find((d) => d.errors.length || duplicateKeys(Y, d)?.length !== 0); if (bad) { const m = bad.errors.length ? String(bad.errors[0].message).split('\n')[0] : ''; if (/call stack|too much recursion/i.test(m)) throw new Error('the YAML nests too deeply for the YAML writer to format it — Export JSON still works'); throw new Error('YAML: fix the problems before formatting' + (m ? ` — the YAML writer reads: ${m.length > 160 ? m.slice(0, 159) + '…' : m}` : '')); } }
   const open = mendBlocks(Y, docs, text, !openEnd) && openEnd;
   for (let i = 1; i < docs.length; i++) notesBeforeNext(Y, docs[i - 1], docs[i], text);
   for (const d of docs) {

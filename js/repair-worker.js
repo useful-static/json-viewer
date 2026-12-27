@@ -341,9 +341,9 @@ export function plainPunct(text) {
 // Python's '''…''' and """…""", a text over lines: written as a JSON text. The repairer reads the first two quotes as an
 // empty text: {'x': '''a,⏎b'''} became {"x": "", "a,⏎b": ""}, the text a key, unsaid. Only where a key or a value begins,
 // and one ends after it; quoted texts and comments passed over. null: none such
-let doubledAt = -1; // (where the last text looked through had quotes doubled as CSV does, not Python's: said, should nothing else be)
+let doubledAt = -1, doubledIn = -1; // (where the last text looked through had quotes doubled as CSV does, not Python's: said, should nothing else be; and its place in the text given back, shorter by the ''' before it)
 export function tripleTexts(text) {
-  doubledAt = -1;
+  doubledAt = doubledIn = -1;
   if (!text.includes("'''") && !text.includes('"""')) return null;
   const len = text.length, none = {}; let out = '', last = 0, n = 0, prev = '', joinFrom = 0;
   for (let i = 0; i < len; i++) {
@@ -370,7 +370,7 @@ export function tripleTexts(text) {
         else {
           const s = text.slice(i + 3, j);
           // (after it a mark or a comment; not what stands between two texts of a stray quote each: {x: ''', y: '''})
-          if (/^\s*(?:[,:\]})，、：；｝］]|#|\/[/*]|$)/.test(text.slice(j + 3, j + 203)) && !/^\s*[,:\]}][^]*[,:[{]\s*$/.test(s) && !(twoTexts(s, c) && (doubledAt = doubledAt < 0 ? i : doubledAt, true))) { out += text.slice(last, i) + pyText(s); last = j + 3; i = j + 2; n++; prev = '"'; continue; }
+          if (/^\s*(?:[,:\]})，、：；｝］]|#|\/[/*]|$)/.test(text.slice(j + 3, j + 203)) && !/^\s*[,:\]}][^]*[,:[{]\s*$/.test(s) && !(twoTexts(s, c) && (doubledAt < 0 && (doubledAt = i, doubledIn = out.length + i - last), true))) { out += text.slice(last, i) + pyText(s); last = j + 3; i = j + 2; n++; prev = '"'; continue; }
         }
       }
       let j = i + 1; while (j < len && text[j] !== c && (c === '"' || text[j] !== '\n')) j += text[j] === '\\' ? 2 : 1;
@@ -440,7 +440,7 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
       // (every reader's result, beside the text it was given: where a text may hold several values, said -- repair-check.js)
       if (x.read) t = x.read; // (its punctuation put right first: plainPunct)
       // (only a word beside it: a fault of the check's own is not the repair's)
-      if (!r.error) { let say = ''; try { say = checkSaid(checkRepair(t, r.text), r.text, !lines); } catch { /* unsaid */ } if (!say && doubledAt >= 0) say = `check${lines ? '' : ` line ${t.slice(0, doubledAt).split(/\r\n|\r|\n/).length}`}: quotes doubled in a text (""…"") may have split it`; if (say) x.did = [...x.did, say]; }
+      if (!r.error) { let say = ''; try { say = checkSaid(checkRepair(t, r.text), r.text, !lines); } catch { /* unsaid */ } if (!say && doubledAt >= 0) say = `check${lines ? '' : ` line ${t.slice(0, /three quotes/.test(x.wide || '') ? doubledIn : doubledAt).split(/\r\n|\r|\n/).length}`}: quotes doubled in a text (""…"") may have split it`; if (say) x.did = [...x.did, say]; }
       if (!r.error && x.wide) x.did = [x.wide, ...x.did];
       return r.error ? r : { ...r,...(x.cut ? { cutOff: true } : null), ...(x.did.length ? { did: x.did } : null) };
     };
@@ -576,7 +576,7 @@ const repairDoc = (jsonrepair, text, x, post) => {
     try { if (done) { [out, docs, hex, fix] = done.r; x.near = done.near; x.cut = done.cut; x.did = done.did; done = null; } else [out, docs, hex, fix] = run(src); if (emptySeen) { post({ id, error: emptyRefusal() }); return; } if (fence) out = out.replace(/^[ \t]*\r?\n/, '').replace(/(?:\r?\n[ \t]*)+$/, ''); /* (the blanked fence lines only: trimmed whole, the first line lost its indent) */ } catch (err) {
       // (every try failed: one for an array's ,,, or the document's own -- {"k": [1,,2]} the repairer fails on, the marked
       // text it reads -- that said)
-      if (!emptySeen && !(err instanceof RangeError)) { try { const h = holes(src); if (h) emptySeen = { t: src, at: h.at[0], fail: true }; } catch { /* not said */ } }
+      if (!emptySeen && !(err instanceof RangeError || (err && err.name === 'InternalError'))) { try { const h = holes(src); if (h) emptySeen = { t: src, at: h.at[0], fail: true }; } catch { /* not said */ } }
       if (emptySeen) { post({ id, error: emptyRefusal() }); return; }
       // (nested past the stack: said as Format says it -- "Maximum call stack size exceeded" was the repairer's)
       if (err instanceof RangeError || (err && err.name === 'InternalError')) throw new Error('the document nests too deeply to repair here'); const msg0 = String(err && err.message || err), m = /position (\d+)/.exec(msg0), b = text.slice(0, at); const msg = m ? msg0.replace(/at position \d+/, () => { const p = back(+m[1]), q = text.slice(0, p); return `at ${lineCol(q)}`; }) : msg0; /* (a character count said as the Problems list says places) */ throw new Error(msg + (at >= 0 && (!m || back(+m[1]) >= at) ? ` — perhaps the empty element (,,) at ${lineCol(b)}: remove it, then Repair` : '')); }
