@@ -419,7 +419,7 @@ export async function createEditor(container, opts = {}) {
     });
     view.dispatch(setDiagnostics(view.state, diags));
   };
-  const applySel = ([start, end]) => view.dispatch({ selection: { anchor: clamp(start), head: clamp(end) }, scrollIntoView: true });
+  const applySel = ([start, end], still = false) => view.dispatch({ selection: { anchor: clamp(start), head: clamp(end) }, scrollIntoView: !still });
   // (the text did not go in: filling stays on -- the page's own copy is the document, Download gives it whole -- and
   // what the view holds takes no typing, which would be lost; the next setText that goes in clears both)
   let bad = false;
@@ -542,7 +542,10 @@ export async function createEditor(container, opts = {}) {
       view.dispatch({ effects: [lang.reconfigure(langExt()), labelC.reconfigure(label())] });
     },
     setDiagnostics(errors) { if (filling) wantDiags = errors || []; else applyDiags(errors); },
-    selectRange(start, end) { if (filling) wantSel = [start, end]; else applySel([start, end]); },
+    // (its line in the view)
+    inSight(pos) { const b = view.lineBlockAt(clamp(pos)), t = view.scrollDOM.scrollTop; return b.bottom > t && b.top < t + view.scrollDOM.clientHeight; },
+    // (still: the view not scrolled to it)
+    selectRange(start, end, still = false) { if (filling) wantSel = [start, end]; else applySel([start, end], still); },
     // (the offset of the first line in sight: Done opens the read-only view there)
     // (a drop's point as the caret: dropped text went in at the caret)
     // (the browser's caret at the point first: posAtCoords, its measure stale

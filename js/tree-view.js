@@ -63,6 +63,7 @@ export function createTree(container, opts = {}) {
     cursorRow = best != null ? best : Math.min(cursorRow, Math.max(0, model.totalRows - 1)); // (inside a folded container)
   }
   let pendingRow = null; // the keyboard cursor's row, not yet fetched: selected when its window arrives
+  let drawnAt = 0; // (the reading the open containers' places are of: behind generation while they are read again)
   let generation = 0, docs = 0; // (docs: the documents shown, an edit of one not counted)
 
   const spacer = document.createElement('div');
@@ -204,8 +205,8 @@ export function createTree(container, opts = {}) {
       // (shown as keys and values are: a U+202E drew "gnp.exe" as "exe.png")
       if (desc && desc.hint && !isOpen) { const h = document.createElement('span'); h.className = 'tree-hint'; h.textContent = showHidden(String(desc.hint).replace(/\r\n|[\n\r\u2028\u2029]/g, '⏎')); rtlOnly(h); el.append(h); }
       if (hasChildren) toggle.addEventListener('click', (ev) => { ev.stopPropagation(); toggleRow(parts, desc, childIndex, seg); });
-      const drawn = generation; // (an edit read since, these rows not yet: the place is the old text's -- said to onSelect)
-      el.addEventListener('click', () => { if (parts && desc) { moves++; pendingRow = null; cursorRow = row; selectedPath = partsKey(parts); const r = rowInfo(row); selAt = r ? placeOf(r) : null; onSelect(parts, desc, drawn !== generation); render(); } });
+      const drawn = generation; // (an edit read since, this row not yet: its place is an older text's -- by how many readings, said to onSelect)
+      el.addEventListener('click', () => { if (parts && desc) { moves++; pendingRow = null; cursorRow = row; selectedPath = partsKey(parts); const r = rowInfo(row); selAt = r ? placeOf(r) : null; onSelect(parts, desc, generation - (seg.single ? drawnAt : drawn)); render(); } });
       // (not on the toggle -- its two clicks toggled it already: two quick taps
       // of ▾ ended folded; the row itself is always re-rendered by then -- each
       // click renders -- so its target is checked, not whether it is in the page)
@@ -271,7 +272,7 @@ export function createTree(container, opts = {}) {
   function selectRow(row) {
     const r = rowInfo(row);
     if (!r) return;
-    if (r.desc && r.parts) { pendingRow = null; selectedPath = partsKey(r.parts); selAt = placeOf(r); onSelect(r.parts, r.desc); render(); }
+    if (r.desc && r.parts) { pendingRow = null; selectedPath = partsKey(r.parts); selAt = placeOf(r); onSelect(r.parts, r.desc, r.seg.single ? generation - drawnAt : 0); render(); }
     else if (!r.seg.root && !r.seg.single) { pendingRow = row; fetchWindow(r.seg.path, r.seg.parts, Math.floor(r.childIndex / WINDOW) * WINDOW, WINDOW); }
   }
   // (moves by the user -- a key, a click: a selection asked for before one,
@@ -366,7 +367,7 @@ export function createTree(container, opts = {}) {
 
   return {
     setRoot(desc) {
-      generation++; docs++; rootDesc = desc; expanded = new Map(); cache.clear(); selectedPath = null; selAt = null; cursorRow = 0; pendingRow = null; tall.reset(); // (a new document starts at its top)
+      drawnAt = ++generation; docs++; rootDesc = desc; expanded = new Map(); cache.clear(); selectedPath = null; selAt = null; cursorRow = 0; pendingRow = null; tall.reset(); // (a new document starts at its top)
       if (desc && (desc.type === 'object' || desc.type === 'array')) {
         expanded.set('', entryFor([], desc, 0, null));
         rebuild();
@@ -393,13 +394,14 @@ export function createTree(container, opts = {}) {
       if (rootEntry && desc) { rootEntry.desc = desc; rootEntry.size = desc.size ?? 0; rootEntry.type = desc.type; }
       const open = [...expanded].filter(([p]) => p !== '').sort((a, b) => a[1].parts.length - b[1].parts.length); // (a parent before what is in it)
       const sel = selAt && selAt.parentPath !== null ? selAt : null;
-      if (!open.length && !sel) { rebuild(); return Promise.resolve(); }
+      if (!open.length && !sel) { drawnAt = gen; rebuild(); return Promise.resolve(); }
       const r0 = sel ? rowIndexForPath(model, sel.parentPath, sel.index) : null, seen = r0 != null && container.clientHeight > 0 && r0 * ROW_H >= viewTop() && (r0 + 1) * ROW_H <= viewTop() + container.clientHeight;
       const selLoc = sel ? query.locate(sel.parts).catch(() => null) : Promise.resolve(null);
       const nth = new Map(open.map(([p], i) => [p, i]));
       const items = open.map(([, e]) => { const up = nth.get(e.parentPath) ?? -1; return { up, parts: up < 0 ? e.parts : e.parts.slice(-1) }; });
       return Promise.all([selLoc, open.length ? query.locateAll(items).catch(() => []) : []]).then(([sl, locs]) => {
         if (gen !== generation) return;
+        drawnAt = gen;
         if (sel && selAt === sel) { if (sl) sel.index = sl.index; else selAt = null; } // (its place now: members may have come before it)
         for (const [i, [p, e]] of open.entries()) {
           const loc = locs[i];
@@ -444,6 +446,6 @@ export function createTree(container, opts = {}) {
       if (!quiet) onSelect(parts, loc.desc);
       return loc.desc;
     },
-    clear() { generation++; docs++; rootDesc = null; expanded = new Map(); cache.clear(); model = { segments: [], totalRows: 0, childRowStart: new Map() }; selectedPath = null; selAt = null; pendingRow = null; tall.reset(); tall.size(0); layer.replaceChildren(); container.removeAttribute('aria-activedescendant'); },
+    clear() { drawnAt = ++generation; docs++; rootDesc = null; expanded = new Map(); cache.clear(); model = { segments: [], totalRows: 0, childRowStart: new Map() }; selectedPath = null; selAt = null; pendingRow = null; tall.reset(); tall.size(0); layer.replaceChildren(); container.removeAttribute('aria-activedescendant'); },
   };
 }
