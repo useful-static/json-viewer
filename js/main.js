@@ -427,13 +427,13 @@ async function toggleEdit(ev) {
     finishFill();
     const top = code.topOffset ? code.topOffset() : 0; // (where the editor was: Done after typing, or with the selected node deleted, went to line 1)
     const caret = code.cursorOffset ? code.cursorOffset() : 0;
-    const unsent = code.takeChanges();
+    const place = unreadPlace(), at0 = partsKey(state.selectedParts || []), unsent = code.takeChanges();
     if (!code.isFilling()) state.text = code.getText(); // mid-fill, state.text is the incoming text
     if (unsent) doneTyped++;
     if (unsent && loading) droppedEdits = true; // (as Edit's: not behind the load)
     else if (unsent) {
       const text = state.text;
-      reparse(text).then((res) => { if (state.text === text) applyParsed(res, text, { fromEdit: true, keepTree: true }); }, (err) => tell(err.message));
+      reparse(text).then((res) => { if (state.text !== text) return; applyParsed(res, text, { fromEdit: true, keepTree: true }); if (place) nodeAt(...place).then((n) => { if (n && state.text === text && partsKey(state.selectedParts || []) === at0) caretNode({ hit: n }); }, () => {}); }, (err) => tell(err.message));
     }
     if (code.destroy) code.destroy();
     $('code').replaceChildren();
@@ -1115,6 +1115,16 @@ const nextEntry = () => `${ENTRY_RUN}:${++entrySeq}`;
 const ENTRY_KEEP = 8, ENTRY_MAX = 8 * 1048576, ENTRY_HELD_MAX = 200 * 1048576; // (characters held for Back, all entries: some 400 MB)
 const heldDropped = new Set(); // (entries let go by the total: Back to one says so, not "the last 8")
 let droppedSay = null; // (said after a Back or Forward has loaded: the load's "fetching…" stood over it at once)
+// (edits not read yet: the selected node by its place after them, [start, end, depth] -- its path is the text's before:
+// an item put in ahead of $.a[1].k and another file opened at once, Back had $.a[1].k selected, by then another value;
+// Done pressed at once the same. Null when its path holds, or it went with them)
+function unreadPlace() {
+  const d = state.selectedDesc, depth = (state.selectedParts || []).length;
+  if (!depth || !d || !code || !code.isEditor || code.isFilling() || !(flushing || code.hasChanges())) return null;
+  let at = [d.start, d.end]; for (const c of [...(flushing && sentNow || []), code.changesNow()]) if (c) { at = placeAfter(c, at[0], at[1]); if (at[2] === 3) return null; }
+  return [at[0], at[1], depth];
+}
+let unreadLeft = null; // (that place as the load began: kept again once the load is applied, the edits are dropped by then)
 function keepShown(keep = null) { // keep: the entry a Back or Forward goes to -- never the one let go
   flushView();
   finishFill();
@@ -1137,6 +1147,7 @@ function keepShown(keep = null) { // keep: the entry a Back or Forward goes to -
     if (drop == null) break;
     entryDocs.delete(drop);
   }
+  { const e = entryDocs.get(shownEntry), p = unreadPlace(), u = unreadLeft; unreadLeft = p ? { id: shownEntry, gen: loadGen, text, p } : u && u.id === shownEntry && u.gen === loadGen - 1 && u.text === text ? u : null; if (e) e.place = unreadLeft && unreadLeft.p; }
   // (edited ones too past a total: four 50 MB edits, New after each, held
   // 288 MB and grew on -- the oldest let go first, and said, not the one
   // just left)
@@ -1284,19 +1295,23 @@ function onCaret(step = false) {
   // (a click, a key at once after it: the click's node still, whatever the key made of the text)
   if ((step === 'typed' || step === 'spot') && caretStep !== null) step = caretStep;
   caretStep = step;
-  caretTimer = setTimeout(() => {
-    caretStep = null;
-    if (!code || !code.isEditor || !state.rootDesc) return;
-    // (edits waiting: asked again once they are in -- a click then a key at once left the bar on the old node)
-    // (a load under way: its document's caret then -- the old one's node was marked in the new tree)
-    if (code.hasChanges() || code.isFilling() || flushing || loading || (step && (descAsked || followP))) { onCaret(step); return; }
-    if (step === 'spot') { spotAgain(); return; }
-    // (typing: not on a text broken for the moment, nor while a pick waits for its place)
-    if (step === 'typed' && (marked || state.hasError || code.selectionFrom() !== code.selectionTo())) return;
-    if (step && nodeWhole()) { if (step === true) spotAgain(); return; } // (an Undo that gave back a node picked whole: that one still, not its first key's)
-    const gen = loadGen, my = ++caretAsk, off = code.selectionFrom ? code.selectionFrom() : code.cursorOffset();
-    ask('atOffset', { offset: off }).then((h) => { if (gen !== loadGen || my !== caretAsk) return; if (code.isEditor && (code.hasChanges() || flushing)) onCaret(step); else if (step !== 'typed' || !isAbove(h)) caretNode(h); }, () => {});
-  }, 150);
+  caretTimer = setTimeout(caretNow, 150);
+}
+// (at once: Copy path asks for the node just typed)
+let caretBusy = null;
+function caretNow() {
+  clearTimeout(caretTimer); const step = caretStep; caretStep = null;
+  if (!code || !code.isEditor || !state.rootDesc) return;
+  // (edits waiting: asked again once they are in -- a click then a key at once left the bar on the old node)
+  // (a load under way: its document's caret then -- the old one's node was marked in the new tree)
+  if (code.hasChanges() || code.isFilling() || flushing || loading || (step && (descAsked || followP))) { onCaret(step); return; }
+  if (step === 'spot') { spotAgain(); return; }
+  // (typing: not on a text broken for the moment, nor while a pick waits for its place)
+  if (step === 'typed' && (marked || state.hasError || code.selectionFrom() !== code.selectionTo())) return;
+  if (step && nodeWhole()) { if (step === true) spotAgain(); return; } // (an Undo that gave back a node picked whole: that one still, not its first key's)
+  const gen = loadGen, my = ++caretAsk, off = code.selectionFrom ? code.selectionFrom() : code.cursorOffset();
+  // (an Undo that gave back a node picked whole, another one selected since: that node -- a YAML map's start is its first key's too, and the bar said $.a[1].k over all of $.a[1])
+  const to = code.selectionTo ? code.selectionTo() : off; caretBusy = (step === true && to > off ? nodeAt(off, to, -1) : Promise.resolve(null)).then((n) => (n ? { hit: n } : ask('atOffset', { offset: off }))).then((h) => { if (gen !== loadGen || my !== caretAsk) return; if (code.isEditor && (code.hasChanges() || flushing)) onCaret(step); else if (step !== 'typed' || !isAbove(h)) caretNode(h); }, () => {}).finally(() => { if (my === caretAsk) caretBusy = null; });
 }
 let lintSaid = -1;
 function renderLint() {
@@ -1644,6 +1659,7 @@ async function onNav1() {
       if (kept.asShelf) shelfOrigSeq = origSeq;
       if (!kept.asCame) cameSeq = -1; // (its Format was not the link's text; an edited one has the link's in orig, and edited back is it)
       if (kept.jsonlFrom) { state.jsonlAs = kept.jsonlAs; state.jsonlFrom = kept.jsonlFrom; } // (Back to a JSON Lines file: it downloaded as a .json array)
+      if (kept.place && code.isEditor) { const p0 = picks, m0 = codeMoves(), gen = loadGen, n = await nodeAt(...kept.place).catch(() => null); if (n && gen === loadGen && p0 === picks && m0 === codeMoves() && partsKey(n.parts) !== partsKey(state.selectedParts || [])) tree.select(n.parts, { page: true }).catch(() => {}); }
     }
   } else if (frag) {
     navLoad = true;
@@ -3640,11 +3656,13 @@ $('searchclose').addEventListener('click', () => closePanel('search'));
 $('selpath').addEventListener('click', async () => {
   // (a key, then the path at once: the path before the edit was copied -- another value's, in the text now. The edits read
   // first, as Copy value does; a node whose path went is asked for after them, so two questions more: its answer is in)
-  if (!loading && code && code.isEditor && !code.isFilling() && (flushing || formatRun || followP || descAsked || code.hasChanges())) {
+  if (!loading && code && code.isEditor && !code.isFilling() && (flushing || formatRun || followP || descAsked || caretStep !== null || caretBusy || code.hasChanges())) {
     const gen = loadGen, seq = ++copySeq;
     try {
       for (let i = 0; i < 5; i++) { await flushEdits(); if (followP) await followP; if (!code.isEditor || !code.hasChanges()) break; }
       for (let i = 0; i < 2; i++) await ask('locate', { parts: [] });
+      for (let i = 0; i < 3 && caretStep !== null; i++) { caretNow(); await caretBusy; if (caretStep !== null) await ask('locate', { parts: [] }); } // (the node just typed: the bar goes there a moment later)
+      await caretBusy;
     } catch { /* (the worker gone: the path as shown) */ }
     if (gen !== loadGen || seq !== copySeq) return; // (another document, or another copy, since)
   }

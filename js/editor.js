@@ -201,8 +201,9 @@ export async function createEditor(container, opts = {}) {
   // (readOnly only: editable false would take the focus from the editor, and
   // the typing after a Format would go elsewhere)
   const locked = [EditorState.readOnly.of(true)];
-  let composeAt = -1;
+  let composeAt = -1, composeLen = 0;
   let stepSels = []; // (the texts Undo and Redo went to, and the selection each had)
+  let moved = false, wasMoved = false; // (the selection moved since the last change; as it was at this one)
   const noStep = () => view.state.update({}).constructor.addToHistory.of(false); // (Transaction, which the vendored file does not export)
   let spotAt = -1; // (valueSpot's caret, until it moves or the text changes)
   const lock = (on) => { held = on ? held || [] : null; view.dispatch({ effects: lockC.reconfigure(on ? locked : []) }); };
@@ -287,13 +288,14 @@ export async function createEditor(container, opts = {}) {
     // parted from the colon: "f:5" was a text; a cut takes nothing, it took the line and all beside it)
     EditorState.transactionFilter.of((tr) => {
       if (spotAt < 0 || !tr.docChanged || !tr.isUserEvent('input')) return tr;
-      if (tr.isUserEvent('input.type.compose')) { composeAt = spotAt; return tr; } // (parted once the composition is over)
+      if (tr.isUserEvent('input.type.compose')) { composeAt = spotAt; composeLen = tr.startState.doc.length; return tr; } // (parted once the composition is over)
       let put = null, n = 0; tr.changes.iterChanges((from, to, a, b, ins) => { n++; if (from === spotAt && to === from) put = ins.toString(); });
       if (n !== 1 || !put || /^\s/.test(put)) return tr;
       return /\S/.test(tr.startState.sliceDoc(Math.max(0, spotAt - 1), spotAt)) ? [tr, { changes: { from: spotAt, insert: ' ' }, sequential: true }] : tr;
     }),
     EditorView.domEventHandlers({ cut: (e) => { if (spotAt < 0) return false; e.preventDefault(); return true; } }),
     EditorView.updateListener.of((u) => {
+      if (u.docChanged) { wasMoved = moved; moved = false; } else if (u.selectionSet) moved = true;
       if (u.docChanged || u.selectionSet) spotAt = -1;
       // (plain, and edited: the long line may be gone -- an undo of a Minify --
       // asked again after a pause; it stayed plain until the next load)
@@ -311,14 +313,19 @@ export async function createEditor(container, opts = {}) {
       // the whole text one change: a node picked became all of the document, and the next key replaced it. What it was the
       // first time is kept instead, by text; outside the history, or it is the step's own from then on)
       if (u.docChanged && !suppress && u.transactions.length === 1 && (u.transactions[0].isUserEvent('undo') || u.transactions[0].isUserEvent('redo'))) {
-        let wide = 0; u.changes.iterChangedRanges((a, b, c, d) => { wide = Math.max(wide, b - a, d - c); });
+        let wide = 0; u.changes.iterChangedRanges((a, b, c, d) => { wide = Math.max(wide, b - a, d - c, b > a && d > c ? 2 : 0); });
         if (wide > 1) {
-          const doc = u.state.doc, i = stepSels.findIndex((s) => s.doc.length === doc.length && s.doc.eq(doc)), was = i >= 0 ? stepSels.splice(i, 1)[0].sel : null, sel = was || u.state.selection;
-          stepSels.push({ doc, sel }); while (stepSels.length > 1 && (stepSels.length > 12 || stepSels.reduce((n, s) => n + s.doc.length, 0) > BIG_KEEP_CHARS)) stepSels.shift();
-          if (was && !was.eq(u.state.selection)) u.view.dispatch({ selection: was, scrollIntoView: true, annotations: noStep() });
+          // (the text it leaves, too: a Redo's selection was guessed the same way -- a node typed over, Undo, Redo, and what
+          // was typed was selected, for the next key to replace. Not one moved since: the history has that one. n: how many
+          // Redos are ahead there, so of two like texts -- a cut pasted back -- each has its own; null once edited, not known)
+          const n = u.transactions[0].isUserEvent('undo') ? redoN + 1 : Math.max(0, redoN - 1), find = (d, k) => stepSels.findIndex((s) => (s.n === null || s.n === k) && s.doc.length === d.length && s.doc.eq(d));
+          if (!wasMoved && find(u.startState.doc, redoN) < 0) stepSels.push({ doc: u.startState.doc, sel: u.startState.selection, n: redoN });
+          const doc = u.state.doc, i = find(doc, n), was = i >= 0 ? stepSels.splice(i, 1)[0].sel : null, sel = was || u.state.selection;
+          stepSels.push({ doc, sel, n }); while (stepSels.length > 1 && (stepSels.length > 12 || stepSels.reduce((m, s) => m + s.doc.length, 0) > BIG_KEEP_CHARS)) stepSels.shift();
+          if (was && !was.eq(u.state.selection)) { u.view.dispatch({ selection: was, scrollIntoView: true, annotations: noStep() }); moved = false; }
         }
       }
-      else if (u.docChanged) { const d0 = u.startState.doc; stepSels = stepSels.filter((s) => s.doc.length !== d0.length || !s.doc.eq(d0)); } // (a new step from that text: its own selection)
+      else if (u.docChanged) { const d0 = u.startState.doc; stepSels = stepSels.filter((s) => (s.n === null || s.n > redoN) && (s.doc.length !== d0.length || !s.doc.eq(d0)) && (s.doc.length !== u.state.doc.length || !s.doc.eq(u.state.doc))); for (const s of stepSels) s.n = null; } // (a new step from that text: its own selection; the one it makes too -- a word cut and pasted back was selected by the next Redo)
       if (!u.docChanged || suppress) return;
       // (its Undo, Redo and replace take the caret to another node: the bar and the tree stayed on the one clicked last)
       if (opts.onStep && u.transactions.some((tr) => tr.selection && (tr.isUserEvent('undo') || tr.isUserEvent('redo') || tr.isUserEvent('input.replace')))) opts.onStep();
@@ -344,6 +351,18 @@ export async function createEditor(container, opts = {}) {
   // (disconnected on destroy: it held each old view -- 20 New cycles of a 2 MB document kept 45 MB)
   let resizeObs = null;
   if (typeof ResizeObserver === 'function') { let lastH = 0; resizeObs = new ResizeObserver(() => { const h = container.clientHeight; if (h < lastH && view.hasFocus) { const c = view.coordsAtPos(view.state.selection.main.head), top = view.scrollDOM.getBoundingClientRect().top; if (c && c.bottom > top && c.top < top + lastH) view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: 'nearest' }) }); } lastH = h; }); resizeObs.observe(container); }
+  // (the browser's own Undo and Redo, by its menu -- the editor's binding stopped at its own history: a big Format, a
+  // Replace not taken back, unsaid -- and by Ctrl+Z in a box with nothing left of its own to undo: the browser hands that
+  // to the last text typed in on the page, and the document was undone from the search box, unseen)
+  view.dom.addEventListener('beforeinput', (e) => {
+    const back = e.inputType === 'historyUndo';
+    if ((!back && e.inputType !== 'historyRedo') || !view.contentDOM.contains(e.target)) return;
+    const a = document.activeElement, box = !!a && !view.contentDOM.contains(a) && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA');
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (box) return;
+    if (back) { if (!undo(view) && !undoBig() && opts.onUndoPast) opts.onUndoPast(); }
+    else if (!redoAll(view) && opts.onRedoPast) opts.onRedoPast();
+  }, true);
   view.dom.addEventListener('beforeinput', (e) => {
     if (!held || !view.contentDOM.contains(e.target)) return;
     const s = e.inputType === 'insertText' ? e.data : /^insert(?:Paragraph|LineBreak)$/.test(e.inputType) ? '\n' : e.inputType === 'deleteContentBackward' ? null : undefined;
@@ -351,7 +370,7 @@ export async function createEditor(container, opts = {}) {
     e.preventDefault(); e.stopPropagation(); held.push(s);
   }, true);
   view.dom.addEventListener('paste', (e) => { const s = held && view.contentDOM.contains(e.target) && e.clipboardData ? e.clipboardData.getData('text/plain') : ''; if (s) { e.preventDefault(); e.stopPropagation(); held.push(s.replace(/\r\n?/g, '\n')); } }, true);
-  view.contentDOM.addEventListener('compositionend', () => { const at = composeAt; composeAt = -1; if (at > 0) setTimeout(() => { if (/^\S\S$/.test(view.state.sliceDoc(at - 1, at + 1))) view.dispatch({ changes: { from: at, insert: ' ' }, userEvent: 'input.type' }); }, 0); if (composeWaiting) { composeWaiting = false; setTimeout(() => { if (opts.onChange) opts.onChange(); }, 0); } });
+  view.contentDOM.addEventListener('compositionend', () => { const at = composeAt; composeAt = -1; if (at > 0) setTimeout(() => { if (view.state.doc.length > composeLen /* (not a cancelled one) */ && /^\S\S$/.test(view.state.sliceDoc(at - 1, at + 1))) view.dispatch({ changes: { from: at, insert: ' ' }, userEvent: 'input.type.compose' }); /* (as the composition's: one step with it) */ else if (view.state.doc.length === composeLen && view.state.selection.main.empty && view.state.selection.main.from === at) spotAt = at; }, 0); if (composeWaiting) { composeWaiting = false; setTimeout(() => { if (opts.onChange) opts.onChange(); }, 0); } });
   // a whole-text step kept out of the history (BIG_STEP): a fresh state, the
   // text before it in the one slot (and Undo's in a redo slot), with what a
   // fresh state loses put back: the caret's line (or the selection the slot
@@ -360,6 +379,7 @@ export async function createEditor(container, opts = {}) {
   const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '');
   let placing = null; // (a swapped text's scroll, not yet put on measured heights)
   function fresh(doc, keep, caret = null) {
+    for (const s of stepSels) s.n = null; // (another history: its own count)
     const st = view.state, head = st.selection.main.head;
     // (the caret's line kept where it was on the screen: the old scrollTop put
     // line 20000 off it when the text above changed height)
@@ -459,15 +479,19 @@ export async function createEditor(container, opts = {}) {
   const selEnd = (start, end) => (language === 'yaml' && end - start > 1 && view.state.doc.sliceString(clamp(end - 1), clamp(end)) === '\n' ? end - 1 : end);
   // (a caret first: the editor opens a fold only for the selection's head strictly inside it, and a YAML map's last value ends
   // where its fold does -- picked in the tree it stayed hidden, and the next key went in beside it. At the start of the line
-  // its key is on: in the folds around it, not in its own, which stays closed)
-  const keyLine = (at) => { const d = view.state.doc; let l = d.lineAt(at); if (!l.text.slice(0, at - l.from).trim()) for (let n = l.number - 1; n > 0; n--) { const p = d.line(n); if (p.text.trim()) { l = p; break; } } return l.from; };
+  // its key is on: in the folds around it, not in its own, which stays closed. A text below its key has no row to open it by:
+  // at its start; JSON too, its folds inside the brackets)
+  const keyLine = (at) => { const d = view.state.doc; let l = d.lineAt(at); if (!l.text.slice(0, at - l.from).trim()) for (let n = l.number - 1; n > 0; n--) { const p = d.line(n); if (/^\s*[^\s#]/.test(p.text)) { l = p; break; } } return l.from; };
   const applySel = ([start, end], still = false) => {
     const anchor = clamp(start), head = clamp(selEnd(start, end));
-    if (language === 'yaml' && head !== anchor) view.dispatch({ selection: { anchor: keyLine(anchor) }, annotations: noStep() });
+    let n = syntaxTree(view.state).resolveInner(anchor, 1); while (n.parent && n.parent.from === anchor && n.parent.to <= head) n = n.parent;
+    if (head !== anchor) view.dispatch({ selection: { anchor: language === 'yaml' && !(n.from === anchor && /Literal$/.test(n.name)) ? keyLine(anchor) : anchor }, annotations: noStep() });
     view.dispatch({ selection: { anchor, head }, scrollIntoView: !still });
   };
   // (a fold marker or a line number clicked while typing: the focus went to the scroller around the text, the keys after it nowhere)
-  view.scrollDOM.addEventListener('focus', (e) => { if (e.relatedTarget && view.dom.contains(e.relatedTarget)) view.focus(); });
+  // (from the find box too, by a line number or a marker; by the scroll bar the focus stays in that box -- Enter there, for the next match, replaced the one found)
+  let pressed = null; view.scrollDOM.addEventListener('mousedown', (e) => { pressed = e.target; }, true);
+  view.scrollDOM.addEventListener('focus', (e) => { const was = e.relatedTarget; if (!was || !view.dom.contains(was)) return; if (was === view.contentDOM || (pressed && pressed.closest && pressed.closest('.cm-gutters'))) view.focus(); else was.focus(); });
   // (the text did not go in: filling stays on -- the page's own copy is the document, Download gives it whole -- and
   // what the view holds takes no typing, which would be lost; the next setText that goes in clears both)
   let bad = false;
