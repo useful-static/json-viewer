@@ -37,7 +37,7 @@ const PAST_ASCII = /[^\x00-\x7f]/;
 // stretching ـ, seldom typed, left out: "احمد" did not find "أحمد", "don't" "don’t", nor a ｶﾀｶﾅ query カタカナ)
 const TYPED = /[\u02bc\u0622-\u0626\u0629\u0640\u0649\u064b-\u065f\u0660-\u0669\u0670\u0671\u06a9\u06c0\u06c2\u06cc\u06d3\u06f0-\u06f9\u2010-\u2015\u2018-\u201f\u2212\uff61-\uff9f]/, TYPED_G = new RegExp(TYPED, 'g');
 const unsaid = (code) => code === 0x640 || (code >= 0x64b && code <= 0x65f) || code === 0x670; // (what fold leaves out)
-const ARABIC = { 'ة': 'ه', 'ى': 'ي', 'ٱ': 'ا', 'ک': 'ك', 'ی': 'ي' }, typed = new Map();
+const ARABIC = { 'ة': 'ه', 'ى': 'ي', 'ٱ': 'ا', 'ک': 'ك', 'ی': 'ي', '\u06c0': 'ه' /* (Persian's ۀ: it parts into ە, a letter no Persian keyboard has -- "خانه" did not find "خانۀ") */ }, typed = new Map();
 function typedOf(c) {
   let b = typed.get(c);
   if (b === undefined) {
@@ -109,6 +109,8 @@ export const isMark = (code) => code === 0xff9e || code === 0xff9f /* (half-widt
 export function fuzzyScorer(query) {
   if (!query) return () => 0;
   const q = fold(query), m = q.length;
+  // (its letters as typed before those they fold to: "ø" listed every key with an o in it before "øl", "søren" Soren before Søren)
+  const low = query.toLowerCase(), own = low === q ? '' : low;
   // (a substring is scored where it stands, as one run; otherwise the
   // letters as they first come, charged for the gaps when they spread wide
   // -- "mode" over a sentence: weak, not dropped -- "acdn" for
@@ -134,7 +136,7 @@ export function fuzzyScorer(query) {
     pendT = text; pendF = t; pendAt = at;
     // (the exact key first: "foo" over "fooBar"; a long text charged at most 16 --
     // "timeout" whole in an 840-character text came after its letters scattered in keys)
-    return bs + (t === q ? (text === query ? 11 : 10) : 0) - Math.min(16, Math.floor(t.length / 8)); // (as typed, first: timeout over TIMEOUT for "timeout")
+    return bs + (own && text.toLowerCase().includes(own) ? 8 : 0) + (t === q ? (text === query ? 11 : 10) : 0) - Math.min(16, Math.floor(t.length / 8)); // (as typed, first: timeout over TIMEOUT for "timeout")
   };
   let rFirst = -1, rLast = -1;
   let atNow = 0, pendT = null, pendF = '', pendAt = 0;

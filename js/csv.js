@@ -114,8 +114,8 @@ const COMMA_NUMBER = /^-(?:\d+|\d{1,3}(?:\.\d{3})+),\d+$/;
 // that value; an object row missing a column's key, its empty cell read back as null)
 export const defusedCount = { n: 0 }, dupCount = { n: 0 }, jsonTextCount = { n: 0 }, missingCount = { n: 0 }, sharedCount = { n: 0 };
 // (and the cells a spreadsheet reads as another number, quoted or not: 007 as 7, an integer past 15 digits with zeros
-// for the rest -- the file has them as written; said, so they are not lost unseen)
-export const sheetCount = { n: 0 }, SHEET = /^-?(?:0\d+|\d{16,})$/;
+// for the rest -- the file has them as written; said, so they are not lost unseen. Zeros there already -- 1700000000000000000 -- are kept)
+export const sheetCount = { n: 0 }, SHEET = /^-?(?:0\d+|(?!\d{15}0+$)\d{16,})$/;
 export const csvNumber = (raw) => { if (raw.length > 15 && SHEET.test(raw)) sheetCount.n++; return raw; };
 const defused = (s) => (FORMULA.test(s) && !COMMA_NUMBER.test(s) ? (defusedCount.n++, "'" + s) : s);
 

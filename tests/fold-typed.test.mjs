@@ -41,3 +41,8 @@ test('the match\'s place, over random texts', () => {
     assert.equal(sc.at, k, JSON.stringify(text)); assert.equal(text.startsWith('needle', k), true, JSON.stringify(text));
   }
 });
+
+test('letters as typed before their folds; Persian heh with hamza', () => {
+  const src = JSON.stringify(['ord', 'Soren', 'Søren', 'خانۀ']), first = (q) => searchTree(parse(src).root, q).map((m) => m.preview), c = (q) => searchC(parseCompact(src), q).map((m) => m.preview);
+  for (const f of [first, c]) { assert.equal(f('søren')[0], 'Søren'); assert.deepEqual(f('خانه'), ['خانۀ']); }
+});

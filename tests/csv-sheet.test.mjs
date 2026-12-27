@@ -15,3 +15,5 @@ test('leading zeros and integers of 16 digits and more', () => {
   count('[["0123",12345678901234567890]]', 2);
   count('[{"a":123456789012345},{"a":"0"},{"a":0.5},{"a":"0.5"},{"a":"A007"},{"a":"2026-12-27"},{"a":1.23456789012345678},{"a":["007"]}]', 0);
 });
+
+test('digits past the 15th that are zeros already are not counted', () => { count('[{"t":1700000000000000000},{"t":100000000000000000000}]', 0); });

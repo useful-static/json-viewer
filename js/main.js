@@ -50,13 +50,30 @@ const worker = new Worker(new URL('./worker.js', import.meta.url), { get type() 
 let reqId = 0;
 const pending = new Map();
 const REQ_TIMEOUT = 120000;
+// A time limit in time awake: a laptop asleep, or a tab the browser froze, past it stopped the work with it -- on waking
+// the limit fired first, "worker timeout on parse", a paste not opened, a jq run said not to end. In four parts; a part
+// that fires long after its time (the machine slept in it) is given once more. Returns what ends the wait.
+function awakeLimit(fn, ms) {
+  let left = 4, again = true, t = 0;
+  const arm = () => {
+    const due = performance.now() + ms / 4;
+    t = setTimeout(() => {
+      if (again && performance.now() - due > Math.min(5000, ms / 4)) { again = false; arm(); return; }
+      again = true;
+      if (--left) arm(); else fn();
+    }, ms / 4);
+  };
+  arm();
+  return () => clearTimeout(t);
+}
 function rejectAll(err) { for (const [, p] of pending) p.reject(err); pending.clear(); }
 let onStoppable = null; // (the validation running can be stopped: it runs apart)
 worker.onmessage = (e) => {
   if (e.data && e.data.validateStoppable) { if (onStoppable) onStoppable(); return; }
+  if (e.data.ver !== undefined) workerVer = e.data.ver;
   const p = pending.get(e.data.id);
-  if (!p) return;
-  pending.delete(e.data.id); clearTimeout(p.timer);
+  if (!p) { if (e.data.ver !== undefined) giveBack(); return; } // (answered after its time limit: the text it left there is not the page's)
+  pending.delete(e.data.id); if (p.timer) p.timer();
   if (e.data.error) p.reject(new Error(e.data.error)); else p.resolve(e.data);
 };
 // (failed, it answers nothing more: every request after refused at once --
@@ -89,9 +106,12 @@ worker.onmessageerror = () => rejectAll(new Error('worker message error'));
 function ask(cmd, data = {}) {
   const id = ++reqId;
   if (workerDead) return Promise.reject(new Error(WORKER_DEAD));
+  // (asked of a worker already said not to answer: said again -- "saved as …" had taken the warning's place, and a file
+  // opened then did nothing, unsaid, for good)
+  if (warned && ($('tell').hidden || $('tell').textContent !== WORKER_SLOW)) tell(WORKER_SLOW, 0);
   return new Promise((resolve, reject) => {
     // (a load includes a download, which takes as long as the network does)
-    const timer = cmd === 'load' ? null : setTimeout(() => { pending.delete(id); warned = false; reject(new Error('worker timeout on ' + cmd)); }, REQ_TIMEOUT); // (warned again: its message replaced the warning)
+    const timer = cmd === 'load' ? null : awakeLimit(() => { pending.delete(id); warned = false; reject(new Error('worker timeout on ' + cmd)); }, REQ_TIMEOUT); // (warned again: its message replaced the warning)
     pending.set(id, { resolve, reject, timer });
     watchWorker();
     maybeStartYamlHelpers(worker, cmd, data);
@@ -302,6 +322,21 @@ const WAIT_LOAD = 'wait for the document to load'; // (taken away when the load 
 // the worker's text the editor holds, by its version (worker.js send): an
 // edit is made against it
 let docVer = 0;
+// (the version it holds now, from every reply with a text, applied here or not. A large file given up for another that
+// then failed -- a picture, a 404, Stop -- was still read to its end and held: the page showed its own document, and
+// Search, Share and Format answered from the file, a link of it copied, its text put over the document)
+let workerVer = 0;
+// the page's document given to the worker again, whole, when the worker holds another text (or force: edits were dropped)
+function giveBack(force = false) {
+  if (loading || !code || !docOpen() || !(force || workerVer !== docVer)) return;
+  if (code.isEditor) code.takeChanges(); // (in the text sent)
+  const t = currentText(), gen = loadGen;
+  reparse(t).then((r) => {
+    if (gen !== loadGen) return;
+    if (currentText() !== t) { giveBack(); return; } // (a Format's answer, or typing, meanwhile)
+    applyParsed(r, code.isEditor ? null : t, { fromEdit: true, keepTree: true, len: t.length });
+  }, (err) => tell(err.message));
+}
 function dropEdits() {
   clearTimeout(editTimer);
   if (code && code.isEditor && code.takeChanges()) droppedEdits = true;
@@ -326,10 +361,7 @@ async function asLoad(fn) {
       if (!ok && !state.rootDesc && !state.len && !$('search').hidden) closePanel('search'); // (opened during a load that failed or was stopped: nothing to search, the panel left open over the start page)
       if (!ok) dropEdits();
       // (or Done or Edit pressed meanwhile: read-only, or not in the editor yet)
-      if (droppedEdits && !ok && code && docOpen()) {
-        const t = currentText(), gen = loadGen;
-        reparse(t).then((r) => { if (gen !== loadGen) return; const ro = !code.isEditor; if (ro && state.text !== t) return; applyParsed(r, ro ? t : null, { fromEdit: true, keepTree: true, len: t.length }); }, (err) => tell(err.message));
-      }
+      if (!ok) giveBack(droppedEdits);
       droppedEdits = false;
     }
   }
@@ -1052,7 +1084,7 @@ function loadBusy(label, stoppable = false) {
   loadDone = done;
   return done;
 }
-$('emptystop').addEventListener('click', () => { worker.postMessage({ cmd: 'abortFetch', why: 'stopped' }); if (document.activeElement === $('emptystop')) $('emptyurl').focus(); /* (hidden with focus: it fell to the page) */ $('emptystop').hidden = true; });
+$('emptystop').addEventListener('click', () => { worker.postMessage({ cmd: 'abortFetch', why: 'stopped' }); loadStoppable = false; /* (as Escape: loadBytes1 reads it) */ if (document.activeElement === $('emptystop')) $('emptyurl').focus(); /* (hidden with focus: it fell to the page) */ $('emptystop').hidden = true; });
 // a worker request the user waits on: the loader (busy.js) if it runs long
 async function work(label, cmd, data, { quiet = false } = {}) {
   checkVersion(true).catch(() => {});
@@ -1479,7 +1511,14 @@ async function loadBytes1(src, opts, failed) {
   const what = src.file ? `opening ${saidName(src.file.name)} · ${fmtBytes(src.file.size)}…` : `fetching ${opts.name}…`;
   hideFailure();
   const done = loadBusy(what, !src.file); // (a fetch: Stop beside it)
-  try { res = await ask('load', src); } catch (err) {
+  try {
+    res = await ask('load', src);
+    // (stopped once its bytes were in, the worker reading them: nothing there to abort, and it opened all the same)
+    if (!src.file && !loadStoppable && gen === loadGen) {
+      if (!docOpen()) worker.postMessage({ cmd: 'drop' });
+      throw new Error('stopped');
+    }
+  } catch (err) {
     done();
     if (gen !== loadGen) return;
     const text = await Promise.resolve(failed(err));
@@ -2549,7 +2588,7 @@ function toggleTable() {
   $('tablepane').hidden = !state.tableView;
   $('graphpane').hidden = true;
   $('tree').hidden = state.tableView || state.graphView;
-  if (state.tableView) tableTo(state.selectedParts || []); // (its row marked again)
+  table.drop(); if (state.tableView) tableTo(state.selectedParts || []); // (its row marked again)
   if (menu) setTimeout(() => $(state.tableView ? 'tablepane' : 'tree').focus(), 0); // (after the menu closes, its button focused)
   else if (inView) focusShownView();
   syncPressed(); saveView();
@@ -3126,12 +3165,12 @@ function repairText(text, gen, lines = false, around = false) {
     if (!repairW) checkVersion(true).catch(() => {});
     let w = repairW, unwait = () => {}, done = false; const id = ++repairId;
     const end = (err, v, keep) => {
-      if (done) return; done = true; clearTimeout(timer); unwait(); clearInterval(watch); repairStop = null;
+      if (done) return; done = true; timer(); unwait(); clearInterval(watch); repairStop = null;
       if (w && !keep) { w.terminate(); if (repairW === w) repairW = null; }
       hideTell(REPAIRING);
       if (err) reject(new Error(err === 'timeout' && !w ? 'the repairer did not load — check the connection and try again' : err)); else resolve(v);
     };
-    const timer = setTimeout(() => end('timeout'), 120000);
+    const timer = awakeLimit(() => end('timeout'), 120000);
     const watch = setInterval(() => { if (gen !== loadGen) end('stopped'); }, 250);
     repairStop = () => end('stopped'); repairFrom = performance.now();
     const noStart = () => end(navigator.onLine === false ? 'the repairer is not available offline — it was not kept from an earlier visit' : 'the repairer could not start');
@@ -3300,13 +3339,13 @@ async function runJq(retried = null) {
   const result = new Promise((res) => { settle = res; });
   const finish = (r) => {
     if (jqStop !== stop) return; // (already ended)
-    clearTimeout(limit); unwait();
+    limit(); unwait();
     jqStop = null; btn.textContent = 'jq'; done(); settle(r);
   };
   // (a run past JQ_MS ended, said: repeat(1) ran on, 1.1 to 1.7 GB, until Stop.
   // A worker that never answered may still be loading jq: said as either)
   // The page's other waits -- Validate's -- are as long)
-  const limit = setTimeout(() => { if (jqStop === stop) { end(); finish({ error: w && (w.answered || w.loaded) ? `stopped after ${JQ_MS / 60000} minutes — the filter may not end (repeat, a recursion with no base case); a run that long is ended` : `stopped after ${JQ_MS / 60000} minutes — jq may still have been loading (a slow or hung network), or the filter may not end; try again` }); } }, JQ_MS);
+  const limit = awakeLimit(() => { if (jqStop === stop) { end(); finish({ error: w && (w.answered || w.loaded) ? `stopped after ${JQ_MS / 60000} minutes — the filter may not end (repeat, a recursion with no base case); a run that long is ended` : `stopped after ${JQ_MS / 60000} minutes — jq may still have been loading (a slow or hung network), or the filter may not end; try again` }); } }, JQ_MS);
   const end = () => { if (!w) return; w.terminate(); if (jqWorker === w) jqWorker = null; };
   const stop = () => { end(); finish({ stopped: true }); };
   jqStop = stop;
@@ -4031,7 +4070,7 @@ $('pastego').addEventListener('click', () => loadPasted($('paste').value));
 $('paste').addEventListener('input', (e) => { if (!$('paste').value) pasteTyped = false; else if (e.inputType && !/^insertFrom(?:Paste|Drop)/.test(e.inputType)) pasteTyped = true; });
 // (a large paste: opened, not put in the box -- 60 MB set in it and read back
 // took 22 s, the page frozen 16 s; the Diff box does the same)
-$('paste').addEventListener('paste', (e) => { const t = e.clipboardData.getData('text'); if (t.length <= ($('paste').value ? BIG_PASTE : 1 << 16)) return; e.preventDefault(); e.stopPropagation(); Promise.resolve(loadPasted(t)).then((ok) => { if (!ok && t.length <= BIG_PASTE && !$('paste').value && $('paste').getClientRects().length) $('paste').value = t; }, () => {}); /* (it did not load: in the box, as it was before -- the box stood empty) */ }); // (into the empty box: the browser lays a text box out whole -- 900 KB stood a slow computer's page still 9 s, 100 KB 1 s; opened at once instead, as a paste on the page is)
+$('paste').addEventListener('paste', (e) => { const t = e.clipboardData.getData('text'); if (t.length <= ($('paste').value ? BIG_PASTE : 1 << 16)) return; e.preventDefault(); e.stopPropagation(); const p = loadPasted(t), gen = loadGen; Promise.resolve(p).then((ok) => { if (!ok && gen === loadGen && t.length <= BIG_PASTE && t.trim() && !$('paste').value && $('paste').getClientRects().length) $('paste').value = t; }, () => {}); /* (it did not load: in the box, as it was before -- the box stood empty. Not one given up for New, a file or another paste: it came back into the box New had emptied) */ }); // (into the empty box: the browser lays a text box out whole -- 900 KB stood a slow computer's page still 9 s, 100 KB 1 s; opened at once instead, as a paste on the page is)
 
 // (a drag that started in this page -- text moved within the editor, a
 // tree label -- is the editor's or nothing: the overlay took it, and the

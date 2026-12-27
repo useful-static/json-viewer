@@ -141,7 +141,7 @@ export function createTable(container, opts = {}) {
     markSpan();
   };
   const dropSpan = () => { grab = null; hold = false; if (span) { span = null; markSpan(); } };
-  const letGo = (e) => { hold = true; if (!grab) return; if (e) { grab.x = e.clientX; grab.y = e.clientY; } track(); if (grab && grab.moved && !grab.redrawn && grab.r >= 0 && !selectedBlock(getSelection())) { grab.redrawn = true; track(); } /* (over other cells, the browser's selection a caret still) */ grab = null; const s = kept(); if (s) { const off = () => { const sel = getSelection(); if (sel && kept() === s) sel.removeAllRanges(); }; off(); setTimeout(off, 0); } }; // (the browser's own, over other rows, let go of)
+  const letGo = (e) => { hold = true; if (!grab) return; if (e) { grab.x = e.clientX; grab.y = e.clientY; } track(); if (grab && grab.moved && !grab.redrawn && grab.r >= 0 && !selectedBlock(getSelection())) { grab.redrawn = true; track(); } /* (over other cells, the browser's selection a caret still) */ grab = null; const s = kept(); if (s) { const off = () => { const sel = getSelection(); if (sel && kept() === s) { sel.removeAllRanges(); if (!container.contains(document.activeElement)) container.focus({ preventScroll: true }); } }; off(); setTimeout(off, 0); } }; // (the browser's own, over other rows, let go of; the focus too, which a drag let go of over the code had taken there: the cells marked, Ctrl+C copied the whole document)
   if (!container.getAttribute('aria-label')) container.setAttribute('aria-label', 'Table'); // (the pane's own name kept)
   head.setAttribute('role', 'row');
   head.setAttribute('aria-rowindex', '1');
@@ -173,7 +173,7 @@ export function createTable(container, opts = {}) {
     const page = Math.max(1, Math.floor(body.clientHeight / ROW_H) - 1), ctrl = e.ctrlKey || e.metaKey;
     let { r, c } = cur;
     if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
+      e.preventDefault(); dropSpan(); // (its node picked: Ctrl+C after it is that cell's, not a block's marked before)
       if (opts.onPick && parts) opts.onPick({ parts, row: r, col: c < shownCols ? columns[c] : null, index: c, text: cellText(r, c), rowsMode });
       return;
     }
@@ -489,6 +489,8 @@ export function createTable(container, opts = {}) {
   return (this_ = {
     // (row: the item selected -- scrolled to and marked: a search result's
     // row 350 put the table back at row 0, no row marked)
+    // (closed, or opened again: a block marked before let go of -- Ctrl+C then copied it, not the cell picked since)
+    drop() { dropSpan(); },
     forget() { parts = null; },
     get target() { return parts; }, // (the array shown: an edit's refresh and the CSV keep to it)
     setGuess(on) {
@@ -499,7 +501,8 @@ export function createTable(container, opts = {}) {
     // (col: the selected member's column -- a cell picked, Graph, then Table put the cursor on the first)
     setTarget(p, row = -1, col = null, alt = null) {
       if (alt && col != null && total > 0 && JSON.stringify(p) === JSON.stringify(parts) && columns.length && columns.indexOf(col) < 0) { this.setTarget(alt.arr, alt.row, alt.col); return; } // (shown already, its rows not by position: the row's own array)
-      if (total > 0 && JSON.stringify(p) === JSON.stringify(parts)) { selRow = row; if (row >= 0) { showRow(row); const i = col != null ? columns.indexOf(col) : -1; if (cur.r !== row || i >= 0) cur = { r: row, c: i >= 0 ? i : Math.max(0, cur.c) }; if (i >= 0) showCol(i); } render(); return; }
+      // (another cell than the cursor's -- a search's hit, a value clicked in the code: a block marked before let go of. The cursor's own is its click's, come late: a drag since kept)
+      if (total > 0 && JSON.stringify(p) === JSON.stringify(parts)) { selRow = row; if (row >= 0) { const was = cur; showRow(row); const i = col != null ? columns.indexOf(col) : -1; if (cur.r !== row || i >= 0) cur = { r: row, c: i >= 0 ? i : Math.max(0, cur.c) }; if (cur.r !== was.r || cur.c !== was.c) dropSpan(); if (i >= 0) showCol(i); } render(); return; }
       selRow = row; pendingRow = row; pendingCol = col; fallback = alt; cur = { r: row, c: 0 };
       generation++; parts = p; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; colW = null; note.hidden = true; describe(); container.setAttribute('role', 'grid');
       head.replaceChildren(); layer.replaceChildren(); tall.size(0); spacer.style.width = '1px'; layer.style.minWidth = '';

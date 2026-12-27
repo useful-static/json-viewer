@@ -321,13 +321,17 @@ export function createTree(container, opts = {}) {
     // rows not fetched yet are passed over, at most 5,000 looked at)
     const from = typed.length === 1 ? cursorRow + 1 : cursorRow;
     let unseen = n > 5000;
+    // (the letter as typed first, then those that fold as it does: "ø" went to "ordre", "đ" to "data", past the keys with them)
+    const own = typed.toLowerCase(); let near = -1;
     for (let k = 0; k < Math.min(n, 5000); k++) {
       const row = (from + k) % n, r = rowInfo(row);
       if (!r) unseen = true;
       if (!r || !r.parts || !r.parts.length) continue;
       const last = r.parts[r.parts.length - 1];
-      if (fold(String(last.key !== undefined ? last.key : last.index)).startsWith(want)) { onNoMatch(null); goTo(row); return; }
+      const name = String(last.key !== undefined ? last.key : last.index);
+      if (fold(name).startsWith(want)) { if (own === want || name.toLowerCase().startsWith(own)) { onNoMatch(null); goTo(row); return; } if (near < 0) near = row; }
     }
+    if (near >= 0) { onNoMatch(null); goTo(near); return; }
     // (no row for the word: the last letter alone, from the next row -- "g" then "z" found nothing)
     // (a space ending a word that found nothing is no new word: " " alone went to a key " lead")
     if (ch === ' ') { typed = typed.slice(0, -1); return; }
