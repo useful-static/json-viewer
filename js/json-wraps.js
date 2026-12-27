@@ -53,7 +53,9 @@ function linePrefix(t) {
 }
 function entities(t) {
   if (t.includes('"') || !/&(?:quot|#34|#x22);/i.test(t) || !firstQuote(t, /^&/)) return null;
-  return { text: t.replace(/&(quot|#34|#x22|#39|#x27|apos|lt|gt|nbsp|amp);/gi, (_, e) => ENTITY[e.toLowerCase()]), did: 'HTML’s &quot; and the like read as their characters', sure: true };
+  // (every number: &#8364; is €. A name not in the table stays as written, and is named: "caf&eacute;" was said as read)
+  const left = /&(?!(?:quot|apos|lt|gt|nbsp|amp);)[a-z][a-z\d]*;/i.exec(t), chr = (n) => (n > 31 && n < 0x110000 && (n < 0xd800 || n > 0xdfff) ? String.fromCodePoint(n) : null);
+  return { text: t.replace(/&(quot|apos|lt|gt|nbsp|amp|#\d{1,7}|#x[\da-f]{1,6});/gi, (m, e) => ENTITY[e.toLowerCase()] ?? chr(/^#x/i.test(e) ? parseInt(e.slice(2), 16) : +e.slice(1)) ?? m), did: 'HTML’s &quot; and the like read as their characters' + (left ? ` — but ${left[0]}, kept as written` : ''), sure: true };
 }
 function escaped(t) {
   const s = t.trim().replace(/^"(?=\s*[[{])/, '').replace(/([\]}]\s*)"$/, '$1');

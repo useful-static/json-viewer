@@ -305,8 +305,8 @@ function twoFilled(rows) {
 // (or the last part four words or more, "Dear Ann, I hope you are well." -- three, where the second line ends so too: names, German nouns and "I" begin with a capital)
 // (only over a second line with no number of its own: "Nr, Preis in EUR inkl. MwSt." over "1, 20" is a table -- "Dear Ann, I will be there at noon." over "Thanks, Bob" is none)
 // (and its second line begins with two words or more, or one of the two is a letter's own: "Name, Place of birth approx." over "Ann, Oslo" is a table)
-const GREETING = /^\s*(?:dear|hi|hello|hey|good (?:morning|afternoon|evening)|liebe[rs]?|hallo|sehr geehrte[rs]?|cher|ch\u00e8re|bonjour|salut|hola|querid[oa]|estimad[oa]|ciao|car[oa]|ol\u00e1)(?![\p{L}\d])/iu;
-const SIGN_OFF = /^\s*(?:thanks|thank you|many thanks|regards|best|cheers|yours|sincerely|love|see you|bye|(?:viele|liebe|beste|sch\u00f6ne) gr\u00fc\u00dfe|gru\u00df|danke|merci|cordialement|saludos|gracias|grazie|saluti|obrigad[oa])(?![\p{L}\d])/iu;
+const GREETING = /^\s*(?:dear|hi|hello|hey|greetings|to whom|good (?:morning|afternoon|evening)|liebe[rs]?|hallo|moin|servus|guten (?:tag|morgen|abend)|sehr geehrte[rs]?|cher|ch\u00e8re|bonjour|salut|coucou|hola|buen[oa]s (?:d\u00edas|tardes|noches)|querid[oa]|estimad[oa]|ciao|buongiorno|buonasera|car[oa]|ol\u00e1|oi|bo[am] (?:dia|tarde|noite)|beste|hoi|dag|hej|k\u00e4ra)(?![\p{L}\d])/iu;
+const SIGN_OFF = /^\s*(?:thanks|thank you|many thanks|thx|regards|best|cheers|yours|sincerely|respectfully|warmly|love|see you|bye|(?:viele|liebe|beste|sch\u00f6ne) gr\u00fc\u00dfe|gru\u00df|lg|danke|tsch\u00fcss|merci|cordialement|amicalement|bises|saludos|gracias|atentamente|besos|grazie|saluti|baci|obrigad[oa]|abra\u00e7os|beijos|groeten|groetjes|bedankt|h\u00e4lsningar|tack)(?![\p{L}\d])/iu;
 function noTable(rows, delim) {
   if (rows.every((r) => !r[0].q && /^\s*(?:export\s+)?[A-Za-z_][\w.]*=/.test(r[0].v))) return true;
   const h = rows[0];

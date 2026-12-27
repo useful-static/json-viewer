@@ -29,17 +29,22 @@ const LITERAL = /(?:true|false|null|NaN|Infinity)(?![\w$])/y, BARE = /[^,:{}[\]"
 const NUMBERISH = /-?\d+(?:\.\d+){2,}[^\s,:{}[\]"']*|-?\d[\d.]*(?:[eE][+-]?\d+)?(?=[\p{L}_%-])[^\s,:{}[\]"']*/uy;
 // (a time, a URL, a Windows path: their ":" is their own -- of 2026-12-27T10:30:00Z it said to write "2026-12-27T10", of http://… "http")
 // (and 127.0.0.1:8080, 16:9, localhost:8080, mailto:…: whole up to a , } ] or the line's end; a comment after a path is none of it)
-const TIME = /(?:\d{4}-\d\d-\d\d[T ])?\d{1,2}:\d\d(?!\d)[^\s,{}[\]"']*(?: ?[AaPp]\.?[Mm]\b\.?)?|\d+(?:\.\d+){3}:\d+(?=\s*(?:[,}\]]|$))|\d{1,5}:\d{1,5}(?=[ \t]*(?:[,}\]\r\n]|$))/y;
-const PLACE = /[A-Za-z][\w+.-]*:\/\/[^\s",{}[\]]*|[A-Za-z]:[\\/](?:(?!\s+(?:\/[/*]|#\s))[^\n\r",{}[\]])*|mailto:[^\s",{}[\]]+|[A-Za-z][\w.-]*:\d{2,5}(?=[ \t]*(?:[,}\]\r\n]|$))/y;
+// (with the path after it, and before a comment too: of localhost:3000/api, and of localhost:8080 // dev, it still said to write "localhost")
+const TIME = /(?:\d{4}-\d\d-\d\d[T ])?\d{1,2}:\d\d(?!\d)[^\s,{}[\]"']*(?: ?[AaPp]\.?[Mm]\b\.?)?|\d+(?:\.\d+){3}:\d+(?:\/(?![/*])[^\s",{}[\]]*)?(?=\s*(?:[,}\]]|\/[/*]|#\s|$))|\d{1,5}:\d{1,5}(?=[ \t]*(?:[,}\]\r\n]|\/[/*]|#\s|$))/y;
+const PLACE = /[A-Za-z][\w+.-]*:\/\/[^\s",{}[\]]*|[A-Za-z]:[\\/](?:(?!\s+(?:\/[/*]|#\s))[^\n\r",{}[\]])*|mailto:[^\s",{}[\]]+|(?!(?:true|false|null):)[A-Za-z][\w.-]*:\d{2,5}(?:\/(?![/*])[^\s",{}[\]]*)?(?=[ \t]*(?:[,}\]\r\n]|\/[/*]|#\s|$))/y;
 // "#": a comment to its line's end -- but {"color": #fff, "id": #42} are texts without quotes, and what follows them on the
 // line is read: a word after a ":", or a colour anywhere, and then , } ] or the line's end. Where it ends, or -1
 // (after a ":" several words too, up to a , } ] on the line -- "#general chat", "#café": as a comment they took the members after them along)
 // (its comma one the object goes on after -- a key, a comment or the line's end next; a key with no quotes only where no space
 // follows the "#": of "port": # the port, default 80 over 8080 the port was lost, "default 80" a key)
 const HASH = /#[^\n\r"{}[\],]*(?=[}\]]|,[ \t]*(?:["'“}/#]|[\r\n]|$))|#[^\s"{}[\],][^\n\r"{}[\],]*(?=,[ \t]*[\w$-]+[ \t]*:(?!\/\/))|#[\w-]+(?=[ \t]*(?:[\r\n]|$))/y, COLOUR = /#[\da-fA-F]{3,8}(?=[ \t]*[,}\]])/y;
+// (a comment after a ":" has the value on a line after it: where the text ends, or a , } ] comes, there is none -- a text, up to its
+// , or its line's end: of {tag: # 1 in town, sales: 5} the rest was gone, and so was "title": # Heading as an object's last)
+const NO_VALUE = /[^\n]{0,2000}(?![^\n])(?:\n\s{0,200}(?:[,}\]]|$)|$)/y, HASH_LINE = /#[^\n\r"{}[\],]*(?=[,}\]\r\n]|$)/y;
 export function hashText(t, p) {
   let b = p - 1; while (b >= 0 && (t[b] === ' ' || t[b] === '\t')) b--;
-  const re = t[b] === ':' ? HASH : COLOUR; re.lastIndex = p; const m = re.exec(t);
+  const re = t[b] === ':' ? HASH : COLOUR; re.lastIndex = p; let m = re.exec(t);
+  if (!m && re === HASH) { NO_VALUE.lastIndex = p; if (NO_VALUE.test(t)) { HASH_LINE.lastIndex = p; m = HASH_LINE.exec(t); } }
   const e = m ? m[0].trimEnd().length : 0; return e > 1 ? p + e : -1;
 }
 const shown = (w) => showUnseen(w.length > 40 ? w.slice(0, 40).replace(/[\ud800-\udbff]$/, '') + '…' : w);

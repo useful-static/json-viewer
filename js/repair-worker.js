@@ -223,8 +223,9 @@ export function jsonishFixes(text, hashes = false, withTuples = false) {
     }
     if (c === '/' && text[i + 1] === '/') { const e = text.indexOf('\n', i); i = e < 0 ? len : e; continue; }
     if (c === '/' && text[i + 1] === '*') { const e = text.indexOf('*/', i + 2); i = e < 0 ? len : e + 2; continue; }
-    if (hashes && c === '#' && (i + 1 >= len || /[ \t\r\n]/.test(text[i + 1]))) {
-      let b = i - 1; while (b >= 0 && (text[b] === ' ' || text[b] === '\t')) b--;
+    let b = i - 1; if (hashes && c === '#') while (b >= 0 && (text[b] === ' ' || text[b] === '\t')) b--;
+    // (after a ":" with no space beside it too, where the parser reads a comment: #the port, default 80 over 8080 was a text and a key)
+    if (hashes && c === '#' && (i + 1 >= len || /[ \t\r\n]/.test(text[i + 1]) || (text[b] === ':' && hashText(text, i) < 0 && /^[^"\n]*\n/.test(text.slice(i, i + 2000))))) { /* (no quote in it: "color": #ff6600" lacks its first) */
       const p = b < 0 ? '\n' : text[b], word = /[\w$]/.test(p) ? /([\w$.+-]+)$/.exec(text.slice(Math.max(0, b - 40), b + 1))[1] : '';
       const after = p === '\n' || p === '\r' || '[{,"]}'.includes(p) || (p === ':' && hashText(text, i) < 0) || (word && /^(?:-?\d[\d.eE+-]*|true|false|null|Infinity|NaN)$/.test(word)); // (after a ":" as the parser reads it: "port": # the port, default 80 became the text "# the port", unsaid)
       let e = text.indexOf('\n', i); if (e < 0) e = len; if (text[e - 1] === '\r') e--;
@@ -233,7 +234,7 @@ export function jsonishFixes(text, hashes = false, withTuples = false) {
       // and a space: not a cut holding JSON's shape -- a ", or ": or a " and a closer -- that is a stray quote's string,
       // "it"s 5 # y z", "b": [1, 2]} lost "b"; a comment's own quotes, "# the \"a\" field", are words)
       const line = b < 0 || p === '\n' || p === '\r', cut = text.slice(i, e);
-      const ok = line || ('[{,'.includes(p) ? !(e === len && /[\]}]\s*$/.test(cut)) : b < i - 1 && (hashes === 2 ? !/"\s*:/.test(cut) : !/"\s*[,:\]}]/.test(cut) && (!strayBefore(text, i, open[open.length - 1] === '{') || (cut.split('"').length - 1) % 2 === 0))); // (an odd number of " after a string -- "a" # b": a stray quote's string; after 1 or true, '# 5" screen' is a comment's, its closer on the next line -- "a" # b"\n}; hashes 2, when that will not repair: those too but a ": -- "# was \"a\", now \"b\"" is a comment's, "# inch\", \"w\": 60" a key lost)
+      const ok = line || p === ':' || ('[{,'.includes(p) ? !(e === len && /[\]}]\s*$/.test(cut)) : b < i - 1 && (hashes === 2 ? !/"\s*:/.test(cut) : !/"\s*[,:\]}]/.test(cut) && (!strayBefore(text, i, open[open.length - 1] === '{') || (cut.split('"').length - 1) % 2 === 0))); // (an odd number of " after a string -- "a" # b": a stray quote's string; after 1 or true, '# 5" screen' is a comment's, its closer on the next line -- "a" # b"\n}; hashes 2, when that will not repair: those too but a ": -- "# was \"a\", now \"b\"" is a comment's, "# inch\", \"w\": 60" a key lost)
       // (a closer at the text's end only: "# TODO: fix [3]" is a comment)
       if (after && ok) { put(i, e, ''); hash++; i = e; continue; }
     }
@@ -300,6 +301,18 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     self.postMessage({ id, error: String(err && err.message || err) });
   }
 };
+// Pairs the repairer read as texts, unsaid: [1, 'a' => 2] as [1, "a", "=> 2"], {⏎ a = 1⏎ b = x y⏎} as {"a = 1": "b = x y"}.
+// (counted before and after: a text that holds "=> 2" itself is no such)
+function pairsLost(before, after) {
+  const n = (s, re) => (s.match(re) || []).length;
+  if (n(after, /[[,]\s*"=>/g) > n(before, /["'`\u201c\u2018]=>/g)) return '=>';
+  return n(after, /[{,]\s*"[A-Za-z_][\w.-]* = [^"\n]*"\s*:/g) > n(before, /["'`\u201c\u2018][A-Za-z_][\w.-]* = [^\n]*?["'`\u201d\u2019]\s*[:=]/g) ? '=' : '';
+}
+// Values one after another that the repairer put in one array: more brackets at its start than the text had
+const opening = (s) => /^[[{]*/.exec(s.slice(0, 20000).replace(/^(?:\s|\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)+/, '').slice(0, 1000).replace(/\s+/g, ''))[0].length;
+const severalIn = (before, after) => /^\s*\[\n/.test(after) && opening(after) > opening(before);
+// (the names of calls left out, their values kept: Decimal('1.10'), t('hello'), fn(1) were "1.10", "hello" and 1, unsaid)
+const callNames = (s) => s.match(/(?<![\w$.'"`-])(?!(?:ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal|Timestamp|BinData|UUID|DBRef|Date|MinKey|MaxKey)\b)[A-Za-z_$][\w$.]*(?=\s*\(\s*(?:["'\d[{-]|[A-Za-z_]))/g) || [];
 // (one text repaired: post({ text, … } | { error }); x: what near-json.js did in it)
 const repairDoc = (jsonrepair, text, x, post) => {
   const id = 0;
@@ -400,6 +413,9 @@ const repairDoc = (jsonrepair, text, x, post) => {
       // (nested past the stack: said as Format says it -- "Maximum call stack size exceeded" was the repairer's)
       if (err instanceof RangeError || (err && err.name === 'InternalError')) throw new Error('the document nests too deeply to repair here'); const msg0 = String(err && err.message || err), m = /position (\d+)/.exec(msg0), b = text.slice(0, at); const msg = m ? msg0.replace(/at position \d+/, () => { const p = back(+m[1]), q = text.slice(0, p); return `at ${lineCol(q)}`; }) : msg0; /* (a character count said as the Problems list says places) */ throw new Error(msg + (at >= 0 && (!m || back(+m[1]) >= at) ? ` — perhaps the empty element (,,) at ${lineCol(b)}: remove it, then Repair` : '')); }
     // (what it did, read here: on the page's thread, a 95 MB text's scan held it 3 s)
+    if (!x.did.length) { const lost = pairsLost(src, out); if (lost) { post({ id, error: `keys and values written with ${lost} could not be read here — write them as "key": value, then Repair` }); return; } }
+    if (!(docs > 1) && severalIn(fix ? fix.text : src, out)) x.did = [...x.did, 'values one after another became one array, what is no JSON among them as texts'];
+    { const s0 = src.replace(/^\s*[A-Za-z_$][\w$.]*\s*\(/, ''), a = callNames(s0), b = callNames(out).length; if (a.length > b && a.length < 1e5) x.did = [...x.did, `${a.length - b === 1 ? 'a call’s name' : `${(a.length - b).toLocaleString('en-US')} calls’ names`} (${a[0]}(…)) left out, the value in it kept`]; }
     post({ id, text: out, note: repairNote(fix && fix.tuples ? fix.text : fence ? src : text, out), /* (fenced: the text inside -- the fence's ``` read as cut off) */ ...(at >= 0 ? { emptyAt: at } : null), ...(fence ? { fence } : null), ...(docs > 1 ? { docs } : null), ...(hex ? { hex } : null), ...(bom ? { bom } : null), ...(fix && fix.esc ? { escapes: fix.esc } : null), ...(fix && fix.hash ? { hashes: fix.hash } : null), ...(fix && fix.tuples ? { tuples: fix.tuples } : null) });
   } catch (err) {
     post({ id, error: String(err && err.message || err) });

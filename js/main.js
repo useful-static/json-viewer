@@ -25,7 +25,7 @@ import { maybeStartYamlHelpers } from './yaml-helpers.js';
 import { looksLikeCsv, looksLikeCsvLoosely, csvDelimiterOfName, startsAsJson } from './csv-import.js';
 import { modKey, keyLetter, MOD } from './keys.js';
 import { separatorAt, isOpenLine, decodes } from './jsonl-lines.js';
-import { linesSaid } from './repair-lines.js';
+import { linesSaid, SAID as REPAIR_SAID } from './repair-lines.js';
 import { busyAfter } from './busy.js';
 import { urlFailText, localTarget, shownUrl, maskUrl } from './url-fail.js';
 import { hiddenRe } from './hidden.js';
@@ -2984,7 +2984,9 @@ async function repairYaml(gen) {
   const ok = await loadText(rep.text, { name: state.name == null ? undefined : state.nameUrl ? docBase() + '.json' /* (an address: its last part, as Download names it) */ : String(state.name).replace(/\.ya?ml$/i, '.json'), nameUrl: null });
   if (!ok) return;
   keptIn = new Kept(); setPre(before); preRepair.after = currentText();
-  tell(`${state.hasError ? 'repaired in part — problems remain, listed in Problems' : 'repaired'}, as JSON, not YAML — ${UNDO} puts the original back; ${rep.did.join('; ')}`, 12000);
+  // (all it did, as doRepair says it: "Here it is:⏎{"a": NaN}" said the words left out, not that NaN became a text)
+  const note = rep.note || {}, more = [(rep.cutOff || note.cut) && 'the text ended early: what was open is closed — check the end', ...Object.keys(REPAIR_SAID).map((k) => (note[k] || (k === 'comments' && rep.hashes)) && REPAIR_SAID[k])].filter(Boolean);
+  tell(`${state.hasError ? 'repaired in part — problems remain, listed in Problems' : 'repaired'}, as JSON, not YAML — ${UNDO} puts the original back; ${[...rep.did, ...more].join('; ')}`, 12000);
 }
 async function doRepair() {
   if (!haveDoc()) return;
@@ -3712,7 +3714,7 @@ function tell(msg, ms0 = /^(could not|fix |bad |no |the |not |wait |repair faile
   // (the worker failed: that stays said -- a later message, timed, gave way to
   // nothing, the page then silent)
   tellCount++;
-  const ms = workerDead && msg === WORKER_DEAD ? 0 : ms0;
+  const ms = workerDead && msg === WORKER_DEAD ? 0 : ms0 === 4000 && msg.length > 90 ? 12000 : ms0; // (a long one -- all a Repair changed, 200 characters -- was gone in 4 s, half read)
   const el = $('tell'); el.textContent = msg; el.hidden = false; clearTimeout(tellTimer); tellMs = ms; tellAt = Date.now(); announce(heard);
   if (ms && !tellHeld) tellTimer = setTimeout(() => { if (workerDead && msg !== WORKER_DEAD) tell(WORKER_DEAD, 0); else el.hidden = true; }, ms); // (one coming while the pointer is over it: held too)
 }

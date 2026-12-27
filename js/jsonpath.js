@@ -79,7 +79,7 @@ function parseQuery(expr) {
     if (!(e instanceof Syntax)) throw e;
     const t = String(expr).trim(), bare = t.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, '""');
     const jq = /(?:^|[^|])\|(?!\|)|\b(?:map|select|sort_by|group_by|del|to_entries)\s*\(/.test(bare);
-    if (jq) throw new Syntax(e.message + ' — this reads as a jq filter: type it in the jq box below' + (t[0] === '$' ? ', without the $' : '')); // (with it, that box says it is a JSONPath)
+    if (jq) throw new Syntax(e.message + ' — this reads as a jq filter: type it in the jq box below' + (t[0] !== '$' ? '' : /^\$\.(?!\.)/.test(t) ? ', without the $' : ', with a . for the $')); // (with it, that box says it is a JSONPath; $[] and $ | keys without it are no filter either)
     // (jq's dot before the [ goes too: .[*] is no JSONPath)
     if (/\[\]/.test(bare)) throw new Syntax(e.message + ' — each item is [*] here, not []' + (t === bare && t.length <= 200 ? `: ${t.replace(/(?<!\.)\.\[\]|\[\]/g, '[*]')}` : ''));
     throw e;

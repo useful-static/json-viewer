@@ -387,3 +387,8 @@ test('a "#" comment with a comma keeps the value on the next line; a wrong close
   for (const w of ['localhost:8080', '127.0.0.1:8080', 'mailto:a@example.com', 'C:/temp', '16:9', '10:30 PM']) says(`{"a": ${w}, "b": 1}`, w);
   const p = parseLoose('{"p": C:\\temp // note\n, "b": 1}').errors.map((e) => e.message); assert.ok(p[0].endsWith('write "C:\\\\temp"') && /comment/.test(p[1]), p.join(' | '));
 });
+
+test('a "#" after a ":" with no value on a later line is a text, and the members after it stay', () => {
+  assert.equal(parseLoose('{tag: # 1 in town, sales: 5, c: 6}').count[0], 3); assert.equal(parseLoose('{"tag": #general chat, full name: 2, "c": 3}').count[0], 3);
+  const m = parseLoose('{"u": localhost:3000/api, "v": localhost:8080 // dev\n}').errors.map((e) => e.message); assert.match(m[0], /write "localhost:3000\/api"$/); assert.match(m[1], /write "localhost:8080"$/);
+});

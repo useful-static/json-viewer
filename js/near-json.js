@@ -6,13 +6,22 @@
 // null when anything else is met -- a bare word, a line break in a string, an
 // empty element, brackets that fit two ways: the repairer's, as before.
 // out: { text, cut, did } -- did: what was done, in the message's words
-const QUOTES = { '"': '"', "'": "'", '`': '`', '\u201c': '\u201d\u201c', '\u2018': '\u2019\u2018', '\u00b4': '\u00b4' };
+const QUOTES = { '"': '"', "'": "'", '`': '`', '\u201c': '\u201d\u201c', '\u2018': '\u2019\u2018', '\u00b4': '\u00b4', '\u201e': '\u201c\u201d' }; // („a“, German's: a key of „a“ was "„a")
 const NUM = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?(?=[\s,;\]}"'[{/\u2026]|\.\.\.|$)/y;
 const NUM_CUT = /-?(?:(?:0|[1-9]\d*)(?:\.\d*)?(?:[eE][+-]?\d*)?)?$/y;
 const WORD = /[A-Za-z_$][\w$]*/y;
 const LITERAL = { true: 'true', false: 'false', null: 'null', True: 'true', False: 'false', None: 'null', undefined: 'null' };
 const CALL = /(?:new\s+Date|ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal)\s*\(\s*("(?:[^"\\\n]|\\.)*"|'[^'"\\\n]*'|-?\d+(?:\.\d+)?)\s*\)/y;
 const KEY = /(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[A-Za-z_$][\w$-]*|[\u201c\u2018][^\u201d\u2019\n]*[\u201d\u2019])\s*(?::|=)/y;
+// (PHP's array with keys, ['a' => 1] -- was ["a", "=> 1"], unsaid -- and Python's set, {'x', 'y'}: {"x', 'y": …})
+const PAIRS = /\[\s*(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|-?\d+)\s*=>/y, SET = /\{\s*(?:'(?:[^'\\\n]|\\.)*'|-?\d+(?:\.\d+)?)\s*[,}]/y;
+const NUMKEY = /(-?\d+(?:\.\d+)?)\s*(?::|=)/y; // (a number for a key, as JavaScript, Python and PHP write one)
+// (what console.log prints for the parts it leaves out: "... 98 more items" was the values 98 and "more items"; [Object], [Circular *1] a list of a word)
+const MORE = /(?:\.\.\.|\u2026)\s*\d+ more (?:item|character)s?\b/y;
+const SHOWN = /\[(?:Object|Array|Getter|Setter|Getter\/Setter|Circular(?: \*\d+)?|(?:Async)?(?:Generator)?Function(?:: [^\]\n]+| \(anonymous\))?|class [^\]\n]+)\]/y;
+// (one long text as Python's pprint writes it, 'the first words '⏎'the rest': each piece was a text of its own. Ruby's, SQL's and PHP's words)
+const PIECE = /['"][ \t]*\r?\n[ \t]*(['"])/y;
+const OTHER = /(?:nil|NULL|TRUE|FALSE)(?=\s*(?:[,;\]}]|$|\/[/*]))/y, OTHERS = { nil: 'null', NULL: 'null', TRUE: 'true', FALSE: 'false' };
 const at = (re, t, i) => { re.lastIndex = i; return re.exec(t); };
 // a Windows path's start, its backslashes single: C:\temp, C:\new -- not "Q:\nWhat now?", a letter, a colon and a line
 // break: \n before anything but a small letter, or after A, B or Q
@@ -31,6 +40,8 @@ function read(t, mode, two) {
   const put = (from, to, s) => { out.push(t.slice(last, from), s); last = to; };
   const stack = []; // '{' '['
   const c = { inner: 0, quote2: 0, colon2: 0, equals: 0, semi: 0, extra: 0, kind: 0, missing: 0, dots: 0, date: 0, keyNull: 0, word: 0 };
+  c.pairs = c.set = 0; const own = []; let numKeys = false; // (own: by depth, a bracket written as the other kind, its closer too)
+  c.shown = c.joined = c.other = 0;
   let cutKey = null, cut = false, undone = false, changed = false, rootAt = -1, comma = -1;
   // (white space -- a non-breaking one too, written as a space -- and comments)
   const blank = (j) => {
@@ -40,13 +51,14 @@ function read(t, mode, two) {
     }
   };
   const space = () => { const j = blank(i); if (j > i) { const s = t.slice(i, j); if (/[^ \t\r\n]/.test(s)) { put(i, j, s.replace(/\/\/[^\n]*|\/\*[^]*?(?:\*\/|$)/g, '').replace(/[^ \t\r\n]/g, ' ')); changed = true; } i = j; } };
-  const dots = (j) => (t.startsWith('...', j) ? 3 : t[j] === '\u2026' ? 1 : 0);
-  const starts = (j) => j >= n || QUOTES[t[j]] || '[{-'.includes(t[j]) || (t[j] >= '0' && t[j] <= '9') || dots(j) || /^(?:true|false|null|True|False|None|undefined|new\s+Date\b|[A-Z]\w+\()/.test(t.slice(j, j + 24));
-  const keyAt = (j) => j >= n || QUOTES[t[j]] || dots(j) || at(KEY, t, j);
+  const dots = (j) => { const m = at(MORE, t, j); return m ? m[0].length : t.startsWith('...', j) ? 3 : t[j] === '\u2026' ? 1 : 0; };
+  const starts = (j) => j >= n || QUOTES[t[j]] || '[{-'.includes(t[j]) || (t[j] >= '0' && t[j] <= '9') || dots(j) || at(OTHER, t, j) || /^(?:true|false|null|True|False|None|undefined|new\s+Date\b|[A-Z]\w+\()/.test(t.slice(j, j + 24));
+  const keyAt = (j) => j >= n || QUOTES[t[j]] || dots(j) || at(KEY, t, j) || (numKeys && at(NUMKEY, t, j));
   // is the quote at j its string's end: 1 yes, 0 a character of the string, 2 yes and the one after it is one too many, -1 cannot say
   const ends = (j, where) => {
     const k = blank(j + 1), d = t[k], gap = k > j + 1;
     if (k >= n) return 1;
+    if (at(MORE, t, k)) return 1; // ('aaa'... 5 more characters)
     if (where === 'key') {
       if (d === ':' || d === '=') return 1;
       if (!gap && d === t[j] && /^\s*:/.test(t.slice(k + 1, k + 50))) return 2;
@@ -67,19 +79,26 @@ function read(t, mode, two) {
     let q = i;
     // (""name" -- one quote too many before it)
     if (t[q] === '"' && t[q + 1] === '"' && /[^\s,;:\]}"'/=.\u2026]/.test(t[q + 2] || ' ')) { put(q, q + 1, ''); c.quote2++; changed = true; q++; }
-    const close = QUOTES[t[q]], plain = t[q] === '"'; if (!plain) { put(q, q + 1, '"'); changed = true; }
+    let close = QUOTES[t[q]], plain = t[q] === '"'; if (!plain) { put(q, q + 1, '"'); changed = true; }
     let inner = 0, j = q + 1;
     if (plain && DRIVE.test(t.slice(j, j + 5))) return false; // (a Windows path, its \t no tab: repair-worker.js jsonishFixes first)
     for (; j < n; j++) {
       const d = t[j];
-      if (d === '\n' || d === '\r') return false;
+      if (d === '\n' || d === '\r') { const tpl = t[q] === '`' && stack.length; if (!c.pairs && !tpl) return false; const w = d === '\r' && t[j + 1] === '\n' ? 2 : 1; put(j, j + w, tpl ? '\\n' : w === 2 ? '\\r\\n' : d === '\r' ? '\\r' : '\\n'); changed = true; j += w - 1; continue; } // (PHP's string and a `…` go over lines: the repairer made `it's⏎` it"s)
+      if (d === '\\' && c.pairs && t[q] === "'" && !"'\\".includes(t[j + 1])) { put(j, j + 1, '\\\\'); continue; } // (in its '…' only \' and \\ are escapes)
+      if (c.pairs && close.includes(d) && /^[ \t]*\.\s*['"$A-Za-z]/.test(t.slice(j + 1, j + 40))) return false; // ('a' . 'b', two texts joined: not read here)
       if (d === '\\') {
         const e = t[j + 1];
         if (e === undefined || (e === 'u' && j + 6 > n && /^[0-9a-fA-F]*$/.test(t.slice(j + 2)))) break; // (cut inside an escape)
-        if (e === 'u' ? !/^[0-9a-fA-F]{4}$/.test(t.slice(j + 2, j + 6)) : !'"\\/bfnrt'.includes(e)) { if (e !== "'" && !(e === '`' && !plain)) return false; put(j, j + 1, ''); changed = true; }
+        if (e === 'u' ? !/^[0-9a-fA-F]{4}$/.test(t.slice(j + 2, j + 6)) : !'"\\/bfnrt'.includes(e)) { if (e !== "'" && !(e === '`' && !plain) && !(e === '$' && t[q] === '`')) return false; put(j, j + 1, ''); changed = true; }
         j++; continue;
       }
       if (d < ' ') { put(j, j + 1, '\\u' + d.charCodeAt(0).toString(16).padStart(4, '0')); changed = true; continue; }
+      // (a piece ends in a space or a \n, the next is on a line below, no key; one of the two in '…': JSON with a comma missing has "…" only)
+      if ((d === "'" || d === '"') && where !== 'key' && close.includes(d) && /[ \t]|n/.test(t[j - 1])) {
+        const m = at(PIECE, t, j);
+        if (m && (d === "'" || m[1] === "'") && /(?:[ \t]|(?:^|[^\\])(?:\\\\)*\\n)$/.test(t.slice(Math.max(q + 1, j - 40), j)) && !(where === '{' && at(KEY, t, j + m[0].length - 1))) { put(j, j + m[0].length, ''); c.joined++; changed = true; close = QUOTES[m[1]]; plain = m[1] === '"'; j += m[0].length - 1; continue; }
+      }
       if (close.includes(d)) {
         const e = ends(j, where);
         if (e < 0) return false;
@@ -103,12 +122,19 @@ function read(t, mode, two) {
   };
   const value = () => { // at i, white space passed
     const where = stack[stack.length - 1] || '', d = t[i];
-    if (d === '{' || d === '[') { if (!stack.length) rootAt = i; stack.push(d); i++; return 'open'; }
+    if (d === '[' && stack.length) { const m = at(SHOWN, t, i); if (m) { put(i, i + m[0].length, JSON.stringify(m[0])); c.shown++; changed = true; i += m[0].length; return 'done'; } }
+    if (d === '{' || d === '[') {
+      const k = d === '[' && at(PAIRS, t, i) ? '{' : d === '{' && at(SET, t, i) ? '[' : d;
+      if (!stack.length) rootAt = i; stack.push(k); own[stack.length] = k !== d;
+      if (k !== d) { put(i, i + 1, k); changed = true; if (k === '{') c.pairs++; else c.set++; }
+      i++; return 'open';
+    }
     if (QUOTES[d]) return string(where) ? 'done' : null;
     let m = at(NUM, t, i);
     if (m && m[0]) { i += m[0].length; return 'done'; }
     if ((m = at(NUM_CUT, t, i)) && m[0]) { const s = m[0].replace(/(?:\.|[eE][+-]?|-)$/, ''); if (s) put(i + s.length, n, ''); else { put(i, n, 'null'); c.keyNull++; } i = n; cut = changed = true; return 'done'; }
     if ((m = at(CALL, t, i))) { const v = m[1][0] === "'" ? `"${m[1].slice(1, -1)}"` : m[1]; put(i, i + m[0].length, v); if (/^new/.test(m[0])) c.date++; changed = true; i += m[0].length; return 'done'; }
+    if ((m = at(OTHER, t, i))) { put(i, i + m[0].length, OTHERS[m[0]]); c.other++; changed = true; i += m[0].length; return 'done'; }
     if ((m = at(WORD, t, i))) {
       const e = i + m[0].length;
       if (Object.hasOwn(LITERAL, m[0]) && (e >= n || /[\s,;\]}"/]/.test(t[e]))) { if (LITERAL[m[0]] !== m[0]) { put(i, e, LITERAL[m[0]]); changed = true; } i = e; return 'done'; }
@@ -132,7 +158,7 @@ function read(t, mode, two) {
     }
     if (d === '}' || d === ']') {
       if (want === 'colon' || (want === 'value' && top === '{')) { if (d !== '}') return null; if (want === 'colon') return null; put(i, i, 'null'); c.keyNull++; changed = true; want = 'after'; continue; }
-      const open = d === '}' ? '{' : '[';
+      const mine = own[stack.length] && d === (top === '{' ? ']' : '}'), open = mine ? top : d === '}' ? '{' : '[';
       if (top !== open) {
         // (another one's missing before it, or this one of the other kind, or one too many: each read to the end, by nearJson below)
         if (stack.includes(open)) {
@@ -144,6 +170,7 @@ function read(t, mode, two) {
         put(i, i + 1, top === '{' ? '}' : ']'); c.kind++; changed = true;
       }
       if ((want === 'value' || want === 'key') && comma >= last) { put(comma, comma + 1, ''); changed = true; } else if ((want === 'value' || want === 'key') && comma >= 0) return null; // (a comma before a closer)
+      if (mine) put(i, i + 1, top === '{' ? '}' : ']');
       stack.pop(); if (!stack.length) comma = out.length && last > i ? -1 : i; i++; want = 'after'; continue;
     }
     if (want === 'after') {
@@ -154,7 +181,7 @@ function read(t, mode, two) {
       if (last <= past) put(past, past, ','); else put(i, i, ','); comma = -1; changed = true; want = top === '{' ? 'key' : 'value'; continue; // (a comma missing)
     }
     if (want === 'colon') {
-      if (d === ':') { i++; const k = blank(i); if (t[k] === ':') { put(i, k + 1, ''); c.colon2++; changed = true; i = k + 1; } } else if (d === '=') { const w = t[i + 1] === '>' ? 2 : 1; put(i, i + w, ':'); c.equals++; changed = true; i += w; } else if (starts(i)) { put(i, i, ':'); changed = true; } else return null;
+      if (d === ':') { i++; const k = blank(i); if (t[k] === ':') { put(i, k + 1, ''); c.colon2++; changed = true; i = k + 1; } } else if (d === '=') { const w = t[i + 1] === '>' ? 2 : 1; put(i, i + w, ':'); if (w === 1 || !c.pairs) c.equals++; /* (PHP's => is said as such) */ changed = true; i += w; } else if (starts(i)) { put(i, i, ':'); changed = true; } else return null;
       want = 'value'; continue;
     }
     // (a "..." or "…" for parts left out, and the comma after it)
@@ -164,6 +191,8 @@ function read(t, mode, two) {
       if ((t[k] === '}' || t[k] === ']') && comma >= last) { put(comma, comma + 1, ''); comma = -1; want = 'after'; } // ([1, 2, …]: its comma with it)
       put(i, to, ''); c.dots++; changed = true; i = to; continue;
     }
+    if ((want === 'key' || (want === 'first' && top === '{')) && t[i] !== '"') { const m = at(NUMKEY, t, i); if (m) { put(i, i + m[1].length, `"${m[1]}"`); changed = numKeys = true; i += m[1].length; want = 'colon'; continue; } }
+    if (c.pairs && want === 'colon' && t[i] === '=' && t[i + 1] !== '>') return null;
     if (want === 'key' || (want === 'first' && top === '{')) {
       if (QUOTES[d]) { const from = i, z = out.length, l = last; if (!string('key')) return null; if (cutKey !== null) { out.length = z; last = l; i = from; break; } } else { const m = at(WORD, t, i); if (!m) return null; const e = i + m[0].length; if (e >= n) { cut = true; cutKey = m[0]; break; } if (!/^\s*[:=]/.test(t.slice(e, e + 50))) return null; put(i, e, `"${m[0]}"`); changed = true; i = e; }
       want = 'colon'; continue;
@@ -201,6 +230,12 @@ function read(t, mode, two) {
     some(c.kind, 'a closing bracket of the wrong kind put right', '# closing brackets of the wrong kind put right'),
     some(c.dots, 'a "…" placeholder taken out', '# "…" placeholders taken out'),
     some(c.date, 'new Date(…) became the text or number in it', '# new Date(…) became the text or number in them'),
+    some(c.pairs, 'an array written with => (PHP) became an object', '# arrays written with => (PHP) became objects'),
+    some(c.set, 'a Python set {…} became an array', '# Python sets {…} became arrays'),
+    c.dots && /(?:\.\.\.|\u2026)\s*\d+ more (?:item|character)/.test(t) && `what “${/(?:\.\.\.|\u2026)\s*\d+ more (?:item|character)s?/.exec(t)[0]}” stands for was not in the text`,
+    some(c.shown, 'a value printed only as its kind ([Object], [Function]) kept as that text', '# values printed only as their kind ([Object], [Function]) kept as that text'),
+    c.joined && 'a text written in pieces (\'…\' \'…\') joined into one',
+    c.other && 'NULL, nil, TRUE and FALSE became null, true and false',
   ].filter(Boolean);
   return { text, cut, did, undone };
 }

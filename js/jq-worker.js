@@ -149,7 +149,7 @@ export function jqHint(filter, said, text = '') {
   return h ? ' — ' + h : '';
 }
 function hintOf(filter, said, text) {
-  const bare = filter.replace(/"(?:[^"\\]|\\.)*"/g, '""').replace(/#[^\n]*/g, ''); // (its strings emptied, its comments out: "# it's …" was a text in single quotes)
+  const bare = filter.replace(/"(?:[^"\\]|\\.)*"|#[^\n]*/g, (m) => (m[0] === '"' ? '""' : '')); // (its strings emptied, its comments out, in one pass -- a " in a comment opens none: "# it's …" was a text in single quotes)
   const undef = /^([A-Za-z_]\w*)\/(\d+) is not defined at line \d/.exec(said), syntax = /^syntax error[^]* at line \d/.test(said);
   if (undef || syntax) {
     if (/^\s*jq\s|^\s*'[^]*'\s*$/.test(filter)) return 'type the filter alone: no "jq" before it, no quotes around it, no file name after it';
@@ -172,7 +172,7 @@ function hintOf(filter, said, text) {
       if (n === 'join' && none) return 'it needs what goes between the items: join(",")';
       if (undef[2] === '1' && /^(?:unique|sort|max|min)$/.test(n)) return `with something in the brackets it is ${n}_by(…)`;
       if (none) return `it needs something in its brackets: ${n}(…)`;
-      return own || TAKES_SOME.has(n) ? `${n} takes another number of things in its brackets, with a ; between them` : `nothing goes in its brackets: the value goes before it, as .key | ${n}`;
+      return !own && undef[2] === '2' && /_by$/.test(n) ? `${n} takes one thing in its brackets; for two keys, a , between them` : own || TAKES_SOME.has(n) ? `${n} takes another number of things in its brackets, with a ; between them` : `nothing goes in its brackets: the value goes before it, as .key | ${n}`;
     }
     if (other && !first) return `jq’s name for it is ${other}`;
     if (new RegExp(`"${n}"\\s*:`).test(text)) return `a key begins with a dot: .${n}`;

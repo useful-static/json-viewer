@@ -12,9 +12,10 @@ import { parse as parseJson } from './json-parse.js';
 // were shown. (comments and a last comma are read past: not named)
 function notJson(text, err) {
   if (/^\s*https?:\/\/\S+\s*$/i.test(text)) return 'a link is not read here — paste the schema’s text, or open it with Schema from a file';
-  if (/^\s*"[^"\n]*"\s*:/.test(text)) return 'the schema is not JSON: the { } around it are missing';
+  // (only where they make it JSON: "$schema": "…" over type: object is YAML, its first key in quotes)
+  if (/^\s*"[^"\n]*"\s*:/.test(text) && ['}', ''].some((e) => { try { JSON.parse(noComments('{' + text + e)); return true; } catch { return false; } })) return 'the schema is not JSON: the { } around it are missing';
   // (a pasted YAML schema said as one, as a dropped .yaml file is -- code, const s = {type: …}, is none)
-  if (!/^\s*(?:const|let|var|export|module)\b/.test(text) && !/^\s*[[{]/.test(text) && /^[ \t]*[\w"'-][^:\n]*:(\s|$)/m.test(text)) return 'the schema is YAML: the validator reads a JSON schema — open it as the document and use File → Export JSON first';
+  if (!/^\s*(?:const|let|var|export|module)\b(?!\s*:)/.test(text) && !/^\s*[[{]/.test(text) && /^[ \t]*[\w"'-][^:\n]*:(\s|$)/m.test(text)) return 'the schema is YAML: the validator reads a JSON schema — open it as the document and use File → Export JSON first';
   let why = ''; // (its own parser's; failing that, the browser's words)
   try { const e = parseJson(text).errors.find((x) => x.severity !== 'warning' && !/comment|trailing comma/i.test(x.message)); if (e) why = e.message + (e.line ? ` (line ${e.line})` : ''); } catch { /* (none) */ }
   return 'the schema is not JSON: ' + (why || err.message);

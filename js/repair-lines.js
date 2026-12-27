@@ -8,7 +8,7 @@ import { valueEnd, separatorAt, lineWhole, isOpenLine, decodes } from './jsonl-l
 const parses = (s) => { try { JSON.parse(s); return true; } catch { return false; } };
 const COMMENT = /^\s*(?:\/\/|#(?:\s|$)|\/\*[^]*\*\/\s*$)/;
 // (what the repairer changed in a line, in words: summed over the lines)
-const SAID = { comments: 'comments taken out', nan: 'NaN and Infinity became strings', undef: 'undefined became null', python: 'Python\'s True, False and None became true, false and null', mongo: 'MongoDB types became plain strings and numbers', ellipsis: 'a "..." placeholder taken out', badNums: 'a number JSON does not allow written as the repairer read it' };
+export const SAID = { comments: 'comments taken out', nan: 'NaN and Infinity became strings', undef: 'undefined became null', python: 'Python\'s True, False and None became true, false and null', mongo: 'MongoDB types became plain strings and numbers', ellipsis: 'a "..." placeholder taken out', badNums: 'a number JSON does not allow written as the repairer read it' };
 const SAID2 = { escapes: 'a backslash before a character JSON does not escape kept as text', hex: 'a hex number (0x…) written in decimal', tuples: 'a Python tuple became an array', hashes: 'comments taken out', emptyAt: 'an empty element (,,) read — check it' };
 
 // t: the array's text. one(line) -> { text, note, did, cutOff… } | { error };

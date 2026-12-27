@@ -887,7 +887,7 @@ export function parseLoose(text, range = null) {
     }
     if (depth > maxDepth) maxDepth = depth;
     ws();
-    while (close && text.charCodeAt(pos) === 58) { error(COLON_MSG); pos++; ws(); }
+    while (close && text.charCodeAt(pos) === 58) { error(COLON_MSG); frail = true; pos++; ws(); } // (frail: [:] with a space typed in it lost its second problem)
     if (pos >= n) { error('unexpected end of input: a value was expected'); return errorNode(); }
     const s = pos;
     const c = text.charCodeAt(pos);
