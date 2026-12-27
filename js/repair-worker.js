@@ -275,6 +275,60 @@ export function hexToDecimal(text) {
   }
   return { text: n ? out + text.slice(last) : text, n };
 }
+// Punctuation of another keyboard between the values -- the full-width ， 、 ： ； ｛ ｝ ［ ］ and ＂…＂ of Chinese and
+// Japanese, the Arabic ، and ؛, «…» round a text -- as JSON's own, and a direction mark there (U+200E…) as a space. The
+// repairer reads each as a letter: ["a"、"b"] became one text, [1، 2، 3] "1، 2، 3", {"a": 1<U+200E>} the text "1\u200e",
+// unsaid, and {"a"："b"} failed. One character for one, so every place stays; only where it can be nothing else -- never in
+// a quoted text, nor in one without quotes: {a: 你好，世界} is kept. null: none such
+const WIDE_ANY = /[\uff0c\u3001\uff1a\uff1b\uff5b\uff5d\uff3b\uff3d\uff02\u060c\u061b\u00ab\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]/;
+const WIDE_MARK = /[\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]/;
+const VALUE_DONE = /^(?:"|\}|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)$/;
+const ITEM_NEXT = /^\s*(?:["'“‘„«＂{[｛［}\]｝］-]|\d|(?:true|false|null)\b)/;
+const KEY_NEXT = /^\s*(?:["'“‘„«＂}｝]|[\p{L}_$][^\s:：,"]*\s*[:：])/u;
+const TEXT_OVER = /^\s*(?:[,:\]}，、：；｝］،؛]|$)/;
+export function plainPunct(text) {
+  if (!WIDE_ANY.test(text)) return null;
+  const open = [], len = text.length, seen = new Set();
+  let out = '', last = 0, marks = 0, tok = '', key = false;
+  const put = (at, s) => { out += text.slice(last, at) + s; last = at + 1; };
+  const top = () => open[open.length - 1];
+  const closer = (i, q) => { const end = Math.min(len, i + 5000); for (let j = i + 1; j < end && text[j] !== '\n'; j++) { if (text[j] === '\\') j++; else if (q.includes(text[j])) return j; } return -1; };
+  for (let i = 0; i < len; i++) {
+    const c = text[i];
+    if (/\s/.test(c)) { if (tok) tok += ' '; continue; }
+    const t = tok.trimEnd();
+    if (c === '"') {
+      let j = i + 1; while (j < len && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      if (j >= len) break; // (cut off: the rest is in it)
+      tok = t + '"'; i = j; continue;
+    }
+    if (!t) {
+      const q = c === '„' ? '“”' : CLOSE[c];
+      if (q) { const j = closer(i, q); if (j > 0) { tok = '"'; i = j; continue; } }
+      if (c === '＂' || c === '«') {
+        const j = closer(i, c === '«' ? '»' : c), inner = j > 0 ? text.slice(i + 1, j) : '"';
+        if (!/["\\]/.test(inner) && TEXT_OVER.test(text.slice(j + 1, j + 200))) {
+          const sp = c === '«' && inner.length > 2 && /^[ \u00a0\u202f][^]*[ \u00a0\u202f]$/.test(inner); // (« nom »: the French spaces are the quotes')
+          if (sp) { put(i, ' '); put(i + 1, '"'); put(j - 1, '"'); put(j, ' '); } else { put(i, '"'); put(j, '"'); }
+          seen.add(c); tok = '"'; i = j; continue;
+        }
+      }
+    }
+    if (c === '/' && (text[i + 1] === '/' || text[i + 1] === '*') && (!t || VALUE_DONE.test(t))) { const e = text.indexOf(text[i + 1] === '/' ? '\n' : '*/', i + 2); if (e < 0) break; i = text[i + 1] === '/' ? e : e + 1; continue; }
+    if (WIDE_MARK.test(c) && (!t || (VALUE_DONE.test(t) && /^(?:[\s,:\]}，、：；｝］،؛]|$)/.test(text.slice(i + 1, i + 2).replace(WIDE_MARK, ' '))))) { put(i, ' '); marks++; continue; }
+    const o = c === '｛' ? '{' : c === '［' ? '[' : (c === '{' || c === '[') ? c : '';
+    if (o && !t) { if (o !== c) { put(i, o); seen.add(c); } open.push(o); key = o === '{'; tok = ''; continue; }
+    const s = c === '｝' ? '}' : c === '］' ? ']' : (c === '}' || c === ']') ? c : '';
+    if (s && top() === (s === '}' ? '{' : '[')) { if (s !== c) { put(i, s); seen.add(c); } open.pop(); key = false; tok = '}'; continue; }
+    if ((c === ':' || c === '：') && top() === '{' && key && t) { if (c !== ':') { put(i, ':'); seen.add(c); } key = false; tok = ''; continue; }
+    if (c === ',') { key = top() === '{'; tok = ''; continue; }
+    if ('，、；،؛'.includes(c) && open.length && !key && VALUE_DONE.test(t) && (top() === '{' ? KEY_NEXT : ITEM_NEXT).test(text.slice(i + 1, i + 200))) { put(i, ','); seen.add(c); key = top() === '{'; tok = ''; continue; }
+    if (tok.length < 400) tok += c; // (a long text without quotes: no value's end either way)
+  }
+  if (!seen.size && !marks) return null;
+  const said = [seen.size && `${[...seen].slice(0, 6).join(' ')} between the values read as JSON’s own punctuation`, marks && `${marks === 1 ? 'a direction mark' : `${marks.toLocaleString('en-US')} direction marks`} not seen (U+200E and the like) between the values taken out`].filter(Boolean).join('; ');
+  return { text: out + text.slice(last), said };
+}
 export function repairSideBySide(jsonrepair, text) {
   try { return [jsonrepair(text), 1]; } catch (err) {
     if (!/^Unexpected character "([{[])" at position (\d+)/.test(String(err && err.message || err))) throw err;
@@ -295,7 +349,10 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     const one = (t) => {
       const x = { cut: false, did: [] }; let r = null; repairDoc(jsonrepair, t, x, (m) => { r = m; });
       // (every reader's result, beside the text it was given: where a text may hold several values, said -- repair-check.js)
-      if (!r.error) { const say = checkSaid(checkRepair(t, r.text), r.text, !lines); if (say) x.did = [...x.did, say]; }
+      if (x.read) t = x.read; // (its punctuation put right first: plainPunct)
+      // (only a word beside it: a fault of the check's own is not the repair's)
+      if (!r.error) { let say = ''; try { say = checkSaid(checkRepair(t, r.text), r.text, !lines); } catch { /* unsaid */ } if (say) x.did = [...x.did, say]; }
+      if (!r.error && x.wide) x.did = [x.wide, ...x.did];
       return r.error ? r : { ...r,...(x.cut ? { cutOff: true } : null), ...(x.did.length ? { did: x.did } : null) };
     };
     // (around: a document read as YAML -- repaired only as JSON with something around it)
@@ -416,6 +473,12 @@ const repairDoc = (jsonrepair, text, x, post) => {
     // (its place in the document: the text tried may be one with fixes made, \q or .5, whose places are not the document's)
     // (a failing text's: the repairer fails on it, nothing nested -- "1,,2" has no array to say)
     const emptyRefusal = () => { const at = emptySeen.t === src && emptySeen.at >= 0 ? emptySeen.at : (() => { try { const h = holes(src); return h ? h.at[0] : -1; } catch { return -1; } })(), where = at >= 0 ? ` at ${lineCol(text.slice(0, back(at)))}` : ''; return emptySeen.fail ? `an empty element (,,)${where} stops Repair — write null there, or take the comma out, then Repair` : `an empty element (,,) in an array${where}: Repair would put the items before it in an array of their own — write null there, or take the comma out, then Repair`; };
+    // (the punctuation of another keyboard first, where that text will repair; else the text as it was)
+    const wide = plainPunct(src);
+    if (wide) {
+      try { run(wide.text); if (!emptySeen) { src = x.read = wide.text; x.wide = wide.said; } } catch { /* the text as it was */ }
+      emptySeen = null; x.near = false; x.cut = false; x.did = [];
+    }
     let fix = null;
     try { [out, docs, hex, fix] = run(src); if (emptySeen) { post({ id, error: emptyRefusal() }); return; } if (fence) out = out.replace(/^[ \t]*\r?\n/, '').replace(/(?:\r?\n[ \t]*)+$/, ''); /* (the blanked fence lines only: trimmed whole, the first line lost its indent) */ } catch (err) {
       // (every try failed: one for an array's ,,, or the document's own -- {"k": [1,,2]} the repairer fails on, the marked
@@ -431,6 +494,8 @@ const repairDoc = (jsonrepair, text, x, post) => {
     { const s0 = inCall(src), b = callNames(out); let a = callNames(s0); if (a.length > b.length) { try { a = callNames(uncommented(s0)); } catch { a = []; /* (a text of many MB, past the pattern's stack: not said, no failed repair) */ } } const more = a.length - b.length; if (more > 0 && a.length < 1e5) x.did = [...x.did, `${more === 1 ? 'a call’s name' : `${more.toLocaleString('en-US')} calls’ names`} (${a.find((w) => !b.includes(w)) || a[0]}(…)) left out, the value in it kept`]; }
     // (near-json.js keeps every number as written: of ['a' => 1.0] the note read a number changed)
     if (x.near) { const post0 = post; post = (m) => post0(m.note ? { ...m, note: { ...m.note, badNums: 0, ellipsis: false /* (its own did says it) */ } } : m); }
+    // (its note by the text the repair read: ｛…｝ was said to have ended early)
+    if (x.read) { const post1 = post; post = (m) => post1(m.note ? { ...m, note: repairNote(fix && fix.tuples ? fix.text : src, out) } : m); }
     post({ id, text: out, note: repairNote(fix && fix.tuples ? fix.text : fence ? src : text, out), /* (fenced: the text inside -- the fence's ``` read as cut off) */ ...(at >= 0 ? { emptyAt: at } : null), ...(fence ? { fence } : null), ...(docs > 1 ? { docs } : null), ...(hex ? { hex } : null), ...(bom ? { bom } : null), ...(fix && fix.esc ? { escapes: fix.esc } : null), ...(fix && fix.hash ? { hashes: fix.hash } : null), ...(fix && fix.tuples ? { tuples: fix.tuples } : null) });
   } catch (err) {
     post({ id, error: String(err && err.message || err) });

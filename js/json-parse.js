@@ -42,12 +42,13 @@ const HASH = /#[^\n\r"{}[\],]*(?=[}\]]|,[ \t]*(?:["'“}/#]|[\r\n]|$))|#[^\s"{}[
 // , or its line's end: of {tag: # 1 in town, sales: 5} the rest was gone, and so was "title": # Heading as an object's last)
 const NO_VALUE = /[^\n]{0,2000}(?![^\n])(?:\n\s{0,200}(?:[,}\]]|$)|$)/y, HASH_LINE = /#[^\n\r"{}[\],]*(?=[,}\]\r\n]|$)/y;
 // (hashWide: the last one read is a text only for what the lines after it hold -- an edit there, or a line break put in its line, may make it a comment)
-let hashWide = false;
+// (hashLook: where what was looked at for it ends)
+let hashWide = false, hashLook = 0;
 export function hashText(t, p) {
   let b = p - 1; while (b >= 0 && (t[b] === ' ' || t[b] === '\t')) b--;
   const re = t[b] === ':' ? HASH : COLOUR; re.lastIndex = p; let m = re.exec(t);
   hashWide = !m && re === HASH;
-  if (!m && re === HASH) { NO_VALUE.lastIndex = p; if (NO_VALUE.test(t)) { HASH_LINE.lastIndex = p; m = HASH_LINE.exec(t); } }
+  if (!m && re === HASH) { NO_VALUE.lastIndex = p; if (NO_VALUE.test(t)) { hashLook = NO_VALUE.lastIndex; HASH_LINE.lastIndex = p; m = HASH_LINE.exec(t); } }
   const e = m ? m[0].trimEnd().length : 0; return e > 1 ? p + e : -1;
 }
 const shown = (w) => showUnseen(w.length > 40 ? w.slice(0, 40).replace(/[\ud800-\udbff]$/, '') + '…' : w);
@@ -67,7 +68,7 @@ const CURLY_END = /[^\n]{0,2000}?[“”„‟«»`"](?=[ \t]*(?:[,}\]\r\n]|\/[/
 // a value that is none, read whole: { message, end, wide: it ends by what is past the next , or bracket }, or null (a value, or nothing this names)
 export function slipValue(t, p) {
   const c = t[p];
-  if (c === '#') { const e = hashText(t, p); return e < 0 ? null : { message: `a text without quotes: write "${shown(t.slice(p, e))}"`, end: e, wide: hashWide }; }
+  if (c === '#') { const e = hashText(t, p); return e < 0 ? null : { message: `a text without quotes: write "${shown(t.slice(p, e))}"`, end: e, wide: hashWide, look: hashWide ? hashLook : 0 }; }
   if (c >= '0' && c <= '9' || c === '-') {
     TIME.lastIndex = p; const tm = TIME.exec(t); if (tm) return { message: `${shown(tm[0])} is no number: a text stands in double quotes — write ${quoted(tm[0])}`, end: p + tm[0].length };
     NUMBERISH.lastIndex = p; const m = NUMBERISH.exec(t), w = m && m[0];

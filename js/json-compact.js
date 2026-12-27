@@ -396,6 +396,10 @@ export function editCompact(c, text, from, to) {
   // descend to the deepest container whose brackets enclose [from, to)
   const inside = (v) => (type[v] === OBJ || type[v] === ARR) && start[v] < from && to < end[v] && !(open && open.has(start[v]));
   if (c.frail) return null; // (a container closed by what follows it: an edit there changes it -- all of it read again)
+  // (a "#" text that ends with its line, read by the lines after it: an edit from its "#" to the end of what was looked at, or
+  // one that has it read again by a range alone -- all of it; any other leaves it as it was)
+  const wide = c.wide || null, wideIn = (a, b) => !!wide && wide.some(([s]) => s >= a && s < b);
+  if (wide && wide.some(([a, b]) => from <= b && to >= a)) return null;
   // (at an odd space, whose run is one problem with its count: part of it before what is read again was listed twice)
   if (loose && /[\u00a0\u00ad\u1680\u180e\u2000-\u200d\u2028\u2029\u202f\u205f\u2060\u3000\ufeff]/.test(text.slice(Math.max(0, from - 1), from) + text.slice(to + text.length - c.text.length, to + text.length - c.text.length + 1))) return null;
   if (!c.len || !inside(0)) return null;
@@ -457,6 +461,7 @@ export function editCompact(c, text, from, to) {
     const afterComma = prev >= 0;
     // (the ',' the run starts after: before the parse window, the place a trailing comma is said at)
     const comma = afterComma ? commaAfter(c.text, end[prev]) : -1;
+    if (wideIn(r0, r1)) return null;
     const rng = { from: r0, to: oldEnd + delta, depth: depthC + 1, run: { stop: j >= 0 ? start[j] + delta : -1, atOpen, afterComma, comma } };
     let s = null, sl = false;
     try { s = parseAt(parseCompact, rng); } catch (err) {
@@ -504,6 +509,7 @@ export function editCompact(c, text, from, to) {
     const oldKeys = [];
     if (ok) for (let x = atOpen ? first[C] : p; x >= 0 && x !== j; x = next[x]) { oldTop++; oldKeys.push(memberKey(c, x)); }
     const r0 = atOpen ? start[C] + 1 : keyStart[p], r1 = j >= 0 ? keyStart[j] : oldEnd;
+    if (ok && wideIn(r0, r1)) return null;
     const rng = { from: r0, to: oldEnd + delta, depth: depthC + 1, run: { obj: true, stop: j >= 0 ? keyStart[j] + delta : -1, atOpen, afterComma: prev >= 0, comma: prev >= 0 ? commaAfter(c.text, end[prev]) : -1 } };
     let s = null, sl = false;
     if (ok) try { s = parseAt(parseCompact, rng); } catch (err) {
@@ -546,6 +552,7 @@ export function editCompact(c, text, from, to) {
   // same way (nothing inside a container depends on the ones around it until
   // it closes), so when it closes at the same bracket it splices like valid text.
   if (!sub) {
+    if (wideIn(start[C], oldEnd)) return null;
     try { sub = parseAt(parseCompact, { from: start[C], to: oldEnd + delta, depth: depthC }); } catch (err) {
       if (err === SPAN) return null;
       if (err !== BAIL) throw err;
@@ -696,6 +703,7 @@ export function editCompact(c, text, from, to) {
   const nodes = c.nodes - oldCounted + sub.nodes;
   const out = { text, len, type: T, start: S, end: E, first: F, next: N, count: K, keyStart: KS, lineStarts: L, nodes, depth, dups };
   if (objKeys) Object.defineProperty(out, 'objKeys', { value: objKeys, writable: true }); // (not a field the tree compares by)
+  if (wide) Object.defineProperty(out, 'wide', { value: wide.map(([a, b]) => (a > to ? [a + delta, b + delta] : [a, b])) }); // (nor this: none is in what was read again)
   if ((nodeShift && nodeShift.y0 < len) || lineShift) out.shift = { y0: nodeShift && nodeShift.y0 < len ? nodeShift.y0 : len, d: nodeShift ? nodeShift.d : 0, j0: lineShift ? lineShift.j0 : L.length, ld: lineShift ? lineShift.ld : 0 };
   if (errs) {
     if (errs.some(([e]) => e.severity === 'error')) {
@@ -758,7 +766,7 @@ export function parseLoose(text, range = null) {
   // on an edit -- editCompact merges the list)
   let cut = 0, cutError = false;
   // (a container ended by another's closer or by what follows its comma, a string by a guess: read by its range alone, it may end elsewhere)
-  let frail = false;
+  let frail = false; const wides = []; // (wides: [a "#" text's start, the end of what was looked at for it])
   const error = (message, at = pos) => {
     if (errors.length >= LOOSE_ERR_CAP) { cut++; cutError = true; return; }
     errors.push({ message, offset: at, severity: 'error' }); errMeta.push({ emit: pos, member: -1 });
@@ -899,7 +907,7 @@ export function parseLoose(text, range = null) {
       return id;
     }
     const slip = close ? slipValue(text, pos) : null;
-    if (slip) { error(slip.message); if (slip.wide) frail = true; pos = slip.end; return errorNode(s); }
+    if (slip) { error(slip.message); if (slip.look && !range && wides.length < 1000) wides.push([s, slip.look]); else if (slip.wide) frail = true; pos = slip.end; return errorNode(s); }
     if (c === 45 || isDigit(c)) return number(s);
     if (text.startsWith('true', pos)) return word(4, TRUE, s);
     if (text.startsWith('false', pos)) return word(5, FALSE, s);
@@ -1041,7 +1049,7 @@ export function parseLoose(text, range = null) {
     return after(f);
   }
 
-  try { const c = finish(); if (c && frail) { if (range) return null; c.frail = true; } return c; } finally { reach = pos; }
+  try { const c = finish(); if (c && frail) { if (range) return null; c.frail = true; } else if (c && wides.length) Object.defineProperty(c, 'wide', { value: wides }); return c; } finally { reach = pos; }
   function finish() {
   const lines = [];
   if (range && range.run && range.run.obj) {

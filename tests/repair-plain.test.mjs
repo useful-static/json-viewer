@@ -138,3 +138,5 @@ test('nearJson: a string whose end is missing takes no member with it; long text
 test('nearJson: an apostrophe at a word\'s end is its own, not another string\'s', () => {
   for (const [t, want] of [["{1: 'the dogs' bowl', 2: 'b'}", { 1: "the dogs' bowl", 2: 'b' }], ["['q' => 'SELECT 'x' FROM t', 'b' => 1]", { q: "SELECT 'x' FROM t", b: 1 }]]) assert.deepEqual(JSON.parse(nearJson(t).text), want, t);
 });
+
+test('nearJson: "..." and "... 5 more items" are each said', () => { assert.equal(nearJson('[1, ..., 2, ... 5 more items]').did.length, 2); });

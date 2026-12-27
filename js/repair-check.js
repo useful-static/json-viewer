@@ -52,18 +52,30 @@ export function checkRepair(src, out) {
     k = j - 1; while (k > j - 40 && k > 0 && isSpace(src.charCodeAt(k))) k--;
     const b = src.charCodeAt(k); return b === 44 || b === 58 || b === 91 || b === 123;
   };
+  // (Click "Save" then "Close" -- a quote that opens a word and the one that closes it are the text's own, but for a colon after
+  // them, or a mark of structure before: a text taken in begins with a closing one)
+  let pair = false;
+  const taken = (j) => {
+    if (pair) { pair = false; let k = j + 1; while (k < N && k < j + 40 && isSpace(src.charCodeAt(k))) k++; const c = src.charCodeAt(k); return c === 58 || c === 61; }
+    const b = src.charCodeAt(j - 1); if ((!isSpace(b) && b !== 40) || !isWord(src.charCodeAt(j + 1))) return beside(j);
+    let k = j - 1; while (k > j - 40 && k > 0 && isSpace(src.charCodeAt(k))) k--;
+    const x = src.charCodeAt(k); if (x === 44 || x === 58 || x === 91 || x === 123) return true;
+    pair = true; return false;
+  };
   const member = (j) => { // (after the line end at j a key and its colon, a quote or a bracket -- not "Dear Ann,⏎thank you")
     let k = j; while (k < N && k < j + 200 && isSpace(src.charCodeAt(k))) k++;
     const c = src.charCodeAt(k); if (isQuote(c) || c === 123 || c === 125 || c === 91 || c === 93) return true;
     let e = k; while (e < N && e < k + 40 && (isWord(src.charCodeAt(e)) || src.charCodeAt(e) === 45)) e++;
-    if (isQuote(src.charCodeAt(e))) e++; while (e < N && e < k + 48 && src.charCodeAt(e) === 32) e++;
-    return e > k && src.charCodeAt(e) === 58;
+    const w = e, quoted = isQuote(src.charCodeAt(e)); if (quoted) e++; while (e < N && e < k + 48 && src.charCodeAt(e) === 32) e++;
+    if (w === k || src.charCodeAt(e) !== 58) return false;
+    if (quoted) return true; // (a bare word and a colon is prose as well, Flour: 200 g -- a key by the quote or bracket after it)
+    e++; while (e < N && e < k + 60 && src.charCodeAt(e) === 32) e++; const v = src.charCodeAt(e); return isQuote(v) || v === 91 || v === 123;
   };
   const match = (a, b, j, q) => {
-    mQuote = mInner = mLine = mEsc = false; let i = a, mark = 0; const s0 = j; // (mark: the last character not a space)
+    mQuote = mInner = mLine = mEsc = pair = false; let i = a, mark = 0; const s0 = j; // (mark: the last character not a space)
     while (i < b) {
       let c = out.charCodeAt(i), w = 1; const d = src.charCodeAt(j);
-      if (c === d && c !== 92) { if (q && !mInner && own(q, c) && i + 1 < b && beside(j)) mInner = true; if (c > 32) mark = c; i++; j++; continue; }
+      if (c === d && c !== 92) { if (q && !mInner && own(q, c) && i + 1 < b && taken(j)) mInner = true; if (c > 32) mark = c; i++; j++; continue; }
       if (j >= N) { budget -= j - s0 + i - a; return -1; } // (the source read, not the token's part alone: a run of backslashes was read to its end for every token)
       if (c === 92) { const e = out.charCodeAt(i + 1); if (e === 117) { c = hex(out, i + 2, 4); w = 6; } else { c = ESC[e] ?? e; w = 2; } }
       if (d === 92) {
@@ -76,7 +88,7 @@ export function checkRepair(src, out) {
         j++; continue;
       }
       if (c === d) { // (a raw quote, tab or line end, escaped in the result)
-        if (c === 10 || c === 13) { if (q && q !== 96 && !mLine && (mark === 44 || mark === 58 || mark === 91 || mark === 123) && member(j)) mLine = true; } else if (q && !mInner && own(q, c) && i + w < b && beside(j)) mInner = true;
+        if (c === 10 || c === 13) { if (q && q !== 96 && !mLine && (mark === 44 || mark === 58 || mark === 91 || mark === 123) && member(j)) mLine = true; } else if (q && !mInner && own(q, c) && i + w < b && taken(j)) mInner = true;
         if (c > 32) mark = c; i += w; j++; continue;
       }
       if (c === 32 && isSpace(d)) { i += w; j++; continue; }
@@ -202,7 +214,7 @@ export function checkSaid(r, out, line = true) {
   if (!r.first) return '';
   const { kind, at, to } = r.first, why = SAID[kind];
   if (!line) return `check: ${kind === 'empty' || kind === 'split' ? 'two values' : 'a text'} ${why}`;
-  let s = out.slice(at, Math.min(to, at + 400)), one = kind !== 'empty' && kind !== 'split'; if (one) { try { s = JSON.parse(s); } catch { s = s.slice(1); } }
+  let s = out.slice(at, Math.min(to, at + 400)), one = kind !== 'empty' && kind !== 'split'; if (one) { try { s = String(JSON.parse(s)); } catch { s = s.slice(1); } } // (a number or a word too: {[3 -- a number has no trim)
   s = s.trim().replace(/\s+/g, ' '); if (s.length > 40) s = s.slice(0, /[\ud800-\udbff]/.test(s[39]) ? 39 : 40) + '…';
   let ln = 1; for (let k = out.indexOf('\n'); k >= 0 && k < at; k = out.indexOf('\n', k + 1)) ln++;
   return `check line ${ln.toLocaleString('en-US')}: ${one ? `“${s}”` : s} ${why}${r.n > 1 ? `, and ${(r.n - 1).toLocaleString('en-US')} more place${r.n > 2 ? 's' : ''}` : ''}`;

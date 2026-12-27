@@ -41,7 +41,7 @@ function read(t, mode, two) {
   const n = t.length, out = []; let last = 0, i = 0;
   const put = (from, to, s) => { out.push(t.slice(last, from), s); last = to; };
   const stack = []; // '{' '['
-  const c = { inner: 0, quote2: 0, colon2: 0, equals: 0, semi: 0, extra: 0, kind: 0, missing: 0, dots: 0, date: 0, keyNull: 0, word: 0 };
+  const c = { inner: 0, quote2: 0, colon2: 0, equals: 0, semi: 0, extra: 0, kind: 0, missing: 0, dots: 0, more: 0 /* (dots with "5 more items" after them) */, date: 0, keyNull: 0, word: 0 };
   c.pairs = c.set = 0; const own = []; let numKeys = false; // (own: by depth, a bracket written as the other kind, its closer too)
   c.shown = c.joined = 0; const words = new Set();
   let cutKey = null, cut = false, undone = false, changed = false, rootAt = -1, comma = -1;
@@ -180,7 +180,7 @@ function read(t, mode, two) {
     }
     if (want === 'after') {
       const dd = dots(i);
-      if (dd) { put(i, i + dd, ''); c.dots++; changed = true; i += dd; continue; }
+      if (dd) { put(i, i + dd, ''); if (at(MORE, t, i)) c.more++; else c.dots++; changed = true; i += dd; continue; }
       // (PHP's last comma, a comment after it before the closer, as its config files have: read as no pairs, ["a\" => \"x"] came of it)
       if (d === ',' && c.pairs) { const k = blank(i + 1); if (t[k] === ']' || t[k] === '}') { put(i, i + 1, ''); changed = true; comma = -1; i++; continue; } }
       if (d === ',' || d === ';') { if (d === ';') { put(i, i + 1, ','); c.semi++; changed = true; comma = -1; } else comma = i; i++; space(); if (t[i] === ',' || t[i] === ';') return null; if (d === ';' && (t[i] === '}' || t[i] === ']')) return null; want = top === '{' ? 'key' : 'value'; continue; }
@@ -196,7 +196,7 @@ function read(t, mode, two) {
     if (dd && want !== 'colon' && !(top === '{' && want === 'value') && stack.length) {
       const k = blank(i + dd); let to = i + dd; if (t[k] === ',') { to = k + 1; if (t[blank(to)] === ',') return null; } else if (t[k] !== '}' && t[k] !== ']' && k < n && !(top === '{' ? at(KEY, t, k) : starts(k))) return null;
       if ((t[k] === '}' || t[k] === ']') && comma >= last) { put(comma, comma + 1, ''); comma = -1; want = 'after'; } // ([1, 2, …]: its comma with it)
-      put(i, to, ''); c.dots++; changed = true; i = to; continue;
+      put(i, to, ''); if (at(MORE, t, i)) c.more++; else c.dots++; changed = true; i = to; continue;
     }
     if ((want === 'key' || (want === 'first' && top === '{')) && t[i] !== '"') { const m = at(NUMKEY, t, i); if (m) { put(i, i + m[1].length, `"${m[1]}"`); changed = numKeys = true; i += m[1].length; want = 'colon'; continue; } }
     if (c.pairs && want === 'colon' && t[i] === '=' && t[i + 1] !== '>') return null;
@@ -238,11 +238,11 @@ function read(t, mode, two) {
     some(c.semi, 'a semicolon read as a comma', '# semicolons read as commas'),
     some(c.extra, 'a closing bracket too many taken out', '# closing brackets too many taken out') + (undone ? ' — check that what follows it is where it belongs' : ''),
     some(c.kind, 'a closing bracket of the wrong kind put right', '# closing brackets of the wrong kind put right'),
-    !/(?:\.\.\.|\u2026)\s*\d+ more (?:item|character)/.test(t) && some(c.dots, 'a "…" placeholder taken out', '# "…" placeholders taken out'),
+    some(c.dots, 'a "…" placeholder taken out', '# "…" placeholders taken out'),
     some(c.date, 'new Date(…) became the text or number in it', '# new Date(…) became the text or number in them'),
     some(c.pairs, 'an array written with => (PHP) became an object', '# arrays written with => (PHP) became objects'),
     some(c.set, 'a Python set {…} became an array', '# Python sets {…} became arrays'),
-    c.dots && /(?:\.\.\.|\u2026)\s*\d+ more (?:item|character)/.test(t) && `what “${/(?:\.\.\.|\u2026)\s*\d+ more (?:item|character)s?/.exec(t)[0]}” stands for was not in the text: it is taken out`,
+    c.more && `what “${/(?:\.\.\.|\u2026)\s*\d+ more (?:item|character)s?/.exec(t)[0]}” stands for was not in the text: it is taken out`,
     some(c.shown, 'a value printed only as its kind ([Object], [Function]) kept as that text', '# values printed only as their kind ([Object], [Function]) kept as that text'),
     c.joined && 'a text written in pieces (\'…\' \'…\') joined into one',
     words.size && [...words].map((w) => `${w} became ${OTHERS[w]}`).join(', '),

@@ -5,6 +5,7 @@
 import { tallScroll } from './tall-scroll.js';
 import { cutText } from './limits.js'; // (a pair kept whole: slice(0, 200) left a lone surrogate)
 import { hiddenRe } from './hidden.js';
+import { rtlOnly } from './tree-view.js'; // (an all right-to-left cell cut at its own end: a long Arabic name showed its middle, the first words cut off)
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 const ROW_H = COARSE ? 44 : 24;
 const WINDOW = 64;
@@ -293,6 +294,7 @@ export function createTable(container, opts = {}) {
       // cells only: hidden there, said as the table's description)
       if (j < shownCols) { el.setAttribute('role', 'columnheader'); el.setAttribute('aria-colindex', String(j + 1)); } else el.setAttribute('aria-hidden', 'true');
       el.textContent = j < shownCols ? shownKey(c, cl.has(c)) : c; el.title = c.length > 1000 ? cutText(c, 1000) + "…" : c; // (the whole name: a 200-character key was cut at 320 px)
+      if (j < shownCols) rtlOnly(el);
       return el;
     }));
     if (columns.length > shownCols) container.setAttribute('aria-description', columns[columns.length - 1]); else container.removeAttribute('aria-description');
@@ -397,6 +399,7 @@ export function createTable(container, opts = {}) {
           c.style.gridColumnStart = String(j + 1);
           c.style.gridRowStart = '1';
           c.textContent = cell;
+          rtlOnly(c);
           // (said in words: "[2]" read as brackets, a missing member as blank -- a string of that look is quoted, so these are never one)
           { const m = /^([[{])(\d+)[\]}]$/.exec(cell); if (m) { const n = Number(m[2]).toLocaleString('en-US'); /* (the label's language's grouping: de-DE read "array, 1.234.567 items") */ c.setAttribute('aria-label', m[1] === '{' ? `object, ${n} ${m[2] === '1' ? 'key' : 'keys'}` : `array, ${n} ${m[2] === '1' ? 'item' : 'items'}`); } else if (cell === '') c.setAttribute('aria-label', 'no such member'); }
           c.title = cell; /* (cut as shown; Enter or Ctrl+C gives the whole value) */

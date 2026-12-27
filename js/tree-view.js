@@ -22,6 +22,7 @@ export const showHidden = (t) => (HIDDEN.test(t) ? (HIDDEN.lastIndex = 0, t.repl
 // (by the right-to-left ranges, not a list of scripts: Adlam, Mandaic, Samaritan were read as left to right)
 const RTL_L = /(?=[\p{L}\p{N}\p{Sc}])[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u, LTR_L = /(?![\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}])\p{L}/u;
 const rtlOnly = (el) => { const s = el.textContent.slice(0, 2000); if (RTL_L.test(s) && !LTR_L.test(s)) el.dir = 'rtl'; };
+export { rtlOnly }; // (the table's cells and headers too)
 
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 const ROW_H = COARSE ? 44 : 24;

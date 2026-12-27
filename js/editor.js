@@ -103,7 +103,7 @@ export async function createEditor(container, opts = {}) {
   // U+2060-2064, the isolates' U+2068, U+202A-202C, the Hangul fillers: keys
   // that looked the same as plain ones -- marked by code point as the
   // read-only view does; its own: the rest)
-  const EXTRA_HID = /[\u115f\u1160\u180e\u202a-\u202c\u2060-\u2064\u2068\u3164\uffa0]/g;
+  const EXTRA_HID = /[\u034f\u115f\u1160\u17b4\u17b5\u180e\u202a-\u202c\u2060-\u2065\u2068\u206a-\u206f\u3164\uffa0]/g;
   // (each drawn in place of its character, as the editor's own special
   // characters are: as a mark around it -- its label in a box of no text --
   // the caret before it was drawn after the label, one arrow press moved

@@ -155,6 +155,7 @@ function hintOf(filter, said, text) {
     if (/^\s*jq\s|^\s*'[^]*'\s*$/.test(filter)) return 'type the filter alone: no "jq" before it, no quotes around it, no file name after it';
     if (/[“”„‘’]/.test(bare)) return 'text goes in straight quotes ("), not curly ones';
     if (bare.includes("'")) return 'text goes in double quotes ("), not single ones';
+    { const k = /\.([A-Za-z_]?\w*[^\x00-\x7f][^\s.[\]|(){},:;="]*)/.exec(bare); if (k && /INVALID_CHARACTER/.test(said)) return `a key with letters past a–z goes in quotes: ."${k[1]}"`; } // (.名前, .Größe)
     if (/\[\*\]/.test(bare)) return 'each item is [] in jq, not [*]';
     if (/&&|\|\||===|!==|!(?!=)/.test(bare)) return 'jq writes and, or, == and != — and for “not”, | not after the value';
     let m = /\.([A-Za-z_]\w*)\(\s*(\))?/.exec(bare);

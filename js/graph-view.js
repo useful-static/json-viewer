@@ -12,7 +12,10 @@ const WIDE = /[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff
 const SEG = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
 const graphemes = (s) => (SEG ? Array.from(SEG.segment(s), (g) => g.segment) : Array.from(s));
 // (a keycap -- 1️⃣, #️⃣ -- is drawn as an emoji too: one cell overflowed the box)
-const cellW = (g) => (WIDE.test(g) || /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(g) ? 2 : 1);
+// (an Indic, Burmese or Khmer cluster by its letters and its vowel signs that take room -- "क्षत्रि" is two clusters of
+// two and more letters: one cell each, a Hindi value ran out of its box)
+const INDIC = /[\u0900-\u0dff\u1000-\u109f\u1780-\u17ff]/, ROOM = /[\p{L}\p{Mc}]/gu;
+const cellW = (g) => (WIDE.test(g) || /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(g) ? 2 : INDIC.test(g) ? Math.max(1, (g.match(ROOM) || []).length) : 1);
 const cellsOf = (s) => { let w = 0; for (const g of graphemes(s)) w += cellW(g); return w; };
 // (only the label's head is segmented: a label is cut to a few cells, and
 // all of a 50,000-character one took 1.7 s over 200 keys)

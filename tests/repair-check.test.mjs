@@ -40,3 +40,9 @@ test('checkRepair: 20 KB of any one or two characters, in the text or its repair
   }
   assert.ok(worst < 400, /* (2,400 ms where a run was read again for every token) */ `${worst} ms`);
 });
+
+test('checkRepair: quotes and line ends of prose are a text\'s own; a sign at a number is said, not thrown', () => {
+  for (const v of ['Click "Save" then "Close" now', 'Is it "a" or "b"?', 'from "A" to "B" and on', 'Ingredients:\nFlour: 200 g\nSugar: 50 g', 'Hi team,\nNote: we meet at 5']) assert.deepEqual(checkRepair(`{"t": "${v}", "ok": true}`, `{"t": ${JSON.stringify(v)}, "ok": true}`).kinds, {}, v);
+  for (const [s, o] of [[`{"a": "x "b": "y"}`, `{"a": "x \\"b\\": \\"y"}`], [`{"a": "x,\n b: 'y'", c: 1}`, `{"a": "x,\\n b: 'y'", "c": 1}`]]) assert.ok(kind(s, o), s);
+  const o = '[1,2,{},[3,4]]'; assert.equal(typeof checkSaid({ first: { kind: 'opener', at: 9, to: 10 }, n: 1, kinds: {} }, o), 'string');
+});

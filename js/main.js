@@ -161,7 +161,8 @@ const table = createTable($('tablepane'), { query, onNotArray: async (note) => {
     let v = j; if (j[0] === '"') { try { v = JSON.parse(j); } catch {} }
     // (said on success too, as before: a copy that worked was silent)
     if (v === cell.text) { tell(copied(v)); return; }
-    navigator.clipboard.writeText(v).then(() => tell(copied(v)), () => tell('copied the cell as shown — the clipboard did not take its whole value'));
+    const put = toClipboard(v), mine = copySeq, still = () => gen === loadGen && mine === copySeq; // (a slow clipboard said meanwhile)
+    put.then(() => { if (still()) tell(copied(v)); }, () => { if (still()) tell('copied the cell as shown — the clipboard did not take its whole value'); });
   }, () => {});
 }, onPick: (cell) => {
   const { item, at, want } = cellNode(cell), from = codeMoves();
@@ -170,7 +171,7 @@ const table = createTable($('tablepane'), { query, onNotArray: async (note) => {
 }, onCopyBlock: (rows) => {
   // (several cells: the text shown is on the clipboard already, as onCopy's; written over by their
   // values. A string a spreadsheet would run as a formula has a ' first, as in Export CSV, and that is said)
-  const gen = loadGen, seq = ++copySeq; let quoted = 0;
+  const gen = loadGen; let seq = ++copySeq, quoted = 0;
   const json = (p) => ask('nodeJson', { parts: p }).then((r) => (r && r.text != null ? r.text : null));
   const safe = (s) => (/^[=+\-@\t\r]/.test(s) && !/^-\d[\d.,]*(?:[eE][+-]?\d+)?$/.test(s) ? (quoted++, "'" + s) : s);
   const value = async (cell) => {
@@ -186,7 +187,7 @@ const table = createTable($('tablepane'), { query, onNotArray: async (note) => {
   const n = (k, w) => `${k.toLocaleString('en-US')} ${w}${k === 1 ? '' : 's'}`, size = `${n(rows.length, 'row')} × ${n(rows[0].length, 'column')}`;
   Promise.all(rows.map((r) => Promise.all(r.map(value)))).then(async (vals) => {
     if (gen !== loadGen || seq !== copySeq) return;
-    await navigator.clipboard.writeText(gridText(vals));
+    const put = toClipboard(gridText(vals)); seq = copySeq; await put; // (a slow clipboard said meanwhile; the copy counted there is this one)
     if (gen === loadGen && seq === copySeq) tell(`copied ${size}, for a spreadsheet${quoted ? ` — ${n(quoted, 'cell')} that would run as a formula ${quoted === 1 ? 'has' : 'have'} a ' put first` : ''} — Export CSV has the whole table`, 8000);
   }).catch(() => { if (gen === loadGen && seq === copySeq) tell(`copied ${size} as shown — long values are cut; Export CSV has them whole`, 8000); });
 } });
@@ -3535,6 +3536,10 @@ async function runDiff() {
     const li = document.createElement('li');
     li.className = 'diff-' + c.kind;
     let o = c.old, n = c.new;
+    // (alike but for a character that draws nothing where it is -- a joiner, a selector, a tag, a braille blank: "pay\u200dpal"
+    // → "paypal" read as no change -- that one shown by its escape, the letters round it as they are)
+    { const NONE = /[\u034f\u17b4\u17b5\u180b-\u180d\u180f\u200c\u200d\u2065\u206a-\u206f\u2800\ufe00-\ufe0f\ufff9-\ufffb]|[\u{e0000}-\u{e0fff}]/gu, bare = (v) => String(v).replace(NONE, ''), plain = (v) => String(v).replace(/\u2800/g, ' ').replace(NONE, '');
+      if (c.kind === 'changed' && o !== n && (bare(o) === bare(n) || plain(o) === plain(n))) { const show = (v) => String(v).replace(NONE, (m) => m.split('').map((u) => '\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join('')); o = show(o); n = show(n); } }
     const looks = (v) => String(v).normalize('NFC').replace(LOOK_SPACE, ' ');
     // (and alike as shown: a "<U+200B>" typed and a real U+200B both read <U+200B>)
     // (both cut: alike as far as the shorter goes -- an 8-character mark and the 1 character it marks are cut at different places)
