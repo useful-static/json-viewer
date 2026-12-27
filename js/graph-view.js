@@ -253,7 +253,9 @@ export function createGraph(container, opts = {}) {
     order = []; { const walk = (id) => { order.push(byParts.get(pk(byId.get(id).parts))); for (const c of children.get(id) || []) walk(c); }; for (const m of nodes) if (!links.some((l) => l.target === m.id)) walk(m.id); }
     for (const x of order) svg.append(x);
     if (focusedKey && byParts.has(focusedKey)) { for (const x of svg.querySelectorAll('[tabindex="0"]')) x.setAttribute('tabindex', '-1'); const f = byParts.get(focusedKey); f.setAttribute('tabindex', '0'); f.focus({ preventScroll: true }); }
-    select(model.sel || null); if (!selKey || !byParts.has(selKey)) reveal(svg.querySelector('g.graph-node'));
+    select(model.sel || null);
+    if (focusedKey && !byParts.has(focusedKey)) { const f = (selKey && byParts.get(selKey)) || svg.querySelector('g[tabindex="0"]'); if (f) f.focus({ preventScroll: true }); } // (the node in focus gone -- an Undo, another document: the selected one, or the first)
+    if (!selKey || !byParts.has(selKey)) reveal(svg.querySelector('g.graph-node'));
   }
   // (scrolled into view -- the root of 300 items was 1700 px below it)
   function reveal(g) {

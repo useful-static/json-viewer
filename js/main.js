@@ -937,7 +937,9 @@ function focusLoaded(text = null) {
   if (a && a !== document.body && !$('empty').contains(a) && !(fromPick && a.closest('header'))) return;
   // (the paste box typed into while another document loaded -- a ?src= link: left there; keys went to the tree)
   if (a && a.id === 'paste' && a.value.trim() && (text == null || a.value.trim() !== text.trim())) return;
-  for (const id of ['tree', 'code']) { const el = $(id); if (el && el.getClientRects().length && !el.closest('[hidden]')) { el.focus(); return; } }
+  // (a dialog open, its list emptied by the load with the focus in it: the dialog -- the page behind it is inert)
+  const d = [...document.querySelectorAll('body > .panel.dialog')].find((x) => !x.hidden); if (d) { d.tabIndex = -1; d.focus(); return; }
+  focusShownView();
 }
 function loadBusy(label, stoppable = false) {
   loadStoppable = stoppable;
@@ -1236,6 +1238,7 @@ function onCaret() {
 let lintSaid = -1;
 function renderLint() {
   const errs = state.errors, n = state.errorsTotal ?? errs.length;
+  const at = [...$('lintlist').children].indexOf(document.activeElement); // (the row in focus, by its place: drawn again, it fell to the page -- Ctrl+Z on a problem)
   // (editing: a change of the count said, quietly -- a comma typed that broke the document said nothing; the status is silent while typing)
   if (state.editMode && n !== lintSaid && lintSaid >= 0) announce(n ? `${n.toLocaleString('en-US')} problem${n === 1 ? '' : 's'}` : 'no problems', { key: 'lint', ms: 1200 });
   lintSaid = state.editMode ? n : -1;
@@ -1294,7 +1297,7 @@ function renderLint() {
   }));
   // (one Tab stop, arrows within: each of 200 problems was a stop between the
   // bar and the document)
-  [...$('lintlist').children].forEach((li, i) => { li.tabIndex = i ? -1 : 0; });
+  { const l = [...$('lintlist').children], k = Math.max(0, Math.min(at, l.length - 1)); l.forEach((li, i) => { li.tabIndex = i === k ? 0 : -1; }); if (at >= 0) { if (l.length) l[k].focus(); else focusShownView(); } }
   // (editing, none: a row saying so, the list a line high -- the first problem's row moved the text down 24 px, and back)
   if (!n && state.editMode && !$('lintlist').hidden) { const li = document.createElement('li'); li.className = 'lint-note'; li.textContent = 'no problems'; $('lintlist').append(li); }
   // (the count is every problem; the list, the first 200: said)
@@ -2331,7 +2334,7 @@ async function runSearch(q) {
 // (chosen from a menu -- Tools, More -- by keyboard: the focus into the view, not back on the menu's button, 10 Tabs away)
 const fromMenu = () => { const a = document.activeElement; return !!(a && a.closest && a.closest('.menu-panel, #morepanel')); };
 function toggleTable() {
-  const menu = fromMenu();
+  const menu = fromMenu(), inView = ['tree', 'tablepane', 'graphpane'].some((id) => $(id).contains(document.activeElement)); // (Back to a document shown as a table: the tree hidden with the focus in it -- it fell to the page)
   state.tableView = !state.tableView;
   if (state.tableView) state.graphView = false;
   $('tablepane').hidden = !state.tableView;
@@ -2339,6 +2342,7 @@ function toggleTable() {
   $('tree').hidden = state.tableView || state.graphView;
   if (state.tableView) tableTo(state.selectedParts || []); // (its row marked again)
   if (menu) setTimeout(() => $(state.tableView ? 'tablepane' : 'tree').focus(), 0); // (after the menu closes, its button focused)
+  else if (inView) focusShownView();
   syncPressed(); saveView();
 }
 let insightSeq = 0, insightTimer = 0;
@@ -2350,6 +2354,7 @@ function insightFollows() {
 }
 async function updateInsight(parts) {
   const body = $('insightbody'), my = ++insightSeq;
+  if (body.contains(document.activeElement)) { $('insightpanel').tabIndex = -1; $('insightpanel').focus(); } // (its schema box in focus, drawn again: the panel, not the page)
   body.replaceChildren(); body.classList.remove('insight-stale');
   if (!state.rootDesc) { body.append(fineText('no document open')); body.removeAttribute('aria-busy'); return; } // (a wait cut short by New: busy, said so, until the next update)
   body.append(fineText('reading…')); body.setAttribute('aria-busy', 'true'); // (a blank panel while it worked)
@@ -3103,7 +3108,7 @@ async function runJq(retried = null) {
     // (named as a result: it kept "ryd.yaml" -- Download then saved ryd.json, a
     // re-save over the source's name; Undo gives the name back)
     loadText(crlf ? out.replace(/\r?\n/g, '\r\n') : out, { name: jqBase() + '.jq.json', nameUrl: null }).then((ok) => { if (ok) { keptIn = new Kept(); setPre(before); preRepair.after = currentText(); tell('replaced' + (before.kind === 'yaml' ? ' (as JSON: jq writes JSON)' : '') + (vals.length > 1 ? ` (its ${vals.length.toLocaleString('en-US')} outputs as one array)` : '') + ` — ${UNDO} puts the document back`, 8000); } }); // (numbers as jq wrote them)
-    $('tree').focus(); // (the button goes with the results it replaced)
+    focusShownView(); // (the button goes with the results it replaced; the tree is hidden under Table and Graph)
   });
   // (the result out without replacing the document: a 20 MB result showed its
   // first 38,883 characters, and Replace was the only way to all of it)
@@ -3267,7 +3272,7 @@ async function runDiff() {
 }
 function toggleGraph() {
   // (the focus with it: from the tree into the graph, and back -- it fell to the page both ways)
-  const a = document.activeElement, fromTree = a && ($('tree').contains(a) || fromMenu()), inGraph = a && $('graphpane').contains(a);
+  const a = document.activeElement, fromTree = a && ($('tree').contains(a) || $('tablepane').contains(a) || fromMenu()), inGraph = a && $('graphpane').contains(a);
   state.graphView = !state.graphView;
   if (state.graphView) state.tableView = false;
   $('graphpane').hidden = !state.graphView;
@@ -3348,8 +3353,8 @@ async function refreshShelf() {
     load.addEventListener('click', async () => {
       // (the one shown, unedited: no second entry -- Back showed it again)
       // (as it opened -- not "saved": after a Download, a Save as or a Format it said so over another text)
-      if (history.state && history.state.shelf === it.id && state.rootDesc && shelfOrigSeq === origSeq && state.orig != null && !(code && code.isEditor && code.hasChanges()) && (currentText() === state.orig || sameButCR(currentText(), state.orig))) { tell('that document is open already'); $('shelfpanel').hidden = true; syncPressed(); $('tree').focus(); return; }
-      if (await openShelfEntry(it.id)) { $('shelfpanel').hidden = true; syncPressed(); $('tree').focus(); }
+      if (history.state && history.state.shelf === it.id && state.rootDesc && shelfOrigSeq === origSeq && state.orig != null && !(code && code.isEditor && code.hasChanges()) && (currentText() === state.orig || sameButCR(currentText(), state.orig))) { tell('that document is open already'); $('shelfpanel').hidden = true; syncPressed(); focusShownView(); return; }
+      if (await openShelfEntry(it.id)) { $('shelfpanel').hidden = true; syncPressed(); focusShownView(); }
     });
     const del = document.createElement('button'); del.dataset.id = it.id; del.textContent = '×'; del.className = 'x'; del.setAttribute('aria-label', 'Delete ' + (plainName(it.name) || 'document'));
     del.addEventListener('click', async () => { const sib = (el) => el && el.querySelector('button.shelf-open') && el.querySelector('button.shelf-open').dataset.id, nextId = sib(li.nextElementSibling) || '', prevId = sib(li.previousElementSibling) || ''; try { const rec = await shelfLoad(it.id).catch(() => null); await shelfDelete(it.id); const ok = rec && typeof rec.text === 'string'; let dropped = 0, big = false; if (ok) { shelfUndos.push(rec); let held = 0; for (const r of shelfUndos) held += r.text.length; while (shelfUndos.length > 1 && (shelfUndos.length > 20 || held > UNDO_CHARS)) { big = big || shelfUndos.length <= 20; held -= shelfUndos.splice(Math.max(0, shelfUndos.findIndex((r, i) => !r.stuck && i < shelfUndos.length - 1)), 1)[0].text.length; dropped++; } } tell(`deleted ${plainName(it.name) || 'document'} from the shelf${ok ? ' — Undo at the top of the list' : ''}${dropped ? ` (the oldest ${dropped === 1 ? 'delete' : dropped + ' deletes'} can no longer be undone: ${big ? 'too much to hold' : 'the last 20 are kept'})` : ''}`); /* (an Undo dropped was not said: a large document lost with no word) */ } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); const box = $('shelflist'); box.dataset.next = nextId; box.dataset.prev = prevId; /* (set after the list is redrawn: any other redraw clears them) */ if (box.querySelector('button')) { box.tabIndex = -1; box.focus(); } else $('shelfname').focus(); }); // (none left: the name field, not an empty list; the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
@@ -3882,7 +3887,11 @@ function closePanel(id) {
 }
 // (the view shown, focusable: the tree hidden under the table, its focus()
 // did nothing -- and the focus fell to <body>)
+// (the graph's pane takes the focus too: with nothing to scroll it took none; the start page's is its Open button, as New's)
+$('graphpane').tabIndex = -1;
 function focusShownView() {
+  if (!$('empty').hidden) { $('emptyopen').focus(); return; }
+  if (state.graphView && graph.focus()) return;
   for (const id of ['tree', 'tablepane', 'graphpane', 'code', 'sharebtn']) {
     const el = $(id); if (!el || el.getClientRects().length === 0) continue;
     el.focus(); if (document.activeElement === el || el.contains(document.activeElement)) return;
@@ -3978,7 +3987,7 @@ function updateNote(live) {
   const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Reload';
   b.addEventListener('click', () => location.reload());
   const x = document.createElement('button'); x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label', 'Dismiss');
-  x.addEventListener('click', () => { versionDismissed = live; p.remove(); });
+  x.addEventListener('click', () => { versionDismissed = live; const had = p.contains(document.activeElement); p.remove(); if (had) focusShownView(); }); // (the button in focus goes with it)
   p.append(b, x);
   document.body.append(p);
 }
