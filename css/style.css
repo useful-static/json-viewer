@@ -169,11 +169,12 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; position: relative
 .statusbar { display: flex; gap: 16px; align-items: center; padding: 4px 12px; border-top: 1px solid var(--line); background: var(--toolbar); font-size: 12px; color: var(--muted); }
 button.selpath { background: none; border: 0; padding: 0; text-align: left; cursor: copy; font-size: inherit; min-height: 24px; } /* (19 px tall) */
 button.selpath:hover { text-decoration: underline; }
+.copyvalue { display: none; } /* (touch: shown below -- Ctrl+C alone copied the selected value) */
 .selpath { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1000 auto; }
 .status { margin-left: auto; white-space: nowrap; flex: 0 1 auto; /* (the path gives way first, not the size and problems; then this: a long name being opened made the page 971 px wide) */ min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* (narrow: path and status each a line of their own -- side by side the path
    had 99 px, then the status was cut, "6 problems" unseen) */
-@media (max-width: 600px) { .statusbar { flex-wrap: wrap; row-gap: 2px; } .selpath { flex: 1 1 100%; } .status { margin-left: 0; flex: 1 1 100%; white-space: normal; overflow-wrap: anywhere; } } /* (its words wrapped: a long name being opened made the page 636 px wide) */
+@media (max-width: 600px) { .statusbar { flex-wrap: wrap; row-gap: 2px; } .selpath { flex: 1 1 0; } .status { margin-left: 0; flex: 1 1 100%; white-space: normal; overflow-wrap: anywhere; } } /* (its words wrapped: a long name being opened made the page 636 px wide) */
 
 .lint { border-bottom: 1px solid var(--line); background: var(--pane); max-height: min(160px, 25vh); overflow: auto; } /* (at 400% zoom 160 px of 208 left the code 0 high) */
 .lint.editing { height: clamp(min(44px, 19vh), 15vh, 76px); max-height: none; } /* (min(44px, 19vh): at 400% zoom one problem's row whole, no scrollbar; one height with or without problems -- two moved the code 8 px each time) */ /* (15vh: at 400% zoom 25vh left the code two lines; 44px: one problem's row whole) */ /* (editing: one height, three rows -- each problem's row moved the text as it was typed) */
@@ -286,6 +287,7 @@ main > .empty:not([hidden]) ~ #doch, #doch:has(~ .empty:not([hidden])) { display
   /* (a toggle 12 px wide was under the row's own tap; 24 px -- WCAG 2.5.8) */
   .tree-toggle { flex-basis: 28px; align-self: stretch; display: flex; align-items: center; justify-content: center; }
   button.selpath { min-height: 24px; }
+  .copyvalue { display: inline-block; flex: 0 0 auto; padding: 0 10px; min-height: 28px; font-size: inherit; }
   /* (a 44 px row, table-view.js ROW_H: its text centred -- it sat at the top, 20 px empty below) */
   .table-td { line-height: 40px; }
 }

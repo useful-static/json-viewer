@@ -2069,8 +2069,12 @@ function wellFormed(text, type, json = /^application\/(json|x-ndjson|geo\+json)$
 // goes -- a reload to take an update dropped them without a word
 // (a document typed by hand -- in the paste box -- has no copy anywhere: it
 // asks from the start; one pasted is on the clipboard still, a file's in it)
+// (a schema or a second document typed by hand in its box, still there as typed, too: a reload dropped it unasked)
+const typedIn = new Map(); // (the box's id -> its text as last typed; filled from a file or emptied since, it is another)
+const noteTyped = (e) => { const b = e.target; if ((e.inputType && !/^insertFrom(?:Paste|Drop)/.test(e.inputType)) || typedIn.has(b.id)) typedIn.set(b.id, b.value); };
 function unsaved() {
   if (pasteTyped && $('paste').value.trim() && $('paste').getClientRects().length) return true;
+  for (const [id, t] of typedIn) if (t.trim() && $(id).value === t) return true;
   // (another entry's edits, kept for Back only: in memory, nowhere else)
   for (const [id, e] of entryDocs) if (e.dirty && id !== shownEntry) return true;
   return docUnsaved();
@@ -2796,6 +2800,8 @@ function linesForRepair(t) {
 }
 async function doRepair() {
   if (!haveDoc()) return;
+  // (pressed again: stopped, as Esc does -- a phone has no Esc. Not by a double press)
+  if (repairStop) { if (performance.now() - repairFrom > 600) repairStop(); else tell(REPAIRING); return; }
   const gen = loadGen;
   await flushEdits(); // the worker repairs its copy: give it the last keystrokes
   if (state.kind === 'yaml') { tell('Repair is for JSON documents' + (state.errorsTotal ? ' — YAML problems are listed in Problems' : '')); return; }
@@ -2805,7 +2811,7 @@ async function doRepair() {
   const orig0 = currentText();
   const sent0 = editsSent, done0 = doneTyped, inEditor = code.isEditor;
   let res, rep;
-  if (repairStop) { tell('a repair is running — Esc stops it'); return; }
+  if (repairStop) return; // (two presses at once: the first's runs)
   const sentOrig = state.jsonlAs == null;
   try { rep = await repairText(sentOrig ? orig0 : linesForRepair(orig0), gen); } catch (err) {
     // (the repairer slows with size squared: "worker timeout" said nothing of why)
@@ -2859,7 +2865,8 @@ async function doRepair() {
 // a later repair. Esc in the capture phase -- CodeMirror took it to clear a
 // selection -- after an open menu, Help, the editor's find bar and an IME
 // have had theirs)
-let repairStop = null, repairW = null, repairId = 0;
+let repairStop = null, repairW = null, repairId = 0, repairFrom = 0;
+const REPAIRING = 'repairing… (Esc, or Repair again, stops it)';
 function repairEsc(e) {
   if (e.key !== 'Escape' || !repairStop || e.isComposing) return;
   // (a menu's Escape first: ours are groups -- open while a .menu-panel shows -- and the site switcher's only with the focus in it, as escMenu reads it)
@@ -2875,19 +2882,19 @@ function repairText(text, gen) {
     const end = (err, v, keep) => {
       if (done) return; done = true; clearTimeout(timer); unwait(); clearInterval(watch); repairStop = null;
       if (w && !keep) { w.terminate(); if (repairW === w) repairW = null; }
-      hideTell('repairing… (Esc stops it)');
+      hideTell(REPAIRING);
       if (err) reject(new Error(err === 'timeout' && !w ? 'the repairer did not load — check the connection and try again' : err)); else resolve(v);
     };
     const timer = setTimeout(() => end('timeout'), 120000);
     const watch = setInterval(() => { if (gen !== loadGen) end('stopped'); }, 250);
-    repairStop = () => end('stopped');
+    repairStop = () => end('stopped'); repairFrom = performance.now();
     const noStart = () => end(navigator.onLine === false ? 'the repairer is not available offline — it was not kept from an earlier visit' : 'the repairer could not start');
     const run = () => {
     w.onmessage = (e) => { if (e.data.id !== id) return; if (e.data.error) end(e.data.error, null, true); else end(null, e.data, true); };
     w.onerror = (e) => { e.preventDefault(); noStart(); };
     w.postMessage({ id, text });
     };
-    tell('repairing… (Esc stops it)', 120000);
+    tell(REPAIRING, 120000);
     if (w) run(); else unwait = lateWorker(new URL('./repair-worker.js', import.meta.url), 20000, (err, got) => { if (err) { if (err.message === 'no answer') end('timeout'); else noStart(); return; } w = repairW = got; run(); });
   });
 }
@@ -3515,6 +3522,7 @@ for (const id of ['undo', 'redo']) $(id).addEventListener('mousedown', (e) => e.
 $('edit').addEventListener('click', onEditClick);
 $('redo').addEventListener('click', doRedo);
 $('repair').addEventListener('click', doRepair);
+$('copyvalue').addEventListener('click', () => { if (!copyNode()) tell('nothing is selected — tap a value first'); });
 $('transform').addEventListener('click', toggleTransform);
 $('transformclose').addEventListener('click', () => closePanel('transformpanel'));
 $('jpathgo').addEventListener('click', runJsonPath);
@@ -3542,6 +3550,7 @@ function schemaStale() {
   const words = 'the schema changed since — validate it again', li = fineLi(words); li.classList.add('stale', 'schemastale'); vb.prepend(li); announce(words);
 }
 $('validatetext').addEventListener('input', schemaStale);
+for (const id of ['validatetext', 'difftext']) $(id).addEventListener('input', noteTyped);
 $('schemafilein').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) schemaFromFile(f); });
 $('difffile').addEventListener('click', () => $('difffilein').click());
 $('difffilein').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) { setDiffOther({ file: f }, `${plainName(f.name)} · ${fmtBytes(f.size)}`, true); runDiff(); } });
