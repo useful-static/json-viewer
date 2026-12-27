@@ -987,7 +987,8 @@ function applyParsed(res, text, opts = {}) {
     else if (box.children.length) { searchSeq++; box.replaceChildren(); box.dataset.q = ''; } }
   // (the Transform list is the last document's: a load drops it -- its
   // matches selected nodes of this one; a jq result replaced this one)
-  if (!opts.fromEdit) { $('transformresults').replaceChildren(); $('diffresults').replaceChildren(...(diffBusy && diffBusy === diffSeq ? [fineLi('the diff was dropped: a document was opened while it ran — Diff again')] : [])); diffBusy = 0; } // (another document's diff: not shown over this one)
+  // (a Format, a Repair or its Undo of a large one is a load too: said, the lists went without a word)
+  if (!opts.fromEdit) { const same = opts.undoable || opts.inPlace, gone = (id, words) => (same && $(id).children.length ? [fineLi(words)] : []); $('transformresults').replaceChildren(...gone('transformresults', 'the document changed since — run it again')); $('diffresults').replaceChildren(...(diffBusy && diffBusy === diffSeq ? [fineLi('the diff was dropped: a document was opened while it ran — Diff again')] : gone('diffresults', 'the document changed since — compare it again'))); diffBusy = 0; } // (another document's diff: not shown over this one)
   // (an edit: the list is the text before it, said -- shown as current, a
   // match clicked selected what was gone)
   else if (!opts.sameText) {

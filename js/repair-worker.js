@@ -341,13 +341,21 @@ export function plainPunct(text) {
 // Python's '''…''' and """…""", a text over lines: written as a JSON text. The repairer reads the first two quotes as an
 // empty text: {'x': '''a,⏎b'''} became {"x": "", "a,⏎b": ""}, the text a key, unsaid. Only where a key or a value begins,
 // and one ends after it; quoted texts and comments passed over. null: none such
+let doubledAt = -1; // (where the last text looked through had quotes doubled as CSV does, not Python's: said, should nothing else be)
 export function tripleTexts(text) {
+  doubledAt = -1;
   if (!text.includes("'''") && !text.includes('"""')) return null;
-  const len = text.length, none = {}; let out = '', last = 0, n = 0, prev = '';
+  const len = text.length, none = {}; let out = '', last = 0, n = 0, prev = '', joinFrom = 0;
   for (let i = 0; i < len; i++) {
     const c = text[i];
     if (/\s/.test(c)) continue;
     const starts = !prev || '[{(,:，：、［｛'.includes(prev);
+    // ('''a''' + '''b''', 'a' +⏎'''b''': one text -- each was a key of its own, {"x": "", "a": "", "b": ""}, unsaid. With a name or a number among them: as it was)
+    if (starts && i >= joinFrom && /^[rRuU]?["']/.test(text.slice(i, i + 2))) {
+      const t = joinedTexts(text, i);
+      if (t.out) { out += text.slice(last, i) + t.out; last = t.at; i = t.at - 1; n++; prev = '"'; continue; }
+      joinFrom = t.at;
+    }
     // (r'''…''': its backslashes are its text; u'''…''' as without the u. Of b'''…''' and f'''…''' the value is not known here: left)
     if (starts && 'rRuU'.includes(c) && /^(?:'''|""")/.test(text.slice(i + 1, i + 4)) && !none[text[i + 1]]) {
       const q = text.slice(i + 1, i + 4); let j = i + 4; while (j < len && !text.startsWith(q, j)) j += text[j] === '\\' ? 2 : 1;
@@ -362,7 +370,7 @@ export function tripleTexts(text) {
         else {
           const s = text.slice(i + 3, j);
           // (after it a mark or a comment; not what stands between two texts of a stray quote each: {x: ''', y: '''})
-          if (/^\s*(?:[,:\]})，、：；｝］]|#|\/[/*]|$)/.test(text.slice(j + 3, j + 203)) && !/^\s*[,:\]}][^]*[,:[{]\s*$/.test(s) && !twoTexts(s, c)) { out += text.slice(last, i) + pyText(s); last = j + 3; i = j + 2; n++; prev = '"'; continue; }
+          if (/^\s*(?:[,:\]})，、：；｝］]|#|\/[/*]|$)/.test(text.slice(j + 3, j + 203)) && !/^\s*[,:\]}][^]*[,:[{]\s*$/.test(s) && !(twoTexts(s, c) && (doubledAt = doubledAt < 0 ? i : doubledAt, true))) { out += text.slice(last, i) + pyText(s); last = j + 3; i = j + 2; n++; prev = '"'; continue; }
         }
       }
       let j = i + 1; while (j < len && text[j] !== c && (c === '"' || text[j] !== '\n')) j += text[j] === '\\' ? 2 : 1;
@@ -374,6 +382,25 @@ export function tripleTexts(text) {
     prev = c;
   }
   return n ? { text: out + text.slice(last), said: `${n === 1 ? 'a text' : `${n.toLocaleString('en-US')} texts`} in three quotes (''' or """) read as Python’s` } : null;
+}
+// (Python's texts joined with +, one of three quotes among them, a value's or a key's end after: { out, at: its end }; else
+// { at }: none looked for before it -- a long chain read to its end once)
+const PLUS = /^(?:\s|\\\r?\n|#[^\n]*\n)*\+(?:\s|\\\r?\n|#[^\n]*\n)*/;
+function joinedTexts(text, i) {
+  let out = '', j = i, parts = 0, three = false;
+  for (;;) {
+    const m = /^([rRuU]?)('''|"""|'|")/.exec(text.slice(j, j + 4)), none = { at: parts > 1 ? j : 0 }; if (!m) return none;
+    const q = m[2], from = j + m[0].length; let k = from;
+    while (k < text.length && !text.startsWith(q, k) && (q.length > 1 || text[k] !== '\n')) k += text[k] === '\\' ? 2 : 1;
+    if (!text.startsWith(q, k)) return q.length > 1 ? { at: text.length } : none;
+    const plus = PLUS.exec(text.slice(k + q.length, k + q.length + 400)); if (!plus && !parts) return none;
+    const s = text.slice(from, k); if (q.length > 1 && twoTexts(s, q[0])) return none;
+    out += (/r/i.test(m[1]) ? JSON.stringify(s.replace(/\r\n?/g, '\n')) : pyText(s)).slice(1, -1);
+    parts++; three = three || q.length > 1; j = k + q.length;
+    if (!plus) break;
+    j += plus[0].length;
+  }
+  return three && /^\s*(?:[,:\]})，、：；｝］]|#|\/[/*]|$)/.test(text.slice(j, j + 200)) ? { out: `"${out}"`, at: j } : { at: j };
 }
 // (two texts, their quotes doubled as CSV and SQL do: {"a": """Hi"" he said", "n": 1, "b": "she said ""yo"""} became the one
 // member a. The first quote alone ends a text, the last one begins another)
@@ -413,7 +440,7 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
       // (every reader's result, beside the text it was given: where a text may hold several values, said -- repair-check.js)
       if (x.read) t = x.read; // (its punctuation put right first: plainPunct)
       // (only a word beside it: a fault of the check's own is not the repair's)
-      if (!r.error) { let say = ''; try { say = checkSaid(checkRepair(t, r.text), r.text, !lines); } catch { /* unsaid */ } if (say) x.did = [...x.did, say]; }
+      if (!r.error) { let say = ''; try { say = checkSaid(checkRepair(t, r.text), r.text, !lines); } catch { /* unsaid */ } if (!say && doubledAt >= 0) say = `check${lines ? '' : ` line ${t.slice(0, doubledAt).split(/\r\n|\r|\n/).length}`}: quotes doubled in a text (""…"") may have split it`; if (say) x.did = [...x.did, say]; }
       if (!r.error && x.wide) x.did = [x.wide, ...x.did];
       return r.error ? r : { ...r,...(x.cut ? { cutOff: true } : null), ...(x.did.length ? { did: x.did } : null) };
     };

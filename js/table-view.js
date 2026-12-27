@@ -170,13 +170,13 @@ export function createTable(container, opts = {}) {
     // (Ctrl+A: the table's cells, as a drag over all of them selects -- the browser's took the page, and Ctrl+C then the
     // whole document's JSON, unsaid)
     if (modKey(e) && !e.shiftKey && keyLetter(e) === 'a') {
-      e.preventDefault(); grab = null; span = { r0: 0, r1: total - 1, c0: 0, c1: shownCols - 1, gen: generation };
+      e.preventDefault(); grab = null; from = null; span = { r0: 0, r1: total - 1, c0: 0, c1: shownCols - 1, gen: generation };
       const s = getSelection(); if (s) s.removeAllRanges(); markSpan(); return;
     }
     const page = Math.max(1, Math.floor(body.clientHeight / ROW_H) - 1), ctrl = e.ctrlKey || e.metaKey;
     let { r, c } = cur;
     if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault(); dropSpan(); // (its node picked: Ctrl+C after it is that cell's, not a block's marked before)
+      e.preventDefault(); dropSpan(); from = null; // (its node picked: Ctrl+C after it is that cell's, not a block's marked before)
       if (opts.onPick && parts) opts.onPick({ parts, row: r, col: c < shownCols ? columns[c] : null, index: c, text: cellText(r, c), rowsMode });
       return;
     }
@@ -186,7 +186,7 @@ export function createTable(container, opts = {}) {
     else if (e.key === 'Home') { if (ctrl) r = 0; c = 0; } else if (e.key === 'End') { if (ctrl) r = total - 1; c = shownCols - 1; }
     else return;
     e.preventDefault();
-    dropSpan();
+    dropSpan(); from = null; // (Down then Up, or Up on the first row: the cursor where it was, and a Shift+click still took from the drag let go of)
     // (the cursor moved: a Select All over the grid let go -- Ctrl+C then copied the page, not the cell)
     { const s = getSelection(); if (s && !s.isCollapsed && s.containsNode && s.containsNode(container, true) && !container.contains(s.anchorNode)) s.removeAllRanges(); }
     cur = { r: Math.max(0, Math.min(total - 1, r)), c: Math.max(0, Math.min(shownCols - 1, c)) };
