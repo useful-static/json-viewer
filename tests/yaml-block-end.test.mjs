@@ -51,5 +51,6 @@ test('YAML Format: a comment on its own line after an empty value stays there, n
 test('YAML Format: no comment before a "---" is lost, and a blank line after one stays', () => {
   for (const t of ['kind: A\nspec:\n# replicas: 1\n# paused: true\n---\nkind: B\n', 'kind: A\nspec:\n\n# r\n# p\n---\nkind: B\n', 'a:\n  b:\n  # one\n\nc: {}\n', 'with:\n  # deep\n# next\nc: 1\n'])
     assert.equal(formatYaml(Y, t), t);
+  for (const t of ['kind: A\nname: x\n...\n# Source: b.yaml\n---\nkind: B\n', 'a:\n# mine\n...\n# next\n---\nb: 1\n', 'a: 1\n...\n# c\n%YAML 1.2\n---\nb: 1\n']) { const f = formatYaml(Y, t); assert.equal(f.match(/# /g).length, t.match(/# /g).length, f); assert.equal(formatYaml(Y, f), f); }
   for (const t of ['- a\n-\n# r\n---\nb: 1\n', 'a: &x\n# r\n# q\n---\nb: 1\n', '? k\n# r\n# q\n---\nb: 1\n', 'x-base: &base\n  # restart: always\n']) { const f = formatYaml(Y, t); assert.equal(f.match(/# /g).length, t.match(/# /g).length, f); assert.equal(formatYaml(Y, f), f); }
 });

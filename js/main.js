@@ -1232,13 +1232,15 @@ function unwrapPasted(text) {
   const head = text.slice(0, 64), tail = text.slice(-64);
   let m;
   // (words around one code fence, as a chat's answer is copied -- "Here is the config:" made it YAML of 6 problems with
-  // valid JSON inside, and Repair refused it. No JSON, YAML or CSV has a line that starts with ```; two blocks: left as they are.
+  // valid JSON inside, and Repair refused it. Not one in a table's quoted cell -- an export of issues was cut to it --, nor
+  // of another language; two blocks: left as they are.
   // The closing fence may be missing, the end not copied)
   if (text.length < 4 << 20 && !/^\s*[[{]/.test(head)) {
     const f = [...text.matchAll(/^```.*$/gm)], o = f.length && f.length < 3 ? /^```([\w+-]*)\s*$/.exec(f[0][0]) : null;
-    if (o && (!f[1] || /^```\s*$/.test(f[1][0]))) {
+    const q = o ? text.slice(0, f[0].index).replace(/""/g, '') : '', inCell = (q.split('"').length & 1) === 0 && /^$|[\n,;\t|]/.test(q.charAt(q.lastIndexOf('"') - 1)); // (a quote open there, at a cell's start)
+    if (o && !inCell && (!f[1] || /^```\s*$/.test(f[1][0]))) {
       const from = f[0].index + f[0][0].length, inner = text.slice(from, f[1] ? f[1].index : text.length).replace(/^\r?\n/, ''), words = text.slice(0, f[0].index) + (f[1] ? text.slice(f[1].index + f[1][0].length) : '');
-      if (words.trim() && inner.trim() && (/^(?:json[5cl]?|ndjson|ya?ml)$/i.test(o[1]) || /^\s*[[{]/.test(inner))) return { text: inner, what: 'the words and the ``` code fence around it' };
+      if (words.trim() && inner.trim() && (/^(?:json[5cl]?|ndjson|ya?ml)$/i.test(o[1]) || (!o[1] && /^\s*(?:\{|\[\s*(?:[[{"\]]|-?\d[\d.]*\s*[,\]]))/.test(inner)))) return { text: inner, what: 'the words and the ``` code fence around it' };
     }
   }
   // (one fence: a fence line inside is two blocks, text between them)
@@ -2283,7 +2285,7 @@ function commaLeft(errors) {
 // (a line kept as its text deleted whole: the comma after it, at the start of the next line, stayed over beside the one
 // before it -- "a," over ",b": the next line a problem, and Download saved the array)
 function spareCommas(t) {
-  if (!/\n,/.test(t)) return t;
+  if (!/(?:^|\n),/.test(t)) return t; // (at the text's start: the first line deleted -- a log's, cut off by its rotation)
   const ls = t.split('\n'); let prev = '';
   for (let i = 0; i < ls.length; i++) {
     if (!ls[i].trim()) continue;
@@ -3151,13 +3153,24 @@ const queryGuess = () => (state.kind === 'yaml' ? QUERY_GUESS_YAML : QUERY_GUESS
 // (a JSON Lines document whose only problems are its lines kept as their text: no guess, each is that string -- one line
 // cut off in 50,000 refused every query, and Repair could not always mend it)
 function keptLinesOnly() {
-  return state.jsonlAs != null && state.kind !== 'yaml' && (state.errorsTotal ?? 0) <= state.errors.length && state.errors.every((e) => e.severity !== 'error' || /^unterminated string: a raw newline/.test(String(e.message)));
+  return state.jsonlAs != null && state.kind !== 'yaml' && (state.errorsTotal ?? 0) <= state.errors.length && state.errors.every((e) => e.severity !== 'error' || /^unterminated string: a raw newline/.test(String(e.message))) && errorLinesKept();
+}
+// (each on a line that is such a string from its start: a quote deleted at the end of a good line's last text was one too)
+function errorLinesKept() {
+  const t = currentText();
+  return state.errors.every((e) => { if (e.severity !== 'error') return true; const a = e.offset > 0 ? t.lastIndexOf('\n', e.offset - 1) + 1 : 0; let b = t.indexOf('\n', a); if (b < 0) b = t.length; const l = t.slice(a, b).replace(/\r$/, '').replace(a ? /^,/ : /^\s*\[/, ''); return isOpenLine(l) && decodes(l); });
 }
 // the same text with those strings closed, for jq
 const closedLines = (t) => t.split('\n').map((l, i) => {
   const cr = l.endsWith('\r') ? '\r' : '', head = i === 0 ? (/^\s*\[/.exec(l) || [''])[0] : /^,?/.exec(l)[0], b = l.slice(head.length, l.length - cr.length);
   return isOpenLine(b) && decodes(b) ? `${head}${b}"${cr}` : l;
 }).join('\n');
+// (a JSONPath of names, numbers and [*] alone, as jq writes it, with what is piped after it; another: null -- "$..a" has no such form)
+function jqOfPath(q) {
+  const m = /^\$((?:\.[A-Za-z_]\w*(?![\w(-])|\.?\[(?:\d+|\*|"(?:[^"\\]|\\.)*"|'[^'\\]*')\])+)(\s*(?:\|[^]*)?)$/.exec(q); if (!m) return null;
+  const p = m[1].replace(/\[\*\]|\['([^'\\]*)'\]|\["(?:[^"\\]|\\.)*"\]/g, (s, a) => (s === '[*]' ? '[]' : a !== undefined ? `[${JSON.stringify(a)}]` : s));
+  return (p[0] === '.' ? '' : '.') + p + m[2];
+}
 const JQ_MS = 120000; // (a run's longest)
 const JQ_SHOWN = 1 << 18; const JQ_LINES = 5000;
 let ranOn = null; // (the text jq ran on)
@@ -3230,16 +3243,16 @@ async function runJq(retried = null) {
   }
   else if (r.crashed) end();
   if (!r.stopped && (state.len > 8 << 20 || aborted || (r.out && r.out.length > 8 << 20))) end();
+  if (w && state.len > 1 << 20) w.big = true;
   if (keptLines) box.append(fineLi(`${keptLines.toLocaleString('en-US')} line${keptLines === 1 ? ' is' : 's are'} not whole JSON: a string here, its text — map(objects) leaves ${keptLines === 1 ? 'it' : 'them'} out`));
-  else if (w && state.len > 1 << 20) w.big = true;
   if (r.stopped) { if (!jqStop && lg0 === loadGen) { box.append(fineLi('jq: stopped')); announce('jq: stopped'); } return; }
   // (a JSONPath run since took the list: the later ask's -- the jq result,
   // or its error, dropped, not put under it)
   if (box.getAttribute('role') !== 'group') return;
   if (r.error != null) {
-    // (the outputs before a runtime error, as jq prints them -- no Replace:
     // (the path as the status bar copies it, a JSONPath: "unexpected FIELD, expecting '$'" said nothing of why)
-    if (/^syntax error/.test(r.error) && /^\s*\$(?:\.[A-Za-z_]|\[)/.test(typed)) box.append(fineLi(`a path that starts with $ is a JSONPath (the box above); in jq: ${cutText(typed.trim().replace(/^\$(?=\.)/, '').replace(/^\$/, '.').replace(/\[\*\]/g, '[]'), 200)}`));
+    if (/^syntax error/.test(r.error) && /^\s*\$(?:\.[A-Za-z_]|\[)/.test(typed)) { const q = jqOfPath(typed.trim()); box.append(fineLi(`a path that starts with $ is a JSONPath, for the box above${q ? `; in jq: ${cutText(q, 200)}` : ''}`)); }
+    // (the outputs before a runtime error, as jq prints them -- no Replace:
     // the run did not finish)
     if (r.out != null) { const pre = jqPre(), n = jqFill(pre, r.out, raw); box.append(pre.parentNode); if (n < r.out.length) box.append(fineLi(`the first ${n.toLocaleString('en-US')} of ${r.out.length.toLocaleString('en-US')} characters before the error shown`)); } // (escaped and cut as a full result is: 100,000 lines were laid out)
     jqStderr(box, r); // (the run's debug output up to its error too)
@@ -3645,7 +3658,7 @@ async function doShelfSave() {
     const { id, replaced } = await shelfSaveReplacing(name, text, kind, { bom, same: (a, b) => plainName(a) === plainName(b) });
     // (a pasted document has no name but this one: Download still wrote document.json, and a reload, which opens the
     // shelf's entry, shop.json. One with a name of its own keeps it)
-    if (!state.name && doc === keptIn && currentText() === kept && !docName()) { state.name = name; document.title = `json.place — ${docTitle()}`; }
+    if ((!state.name ? !docName() : keptIn.named === state.name) && doc === keptIn && currentText() === kept) { keptIn.named = name; state.name = name; document.title = `json.place — ${docTitle()}`; }
     // (one opened from a link and edited: the link's address goes -- a reload opened the link again, the document
     // without the edits just saved, unsaid and unasked. Unedited, the address stays: it is the document's still)
     if (currentText() === kept) putState(false, { ...history.state, shelf: id }, (location.hash || location.search) && state.orig != null && (origSeq !== cameSeq || (kept !== state.orig && !sameButCR(kept, state.orig))) ? location.pathname : undefined); // (the entry is on the shelf now: a reload reopens it -- it said "kept only until the page was reloaded")
@@ -3683,12 +3696,12 @@ document.addEventListener('mousedown', (e) => { const dlg = [...document.querySe
 $('open').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', (e) => { picked = true; openFile(e.target.files[0]); e.target.value = ''; });
 $('new').addEventListener('click', () => {
-  const had = docOpen(), entry = shownEntry;
+  const had = docOpen(), entry = shownEntry, edited = had && docUnsaved();
   newDoc(true);
   if ($('empty').hidden) return;
   $('emptyopen').focus(); // (focus on the start page, not the body -- its Open button: in the paste box, a Ctrl+V went into the box, not opened)
   // (said, and shown: pressed by mistake, the edits looked gone -- they are one Back away)
-  if (had && entryDocs.has(entry)) tell('new document — Back brings back the one before, with its edits', 8000); else announce('new document — open, paste or drop one');
+  if (had && entryDocs.has(entry)) tell(`new document — Back brings back the one before${edited ? ', with its edits' : ''}`, 8000); else announce('new document — open, paste or drop one');
 });
 $('format').addEventListener('click', () => { if (loading || haveDoc()) doFormat(false); }); // (loading: doFormat says to wait) // (no document: said, as Download says it -- it did nothing)
 function doMinify() {
@@ -4060,7 +4073,7 @@ window.addEventListener('paste', (e) => {
       if (g !== loadGen) return;
       const own = $('tell').hidden || tellCount === n ? '' : $('tell').textContent, back = entryDocs.has(entry) ? 'Back brings back the one before' : '';
       if (!own) tell('opened the pasted text as a new document' + (back ? ` — ${back}` : ', in place of the one before') + (code.isEditor ? ' (to paste into the text, click in it first)' : ''), 8000);
-      else if (back && (own === roNote() || own === yamlSlowText())) tell(`${own}; the pasted text is a new document: ${back}`, 10000, `the pasted text is a new document: ${back}`);
+      else if (back && (own.startsWith('opened what was inside') || own === roNote() || own === yamlSlowText())) tell(`${own}; the pasted text is a new document: ${back}`, 10000, `the pasted text is a new document: ${back}`);
     }, 30); }, () => {});
     return;
   }

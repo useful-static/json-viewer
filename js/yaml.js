@@ -1385,7 +1385,8 @@ function notesAfterEmpty(Y, d, text) {
 // over "---" -- and Format deleted them. Given to that value, else to the document's end)
 function notesBeforeNext(Y, d, next, text) {
   if (!d.range || !next.range || next.range[0] <= d.range[2]) return;
-  const lost = text.slice(d.range[2], next.range[0]); if (!/^[ \t]*#/m.test(lost)) return;
+  if (/(?:^|\n)\.\.\.[^\n]*\n?$/.test(text.slice(Math.max(0, d.range[2] - 400), d.range[2]))) return; // (ended by "...": what is after it is read, the next one's)
+  const lost = text.slice(d.range[2], next.range[0]).split(/^\.\.\.(?=\s|$)/m)[0]; if (!/^[ \t]*#/m.test(lost)) return;
   const words = lost.split('\n').map((l) => /^[ \t]*#(.*?)\r?$/.exec(l)).filter(Boolean).map((m) => m[1] || ' ').join('\n');
   let n = d.contents;
   while (n && n.items && n.items.length && !n.flow) { const it = n.items[n.items.length - 1]; n = Y.isPair(it) ? it.value : it; }
@@ -1448,7 +1449,7 @@ function formatYamlOnce(Y, text, indent, before, maxLen, folded = true, openEnd 
   if ((before.text !== after.text || said(before) !== said(after)) && folded && docs.some((d) => { let f = false; Y.visit(d, { Scalar: (_, n) => { if (n.value instanceof RawFolded) { f = true; return Y.visit.BREAK; } } }); return f; })) return formatYamlOnce(Y, text, indent, before, maxLen, false, openEnd);
   if (open && (before.text !== after.text || said(before) !== said(after))) return formatYamlOnce(Y, text, indent, before, maxLen, true, false);
   if (before.text !== after.text || said(before) !== said(after)) throw new Error('YAML: formatting would change this document (a construct the YAML library writes back wrong) — left as written');
-  if (countNotes(Y, out) < countNotes(Y, text)) throw new Error('YAML: formatting would drop a comment of this document (one the YAML library does not read) — left as written');
+  if (countNotes(Y, out) !== countNotes(Y, text)) throw new Error('YAML: formatting would drop or repeat a comment of this document (one the YAML library does not read right) — left as written');
   return { text: out, converted: after };
 }
 
