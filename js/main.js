@@ -85,7 +85,7 @@ worker.onerror = (e) => { workerDead = true; rejectAll(new Error(WORKER_DEAD)); 
 // open nothing until reloaded by hand. Nothing opened nor typed here: loaded anew; else said, as any failed worker)
 let cameBack = false;
 const WORKER_STUCK = 'this page was left while it was starting, and has not started since — if this stays, reload the page and open the document again';
-function freshPage(silent = false) { if (cameBack && (workerDead || silent) && modules && !loadGen && !loading && !docOpen() && !unsaved()) location.reload(); }
+function freshPage(silent = false) { if (cameBack && (workerDead || silent) && modules && !loadGen && !loading && !docOpen() && !unsaved() && !$('emptyurl').value.trim()) location.reload(); } // (an address typed in its box: a reload emptied it)
 addEventListener('pageshow', (e) => {
   if (!e.persisted) return;
   cameBack = true; freshPage();

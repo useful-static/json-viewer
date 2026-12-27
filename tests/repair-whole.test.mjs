@@ -13,6 +13,7 @@ test('a chain of texts is one text, as the repairer joins it', () => {
     ['["he said "yes" twice\nor so"]', '["he said \\"yes\\" twice\nor so"]'],
     ['["a, "b" + "c"]', null], // (read a second time by the repairer)
     ['["a " + "', null],
+    ['{5/*/”y"w', null], // (a number in a key's place: the repairer reads it on to the quote)
   ]) {
     assert.equal(wholeTexts(t), w, t);
     if (w !== null) assert.equal(jsonrepair(w), jsonrepair(t), t);

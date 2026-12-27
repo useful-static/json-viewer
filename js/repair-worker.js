@@ -426,7 +426,8 @@ const pyText = (s) => '"' + s.replace(/\\(?:\r\n|x[\da-fA-F]{2}|u[\da-fA-F]{4}|[
 const RW = /[ \n\t\r\u00a0\u2000-\u200a\u202f\u205f\u3000]/, RD = /[,:[\]/{}()\n+]/, RQ = /["\u201c\u201d'\u2018\u2019`\u00b4]/;
 const R_VALUE = /^(?:-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[tT]rue|[fF]alse|null|None)[ \t\r]*$/, R_STOP = /["\\\u201c\u201d'\u2018\u2019`\u00b4]/g;
 export function wholeTexts(text) {
-  const len = text.length; let out = '', last = 0, tok = -1; // (tok: where a bare word began)
+  const len = text.length; let out = '', last = 0, tok = -1, val = false; // (tok: where a bare word began; val: a value's place, after a ":" or a "[". A number
+  // or a word elsewhere may be a key: the repairer reads one on to the next quote, over a comment too, and takes that quote with it)
   const skip = (j) => { while (j < len && RW.test(text[j])) j++; return j; };
   // (what is before a place is a mark: the repairer reads such a text again, another way)
   const marked = (j) => { while (j > 0 && ' \n\t\r'.includes(text[j])) j--; return RD.test(text[j]); };
@@ -435,13 +436,13 @@ export function wholeTexts(text) {
     if (RW.test(c)) continue;
     if (c === '\\') break;
     if (c === '/') {
-      if ((tok >= 0 && !R_VALUE.test(text.slice(tok, i))) || (text[i + 1] !== '/' && text[i + 1] !== '*')) break;
+      if ((tok >= 0 && !(val && R_VALUE.test(text.slice(tok, i)))) || (text[i + 1] !== '/' && text[i + 1] !== '*')) break;
       const e = text[i + 1] === '/' ? text.indexOf('\n', i) : text.indexOf('*/', i + 1); if (e < 0) break; // (it reads /*/ as a whole one)
-      i = text[i + 1] === '/' ? e : e + 1; tok = -1; continue;
+      i = text[i + 1] === '/' ? e : e + 1; if (tok >= 0) val = false; tok = -1; continue;
     }
-    if (!RQ.test(c)) { if (RD.test(c)) tok = -1; else if (tok < 0) tok = i; continue; }
-    if (tok >= 0 && !(RW.test(text[i - 1]) && R_VALUE.test(text.slice(tok, i)))) break;
-    tok = -1;
+    if (!RQ.test(c)) { if (RD.test(c)) { tok = -1; val = c === ':' || c === '['; } else if (tok < 0) tok = i; continue; }
+    if (tok >= 0 && !(val && RW.test(text[i - 1]) && R_VALUE.test(text.slice(tok, i)))) break;
+    tok = -1; val = false;
     let t = '', n = 0, j = i; // (n: what is put right in it)
     for (let more = true; more;) { // (one text of a chain)
       const q = text[j], ends = q === '"' || q === "'" ? q : '"\u201c\u201d'.includes(q) ? '"\u201c\u201d' : "'\u2018\u2019`\u00b4";

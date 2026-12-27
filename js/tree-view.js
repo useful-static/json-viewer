@@ -84,11 +84,12 @@ export function createTree(container, opts = {}) {
   let down = null;
   container.addEventListener('pointerdown', (e) => {
     const el = e.button === 0 && e.pointerType !== 'touch' && e.target instanceof Element ? e.target.closest('.tree-row') : null;
-    down = el && el.jpPath != null ? { el, path: el.jpPath, docs, toggle: !!e.target.closest('.tree-toggle'), x: e.clientX, y: e.clientY } : null;
+    down = el && el.jpPath != null ? { el, path: el.jpPath, docs, toggle: !!e.target.closest('.tree-toggle'), x: e.clientX, y: e.clientY, top: container.scrollTop } : null;
   });
   addEventListener('pointerup', (e) => {
     const d = down; down = null;
     if (!d || d.docs !== docs || (e.target instanceof Node && d.el.contains(e.target)) || Math.abs(e.clientX - d.x) > 4 || Math.abs(e.clientY - d.y) > 4) return;
+    if (container.scrollTop !== d.top) return; // (scrolled meanwhile, by the wheel: let go over another row -- an arrow out of sight folded its node)
     const el = [...layer.children].find((r) => r.jpPath === d.path);
     if (el) (d.toggle ? el.querySelector('.tree-toggle') : el).click();
   }, true);
