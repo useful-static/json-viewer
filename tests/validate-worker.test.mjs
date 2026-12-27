@@ -45,7 +45,11 @@ test('unevaluatedProperties: what every branch evaluated counts, an if that hold
 });
 test('nullable is no keyword; members named as an object\'s own compare as any', async () => {
   const r = await runValidate('{"properties":{"name":{"type":"string","nullable":true}}}', { name: null });
-  assert.equal(r.valid, false); assert.deepEqual(r.unknown, ['nullable']);
+  assert.equal(r.valid, false); assert.equal(r.nullable, true); assert.deepEqual(r.unknown, []);
+  const far = await runValidate('{"$ref":"#/components/a","components":{"a":{"type":"string","nullable":true}}}', null);
+  assert.equal(far.nullable, true); assert.deepEqual(far.unknown, ['components']);
+  const order = await runValidate('{"enum":["x"],"anyOf":[{"type":"number"},{"type":"null"}]}', 'q');
+  assert.match(order.errors[0].message, /^must be one of/);
   const v = async (s, d) => (await runValidate(s, d)).valid;
   assert.equal(await v('{"uniqueItems":true}', [{ constructor: { a: 1 } }, { constructor: { a: 1 } }]), false);
   assert.equal(await v('{"uniqueItems":true}', [{ toString: 1 }, { toString: 2 }]), true);

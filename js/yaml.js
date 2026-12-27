@@ -18,7 +18,7 @@ const NOT_PRINTABLE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u0084\u008
 import { loadLib } from './lib-load.js';
 import { csvShape, startsAsJson, namesOf } from './csv-import.js';
 import { YAML_NEST, afterComments } from './limits.js';
-import { fastYaml, decimalJson, numberKey, differs11, msg11 } from './yaml-fast.js';
+import { fastYaml, foldLines, decimalJson, numberKey, differs11, msg11 } from './yaml-fast.js';
 
 let lib = null;
 // the YAML parser (vendor/yaml.mjs, staged by fetch-deps.sh), loaded on first use
@@ -282,6 +282,53 @@ function nestBound(text) {
   }
   return max;
 }
+// Block scalars the library reads wrong, their values made right in its nodes:
+// - one ended by the text's end, not by a line break ("token: |" over
+//   "  abc123" and nothing after): it gave the last line a line break the text
+//   does not have. YAML 1.2.2 (b-chomped-last) and libyaml give none;
+// - one with an indentation digit: its lines of spaces past that indent are
+//   text, and the last ones were lost.
+// -> whether the first was found. ends: false, it is only found (Format writes
+// the value the library has, then takes the line break off again)
+const BLOCK_DIGIT = /[|>](?:[-+]?[1-9]|[1-9][-+])[ \t]*(?:[ \t]#[^\n]*)?\r?$/m;
+function mendBlocks(Y, docs, text, ends = true) {
+  if (BLOCK_DIGIT.test(text)) for (const d of docs) Y.visit(d, { Scalar: (_, n) => { if (n.type === 'BLOCK_LITERAL' || n.type === 'BLOCK_FOLDED') mendDigit(n, text); } });
+  if (!docs.length || text.endsWith('\n')) return false;
+  let n = docs[docs.length - 1].contents;
+  while (n && n.items && n.items.length) { const it = n.items[n.items.length - 1]; n = Y.isPair(it) ? (it.value && it.value.range && it.value.range[1] > it.value.range[0] ? it.value : it.key) : it; }
+  if (!n || (n.type !== 'BLOCK_LITERAL' && n.type !== 'BLOCK_FOLDED') || !n.srcToken || !n.range || n.range[1] !== text.length) return false;
+  const src = n.srcToken.source, head = blockHead(n.srcToken);
+  if (n.mended) { if (ends || head.includes('-') || !n.value || n.value.endsWith('\n')) return false; n.value += '\n'; return true; }
+  if (!src || head.includes('-') || !n.value.endsWith('\n')) return false;
+  // (its last line text, or -- "|+" -- the only one, of spaces: no line break in it)
+  const last = src.slice(src.lastIndexOf('\n') + 1);
+  if (/^ *$/.test(last) && src.includes('\n') && last.length <= /^(?: *\r?\n)*( *)/.exec(src)[1].length) return false;
+  if (ends) n.value = n.value.slice(0, -1);
+  return true;
+}
+const blockHead = (t) => (t.props || []).filter((p) => p.type === 'block-scalar-header').map((p) => p.source).join('');
+function mendDigit(n, text) {
+  const t = n.srcToken, head = t ? blockHead(t) : '', digit = /[1-9]/.exec(head);
+  if (!digit || !(t.indent >= 0) || !n.range) return; // (a whole document's own: the library's)
+  const ind = t.indent + +digit[0], from = n.range[1] - t.source.length;
+  // (the lines of spaces after it, to the last one that is text)
+  let end = n.range[1];
+  if (!head.includes('+') && (end === from || text.charCodeAt(end - 1) === 10)) for (let p = end; p < text.length;) {
+    let x = p; while (text.charCodeAt(x) === 32) x++;
+    const e = text.startsWith('\r\n', x) ? x + 1 : x;
+    if (e < text.length && text.charCodeAt(e) !== 10) break;
+    if (x - p > ind) end = Math.min(e + 1, text.length);
+    p = e + 1;
+  }
+  const lines = text.slice(from, end).split('\n').map((l) => { if (l.endsWith('\r')) l = l.slice(0, -1); let x = 0; while (x < ind && l.charCodeAt(x) === 32) x++; return l.slice(x); });
+  // (breaks: the line breaks from the last line of text on)
+  let k = lines.length; while (k && lines[k - 1] === '') k--;
+  const breaks = lines.length - (k || 1), body = lines.slice(0, k);
+  const v = !k ? '' : head[0] === '>' ? foldLines(body) : body.join('\n');
+  n.value = v + '\n'.repeat(head.includes('-') ? 0 : head.includes('+') ? breaks : k ? Math.min(1, breaks) : 0);
+  n.range = [n.range[0], end, Math.max(end, n.range[2])];
+  n.mended = true;
+}
 const lfForCR = (t) => (/\r(?!\n)/.test(t) ? t.replace(/\r(?!\n)/g, '\n') : t);
 function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan = DEFAULT_MIN_SPAN, fast = true, keepSegs = false, adopt = true, inner = false } = {}) {
   // (a lone CR ends a line in YAML, as the editor reads it; the library took it for text -- "a: 1" CR was "1\r", said valid.
@@ -303,6 +350,7 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     docs = quiet(() => [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: sameKey, keepSourceTokens: true, customTags: [FLOAT_TAG], prettyErrors: false })]);
     dups = docs.map(() => []);
   } else if (dups.includes(null)) dups = docs.map((d) => duplicateKeys(Y, d, true));
+  mendBlocks(Y, docs, text);
   // (a problem's line and column: counted in the text -- the library's
   // LineCounter, counting the line breaks its lexer passes, misses one in
   // some recoveries from a parse error)
@@ -1289,6 +1337,45 @@ function rootNote(Y, d) {
   const i = c.items[0], first = Y.isPair(i) ? i.key : i; if (!Y.isNode(first)) return;
   first.commentBefore = c.commentBefore + (first.commentBefore ? '\n' + first.commentBefore : ''); c.commentBefore = undefined;
 }
+// (a comment on its own line after an empty value -- "data:" over "# for the backup" over "backup:" -- is the value's to the
+// library, which wrote it beside "data:": the note was on the wrong key. One no deeper than the key is given to what comes
+// next, or to the end of the list or map it is in line with; a deeper one -- a child commented out -- stays under its key)
+function notesAfterEmpty(Y, d, text) {
+  const col = (p) => p - (text.lastIndexOf('\n', p - 1) + 1), todo = [];
+  const colOf = (c) => { const i = c.items[0], k = Y.isMap(c) ? i && i.key : null; return k && k.range ? col(k.range[0]) : c.srcToken ? col(c.srcToken.offset) : -1; };
+  Y.visit(d, { Scalar: (key, n, path) => {
+    if (key === 'key' || n.comment == null || n.value !== null || n.source || !n.range || path.some((p) => p.flow)) return;
+    const up = path.filter((p) => Y.isCollection(p) || Y.isPair(p)); if (up.length) todo.push([n, up]);
+  } });
+  for (const [n, up] of todo) {
+    const own = text.slice(n.range[1], n.range[2]).trimEnd(), end = n.range[1] + own.length, lines = own.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l)); if (lines.length < 2 && !up[up.length - 1].items) continue;
+    let ci = up.length - 1, item = n; if (Y.isPair(up[ci])) item = up[ci--];
+    let c = up[ci]; if (!c || !Y.isCollection(c)) continue;
+    const k = colOf(c), at = lines.findIndex((l, i) => i && /^ *#/.test(l) && l.indexOf('#') <= k); // (the first one no deeper than the key)
+    const words = (ls) => ls.map((l) => { const m = /^[ \t]*#(.*)$/.exec(l); return m ? m[1] || ' ' : ''; }).join('\n');
+    // (an empty "-": the library joins the comments above it to its own)
+    let above = '';
+    if (item === n && c.srcToken && c.srcToken.items) { const it = c.srcToken.items[c.items.indexOf(n)], st = it && it.start || [], dash = st.findIndex((x) => x.type === 'seq-item-ind'); above = words(st.slice(0, Math.max(0, dash)).map((x) => x.source).join('').split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l))).replace(/^\n+|\n+$/g, ''); if (above && !n.comment.startsWith(above)) continue; }
+    if (above) n.commentBefore = above;
+    if (at < 0) { if (above) n.comment = words(lines).replace(/^\n+|\n+$/g, '') || undefined; if (item !== n && n.commentBefore == null && !/#/.test(lines[0]) && lines.filter((l) => /#/.test(l)).length === 1) { n.commentBefore = n.comment; n.comment = undefined; } continue; }
+    const c0 = lines[at].indexOf('#'), blank = at > 1 && !lines[at - 1].trim(), gap = /^[ \t]*\r?\n[ \t]*(?:\r?\n|$)/.test(text.slice(end, end + 400));
+    // (what comes next: in this list or map, or in one around it the comment is in line with)
+    let next = null;
+    for (;;) {
+      const i = c.items.indexOf(item); if (i < 0) break;
+      if (i + 1 < c.items.length) { next = c.items[i + 1]; break; }
+      let pi = ci - 1, it = c; if (pi >= 0 && Y.isPair(up[pi])) it = up[pi--];
+      if (pi < 0 || c0 > colOf(up[pi])) break;
+      ci = pi; c = up[pi]; item = it;
+    }
+    if (next && Y.isPair(next)) next = next.key;
+    if (next && !Y.isNode(next)) continue;
+    const kept = words(lines.slice(0, at)).replace(/^\n+|\n+$/g, ''), moved = words(lines.slice(at));
+    n.comment = kept || undefined; if (!kept) n.spaceBefore = undefined;
+    if (next) { next.commentBefore = moved + (gap ? '\n' : '') + (next.commentBefore ? '\n' + next.commentBefore : ''); next.spaceBefore = blank || undefined; }
+    else c.comment = (blank ? '\n' : '') + moved + (c.comment ? '\n' + (gap ? '\n' : '') + c.comment : '');
+  }
+}
 export function formatYaml(Y, text, indent = 2) { return formatYamlConverted(Y, text, indent).text; }
 // (a comment beside a bare "-", an anchor or a tag, or on the line under one: the library writes it at a place where it reads
 // it as another node's, and a second Format moved it again. Written until it stays: once more, mostly, and only where one is left so)
@@ -1301,15 +1388,20 @@ export function formatYamlConverted(Y, text, indent = 2, before = null, maxLen =
 // (and the formatted text's conversion, made by its check: the worker holds
 // it as the new document's -- not converted again. before: the text's own,
 // when the caller holds it)
-function formatYamlOnce(Y, text, indent, before, maxLen, folded = true) {
+// (openEnd: a last block scalar with no line break at its end is written so
+// again, its "|" kept -- a line break put there would be one in its value;
+// where that does not read back the same, "|-" and a line break)
+function formatYamlOnce(Y, text, indent, before, maxLen, folded = true, openEnd = true) {
   text = lfForCR(text); // (as it is read)
   const docs = quiet(() => [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: false, keepSourceTokens: true, customTags: [RAW_NUMBER, RAW_FOLDED], prettyErrors: false })]);
   // (comments alone: no document to write -- an empty text came back, "formatted")
   if (!docs.length) return { text, converted: before ?? yamlDocument(Y, text, maxLen) };
   // (the library's own first error named: one the page's reading does not list -- 700 levels of maps -- left "fix the problems" over "no problems")
   { const bad = docs.find((d) => d.errors.length || duplicateKeys(Y, d)?.length !== 0); if (bad) { const m = bad.errors.length ? String(bad.errors[0].message).split('\n')[0] : ''; if (/call stack/i.test(m)) throw new Error('the YAML nests too deeply for the YAML writer to format it — Export JSON still works'); throw new Error('YAML: fix the problems before formatting' + (m ? ` — the YAML writer reads: ${m.length > 160 ? m.slice(0, 159) + '…' : m}` : '')); } }
+  const open = mendBlocks(Y, docs, text, !openEnd) && openEnd;
   for (const d of docs) {
     rootNote(Y, d);
+    notesAfterEmpty(Y, d, text);
     Y.visit(d, { Scalar: (key, n, path) => {
       // (a plain scalar's own text; one with a tag, the tag's to write)
       // (a 1.1 timestamp too: the library wrote it again as UTC -- 2001-12-14t21:59:43.10-05:00 as 2001-12-15T02:59:43.100Z)
@@ -1328,12 +1420,14 @@ function formatYamlOnce(Y, text, indent, before, maxLen, folded = true) {
     if (out && s.startsWith('%') && !/(^|\n)\.\.\.\n$/.test(out)) out += '...\n';
     out += s;
   }
+  if (open && out.endsWith('\n')) out = out.slice(0, -1);
   // (the library's writing, checked: a key !!null "" it wrote "!!null :", the
   // map under it lost on the next read. A Format that changes a value is none)
   before ??= yamlDocument(Y, text, maxLen);
   const after = yamlDocument(Y, out, maxLen);
   const said = (r) => r.errors.map((e) => e.message).sort().join('\n');
-  if ((before.text !== after.text || said(before) !== said(after)) && folded && docs.some((d) => { let f = false; Y.visit(d, { Scalar: (_, n) => { if (n.value instanceof RawFolded) { f = true; return Y.visit.BREAK; } } }); return f; })) return formatYamlOnce(Y, text, indent, before, maxLen, false);
+  if ((before.text !== after.text || said(before) !== said(after)) && folded && docs.some((d) => { let f = false; Y.visit(d, { Scalar: (_, n) => { if (n.value instanceof RawFolded) { f = true; return Y.visit.BREAK; } } }); return f; })) return formatYamlOnce(Y, text, indent, before, maxLen, false, openEnd);
+  if (open && (before.text !== after.text || said(before) !== said(after))) return formatYamlOnce(Y, text, indent, before, maxLen, true, false);
   if (before.text !== after.text || said(before) !== said(after)) throw new Error('YAML: formatting would change this document (a construct the YAML library writes back wrong) — left as written');
   return { text: out, converted: after };
 }

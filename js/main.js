@@ -2379,7 +2379,7 @@ async function doShare() {
   tell(`${copied ? 'link copied' : 'the clipboard is blocked — the link is selected: copy it'} (${url.length.toLocaleString('en-US')} characters)${conv}`, conv ? 10000 : undefined);
   $('shareurl').focus(); $('shareurl').setSelectionRange(0, url.length, 'backward'); $('shareurl').scrollLeft = 0; // (selected, its start in sight: the host -- it opened at the payload's tail)
 }
-function newDoc() {
+function newDoc(asked = false) {
   hideOldTell();
   hideTell(FETCHING); // (a fetch New cancelled: its toast stayed over the start page)
   { const tl = $('tell'); if (!tl.hidden && ENC_NOTE.test(tl.textContent)) tl.hidden = true; } // (nor the closed document's encoding note)
@@ -2395,7 +2395,8 @@ function newDoc() {
   loadGen++; newGen++; transformSeq++; dropEdits(); if (jqStop) jqStop(); dropBigJq(); state.name = null; setPre(null); ranOn = null; state.orig = null; keptIn = new Kept(); state.jsonlAs = null; // (a 20 MB text was held past New)
   searchSeq++; dropQueued(); clearTimeout(searchTimer); $('searchresults').replaceChildren(); $('searchresults').dataset.q = ''; $('searchinput').value = ''; $('search').hidden = true; // (the last document's matches -- its values -- were shown over New's empty page)
   $('schematext').value = ''; $('schematext').placeholder = SCHEMA_PH; $('validateerrors').replaceChildren(); $('transformresults').replaceChildren(); $('diffresults').replaceChildren(); diffBusy = 0; // (dropped with the panel: not said on a later load)
-  setDiffOther(null); $('difftext').value = ''; $('jpathinput').value = ''; $('jqinput').value = ''; // (the queries too: a select(.secret=="…") stayed past New) // (the second document too: the next one was diffed against it, a pasted secret kept)
+  setDiffOther(null); if (asked || !$('difftext').value.trim() || typedIn.get('difftext') !== $('difftext').value) $('difftext').value = ''; // (typed by hand, it stays when a link that opened nothing or a Back cleared the page: nobody was asked)
+  $('jpathinput').value = ''; $('jqinput').value = ''; // (the queries too: a select(.secret=="…") stayed past New) // (the second document too: the next one was diffed against it, a pasted secret kept)
   if (state.editMode) { if (code.destroy) code.destroy(); $('code').replaceChildren(); code = makeReadOnly(); state.editMode = false; $('edit').setAttribute('aria-pressed', 'false'); setEditLabel(); }
   syncEditButtons();
   setKind('json');
@@ -2821,6 +2822,7 @@ async function validateRun() {
     if (r.capped) box.append(fineLi('past 100,000 errors, the others are counted, not kept — all of them would not fit in memory'));
     if (r.inexact) box.append(fineLi('a number here is past what a double holds — more digits (1.0000000000000001 is read as 1) or past its range (1e400 is read as Infinity): type, maximum, minimum, multipleOf, const, enum and uniqueItems on it are checked on the double, and may be wrong'));
     if (r.formats) box.append(fineLi('"format" is not checked — draft 2020-12 makes it an annotation'));
+    if (r.nullable) box.append(fineLi('"nullable" is OpenAPI 3.0\'s word, not one of draft 2020-12: it is not read, and null fails there — to allow it, write "type": ["string", "null"], or "anyOf": [{"$ref": "…"}, {"type": "null"}]'));
     if (r.unknown && r.unknown.length) box.append(fineLi(`not keywords of draft 2020-12, so not checked: ${r.unknown.map((k) => JSON.stringify(k)).join(', ')}${r.unknownMore ? ` and ${r.unknownMore.toLocaleString('en-US')} more` : ''} — a misspelling?`));
     if (r.proto) box.append(fineLi('a schema property named "__proto__" is not checked by this validator'));
     if (r.dyn) box.append(fineLi('"$dynamicRef" is read by this validator only in part: a verdict that rests on it may be wrong'));
@@ -3633,7 +3635,7 @@ function fmtBytes(n) { return n < 1024 ? n.toLocaleString('en-US') + ' B' : n < 
 document.addEventListener('mousedown', (e) => { const dlg = [...document.querySelectorAll('body > .dialog')].find((d) => !d.hidden); if (dlg && !dlg.contains(e.target) && !(e.target.closest && e.target.closest('.dialog'))) e.preventDefault(); }, true);
 $('open').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', (e) => { picked = true; openFile(e.target.files[0]); e.target.value = ''; });
-$('new').addEventListener('click', () => { newDoc(); if (!$('empty').hidden) { $('emptyopen').focus(); announce('new document — open, paste or drop one'); } }); // (said: focus on Open alone did not say the document was gone) // (focus on the start page, not the body -- its Open button: in the paste box, a Ctrl+V went into the box, not opened)
+$('new').addEventListener('click', () => { newDoc(true); if (!$('empty').hidden) { $('emptyopen').focus(); announce('new document — open, paste or drop one'); } }); // (said: focus on Open alone did not say the document was gone) // (focus on the start page, not the body -- its Open button: in the paste box, a Ctrl+V went into the box, not opened)
 $('format').addEventListener('click', () => { if (loading || haveDoc()) doFormat(false); }); // (loading: doFormat says to wait) // (no document: said, as Download says it -- it did nothing)
 function doMinify() {
   if (state.kind === 'yaml' && !loading) tell('Minify is for JSON documents — export this one as JSON first'); // (a YAML document: nothing happened, unsaid)

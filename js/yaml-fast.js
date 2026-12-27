@@ -502,6 +502,24 @@ function flowValue(p, padN, k) {
   return q;
 }
 
+// a folded scalar's lines, their indent off, the last one no empty one -> its
+// text without the last line break: a line break between two lines at the
+// indent folds to a space, or is dropped before empty lines; around a
+// more-indented line, kept
+export function foldLines(lines) {
+  const deep = (l) => l.charCodeAt(0) === 32 || l.charCodeAt(0) === 9;
+  let i = 0;
+  while (lines[i] === '') i++;
+  let v = '\n'.repeat(i) + lines[i], prevMore = deep(lines[i]);
+  for (i++; i < lines.length; i++) {
+    let e = 0;
+    while (lines[i] === '') { e++; i++; }
+    const more = deep(lines[i]);
+    v += (prevMore || more ? '\n'.repeat(e + 1) : e ? '\n'.repeat(e) : ' ') + lines[i];
+    prevMore = more;
+  }
+  return v;
+}
 // a block scalar ("|" or ">", a chomping "-" or "+", no indentation digit)
 // at p, its content deeper than col, written; NEXT after it
 function blockScalar(p, col, k) {
@@ -544,24 +562,8 @@ function blockScalar(p, col, k) {
   lines.length = last;
   if (chomp === 1 && (!nl || (after < N && T.charCodeAt(nextContentFrom(after)) === 35))) bail();
   let v;
-  if (!folded) v = lines.join('\n');
-  else {
-    // (a line break between two lines at the indent folds to a space, or is
-    // dropped before empty lines; around a more-indented line, kept)
-    let i = 0;
-    while (lines[i] === '') i++;
-    v = '\n'.repeat(i) + lines[i];
-    let prevMore = lines[i].charCodeAt(0) === 32;
-    for (i++; i < lines.length; ) {
-      let e = 0;
-      while (lines[i] === '') { e++; i++; }
-      const more = lines[i].charCodeAt(0) === 32;
-      v += (prevMore || more ? '\n'.repeat(e + 1) : e ? '\n'.repeat(e) : ' ') + lines[i];
-      prevMore = more;
-      i++;
-    }
-  }
-  if (chomp === 0) v += '\n';
+  v = folded ? foldLines(lines) : lines.join('\n');
+  if (chomp === 0) { if (nl) v += '\n'; } // (ended by the text's end: no line break it does not have, as YAML 1.2.2 and libyaml read it)
   else if (chomp === 1) v += '\n'.repeat(trailing + 1);
   at(p, chomp === 1 ? after : lastEnd, k);
   put(JSON.stringify(v));

@@ -270,13 +270,13 @@ export async function runValidate(schemaText, doc, ready) {
     ajv.addKeyword({ keyword: 'multipleOf', type: 'number', schemaType: 'number',
       error: { message: ({ schemaCode }) => str`must be multiple of ${schemaCode}`, params: ({ schemaCode }) => _`{multipleOf: ${schemaCode}}` },
       code(cxt) { const f = cxt.gen.scopeValue('func', { ref: multipleOfExact }); cxt.fail(_`!${f}(${cxt.data}, ${cxt.schemaCode})`); } });
-    // (const, enum and uniqueItems by jsonEqual)
+    // (const, enum and uniqueItems by jsonEqual; at their old places: last, their errors came after an anyOf's, or past the 200 shown)
     for (const k of ['const', 'enum', 'uniqueItems']) ajv.removeKeyword(k);
-    ajv.addKeyword({ keyword: 'const', error: { message: 'must be equal to constant', params: ({ schemaCode }) => _`{allowedValue: ${schemaCode}}` },
+    ajv.addKeyword({ keyword: 'const', before: 'not', error: { message: 'must be equal to constant', params: ({ schemaCode }) => _`{allowedValue: ${schemaCode}}` },
       code(cxt) { const f = cxt.gen.scopeValue('func', { ref: jsonEqual }); cxt.fail(_`!${f}(${cxt.data}, ${cxt.schemaCode})`); } });
-    ajv.addKeyword({ keyword: 'enum', schemaType: 'array', error: { message: 'must be equal to one of the allowed values', params: ({ schemaCode }) => _`{allowedValues: ${schemaCode}}` },
+    ajv.addKeyword({ keyword: 'enum', before: 'not', schemaType: 'array', error: { message: 'must be equal to one of the allowed values', params: ({ schemaCode }) => _`{allowedValues: ${schemaCode}}` },
       code(cxt) { if (!cxt.schema.length) throw new Error('enum must have non-empty array'); const f = cxt.gen.scopeValue('func', { ref: inEnum }); cxt.fail(_`!${f}(${cxt.data}, ${cxt.schemaCode})`); } });
-    ajv.addKeyword({ keyword: 'uniqueItems', type: 'array', schemaType: 'boolean',
+    ajv.addKeyword({ keyword: 'uniqueItems', before: 'maxContains', type: 'array', schemaType: 'boolean',
       error: { message: ({ params: { r } }) => str`must NOT have duplicate items (items ## ${_`${r}[0]`} and ${_`${r}[1]`} are identical)`, params: ({ params: { r } }) => _`{i: ${r}[1], j: ${r}[0]}` },
       code(cxt) { if (!cxt.schema) return; const f = cxt.gen.scopeValue('func', { ref: sameItems }), r = cxt.gen.const('same', _`${f}(${cxt.data})`); cxt.setParams({ r }); cxt.fail(_`${r} !== null`); } });
     // (draft 2019-09's and draft-07's words, which 2020-12 has not: not read,
@@ -314,7 +314,7 @@ export async function runValidate(schemaText, doc, ready) {
     if (inner) { const d = inner.$schema, name = /draft-0?(\d+)/.exec(d) ? `draft-${/draft-0?(\d+)/.exec(d)[1].padStart(2, '0')}` : 'draft 2019-09'; throw new Error(`the subschema "$id": ${JSON.stringify(inner.$id)} is ${name}: the validator here reads JSON Schema draft 2020-12 only, and would read it as 2020-12 — change its "$schema"`); } }
   // ("$async": the validator answers with a promise -- read as no verdict, "valid" {} -- not one this page checks)
   if (schema && typeof schema === 'object' && schema.$async === true) throw new Error('the schema is "$async": its checks run as promises, which this page does not wait on — remove "$async" to check it here');
-  let validateFn;
+  let validateFn, nullable = false;
   // (a schema whose $refs fan out -- 30 levels of allOf [$ref next, $ref next], 1.3 KB -- checks a place 2^30 times, and
   // every failing path keeps its error: the tab ran out of memory and died with the document. The first error only
   // bounded allOf, not anyOf's branches (2^24: out of memory still): refused, said -- no real schema reaches it)
@@ -356,6 +356,7 @@ export async function runValidate(schemaText, doc, ready) {
     if (typeof s.$anchor !== 'string' && !subschemas(s, true, (o) => idRef(o, s) || Object.hasOwn(o, 'nullable') || (uneval && branches(o)))) return s;
     const c = structuredClone(s);
     subschemas(c, true, (o, res) => {
+      if (o.nullable === true) nullable = true;
       delete o.nullable;
       if (uneval && branches(o)) o[EVAL] = true;
       if (typeof o.$ref !== 'string') return false;
@@ -415,7 +416,7 @@ export async function runValidate(schemaText, doc, ready) {
   // (past HARD_ERRORS: no verdict -- the count held branches' errors that a match would drop)
   const unchecked = !!capped;
   const raw = unchecked ? [] : validateFn.errors || [], all = raw.filter((x) => x !== HOLE && x !== HIDDEN), holes = raw.filter((x) => x === HOLE).length;
-  const unknown = unknownKeywords(schema);
+  const unknown = unknownKeywords(schema).filter((k) => !nullable || k !== 'nullable'); // (said on its own, one behind a "$ref" into "components" too)
   // (what this validator reads wrong, said beside its verdict -- by the schema's keywords, not its text: a description reading "contains" flagged it)
   const dyn = subschemas(schema, false, (o) => typeof o.$dynamicRef === 'string');
   const unevC = subschemas(schema, false, (o) => Object.hasOwn(o, 'unevaluatedItems') && subschemas(o, false, (x) => Object.hasOwn(x, 'contains')));
@@ -425,7 +426,7 @@ export async function runValidate(schemaText, doc, ready) {
   // keyword comparing numbers is the same on doubles -- the document's text
   // not scanned for them, 95 MB of 17-digit numbers 2.5 s)
   const numeric = comparesNumbers(schema);
-  return { numeric, inexactSchema, capped: holes > 0, unchecked, dyn, unevC, valid: unchecked ? false : valid, errors: shownErrors(all, doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length + holes, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
+  return { numeric, nullable, inexactSchema, capped: holes > 0, unchecked, dyn, unevC, valid: unchecked ? false : valid, errors: shownErrors(all, doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length + holes, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
 }
 
 // (a local $ref chain that comes back to where it began, nothing between: "#/$defs/a → #/$defs/a")
@@ -564,8 +565,14 @@ const inEnum = (v, list) => list.some((x) => jsonEqual(v, x));
 // (the last item equal to one before it, and that one: [j, i], or null)
 const canon = (v) => (Array.isArray(v) ? '[' + v.map(canon).join(',') + ']' : isObj(v) ? '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}' : typeof v === 'number' ? String(v) : JSON.stringify(v));
 export function sameItems(list) {
-  const at = new Map(); let r = null;
-  for (let i = 0; i < list.length; i++) { const k = canon(list[i]), j = at.get(k); if (j !== undefined) r = [j, i]; at.set(k, i); }
+  // (numbers and texts as they are, lists and objects as their canonical text; a Map holds 2^24 at most: another past 16 million)
+  const plain = [new Map()], made = [new Map()]; let r = null;
+  for (let i = 0; i < list.length; i++) {
+    const v = list[i], maps = isObj(v) ? made : plain, k = isObj(v) ? canon(v) : v;
+    let m = null, j; for (const x of maps) { j = x.get(k); if (j !== undefined) { m = x; break; } }
+    if (m) r = [j, i]; else { m = maps[maps.length - 1]; if (m.size >= 16000000) maps.push(m = new Map()); }
+    m.set(k, i);
+  }
   return r;
 }
 function decOf(x) { const m = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(String(x)); if (!m) return null; const f = m[3] || ''; return { n: BigInt(m[1] + m[2] + f), e: (+m[4] || 0) - f.length }; }

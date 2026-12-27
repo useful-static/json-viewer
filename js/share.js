@@ -270,7 +270,7 @@ const PAGE_TOKEN = /(?:^|[_.-]|next|prev(?:ious)?|last|first|cur(?:rent)?)page[_
 // (as a word of the key's own: after a _ . -, or a capital after a small letter -- ANDROID was read as ending in "id";
 // and a key for one kept elsewhere, existingSecret -- not existingPassword -- or for its scheme, password_hasher; ID, URL
 // in capitals too, accessKeyID, and the compounds written small, secretname)
-const NAME_WORDS = 'name|ref|id|version|url|uri|policy|path|file|arn|type|label|length|ttl|hint|field|prompt|algorithm|hasher|regex|pattern|format';
+const NAME_WORDS = 'name|ref|id|version|url|uri|policy|path|file|arn|type|label|length|ttl|hint|field|prompt|algorithm|hasher|regex|pattern|format|host|domain';
 const NAMES_SECRET = new RegExp(`(?:(?:^|[_.-])(?:${NAME_WORDS})|(?:^|[_.-]|(?<=[a-z0-9]))(?:${NAME_WORDS.toUpperCase()})|(?<=[a-z0-9])(?:${NAME_WORDS.split('|').map((w) => w[0].toUpperCase() + w.slice(1)).join('|')})|(?:secret|password|passwd|credentials?|key)(?:name|file|path|id|url|uri|ref|arn))s?$|^existing[\\w.-]*[sS]ecret`);
 // (a placeholder, whole or in parts -- ${DB_PASSWORD}, {{ .pw }}, <password>, %(pw)s, $DB_PASS_2 -- is no secret; a default
 // written in it is one: ${DB_PASSWORD:-Xk29dk3kd93k} is read as its default; nor is the bare word, a fixture's "password123")

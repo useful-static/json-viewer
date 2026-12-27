@@ -15,6 +15,23 @@ function unitAt(s, p) {
   const h = e === 117 ? s.slice(p + 2, p + 6) : ''; return /^[0-9a-fA-F]{4}$/.test(h) ? parseInt(h, 16) * 8 + 6 : c * 8 + 1;
 }
 
+// The nearest place past (k, i) where a few characters more in one of the two makes the next 12 (or all old has) the
+// same, white space apart; null: none within 64
+function meet(old, k, next, i) {
+  const agree = (p, q) => {
+    if (p >= old.length || q >= next.length || ws(old.charCodeAt(p)) || ws(next.charCodeAt(q))) return false;
+    for (let n = 0; n < 12; n++) {
+      while (p < old.length && ws(old.charCodeAt(p))) p++;
+      while (q < next.length && ws(next.charCodeAt(q))) q++;
+      if (p >= old.length) return n > 0;
+      if (q >= next.length || old.charCodeAt(p++) !== next.charCodeAt(q++)) return false;
+    }
+    return true;
+  };
+  for (let d = 1; d <= 64; d++) { if (agree(k + d, i)) return [k + d, i]; if (agree(k, i + d)) return [k, i + d]; }
+  return null;
+}
+
 // old, next: the span replaced and its replacement; at: the caret in old;
 // prev: the character before the span. The place in next, or null when more
 // than the white space differs before it.
@@ -28,7 +45,9 @@ export function mapCaret(old, next, at, prev = '') {
     while (i < next.length && ws(next.charCodeAt(i))) i++;
     if (i >= next.length) return null;
     const v = unitAt(next, i);
-    if (v >> 3 !== u >> 3) return null;
+    // (a YAML Format may write "|+" or "|2" as "|", or an anchor after its comment: on from where the two agree again --
+    // every caret below one was put by its line's number, which is another line there)
+    if (v >> 3 !== u >> 3) { const r = meet(old, k, next, i); if (!r) return null; if (r[0] > at) return i; [k, i] = r; continue; }
     if (k + len > at) return i + Math.min(at - k, v & 7); // (inside the escape)
     k += len; i += v & 7;
   }
