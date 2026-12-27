@@ -277,6 +277,14 @@ main > .empty:not([hidden]) ~ #doch, #doch:has(~ .empty:not([hidden])) { display
   .search { max-height: calc(100vh - 60px); max-height: calc(100dvh - 60px); } /* (under the toolbar, as elsewhere: over it -- top 4px -- the toolbar covered its head and ×, or, above it, it covered the menus) */
 }
 
+/* (320x200, a 1280x800 window at 400% zoom: the bars left the code half a line. One row of problems, its height the same with
+   none, and the status bar's lines closer) */
+@media (max-height: 240px) {
+  .lint.editing { height: 29px; }
+  .lint ul { padding: 2px 12px; }
+  .statusbar { padding: 1px 12px; row-gap: 0; line-height: 1.3; }
+}
+
 /* Touch: larger tap targets for the toolbar buttons. */
 @media (pointer: coarse) {
   button { padding: 8px 12px; }

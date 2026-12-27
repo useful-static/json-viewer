@@ -176,8 +176,14 @@ export function createTable(container, opts = {}) {
   // (the columns drawn are those in view: a wider pane shows more of them --
   // drawn again on a resize, not only on a scroll)
   if (typeof ResizeObserver === 'function') {
-    let lastW = -1;
-    new ResizeObserver(() => { const w = body.clientWidth; if (w !== lastW) { lastW = w; requestAnimationFrame(render); } }).observe(body);
+    let lastW = -1, lastH = 0;
+    new ResizeObserver(() => {
+      const w = body.clientWidth, h = body.clientHeight;
+      // (the pane made lower -- the window, a phone turned: the cursor's or the picked row, in view before, kept in view, as the tree's)
+      if (h && h < lastH) { const r = cur.r >= 0 ? cur.r : selRow, y = r * ROW_H, t = tall.top(); if (r >= 0 && r < total && y >= t - ROW_H && y < t + lastH) { showRow(r); requestAnimationFrame(render); } }
+      if (h) lastH = h; // (0: hidden)
+      if (w !== lastW) { lastW = w; requestAnimationFrame(render); }
+    }).observe(body);
   }
 
   // each column as wide as its header and its first window's cells (clamped);

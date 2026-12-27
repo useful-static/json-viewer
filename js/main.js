@@ -313,6 +313,7 @@ function currentText() { return code && code.isEditor && !code.isFilling() ? cod
 // (numbered when made, not when answered: a Search result picked, then a tap -- the result's answer came first, and the
 // tap was dropped. asked: the nodes being looked for, chosen already; tapPick: the one a tap is selecting)
 let picks = 0, tapPick = null; const asked = [];
+let loadSel = null, loadPicks = -1; // (a load's own selection, under way; the count at it: another since is the person's)
 { const select = tree.select; tree.select = async (parts, o = {}) => {
   if (o.quiet) return select(parts, o);
   if (!o.tap) picks++;
@@ -341,6 +342,17 @@ function onEditClick() { if (!state.editMode && $('viewer').hidden && loading) r
 let doneTyped = 0; // (Done pressed with edits not yet sent, counted: a Format or Repair under way sees them no more in an editor)
 let entering = false; // an editor is being created: a second enter must not make another
 let yamlChecking = -1; // (the loadGen a YAML check is out for)
+// (Search, Insight, Transform and the shelf share one place: the one the focus comes into drawn over the others, under
+// the toolbar (z 20) -- by their order in the page, Ctrl+F with Transform open put the caret in a box under it, unseen)
+const panelStack = [];
+document.addEventListener('focusin', (e) => {
+  const p = e.target.closest && e.target.closest('.panel:not(.dialog)');
+  if (!p || panelStack[0] === p) return;
+  const i = panelStack.indexOf(p); if (i > 0) panelStack.splice(i, 1);
+  panelStack.unshift(p); panelStack.forEach((x, n) => { x.style.zIndex = 19 - n; });
+});
+// (open, another over it: its button brings it up -- it closed unseen, as if the press did nothing)
+const isCovered = (p) => { const top = panelStack.find((x) => !x.hidden); return !p.hidden && !!top && top !== p; };
 let lastPanelFocus = null; document.addEventListener('focusin', (e) => { const p = e.target.closest && e.target.closest('.panel'); if (p && p.id !== 'helpbox') lastPanelFocus = e.target; else if (!p && e.target.id !== 'help' && !e.target.closest('.menu-panel, #morepanel, .menu-btn, #morebtn')) lastPanelFocus = null; }); /* (a menu on the way to Help: no leaving the field) */ /* (left for the tree or the page: forgotten -- Help then sent the focus back into a panel left before it) */ // (where the focus was in a panel: Help closed over it returns there)
 let editLoadFailed = false; addEventListener('online', () => { editLoadFailed = false; }); // (offline's failure not kept past it: online, loads open in the editor again)
 // (above: the editor's library failed to load -- later loads open read-only, Edit tries again)
@@ -427,13 +439,13 @@ async function toggleEdit(ev) {
     finishFill();
     const top = code.topOffset ? code.topOffset() : 0; // (where the editor was: Done after typing, or with the selected node deleted, went to line 1)
     const caret = code.cursorOffset ? code.cursorOffset() : 0;
-    const place = unreadPlace(), at0 = partsKey(state.selectedParts || []), unsent = code.takeChanges();
+    const place = unreadPlace(), p0 = picks, unsent = code.takeChanges();
     if (!code.isFilling()) state.text = code.getText(); // mid-fill, state.text is the incoming text
     if (unsent) doneTyped++;
     if (unsent && loading) droppedEdits = true; // (as Edit's: not behind the load)
     else if (unsent) {
       const text = state.text;
-      reparse(text).then((res) => { if (state.text !== text) return; applyParsed(res, text, { fromEdit: true, keepTree: true }); if (place) nodeAt(...place).then((n) => { if (n && state.text === text && partsKey(state.selectedParts || []) === at0) caretNode({ hit: n }); }, () => {}); }, (err) => tell(err.message));
+      reparse(text).then((res) => { if (state.text !== text) return; applyParsed(res, text, { fromEdit: true, keepTree: true }); if (place) nodeAt(...place).then((n) => { if (n && state.text === text && picks === p0) caretNode({ hit: n }); }, () => {}); }, (err) => tell(err.message));
     }
     if (code.destroy) code.destroy();
     $('code').replaceChildren();
@@ -882,7 +894,7 @@ function applyParsed(res, text, opts = {}) {
     // read it: the first was selected, "$.a" one member here and the other there)
     const gen0 = loadGen;
     const want = !opts.parts && opts.path && sel.length ? heroParts(sel).then((s2) => ask('lastParts', { parts: s2 }).then((r) => (r && r.parts) || s2, () => s2)) : Promise.resolve(sel);
-    want.then((p) => { if (gen0 !== loadGen) return; const stay = !!opts.stay; /* (Format: the rows are the same, the view stays where it was scrolled; a Repair's are not) */ if (opts.caret) { keepNode(p, stay); return; } tree.select(p, { stay, page: true }).then((d) => { if (gen0 !== loadGen) return; if (!d && p.length) { tree.select([]); if (!opts.parts) tell(BAD_LINK_PATH); } }, () => {}); /* (a kept selection a Repair took away: $, not a link's message) */ });
+    loadSel = want.then((p) => { if (gen0 !== loadGen) return; const stay = !!opts.stay; /* (Format: the rows are the same, the view stays where it was scrolled; a Repair's are not) */ if (opts.caret) { keepNode(p, stay); return; } const sel1 = tree.select(p, { stay, page: true }).then((d) => { if (gen0 !== loadGen) return; if (!d && p.length) { const mine = picks === loadPicks; tree.select([]); if (mine) loadPicks = picks; if (!opts.parts) tell(BAD_LINK_PATH); } }, () => {}); loadPicks = picks; return sel1; /* (a kept selection a Repair took away: $, not a link's message) */ });
   }
   if (state.graphView) refreshGraph(opts.fromEdit || opts.caret ? null : []); else graph.clear(); // ([]: the last document's selection is not this one's; an edit's is) // (hidden: the last document's graph was shown on reopening, until this one's came)
   // (the search list is this document's: run again on a load or an edit --
@@ -1659,7 +1671,7 @@ async function onNav1() {
       if (kept.asShelf) shelfOrigSeq = origSeq;
       if (!kept.asCame) cameSeq = -1; // (its Format was not the link's text; an edited one has the link's in orig, and edited back is it)
       if (kept.jsonlFrom) { state.jsonlAs = kept.jsonlAs; state.jsonlFrom = kept.jsonlFrom; } // (Back to a JSON Lines file: it downloaded as a .json array)
-      if (kept.place && code.isEditor) { const p0 = picks, m0 = codeMoves(), gen = loadGen, n = await nodeAt(...kept.place).catch(() => null); if (n && gen === loadGen && p0 === picks && m0 === codeMoves() && partsKey(n.parts) !== partsKey(state.selectedParts || [])) tree.select(n.parts, { page: true }).catch(() => {}); }
+      if (kept.place && code.isEditor) { const m0 = codeMoves(), gen = loadGen; await loadSel; /* (its old path gone, a key renamed: $ first) */ const n = await nodeAt(...kept.place).catch(() => null); if (n && gen === loadGen && loadPicks === picks && m0 === codeMoves() && partsKey(n.parts) !== partsKey(state.selectedParts || [])) tree.select(n.parts, { page: true }).catch(() => {}); }
     }
   } else if (frag) {
     navLoad = true;
@@ -2644,7 +2656,7 @@ function renderPreview(p, value) {
   else { const t = document.createElement('span'); t.textContent = String(value ?? ''); wrap.append(t); }
   return wrap;
 }
-function toggleInsight() { const p = $('insightpanel'); p.hidden = !p.hidden; if (!p.hidden) { updateInsight(state.selectedParts); focusPanel('insightpanel'); } syncPressed(); }
+function toggleInsight() { const p = $('insightpanel'); if (isCovered(p)) { focusPanel(p.id); return; } p.hidden = !p.hidden; if (!p.hidden) { updateInsight(state.selectedParts); focusPanel('insightpanel'); } syncPressed(); }
 // (the inferred schema follows the document: inferred again while its panel
 // is open -- an edit's after a pause -- else emptied, so Download schema asks
 // the worker for this document's)
@@ -2967,7 +2979,7 @@ function undoRepair() {
   if (p) Promise.resolve(loadText(p.text, { inPlace: true, name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml', bom: p.bom, parts: state.selectedPath !== null ? state.selectedParts : undefined })).then((ok) => { if (ok && keep) { state.orig = keep.orig; origSeq = keep.seq; } else if (ok && p.seq !== undefined) origSeq = p.seq; if (ok && p.jsonlFrom) { state.jsonlAs = p.jsonlAs; state.jsonlFrom = p.jsonlFrom; } if (ok) { repairUndone = true; keptIn = p.keptIn; tell('undone — the document as it was before'); } }); // (a YAML document back as YAML)
   return !!p;
 }
-function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden; if (!p.hidden) focusPanel('transformpanel'); else if (jqStop) jqStop(); syncPressed(); } // (closed: its jq run stopped, as Escape stops it -- its Stop was in the closed panel) // (as every panel: on touch the keyboard raised as it opened)
+function toggleTransform() { const p = $('transformpanel'); if (isCovered(p)) { focusPanel(p.id); return; } p.hidden = !p.hidden; if (!p.hidden) focusPanel('transformpanel'); else if (jqStop) jqStop(); syncPressed(); } // (closed: its jq run stopped, as Escape stops it -- its Stop was in the closed panel) // (as every panel: on touch the keyboard raised as it opened)
 // (a query with a character not seen -- "$.s" and a U+200B: "0 matches", unsaid; a U+202E drew it
 // reordered): named by code point and place, as a key's are
 const QUERY_HIDDEN = hiddenRe('g');
@@ -3389,7 +3401,7 @@ function shelfHas(items) {
   shelfIds = new Set(items.map((it) => it.id));
 }
 onShelfChange(() => { if (!$('shelfpanel').hidden) refreshShelf(); else if ([keptIn, ...[...entryDocs.values()].map((e) => e.keptIn)].some((k) => k.ids().length)) shelfList().then(shelfHas, () => {}); }); // (a save or delete in another tab: this list shown again)
-function toggleShelf() { const p = $('shelfpanel'); p.hidden = !p.hidden; if (!p.hidden) { if (matchMedia('(max-width: 700px)').matches && !$('search').hidden) closePanel('search'); /* (a phone: one panel -- the shelf stacked on the search's results) */ refreshShelf(); focusPanel('shelfpanel'); } syncPressed(); }
+function toggleShelf() { const p = $('shelfpanel'); if (isCovered(p)) { focusPanel(p.id); return; } p.hidden = !p.hidden; if (!p.hidden) { if (matchMedia('(max-width: 700px)').matches && !$('search').hidden) closePanel('search'); /* (a phone: one panel -- the shelf stacked on the search's results) */ refreshShelf(); focusPanel('shelfpanel'); } syncPressed(); }
 // (one list at a time, built after it is read: three saves in another tab
 // at once listed 18 rows for 6; the row focused kept focused)
 let shelfGen = 0;
@@ -3646,7 +3658,7 @@ $('help').addEventListener('click', () => { if ($('helpbox').hidden) { $('helpbo
 $('helpclose').addEventListener('click', () => closePanel('helpbox'));
 // (open again over the list it had: expanded again -- closing said it collapsed, nothing said it was back)
 const searchShown = () => $('searchinput').setAttribute('aria-expanded', String($('searchresults').dataset.q === $('searchinput').value.trim() && [...$('searchresults').children].some((li) => li.tagName === 'LI' && !li.classList.contains('sr-none'))));
-$('searchtoggle').addEventListener('click', () => { const p = $('search'); if (p.hidden && !state.rootDesc && !state.len && !loading) { tell('open a document first — Search looks through it'); return; } /* (an empty panel opened, as Ctrl+F does not) */ p.hidden = !p.hidden; if (!p.hidden) { if (matchMedia('(max-width: 700px)').matches && !$('shelfpanel').hidden) closePanel('shelfpanel'); /* (a phone: one panel, either way) */ searchShown(); $('searchinput').focus(); const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q); } syncPressed(); });
+$('searchtoggle').addEventListener('click', () => { const p = $('search'); if (isCovered(p)) { focusPanel(p.id); return; } if (p.hidden && !state.rootDesc && !state.len && !loading) { tell('open a document first — Search looks through it'); return; } /* (an empty panel opened, as Ctrl+F does not) */ p.hidden = !p.hidden; if (!p.hidden) { if (matchMedia('(max-width: 700px)').matches && !$('shelfpanel').hidden) closePanel('shelfpanel'); /* (a phone: one panel, either way) */ searchShown(); $('searchinput').focus(); const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q); } syncPressed(); });
 $('searchclose').addEventListener('click', () => closePanel('search'));
 // (a repeated key's path reads its last member -- as JSON readers keep it --
 // said when the key is one the document repeats: the earlier one selected,
