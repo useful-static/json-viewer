@@ -259,6 +259,21 @@ export function createCode(container, opts = {}) {
   // (dragging: a press held. The wheel turned meanwhile takes its row out of view, and the browser moves the start to a
   // row drawn: 518 characters copied of 6,188 -- the place pressed kept, whatever the start then is)
   let dragging = null;
+  // (let go of past the pane -- over the status bar, the tree, the header, as a drag that scrolls ends: the selection's end is
+  // in no line, and the browser's own copy took the rows drawn, not from the line pressed, with the status bar's or the menus'
+  // words, unsaid. Taken to the last line in view, or from the first; outAt: where that was, while the selection is still that)
+  let outAt = null;
+  const paneEnd = (node, off) => {
+    const r = document.createRange(); r.selectNode(container); const y = viewTop();
+    if (r.comparePoint(node, off) < 0) return lineStarts[Math.min(lineCount - 1, Math.floor(y / ROW_H))];
+    const i = Math.max(0, Math.min(lineCount, Math.floor((y + container.clientHeight) / ROW_H)) - 1);
+    return lineStarts[i] + lineAt(i).length;
+  };
+  const focusAt = (sel) => {
+    const n = sel.focusNode, o = sel.focusOffset;
+    if (!n || container.contains(n) || extendFrom == null) return offsetAt(n, o);
+    return dragging ? paneEnd(n, o) : outAt && outAt.node === n && outAt.at === o ? outAt.off : null;
+  };
   document.addEventListener('selectionchange', () => {
     const sel = document.getSelection();
     if (dragging && sel && sel.rangeCount) {
@@ -290,7 +305,7 @@ export function createCode(container, opts = {}) {
   }, { capture: true, signal: ac.signal });
   container.addEventListener('mousedown', (e) => { if (dragging) dragging.clicks = e.detail; }, { capture: true, signal: ac.signal });
   // (its last selectionchange comes after it)
-  for (const type of ['pointerup', 'pointercancel', 'dragend']) window.addEventListener(type, () => { const d = dragging; if (d) setTimeout(() => { if (dragging === d) dragging = null; }, 60); }, { capture: true, signal: ac.signal });
+  for (const type of ['pointerup', 'pointercancel', 'dragend']) window.addEventListener(type, () => { const d = dragging; if (d) setTimeout(() => { if (dragging !== d) return; const s = document.getSelection(), n = s && s.focusNode; outAt = n && extendFrom != null && !container.contains(n) ? { node: n, at: s.focusOffset, off: paneEnd(n, s.focusOffset) } : null; dragging = null; }, 60); }, { capture: true, signal: ac.signal });
   const offsetAt = (node, off) => {
     const el = node && (node.nodeType === 1 ? node : node.parentElement);
     const row = el && el.closest && el.closest('.code-row');
@@ -308,8 +323,8 @@ export function createCode(container, opts = {}) {
     if (row.querySelector('.code-gutter').contains(node)) return lineStarts[i];
     return lineStarts[i] + len;
   };
-  container.addEventListener('copy', (e) => {
-    if (e.defaultPrevented) return; // (taken already: the table's cell, its grid focused)
+  document.addEventListener('copy', (e) => { // (on the document: a selection that ends past the pane is copied from what holds both)
+    if (e.defaultPrevented || !(container.contains(e.target) || (extendFrom != null && (outAt || dragging) && !(e.target.closest && e.target.closest('input, textarea, [contenteditable]'))))) return; // (taken already: the table's cell, its grid focused; a box's own text: Firefox keeps the page's selection beside it)
     const sel = document.getSelection();
     let text = null;
     // (all, while the selection is still Ctrl+A's -- the layer's whole contents --
@@ -320,7 +335,7 @@ export function createCode(container, opts = {}) {
     if (text == null && sel && sel.rangeCount && !sel.isCollapsed) {
       // (extendFrom whatever the anchor is in: its row hidden, out of view, the browser moved it out of the lines -- extended
       // upward, only the rows on screen were copied; the focus is in them, or b is null)
-      const a = extendFrom ?? offsetAt(sel.anchorNode, sel.anchorOffset), b = offsetAt(sel.focusNode, sel.focusOffset);
+      const a = extendFrom ?? offsetAt(sel.anchorNode, sel.anchorOffset), b = focusAt(sel);
       if (a != null && b != null) text = src.slice(Math.min(a, b), Math.max(a, b));
     }
     if (text == null || !e.clipboardData) return;
@@ -333,7 +348,7 @@ export function createCode(container, opts = {}) {
     if (!r0 || sel.isCollapsed || !e.dataTransfer) return;
     let text = null;
     if (r0.startContainer === layer && r0.endContainer === layer) { if (!wasAll) return; selectAll = true; text = src; }
-    else { const a = extendFrom ?? offsetAt(sel.anchorNode, sel.anchorOffset), b = offsetAt(sel.focusNode, sel.focusOffset); if (a != null && b != null) text = src.slice(Math.min(a, b), Math.max(a, b)); }
+    else { const a = extendFrom ?? offsetAt(sel.anchorNode, sel.anchorOffset), b = focusAt(sel); if (a != null && b != null) text = src.slice(Math.min(a, b), Math.max(a, b)); }
     if (text != null) { e.dataTransfer.clearData(); e.dataTransfer.setData('text/plain', text); }
   }, live);
   let wasAll = false;

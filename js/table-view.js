@@ -142,6 +142,22 @@ export function createTable(container, opts = {}) {
     span = !under && e.r === grab.r && e.c === grab.c ? null : { r0: Math.min(e.r, grab.r), r1: Math.max(e.r, grab.r), c0: Math.min(e.c, grab.c), c1: Math.max(e.c, grab.c), gen: generation };
     markSpan();
   };
+  // (a drag held still past an edge: Chromium scrolls on under it, by its own timer; Firefox's stops once the rows its
+  // selection began in are drawn again -- 12 px on, 30 rows of 20,000. Scrolled here, only where the browser has not since the last look)
+  let edge = 0;
+  const pastEdge = () => {
+    if (edge) return;
+    let top0 = body.scrollTop, left0 = body.scrollLeft;
+    const past = (v, lo, hi) => (v < lo ? v - lo : v > hi ? v - hi : 0), step = (d) => Math.sign(d) * Math.round(ROW_H * Math.min(10, 2 + Math.abs(d) / 10));
+    edge = setInterval(() => {
+      if (!grab) { clearInterval(edge); edge = 0; return; }
+      const b = body.getBoundingClientRect(), dx = past(grab.x, b.left, b.left + body.clientWidth); let dy = past(grab.y, b.top, b.top + body.clientHeight);
+      if (dy < 0 && grab.r < 0) dy = 0; // (begun on the header, still on it)
+      if (dy && body.scrollTop === top0) body.scrollTop += step(dy);
+      if (dx && body.scrollLeft === left0) body.scrollLeft += step(dx);
+      top0 = body.scrollTop; left0 = body.scrollLeft;
+    }, 100);
+  };
   const dropSpan = () => { grab = null; hold = false; if (span) { span = null; markSpan(); } };
   let from = null; // (where the last drag over cells began, the cursor then: a Shift+click after it makes its block longer or shorter)
   const letGo = (e) => { hold = true; if (!grab) return; if (e) { grab.x = e.clientX; grab.y = e.clientY; } track(); if (grab && grab.moved && !grab.redrawn && grab.r >= 0 && !selectedBlock(getSelection())) { grab.redrawn = true; track(); } /* (over other cells, the browser's selection a caret still) */ if (grab && grab.moved && grab.r >= 0 && (kept() || selectedBlock(getSelection()))) from = { r: grab.r, c: grab.c, gen: generation, cr: cur.r, cc: cur.c }; grab = null; const s = kept(); if (s) { const off = () => { const sel = getSelection(); if (sel && kept() === s) { sel.removeAllRanges(); if (!container.contains(document.activeElement)) container.focus({ preventScroll: true }); } }; off(); setTimeout(off, 0); } }; // (the browser's own, over other rows, let go of; the focus too, which a drag let go of over the code had taken there: the cells marked, Ctrl+C copied the whole document)
@@ -279,7 +295,7 @@ export function createTable(container, opts = {}) {
   let shifted = false;
   container.addEventListener('mousedown', (e) => { if (!shifted || e.button) return; shifted = false; e.preventDefault(); const s = getSelection(); if (s) s.removeAllRanges(); container.focus({ preventScroll: true }); });
   if (typeof addEventListener === 'function') {
-    addEventListener('pointermove', (e) => { if (!grab) return; if (!(e.buttons & 1)) { letGo(null); return; } grab.x = e.clientX; grab.y = e.clientY; track(); }, true);
+    addEventListener('pointermove', (e) => { if (!grab) return; if (!(e.buttons & 1)) { letGo(null); return; } grab.x = e.clientX; grab.y = e.clientY; track(); if (grab && grab.moved) pastEdge(); }, true);
     addEventListener('pointerup', letGo, true);
     addEventListener('pointercancel', () => { grab = null; }, true); // (a drag of text begun, a pen gone)
     addEventListener('click', () => { pressed = false; }, true);

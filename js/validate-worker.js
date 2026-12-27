@@ -60,7 +60,8 @@ const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\ud
 // default, enum, const, examples -- a "pattern" there is a value, as scan() skips them)
 function badPattern(s, want = null, at = '#', seen = new Set(), names = false) {
   if (!s || typeof s !== 'object' || seen.has(s)) return null; seen.add(s);
-  const bad = (src) => { if (want != null && src !== want) return false; try { new RegExp(src, 'u'); return false; } catch { return true; } };
+  // (want: the pattern's source, or the error met -- Firefox's names no source: the one that fails in the same words)
+  const bad = (src) => { if (typeof want === 'string' && src !== want) return false; try { new RegExp(src, 'u'); return false; } catch (err) { return want === null || typeof want === 'string' || err.message === want.message; } };
   if (typeof s.pattern === 'string' && bad(s.pattern)) return `${at}/pattern ${JSON.stringify(s.pattern)}`;
   if (s.patternProperties && typeof s.patternProperties === 'object') for (const k of Object.keys(s.patternProperties)) if (bad(k)) return `${at}/patternProperties ${JSON.stringify(k)}`;
   // (names: under properties, $defs ... a key is a name -- a property called "enum" is a schema)
@@ -411,7 +412,7 @@ export async function runValidate(schemaText, doc, ready) {
     // eight times -- and an items array named as the older drafts' form)
     // (a pattern this engine cannot read: named with its place, not "/[/u: Unterminated character class" alone)
     // (Firefox's words name no regular expression -- "unterminated character class", "nothing to repeat": known by the pattern found)
-    if (err instanceof SyntaxError) { const src = /Invalid regular expression: \/(.*)\/[a-z]*: /s.exec(err.message); const b = badPattern(schema, src ? src[1] : null) || (src ? badPattern(schema) : null); if (b || /regular expression/i.test(err.message)) throw new Error(`a pattern in the schema is not a regular expression this validator reads${b ? ` — ${b}` : ''}: ${err.message}`); }
+    if (err instanceof SyntaxError) { const src = /Invalid regular expression: \/(.*)\/[a-z]*: /s.exec(err.message); const b = badPattern(schema, src ? src[1] : err) || (src ? badPattern(schema) : null); if (b || /regular expression/i.test(err.message)) throw new Error(`a pattern in the schema is not a regular expression this validator reads${b ? ` — ${b}` : ''}: ${err.message}`); }
     const m = /^schema is invalid: (.*)$/s.exec(String(err && err.message));
     if (!m) { const n = recNote(schema); if (n && err && err.message) throw new Error(err.message + n); if (err && err.constructor === Error && err.message && !/^(?:the )?schema is invalid/.test(err.message)) throw new Error('schema is invalid: ' + err.message); throw err; } // ("enum must have non-empty array" alone, said as the schema's)
     // (each part with its place from Ajv's error object when it has one -- the joined text split at " must " cut a key "a must b")
