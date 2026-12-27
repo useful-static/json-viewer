@@ -108,7 +108,8 @@ const keyOf = (url) => { let p = url.pathname.slice(scope.length);
 // changed -- a deploy that leaves sw.js as it was otherwise left the files
 // not used since (Repair's library) of the old version beside the new ones.
 self.addEventListener('message', (e) => {
-  if (e.data === 'reload') { asked = Date.now(); return; } // (the update note's Reload: see ASKED_MS)
+  // (the update note's Reload: see ASKED_MS; stay: that tab did not go)
+  if (e.data === 'reload' || e.data === 'stay') { const id = e.source && e.source.id; if (e.data === 'reload') asked.set(id, Date.now()); else asked.delete(id); if (e.ports[0]) e.ports[0].postMessage(1); return; }
   if (e.data !== 'refresh') return;
   e.waitUntil((async () => {
     // (not while any open page is served from the kept copy -- the copy
@@ -158,15 +159,18 @@ function isApp(url) {
 // A kept file given to a page that came from the network: the page told of
 // which version it is, and says so when that is not its own (js/main.js) --
 // a new page ran the old main.js, its new button dead, nothing said.
+// (a worker's file: the pages told, a worker shows nothing)
 async function tellKept(id) {
-  try { const page = await (await caches.open(CACHE)).match(PAGE), v = page && await pageVersion(page), c = id && await self.clients.get(id); if (v && c) c.postMessage({ keptVersion: v }); } catch { /* (not told, as before) */ }
+  try { const page = await (await caches.open(CACHE)).match(PAGE), v = page && await pageVersion(page), c = id && await self.clients.get(id); if (v) for (const w of c && c.type === 'window' ? [c] : await self.clients.matchAll({ type: 'window' })) w.postMessage({ keptVersion: v }); } catch { /* (not told, as before) */ }
 }
 const WAIT_MS = 4000;
 // (the update note's Reload, on a line whose page takes longer than WAIT_MS:
 // the kept, old copy each time, the note again, and the copy not refreshed
 // under it -- the new version never came. That one reload waits longer)
 const ASKED_MS = 30000;
-let asked = 0;
+const asked = new Map(); // (by tab: two pressed at once were one, the second given the old copy)
+// (Back, on a network that hangs: the kept copy sooner -- it was at once, from the browser's own cache)
+const BACK_MS = 1500;
 // The pages served from the kept copy (and the workers they start): their
 // files from it too. Written down (KEPT), not held only here: the worker
 // stopped when idle, as browsers stop it, forgot them, and the page's next
@@ -220,7 +224,7 @@ self.addEventListener('fetch', (e) => {
       if (nav) {
         const kept = (await caches.open(CACHE)).match(key, { ignoreSearch: true });
         let timer;
-        const ms = Date.now() - asked < 60000 ? ASKED_MS : WAIT_MS; asked = 0;
+        let ms = old ? BACK_MS : WAIT_MS; for (const [id, t] of asked) { asked.delete(id); if (Date.now() - t < 60000) { ms = ASKED_MS; break; } } // (one page load for each: which tab's is not told)
         res = await Promise.race([net, new Promise((r) => { timer = setTimeout(() => r(null), ms); })]);
         clearTimeout(timer);
         if (res === null) { const hit = await kept; if (hit) { await keepClient(e.resultingClientId); e.waitUntil(net.then(() => {}, () => {})); return hit; } }

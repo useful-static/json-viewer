@@ -151,9 +151,9 @@ const table = createTable($('tablepane'), { query, onClose: () => { if (state.ta
     navigator.clipboard.writeText(v).then(() => tell(copied(v)), () => tell('copied the cell as shown — the clipboard did not take its whole value'));
   }, () => {});
 }, onPick: (cell) => {
-  const { item, at, want } = cellNode(cell);
+  const { item, at, want } = cellNode(cell), from = codeMoves();
   tablePick = { arr: cell.parts, row: cell.row };
-  want.then((p) => tree.select(p)).then((d) => (d || at === item ? d : tree.select(item))).then((d) => { if (!d) tablePick = null; }, () => { tablePick = null; }); // (nothing selected: not left for the next selection to take)
+  want.then((p) => tree.select(p, { from })).then((d) => (d || at === item ? d : tree.select(item, { from }))).then((d) => { if (!d) tablePick = null; }, () => { tablePick = null; }); // (nothing selected: not left for the next selection to take)
 } });
 const graph = createGraph($('graphpane'), { announce: (s, o) => announce(s, o), onSelect: (parts) => tree.select(parts), onClose: () => { if (state.graphView) toggleGraph(); } });
 
@@ -316,9 +316,11 @@ let picks = 0, tapPick = null; const asked = [];
 { const select = tree.select; tree.select = async (parts, o = {}) => {
   if (o.quiet) return select(parts, o);
   if (!o.tap) picks++;
-  const key = partsKey(parts); asked.push(key);
-  try { return await select(parts, o); } finally { asked.splice(asked.indexOf(key), 1); }
+  const key = partsKey(parts); asked.push(key); askedAt.set(key, { from: o.from ?? codeMoves(), page: !!o.page });
+  try { return await select(parts, o); } finally { asked.splice(asked.indexOf(key), 1); if (!asked.includes(key)) askedAt.delete(key); }
 }; }
+// (the clicks and keys in the code when a node was asked for -- or, o.from, when its cell was clicked; page: by a load, not picked: selectNode)
+const askedAt = new Map(), codeMoves = () => caretMoves + ',' + searchEdit, inCode = () => !!(code && code.isEditor) && $('code').contains(document.activeElement);
 function makeReadOnly() {
   return createCode($('code'), { language: state.kind, splitAdvice: () => (state.kind === 'yaml' ? '' : state.hasError ? ' (Repair, then Format, splits it into lines)' : ' (Format splits it into lines)'), onPastCap: (off) => { capTold = -1; tellPastCap(off); }, onOffset: async (off) => { const my = ++picks, r = await ask('atOffset', { offset: off }); if (my !== picks || !r.hit) return; const key = tapPick = partsKey(r.hit.parts); try { await tree.select(r.hit.parts, { tap: true }); } finally { if (tapPick === key) tapPick = null; } } });
 }
@@ -638,10 +640,12 @@ async function settleMark() {
     if (partsKey(parts) !== partsKey(state.selectedParts)) return;
     state.selectedDesc = loc.desc;
     if (m.behind) tree.select(parts, { quiet: true, stay: true }).catch(() => {}); // (its row by its place now)
+    // (one that starts where it did, in a text without errors, is itself: a YAML list, the key line after it deleted, has
+    // the items below it too)
     // (not over text neither picked nor put in by the edit: a quote left open, a "/*" -- the node there is the rest of the
     // text, or the root, and the next key replaced it all. The bar says that node; the value picked stays selected)
     const { start, end } = loc.desc;
-    if ((start !== m.from || end !== m.to) && parts.length && ((m.how && !state.hasError) || grownBy(m.edits, currentText(), m.from, m.to, start, end))) { const still = code.inSight(m.from); code.selectRange(start, end, !still); if (m.how === 2 && still) code.scrollToOffset(start); } // (scrolled away since the pick: the view left there)
+    if ((start !== m.from || end !== m.to) && parts.length && (((m.how || start === m.from) && !state.hasError) || grownBy(m.edits, currentText(), m.from, m.to, start, end))) { const still = code.inSight(m.from); code.selectRange(start, end, !still); if (m.how === 2 && still) code.scrollToOffset(start); } // (scrolled away since the pick: the view left there)
   } catch { /* (another document since) */ }
 }
 // (the node whose text is just there, as deep as the one asked for: a YAML map begins where its first key does, and
@@ -674,8 +678,12 @@ function pickBehind(parts, desc, reads) {
 }
 // (behind: how sure the place is of a row not read again yet, as placeAfter says it; edits: those it was moved by)
 function selectNode(parts, desc, behind = -1, edits = []) {
+  const key = partsKey(parts), ask0 = askedAt.get(key), typing = inCode(), page = typing && !!ask0 && ask0.page;
+  // (answered late, a click or a key in the code since: the caret stays -- a table cell's node was selected under the
+  // typing, and the next key replaced it)
+  if (typing && parts.length && ask0 && ask0.from !== codeMoves()) { tablePick = null; keepNode(state.selectedParts || [], true); onCaret(); return; }
   clearTimeout(caretTimer); caretAsk++; marked = null; // (the caret's node, being asked for from before: this one is chosen since)
-  const key = partsKey(parts), tap = tapPick === key; if (!asked.includes(key)) picks++;
+  const tap = tapPick === key; if (!asked.includes(key)) picks++;
   state.selectedPath = formatPath(parts);
   state.selectedParts = parts; state.selectedDesc = desc;
   saveView();
@@ -689,8 +697,8 @@ function selectNode(parts, desc, behind = -1, edits = []) {
   if (desc && parts.length) {
     let at = [desc.start, desc.end], how = Math.max(0, behind), unread = behind >= 0;
     if (code.isEditor && !code.isFilling()) for (const c of [...(flushing && sentNow || []), code.changesNow()]) if (c) { unread = true; edits = [...edits, c]; at = placeAfter(c, at[0], at[1]); how = Math.max(how, at[2]); }
-    mark({ start: at[0], end: at[1] });
-    if (how === 3) onCaret(); // (deleted by them: its path is another's then -- the caret's node, once they are read)
+    mark({ start: at[0], end: page ? at[0] : at[1] }); // (a load's, the code in focus -- Back, a link: a caret, as Edit's; the whole node selected, the next key replaced it)
+    if (how === 3 || (page && unread)) onCaret(); // (deleted by them: its path is another's then -- the caret's node, once they are read)
     else if (unread && code.isEditor) { // (whatever they touched: a list's first item typed is before its old start, a YAML map's last key after its end)
       marked = { gen: loadGen, moves: caretMoves, from: code.selectionFrom(), to: code.selectionTo(), how, edits, behind: behind >= 0 };
       if (!flushing && !code.hasChanges()) settleMark(); // (else as the edit is in)
@@ -858,7 +866,7 @@ function applyParsed(res, text, opts = {}) {
     // read it: the first was selected, "$.a" one member here and the other there)
     const gen0 = loadGen;
     const want = !opts.parts && opts.path && sel.length ? heroParts(sel).then((s2) => ask('lastParts', { parts: s2 }).then((r) => (r && r.parts) || s2, () => s2)) : Promise.resolve(sel);
-    want.then((p) => { if (gen0 !== loadGen) return; const stay = !!opts.stay; /* (Format: the rows are the same, the view stays where it was scrolled; a Repair's are not) */ if (opts.caret) { keepNode(p, stay); return; } tree.select(p, { stay }).then((d) => { if (gen0 !== loadGen) return; if (!d && p.length) { tree.select([]); if (!opts.parts) tell(BAD_LINK_PATH); } }, () => {}); /* (a kept selection a Repair took away: $, not a link's message) */ });
+    want.then((p) => { if (gen0 !== loadGen) return; const stay = !!opts.stay; /* (Format: the rows are the same, the view stays where it was scrolled; a Repair's are not) */ if (opts.caret) { keepNode(p, stay); return; } tree.select(p, { stay, page: true }).then((d) => { if (gen0 !== loadGen) return; if (!d && p.length) { tree.select([]); if (!opts.parts) tell(BAD_LINK_PATH); } }, () => {}); /* (a kept selection a Repair took away: $, not a link's message) */ });
   }
   if (state.graphView) refreshGraph(opts.fromEdit || opts.caret ? null : []); else graph.clear(); // ([]: the last document's selection is not this one's; an edit's is) // (hidden: the last document's graph was shown on reopening, until this one's came)
   // (the search list is this document's: run again on a load or an edit --
@@ -3839,7 +3847,14 @@ window.addEventListener('paste', (e) => {
     tree.select(p).then((d) => { if (d == null && gen === loadGen) tell('the pasted path is not one this document has — the document is kept', 6000); }, () => {});
     return;
   }
-  if (text && text.trim()) { e.preventDefault(); loadPasted(text); return; }
+  // (a row or a button in focus, not the code: the paste is a document, in place of the one open -- meant for the value
+  // selected, the whole went, unsaid. Said, with the way back, unless the load says something of its own)
+  if (text && text.trim()) {
+    e.preventDefault();
+    const had = docOpen(), entry = shownEntry, n = tellCount;
+    Promise.resolve(loadPasted(text)).then((r) => { if (r && had && ($('tell').hidden || tellCount === n)) tell(entryDocs.has(entry) ? 'opened the pasted text as a new document — Back brings back the one before (to paste into the text, click in it first)' : 'opened the pasted text as a new document, in place of the one before', 8000); }, () => {});
+    return;
+  }
   // (nothing as text -- an image, a file, a page's HTML alone: said; nothing happened)
   if (e.clipboardData.files && e.clipboardData.files.length) {
     e.preventDefault(); const f = e.clipboardData.files[0];
@@ -4025,7 +4040,14 @@ function updateNote(live, why = 'json.place was updated. Reload this tab to use 
   p.id = 'updatenote'; p.className = 'updatenote'; p.setAttribute('role', 'status');
   p.textContent = why + (unsaved() ? ' — save or download your edits first. ' : '. ');
   const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Reload';
-  b.addEventListener('click', () => { const w = navigator.serviceWorker && navigator.serviceWorker.controller; if (w) w.postMessage('reload'); location.reload(); }); // (sw.js: this reload waits for the network)
+  // (sw.js: this reload waits for the network -- told first, and answered: the page load could reach it before the word. Still
+  // here -- refused, to save first -- the next one does not wait so: said once the question is closed)
+  b.addEventListener('click', () => {
+    const w = navigator.serviceWorker && navigator.serviceWorker.controller; if (!w) { location.reload(); return; }
+    let went = false; const go = () => { if (!went) { went = true; location.reload(); } }, ch = new MessageChannel();
+    addEventListener('beforeunload', () => setTimeout(() => setTimeout(() => w.postMessage('stay'), 300), 0), { once: true });
+    ch.port1.onmessage = go; setTimeout(go, 1000); w.postMessage('reload', [ch.port2]);
+  });
   const x = document.createElement('button'); x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label', 'Dismiss');
   x.addEventListener('click', () => { versionDismissed = live; const had = p.contains(document.activeElement); p.remove(); if (had) focusShownView(); }); // (the button in focus goes with it)
   p.append(b, x);
