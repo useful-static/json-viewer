@@ -77,6 +77,22 @@ export function createTree(container, opts = {}) {
   container.setAttribute('role', 'tree');
   const idBase = 'jp-tree-row-';
   container.addEventListener('scroll', () => requestAnimationFrame(render));
+  // (a row drawn again, or moved, between the press and its release -- the first document's editor come in, the pane made shorter: the
+  // element pressed is gone from under the pointer, and the browser gives its click to nobody -- the row stayed unselected, and
+  // Copy value took the whole document. The pointer held still, the same document: the click goes to that node's row. Not a
+  // finger's: its click is looked for after the release)
+  let down = null;
+  container.addEventListener('pointerdown', (e) => {
+    const el = e.button === 0 && e.pointerType !== 'touch' && e.target instanceof Element ? e.target.closest('.tree-row') : null;
+    down = el && el.jpPath != null ? { el, path: el.jpPath, docs, toggle: !!e.target.closest('.tree-toggle'), x: e.clientX, y: e.clientY } : null;
+  });
+  addEventListener('pointerup', (e) => {
+    const d = down; down = null;
+    if (!d || d.docs !== docs || (e.target instanceof Node && d.el.contains(e.target)) || Math.abs(e.clientX - d.x) > 4 || Math.abs(e.clientY - d.y) > 4) return;
+    const el = [...layer.children].find((r) => r.jpPath === d.path);
+    if (el) (d.toggle ? el.querySelector('.tree-toggle') : el).click();
+  }, true);
+  addEventListener('pointercancel', () => { down = null; }, true);
 
   const entryFor = (parts, desc, index, parentPath) => ({
     parts, path: partsKey(parts), type: desc.type, size: desc.size ?? 0, index, parentPath, desc,
@@ -182,7 +198,7 @@ export function createTree(container, opts = {}) {
       // width, its highlight left of its content, the key cut to "l…")
       el.style.minWidth = 8 + depth * 14 + 240 + 'px';
       el.setAttribute('role', 'treeitem');
-      el.id = idBase + row;
+      el.id = idBase + row; el.jpPath = path;
       el.setAttribute('aria-level', String(depth + 1));
       // (the row's place among its siblings: of the rows in the DOM only, a reader
       // said "9 of 33" in an array of 10,000)

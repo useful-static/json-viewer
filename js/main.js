@@ -80,7 +80,21 @@ worker.onmessage = (e) => {
 // they waited 120 s, the reload toast replaced by "still working")
 const WORKER_DEAD = !modules ? 'json.place cannot run in this browser: it lacks module workers — open it in a current browser' : 'the page’s document worker failed — reload the page (Download first to keep your edits)';
 let workerDead = false;
-worker.onerror = (e) => { workerDead = true; rejectAll(new Error(WORKER_DEAD)); tell(WORKER_DEAD, 0); };
+worker.onerror = (e) => { workerDead = true; rejectAll(new Error(WORKER_DEAD)); tell(WORKER_DEAD, 0); freshPage(); };
+// (WebKit -- Safari -- gives up the worker's file when the page is left before it came, and keeps the page: come back to, it could
+// open nothing until reloaded by hand. Nothing opened nor typed here: loaded anew; else said, as any failed worker)
+let cameBack = false;
+const WORKER_STUCK = 'this page was left while it was starting, and has not started since — if this stays, reload the page and open the document again';
+function freshPage(silent = false) { if (cameBack && (workerDead || silent) && modules && !loadGen && !loading && !docOpen() && !unsaved()) location.reload(); }
+addEventListener('pageshow', (e) => {
+  if (!e.persisted) return;
+  cameBack = true; freshPage();
+  // (its file came, a part of it not -- its parser: it answers a ping, and no command ever; "opening…" stood for good. Perhaps
+  // slow only: loaded anew while nothing is asked of it, else said)
+  if (workerDead || loading || docOpen()) return;
+  let said = false; const late = () => { if (workerDead) return; said = true; tell(WORKER_STUCK, 0); }, t = [setTimeout(() => freshPage(true), 1000), setTimeout(late, 10000)], up = () => { t.forEach(clearTimeout); if (said) hideTell(WORKER_STUCK); };
+  ask('locate', { parts: [] }, true).then(up, up);
+});
 // While a command waits, the worker is asked every PING_MS whether it is
 // alive (a ping is answered out of its queue, between tasks). No answer in
 // PING_WAIT is said -- it may have stopped (ended, out of memory), or be in
@@ -2523,7 +2537,7 @@ async function doShare() {
   // (no answer -- a permission asked, not given: the link shown all the same; Share did nothing, unsaid)
   try { await Promise.race([navigator.clipboard.writeText(url), new Promise((_, rej) => { setTimeout(() => rej(new Error('no answer')), 2000); })]); } catch { copied = false; }
   if (gen !== loadGen) return; // (the link of a document gone since: not shown over the new one)
-  $('shareurl').value = url; $('share').hidden = false;
+  $('shareurl').value = shareLink = url; $('share').hidden = false;
   { const m = /[#&](?!path=)([a-z]+)=/i.exec(url.slice(url.indexOf('#'))); if (m) $('sharemark').textContent = '#' + m[1] + '='; } /* (not path=: first with a node selected) */ // (a YAML one's is #yaml=, not the #data= said)
   $('sharewarn').hidden = payload.length <= SHARE_SOFT_CAP;
   // (what looks like a secret, named: a token went out in a link, unsaid -- a word
@@ -2539,6 +2553,14 @@ async function doShare() {
   tell(`${copied ? 'link copied' : 'the clipboard is blocked — the link is selected: copy it'} (${url.length.toLocaleString('en-US')} characters)${conv}`, conv ? 10000 : undefined);
   $('shareurl').focus(); $('shareurl').setSelectionRange(0, url.length, 'backward'); $('shareurl').scrollLeft = 0; // (selected, its start in sight: the host -- it opened at the payload's tail)
 }
+// (WebKit -- Safari -- keeps 524,288 characters of a box's text: of a longer link the box held the start only, and copied from it, as
+// asked where the clipboard is blocked, it opened nothing -- "cut short". The whole box copied is the whole link)
+let shareLink = '';
+$('shareurl').addEventListener('copy', (e) => {
+  const b = $('shareurl'), v = b.value;
+  if (!v || v.length >= shareLink.length || !shareLink.startsWith(v) || b.selectionStart !== 0 || b.selectionEnd !== v.length || !e.clipboardData) return;
+  e.clipboardData.setData('text/plain', shareLink); e.preventDefault();
+});
 function newDoc(asked = false) {
   hideOldTell();
   hideTell(FETCHING); // (a fetch New cancelled: its toast stayed over the start page)
@@ -2563,7 +2585,7 @@ function newDoc(asked = false) {
   state.text = ''; state.len = 0; state.rootDesc = null; state.errors = []; state.errorsTotal = 0; state.hasError = false; state.selectedPath = null; state.selectedParts = []; state.selectedDesc = null; state.tableView = false; state.graphView = false;
   renderLint(); // (the last document's "Problems 1" stood on the empty page)
   // (the share panel with it: the closed document's link stood over the empty page, selected)
-  if (!$('share').hidden) { $('share').hidden = true; $('shareurl').value = ''; syncPressed(); }
+  if (!$('share').hidden) { $('share').hidden = true; $('shareurl').value = shareLink = ''; syncPressed(); }
   code.clear(); tree.clear(); table.clear(); graph.clear();
   $('tablepane').hidden = true; $('graphpane').hidden = true; $('tree').hidden = false;
   $('insightpanel').hidden = true; $('schemapanel').hidden = true; $('transformpanel').hidden = true; $('diffpanel').hidden = true; $('shelfpanel').hidden = true;
@@ -3745,7 +3767,9 @@ function shelfHas(items) {
 }
 const shelfSeen = () => { if ([keptIn, ...[...entryDocs.values()].map((e) => e.keptIn)].some((k) => k.ids().length)) shelfList().then(shelfHas, () => {}); };
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') shelfSeen(); }); // (the site's data cleared meanwhile: no message comes of it, and a document saved there only was left unasked)
-onShelfChange(() => { if (!$('shelfpanel').hidden) refreshShelf(); else shelfSeen(); }); // (a save or delete in another tab: this list shown again)
+const shelfAnew = () => { if (!$('shelfpanel').hidden) refreshShelf(); else shelfSeen(); };
+onShelfChange(shelfAnew); // (a save or delete in another tab: this list shown again)
+addEventListener('pageshow', (e) => { if (e.persisted) shelfAnew(); }); // (Back, the page kept as it was: another tab's word is not given to it, nor the answer to a list asked for as it was left -- "no saved documents" stood over the one just saved)
 function toggleShelf() { const p = $('shelfpanel'); if (isCovered(p)) { focusPanel(p.id, true); return; } p.hidden = !p.hidden; if (!p.hidden) { if (matchMedia('(max-width: 700px)').matches && !$('search').hidden) closePanel('search'); /* (a phone: one panel -- the shelf stacked on the search's results) */ refreshShelf(); focusPanel('shelfpanel'); } syncPressed(); }
 // (one list at a time, built after it is read: three saves in another tab
 // at once listed 18 rows for 6; the row focused kept focused)
@@ -3798,7 +3822,8 @@ async function refreshShelf() {
     load.addEventListener('click', async () => {
       // (the one shown, unedited: no second entry -- Back showed it again)
       // (as it opened -- not "saved": after a Download, a Save as or a Format it said so over another text)
-      if (history.state && history.state.shelf === it.id && state.rootDesc && shelfOrigSeq === origSeq && state.orig != null && !(code && code.isEditor && code.hasChanges()) && (currentText() === state.orig || sameButCR(currentText(), state.orig))) { tell('that document is open already'); $('shelfpanel').hidden = true; syncPressed(); focusShownView(); return; }
+      // (not while another loads: "open already" was said, and that one then took its place)
+      if (!loading && history.state && history.state.shelf === it.id && state.rootDesc && shelfOrigSeq === origSeq && state.orig != null && !(code && code.isEditor && code.hasChanges()) && (currentText() === state.orig || sameButCR(currentText(), state.orig))) { tell('that document is open already'); $('shelfpanel').hidden = true; syncPressed(); focusShownView(); return; }
       if (await openShelfEntry(it.id)) { $('shelfpanel').hidden = true; syncPressed(); focusShownView(); }
     });
     const del = document.createElement('button'); del.dataset.id = it.id; del.textContent = '×'; del.className = 'x'; del.setAttribute('aria-label', 'Delete ' + (plainName(it.name) || 'document'));
