@@ -1,0 +1,109 @@
+// JSON with something around it, as it is on a clipboard: words before and
+// after it, line numbers or "> " before each line, a shell's prompt and command,
+// HTTP headers, a log line's time, "const x = ". Pasted, it was YAML with
+// problems ("Here is the JSON:" is a key), and Repair refused YAML.
+// A paste takes a reading only where what is left is JSON as it stands. No
+// YAML is lost by it: a { or [ at the margin, below a line of text no deeper
+// than it, is no YAML -- a flow value stands deeper than its key -- but after
+// "---", comments, a tag or an anchor alone, which are left as they are.
+// Repair takes one also when the rest needs repair. What was left out is said.
+import { linePrefix, assigned, short } from './json-wraps.js';
+import { csvShape } from './csv-import.js';
+
+const MAX = 32 << 20, LEAD = 8192, TAIL = 2048; // (what may stand before and after: a long article with an example in it is no JSON)
+// (an object, or an array -- not "[1]", "[3, 4]": a note's number in prose)
+function parses(s) {
+  if (!/^\s*[[{]/.test(s)) return false;
+  try { const v = JSON.parse(s); return !Array.isArray(v) || !v.length || v.length > 2 || v.some((x) => typeof x !== 'number'); } catch { return false; }
+}
+const PROMPT = /^\s*(?:PS [^\n>]*>|>>>|\[[^\]\n]+\]\s?[$#%]|[\w.-]+@[\w.-]+[^\n$#%]{0,80}[$#%]|[\u279c\u276f\u03bb]|[$%](?!\s+Total\b))(?:\s+\S|\s*$)/;
+const COMMAND = /^\s*(?:sudo\s+)?(?:curl|wget|https?|xh|kubectl|aws|az|gcloud|gh|docker|jq|cat|npm|node|python3?)\s+\S/;
+const STATUS = /^(?:HTTP\/[\d.]+ \d{3}\b|(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) \S+(?: HTTP\/[\d.]+)?\s*$)/;
+const HEADER = /^[A-Za-z][\w-]*:(?:\s|$)/, KNOWN_HEADER = /^(?:content-(?:type|length|encoding)|date|server|cache-control|etag)\s*:/i;
+
+// (words, by their lines: no brace, no bracket or quote left open, no member or list of a document, no YAML that may stand before a { at the margin)
+function isWords(ls) {
+  const s = ls.join('\n');
+  return /[\p{L}$%#>]/u.test(s) && !/[{}]/.test(s) && s.split('"').length % 2 === 1 && s.split('[').length === s.split(']').length && !ls.every((l) => /^\s*#/.test(l)) &&
+    !ls.some((l) => /^\s*(?:---(?:\s|$)|\.\.\.\s*$|\/[/*]|[!&]\S|%(?:YAML|TAG)\b|"[^"\n]*"\s*:)|[,([]\s*$/.test(l));
+}
+// the lines before it (or after): what they are, for the message, or null
+function linesSaid(text, yamlToo) {
+  let cmd = '', http = false, inCmd = false, inHead = false, rest = [];
+  for (const l of text.split(/\r?\n/)) {
+    if (inCmd) { inCmd = /\\\s*$/.test(l); continue; }
+    if (PROMPT.test(l) || COMMAND.test(l)) { cmd ||= l; inCmd = /\\\s*$/.test(l); inHead = false; continue; }
+    const h = l.replace(/^(?:[<>] ?|\s+)/, ''); // (curl -v's marks)
+    if (STATUS.test(h)) { http = inHead = true; continue; }
+    if (inHead && HEADER.test(h)) continue;
+    if (!h.trim()) { inHead = false; continue; }
+    if ((cmd || http) && /^[*{}] /.test(l)) continue; // (its notes)
+    rest.push(l);
+  }
+  // (headers without their status line, as a browser's tools copy them)
+  if (rest.length && rest.every((l) => HEADER.test(l.trim())) && rest.some((l) => KNOWN_HEADER.test(l.trim()))) { http = true; rest = []; }
+  if (rest.length && !isWords(rest)) return null;
+  if (!yamlToo && rest.filter((l) => /^\s*[\w.-]+:\s+\S/.test(l)).length > 1) return null; // (keys and values: a YAML document with a problem, not words)
+  return [cmd && `the command “${short(cmd)}”`, http && 'the HTTP headers', rest.length && `the words “${short(rest.join(' '))}”`].filter(Boolean);
+}
+// (a log line's time, then its level and names, then the value)
+const STAMP = /^\s*\[?(?:\d{4}[-/]\d\d[-/]\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:[.,]\d+)?)?)?(?:\s?Z|\s?[+-]\d\d:?\d\d)?|\d\d:\d\d:\d\d(?:[.,]\d+)?|[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d)\]?(?=[\s{])/;
+const LEVEL = /\b(?:trace|debug|info|notice|warn(?:ing)?|err(?:or)?|fatal|crit(?:ical)?)\b/i;
+function stamped(t) {
+  const m = STAMP.exec(t.slice(0, 256)); if (!m) return null;
+  const j = t.slice(m[0].length, m[0].length + 300).search(/\{|\[(?=\s*[{"])/); if (j < 0) return null;
+  const lead = t.slice(0, m[0].length + j), more = lead.slice(m[0].length).trim();
+  // ("2026-12-27 10:00:00: {"a": 1}" is a YAML key -- "INFO app:" and "app[42]:" after the time are a log's)
+  if (/["\n]/.test(lead) || (/:$/.test(lead.trim()) && !/\[\d+\]:$/.test(more) && !LEVEL.test(more))) return null;
+  return { text: t.slice(lead.length).trimEnd(), what: `“${short(lead)}” before it` };
+}
+// (a value on lines of its own, from a { or [ at the margin to the last line that ends in one)
+function* blocks(t, valid) {
+  const from = Math.max(0, t.length - TAIL); let z = -1;
+  for (const m of t.slice(from).matchAll(/[\]}](?=[ \t]*%?[ \t]*\r?$)/gm)) z = from + m.index + 1; // (%: zsh's mark for no line end)
+  if (z < 0) { if (valid) return; z = t.length; } // (cut off)
+  const after = linesSaid(t.slice(z).replace(/^[ \t]*%/, ''), valid); if (!after) return;
+  const re = /^([ \t]*)[[{](?![{%])/gm, head = t.slice(0, LEAD + 256); let k = 0, m;
+  while ((m = re.exec(head)) && m.index <= LEAD && k++ < 5) {
+    const lead = t.slice(0, m.index); if (!lead.trim() || m.index >= z) continue;
+    if (lead.split('\n').some((l) => l.trim() && /^[ \t]*/.exec(l)[0].length < m[1].length)) continue; // (deeper than a line before it: a YAML key's value)
+    const before = linesSaid(lead, valid); if (!before || !before.length) continue;
+    const said = [...before, ...after];
+    yield { text: t.slice(m.index, z), what: `${said.length > 1 ? `${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}` : said[0]} ${after.length ? 'around' : 'before'} it`, block: true };
+  }
+}
+function* readings(t, valid) {
+  const at = t.search(/\S/); if (at < 0) return;
+  const c = t[at], first = t.slice(at, at + 400).split('\n', 1)[0];
+  // (Repair's only: members copied without their braces, or with one of them -- "a": 1, "b": 2 -- "Unexpected character ":""
+  // was all it said. Only where that makes it JSON: a YAML of quoted keys is not one)
+  if (!valid && c === '"' && /^"(?:[^"\\\n]|\\.)*"\s*:/.test(t.slice(at, at + 4096))) {
+    const s = t.trim().replace(/,$/, '');
+    yield { text: `{\n${s}\n}`, did: 'the braces { } it lacked put around it', members: true };
+    yield { text: `{\n${s}`, did: 'the opening { it lacked put before it', members: true };
+  }
+  if (c === '{' || c === '"' || (c === '[' && !STAMP.test(first) && !PROMPT.test(first))) return; // (JSON's own start)
+  if (/^[\u200b-\u200d\u2060\u00ad]/.test(first)) yield { text: t.replace(/^[\s\u200b-\u200d\u2060\u00ad]+/, ''), what: 'the characters not seen (zero-width) before it' };
+  if (/^(?:[>|\u2502+]|\d+\s*[.:|)\u2502]?)\s*[[{]/.test(first)) { const p = linePrefix(t), w = p ? /^[ \t]*/.exec(p.text)[0] : ''; if (p) yield { text: w && p.text.split('\n').every((l) => !l.trim() || l.startsWith(w)) ? p.text.replace(/^[ \t]+/gm, (s) => s.slice(w.length)) : p.text /* (the space after each number too) */, what: p.did.replace(/ taken off$/, '') }; }
+  { const a = assigned(t); if (a) yield { text: a.text.trimEnd(), what: a.did.replace(/ left out$/, '') }; }
+  { const s = stamped(t); if (s) yield s; }
+  yield* blocks(t, valid);
+}
+// a pasted text: { text, what } where JSON as it stands is left, else null
+export function jsonAround(t) {
+  if (t.length > MAX) return null;
+  for (const r of readings(t, true)) if (parses(r.text) && !(r.block && !r.text.includes('"') && csvShape(t))) return { text: r.text, what: r.what }; // (a table's row of [1,2,3]; one that cuts {"a": 1, "b": 2} at its comma is none)
+  return null;
+}
+// for Repair, one: its repair of a text. { error } when nothing was around it
+export function repairAround(t, one) {
+  if (t.length > MAX) return { error: 'too large' };
+  const all = [...readings(t, false)];
+  for (const r of all) if (parses(r.text)) return { text: r.text, note: {}, did: [r.did || `${r.what} left out`] };
+  if (t.length <= 2e6) for (const r of all) if (!r.members) {
+    const q = one(r.text); if (q.error || !parses(q.text)) continue;
+    const did = [`${r.what} left out`, ...(q.did || [])]; if (q.emptyAt != null) { delete q.emptyAt; did.push('check the empty element (,,) it had'); }
+    return { ...q, did };
+  }
+  return { error: 'nothing around JSON here' };
+}

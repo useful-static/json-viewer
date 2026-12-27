@@ -29,6 +29,7 @@ import { loadLib } from './lib-load.js';
 
 // the WebAssembly parser (wasm/parse.wasm, built at deploy): a whole-text
 // parse waits for it to compile (a few ms); without it the JS parser runs
+import { mostlyJsonLines } from './yaml.js';
 const wasmReady = loadWasm(new URL('../wasm/parse.wasm', import.meta.url));
 
 // A valid document is held as the compact tree (typed arrays: ~13% of the
@@ -519,9 +520,10 @@ function looksLikeJsonl(t, named = false) {
   }
   // (named JSON Lines -- .jsonl, application/x-ndjson: a line a number or a string too)
   // (named so, one line is one too: {"a":1} in a .jsonl was an object, two lines an array)
-  if (!(lines.length >= 2 || (named && lines.length === 1)) || !(named || lines.every((l) => /^[[{]/.test(l)))) return false;
+  const mostly = lines.length >= 2 && mostlyJsonLines(t); // (a line of words first, or second: the rest are lines all the same)
+  if (!(lines.length >= 2 || (named && lines.length === 1)) || !(named || mostly || lines.every((l) => /^[[{]/.test(l)))) return false;
   // (one of the first two a whole value: a first line cut short was the whole file read as one value)
-  if (!lines.slice(0, 2).some((l) => lineWhole(l.replace(/^\uFEFF/, '')) && /^[[{]/.test(l) ? isJsonValue(l.replace(/^\uFEFF/, '')) : isJsonScalar(l))) return false;
+  if (!mostly && !lines.slice(0, 2).some((l) => lineWhole(l.replace(/^\uFEFF/, '')) && /^[[{]/.test(l) ? isJsonValue(l.replace(/^\uFEFF/, '')) : isJsonScalar(l))) return false;
   // (its lines one value's shape each -- opened and closed on it, or a
   // scalar: two pretty-printed objects one after the other were read as
   // lines, the commas put in made errors of their own. A few lines not --

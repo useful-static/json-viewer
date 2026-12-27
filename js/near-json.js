@@ -14,6 +14,9 @@ const LITERAL = { true: 'true', false: 'false', null: 'null', True: 'true', Fals
 const CALL = /(?:new\s+Date|ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal)\s*\(\s*("(?:[^"\\\n]|\\.)*"|'[^'"\\\n]*'|-?\d+(?:\.\d+)?)\s*\)/y;
 const KEY = /(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[A-Za-z_$][\w$-]*|[\u201c\u2018][^\u201d\u2019\n]*[\u201d\u2019])\s*(?::|=)/y;
 const at = (re, t, i) => { re.lastIndex = i; return re.exec(t); };
+// a Windows path's start, its backslashes single: C:\temp, C:\new -- not "Q:\nWhat now?", a letter, a colon and a line
+// break: \n before anything but a small letter, or after A, B or Q
+export const DRIVE = /^(?![A-Za-z]:\\n(?![a-z"])|[ABQabq]:\\n)[A-Za-z]:\\(?!\\)/;
 const some = (n, one, many) => (n ? (n === 1 ? one : many.replace('#', n.toLocaleString('en-US'))) : '');
 
 export function nearJson(t) {
@@ -47,13 +50,14 @@ function read(t, mode, two) {
     if (where === 'key') {
       if (d === ':' || d === '=') return 1;
       if (!gap && d === t[j] && /^\s*:/.test(t.slice(k + 1, k + 50))) return 2;
-      return (gap && starts(k)) || '[{'.includes(d) || (QUOTES[d] && !gap) ? 1 : 0;
+      return (gap && starts(k)) || '[{'.includes(d) || (QUOTES[d] && !gap) || /^(?:-?\d[\d.eE+-]*|true|false|null|True|False|None)\s*[,}\]]/.test(t.slice(k, k + 40)) ? 1 : 0; // ('on'true, 'b': its colon missing)
     }
     if (d === '}' || d === ']') return 1;
     if (d === ',' || d === ';') { const m = blank(k + 1); return m >= n || ']},'.includes(t[m]) || (where === '{' ? keyAt(m) : starts(m)) ? 1 : where === '{' ? 0 : -1; } // (["a",b","c"]: b's own quote is missing, or the first is a character)
     // (a second quote on it: one too many -- after a digit perhaps an inch mark, "5"": not said which)
     if (!gap && d === t[j] && /^\s*(?:[,\]}]|$)/.test(t.slice(k + 1, k + 50))) return /\d/.test(t[j - 1]) ? -1 : 2;
     if (!gap && d === t[j] && where !== '{') return -1; // (["a""b"]: a comma missing)
+    if (!gap && where === '[' && '\u201d\u2019'.includes(t[j]) && '\u201c\u2018'.includes(d)) return 1; // ([“a”“b”]: one closes, the next opens)
     if (gap && dots(k)) return 1;
     if (where === '{') return at(KEY, t, k) && (QUOTES[d] || /\n/.test(t.slice(j, k))) ? 1 : 0;
     return where === '[' && (gap ? starts(k) : '[{'.includes(d)) ? 1 : 0;
@@ -65,7 +69,7 @@ function read(t, mode, two) {
     if (t[q] === '"' && t[q + 1] === '"' && /[^\s,;:\]}"'/=.\u2026]/.test(t[q + 2] || ' ')) { put(q, q + 1, ''); c.quote2++; changed = true; q++; }
     const close = QUOTES[t[q]], plain = t[q] === '"'; if (!plain) { put(q, q + 1, '"'); changed = true; }
     let inner = 0, j = q + 1;
-    if (plain && /^[A-Za-z]:\\(?!\\)/.test(t.slice(j, j + 4))) return false; // (a Windows path, its \t no tab: repair-worker.js jsonishFixes first)
+    if (plain && DRIVE.test(t.slice(j, j + 5))) return false; // (a Windows path, its \t no tab: repair-worker.js jsonishFixes first)
     for (; j < n; j++) {
       const d = t[j];
       if (d === '\n' || d === '\r') return false;
@@ -86,7 +90,7 @@ function read(t, mode, two) {
         }
         // (its own quote inside it: not after a , : [ { -- "Dev,"followers": 12 is a string whose end is missing, all after it taken in)
         if (d === '"' && (/[,:[{]\s*$/.test(t.slice(Math.max(q + 1, j - 20), j)) || /^\s*[:=]/.test(t.slice(j + 1, j + 20)))) return false;
-        if (/^\s*\+\s*["'`]/.test(t.slice(j + 1, j + 50))) return false; // ("a" + "b": the repairer joins them)
+        if (/^\s*\+\s*["'`\u201c\u2018\u00b4]/.test(t.slice(j + 1, j + 50))) return false; // ("a" + "b": the repairer joins them)
         inner++; if (d === '"') { put(j, j + 1, '\\"'); changed = true; }
       } else if (d === '"') { put(j, j + 1, '\\"'); changed = true; }
     }

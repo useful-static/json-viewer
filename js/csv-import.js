@@ -202,6 +202,7 @@ export function csvToJson(text, delim, pipe = false, max = Infinity) {
   if (delim === undefined) { delim = sniffDelimiter(text, pipe); guessed = sniffTie; if (!guessed) delim = outFit(text, delim); }
   let keys = null, oneCol = false, rows = 0, renamed = 0, extraCols = 0, shortRows = 0, numHeader = false, dateCols = null, named = 0, blankRows = 0, blankSkipped = 0; // (named: up to the header's last named column -- "a,b," a trailing comma: rows of 2 are not short) // (short rows: keys left out, said; a header of numbers only: likely data, said)
   jsonCells = 0;
+  let spaceRows = 0; // (lines of spaces alone, in a table of 2 columns or more: blank ones, skipped -- those between rows said)
   const out = [];
   let size = 0, over = false;
   const taken = new Set();
@@ -240,6 +241,8 @@ export function csvToJson(text, delim, pipe = false, max = Infinity) {
       return true;
     }
     if (over) return false;
+    if (!oneCol && blankRow(row)) { spaceRows++; return true; }
+    if (spaceRows) { blankSkipped += spaceRows; spaceRows = 0; }
     // (a row with none there -- blank, N/A -- says nothing: the next one is asked)
     if (dateCols) { const c = dateCols.filter((i) => row[i] && !NONE.test(row[i].v)); if (c.length) { if (c.some((i) => !DATEISH.test(row[i].v))) numHeader = false; dateCols = null; } }
     emit(row);
@@ -296,6 +299,14 @@ function twoFilled(rows) {
   for (const r of rows) for (let i = 0; i < r.length; i++) if (r[i].v.trim() !== '' || r[i].q) { if (one < 0) one = i; else if (one !== i) return true; }
   return false;
 }
+// (rows alike that are no table: a .env's lists, "HOSTS=a,b" over "PORTS=1,2"; two lines of prose with a comma each, "We
+// met on Monday, and it was fine." over another -- a space after every comma, no quoted cell, the first line ending as a
+// sentence in two words or more: "Nr, Bez." is a header, and so is a survey's question, or one over two answers)
+function noTable(rows, delim) {
+  if (rows.every((r) => !r[0].q && /^\s*(?:export\s+)?[A-Za-z_][\w.]*=/.test(r[0].v))) return true;
+  const h = rows[0];
+  return delim === ',' && rows.length === 2 && rows.every((r) => r.every((f, i) => !f.q && (!i || /^\s/.test(f.v)))) && /\S\s+\S.*[.!\u2026\u3002]\s*$/.test(h[h.length - 1].v);
+}
 // (month names, short and whole, as the browser's own locale data has them -- a list by hand had "okt", not "Oktober"; not those
 // that are an English word too: "Set 1 10:00:00" is a header)
 // (and those in small letters, as logs write them -- "Set 1 10:00:00 Heat A" is a header -- by a day and a time with a message after it, its comma before a space: "set 25 12:00:00 host started, ok")
@@ -335,6 +346,7 @@ export function looksLikeCsvLoosely(text) {
   const delim = sniffDelimiter(s, false);
   let rows; try { rows = readRows(s, delim, 20); } catch { return /^[^\n,;\t]*[,;\t]/.test(s); } // (a quote never closed, after a header with a delimiter)
   if (rows.length < 2 || rows[0].length < 2 || !twoFilled(rows)) return false;
+  if (noTable(rows, delim)) return false;
   if (/[,;\t] +"/.test(s.slice(0, 4096)) && rows.every((r) => r.length >= 2)) return true; // (John, "New York, NY": a space before its quote)
   return rows.slice(1).filter((r) => r.length === rows[0].length).length * 2 >= rows.length - 1 && rows.filter((r) => r.length >= 2).length === rows.length;
 }
@@ -342,6 +354,8 @@ export function looksLikeCsvLoosely(text) {
 function afterQuoted(s) {
   for (let j = 1; ;) { const k = s.indexOf('"', j); if (k < 0) return ''; if (s.charCodeAt(k + 1) !== 34) return s.slice(k + 1, k + 3); j = k + 2; }
 }
+// (a line of spaces: a table copied from a terminal or a page ends in one -- "no table", or a row {"id": "  "})
+const blankRow = (r) => r.length === 1 && !r[0].q && !/[^ ]/.test(r[0].v);
 export const looksLikeCsv = (text, pipe = false) => !!csvShape(text, pipe);
 // (its delimiter and first 20 rows; true for one that says sep= itself; false)
 export function csvShape(text, pipe = false) {
@@ -358,5 +372,6 @@ export function csvShape(text, pipe = false) {
   if (!sniffTie) { const d = outFit(s, delim), end = s.search(/[\r\n]/), bare = s.slice(0, end < 0 ? 0 : Math.min(end, 4096)).replace(/\s\([^()]*\)/g, ''); if (d !== delim && !bare.includes(delim)) { const top = readRows(s, d, 3); if (top.length > 2 && (top[0].length > 2 || !top.some((r) => (r[1] && r[1].v ? /^(?:\s|\/[/*]|--|#)/.test(r[1].v) : d !== '\t')))) delim = d; } } // ("foo (a, b); // one" is code: a space, a comment or nothing after its ; -- "name;address (street, city)" a table's two columns, and a spreadsheet's cells by tabs)
   let rows;
   try { rows = readRows(s, delim, 20); } catch { return false; }
-  return evenRows(rows) && { delim, rows };
+  rows = rows.filter((r) => !blankRow(r));
+  return evenRows(rows) && !noTable(rows, delim) && { delim, rows };
 }

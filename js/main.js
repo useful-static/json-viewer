@@ -20,6 +20,7 @@ import { shelfSave, shelfSaveReplacing, shelfList, shelfLoad, shelfDelete, shelf
 import { createFold } from './fold.js';
 import { createMenus } from './menus.js';
 import { looksLikeYaml, sniffYaml, isYamlName } from './yaml.js';
+import { jsonAround } from './json-around.js';
 import { maybeStartYamlHelpers } from './yaml-helpers.js';
 import { looksLikeCsv, looksLikeCsvLoosely, csvDelimiterOfName, startsAsJson } from './csv-import.js';
 import { modKey, keyLetter, MOD } from './keys.js';
@@ -1241,7 +1242,7 @@ function unwrapPasted(text) {
     const q = o ? text.slice(0, f[0].index).replace(/""/g, '') : '', inCell = (q.split('"').length & 1) === 0 && /^$|[\n,;\t|]/.test(q.charAt(q.lastIndexOf('"') - 1)); // (a quote open there, at a cell's start)
     if (o && !inCell && (!f[1] || /^```\s*$/.test(f[1][0]))) {
       const from = f[0].index + f[0][0].length, inner = text.slice(from, f[1] ? f[1].index : text.length).replace(/^\r?\n/, ''), words = text.slice(0, f[0].index) + (f[1] ? text.slice(f[1].index + f[1][0].length) : '');
-      if (words.trim() && inner.trim() && (/^(?:json[5cl]?|ndjson|ya?ml)$/i.test(o[1]) || (!o[1] && /^\s*(?:\{|\[\s*(?:[[{"\]]|-?\d[\d.]*\s*[,\]]))/.test(inner)))) return { text: inner, what: 'the words and the ``` code fence around it' };
+      if (words.trim() && inner.trim() && (/^(?:json[5cl]?|ndjson|ya?ml)$/i.test(o[1]) || (!o[1] && /^\s*(?:\{|\[\s*(?:[[{"'\]]|(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*[,\]]))/.test(inner)))) return { text: inner, what: 'the words and the ``` code fence around it' };
     }
   }
   // (one fence: a fence line inside is two blocks, text between them)
@@ -1249,7 +1250,7 @@ function unwrapPasted(text) {
   if ((m = /^\s*\)\]\}'?,?[ \t]*\r?\n?/.exec(head)) && /^\s*[[{]/.test(text.slice(m[0].length, m[0].length + 64))) return { text: text.slice(m[0].length), what: `the ${m[0].trim()} prefix before it` };
   // (a call around JSON: what is inside must be JSON -- "Results ([a] and [b])" and two calls were cut into broken JSON)
   if (/^\s*[A-Za-z_$][\w$.]*\s*\(\s*[[{]/.test(head) && /[\]}]\s*\)\s*;?\s*$/.test(tail)) { const a = text.indexOf('('), b = text.lastIndexOf(')'); try { JSON.parse(text.slice(a + 1, b)); } catch { const inner = text.slice(a + 1, b).trim(); if (!/^\s*[A-Za-z_$][\w$.]*\(\s*\{/.test(head) || !inner.endsWith('}') || /\)\s*[-+*/%,;|&^<>!=?:]*\s*[A-Za-z_$][\w$.]*\s*\(/.test(inner.replace(/"(?:[^"\\\n]|\\.)*"/g, '""'))) return null; } /* (outside its strings: "y(t)=x(t)" in one is no second call) */ /* (an object's only: "f([1,2]) + g([3])" and a CSV "id([x],…)" were cut) */ /* (not JSON inside: still a callback's, written name( -- broken JSON or JSON Lines in it shown as such -- but no second call) */ return { text: text.slice(a + 1, b).trim(), what: `the ${text.slice(0, a).trim()}( … ) call around it` }; }
-  return null;
+  return jsonAround(text); // (words, line numbers, a command, HTTP headers, a log's time around JSON that is whole: json-around.js)
 }
 // a share link of this page, pasted: opened as the link is, by its fragment
 // (fetched, it was "the server sent a web page"; in the paste box, a broken document)
@@ -2960,13 +2961,32 @@ function linesForRepair(t) {
   }
   return ls.join('\n');
 }
+// A document read as YAML, with problems, that is JSON with something around it (a file, or a paste whose JSON has a
+// problem of its own): repaired as that -- only where something was taken off, else refused as before. Loaded as a jq
+// Replace is, the kind changing with it; its Undo puts the YAML back
+async function repairYaml(gen) {
+  const no = () => tell('Repair is for JSON documents' + (state.errorsTotal ? ' — YAML problems are listed in Problems' : ''));
+  if (!state.hasError || yamlValuesOnly()) { no(); return; }
+  const t0 = currentText();
+  let rep;
+  try { rep = await repairText(t0, gen, false, true); } catch (err) { if (gen !== loadGen) return; if (err.message === 'stopped') tell('repair stopped — the document is as it was'); else no(); return; }
+  if (gen !== loadGen) return;
+  await flushEdits();
+  if (gen !== loadGen) return;
+  if (currentText() !== t0) { tell('the text changed while repairing; repair again'); return; }
+  const before = { ...docBefore(), ...(preRepair && preRepair.orig !== undefined ? { orig: preRepair.orig, origSeq: preRepair.origSeq } : { orig: state.orig, origSeq }) };
+  const ok = await loadText(rep.text, { name: state.name == null ? undefined : String(state.name).replace(/\.ya?ml$/i, '.json'), nameUrl: null });
+  if (!ok) return;
+  keptIn = new Kept(); setPre(before); preRepair.after = currentText();
+  tell(`${state.hasError ? 'repaired in part — problems remain, listed in Problems' : 'repaired'}, as JSON, not YAML — ${UNDO} puts the original back; ${rep.did.join('; ')}`, 12000);
+}
 async function doRepair() {
   if (!haveDoc()) return;
   // (pressed again: stopped, as Esc does -- a phone has no Esc. Not by a double press)
   if (repairStop) { if (performance.now() - repairFrom > 600) repairStop(); else tell(REPAIRING, 120000); return; }
   const gen = loadGen;
   await flushEdits(); // the worker repairs its copy: give it the last keystrokes
-  if (state.kind === 'yaml') { tell('Repair is for JSON documents' + (state.errorsTotal ? ' — YAML problems are listed in Problems' : '')); return; }
+  if (state.kind === 'yaml') { await repairYaml(gen); return; }
   // (valid JSON: nothing to repair -- "repaired" was said for a no-op)
   if (!state.hasError) { tell(state.errorsTotal ? 'nothing to repair — the JSON parses; the problems listed are warnings' : 'nothing to repair — the document is valid'); return; }
   // (values JSON has not, turned into others by the repair: said)
@@ -3047,7 +3067,7 @@ function repairEsc(e) {
   e.preventDefault(); e.stopPropagation(); repairStop();
 }
 addEventListener('keydown', repairEsc, true);
-function repairText(text, gen, lines = false) {
+function repairText(text, gen, lines = false, around = false) {
   return new Promise((resolve, reject) => {
     if (!repairW) checkVersion(true).catch(() => {});
     let w = repairW, unwait = () => {}, done = false; const id = ++repairId;
@@ -3064,7 +3084,7 @@ function repairText(text, gen, lines = false) {
     const run = () => {
     w.onmessage = (e) => { if (e.data.id !== id) return; if (e.data.error) end(e.data.error, null, true); else end(null, e.data, true); };
     w.onerror = (e) => { e.preventDefault(); noStart(); };
-    w.postMessage({ id, text, lines });
+    w.postMessage({ id, text, lines, around });
     };
     tell(REPAIRING, 120000);
     if (w) run(); else unwait = lateWorker(new URL('./repair-worker.js', import.meta.url), 20000, (err, got) => { if (err) { if (err.message === 'no answer') end('timeout'); else noStart(); return; } w = repairW = got; run(); });

@@ -59,6 +59,9 @@ export function looksLikeYaml(text) {
     const openValue = /^"(?:[^"\\\n]|\\.)*"[ \t]*:[ \t]*"(?:[^"\\\n]|\\.)*$/m.test(/^[^\n]*/.exec(head)[0]);
     return /^"(?:[^"\\\n]|\\.)*"[ \t]*:(?:[ \t]|\r?\n|$)/.test(head) && !/,[ \t]*(?:\r?\n|$)/.test(head) && !/^[^\n]*,[ \t]*"/.test(head) && !openValue;
   }
+  // (a piece of a YAML file, indented, its first line a comment: that line trimmed, no key after it stood at the margin --
+  // JSON with 2 problems. A key of one word: indented code after a comment is none)
+  if (s[0] === '#' && /^["']?[\w./-]+["']?:(?:\s|$)/.test(s.slice(0, 65536).replace(/^(?:#[^\n]*\n\s*)+/, ''))) return true;
   // ("? key" then ": value": an explicit-key map, taken for broken JSON)
   return /^---(\s|$)/.test(s) || /^[^\s#{[\]},][^\n]*?:(\s|$)/m.test(s) || /^(?:(?:#[^\n]*)?\r?\n)*-[ \t]*(?:\r?\n[ \t]*)*\r?\n[ \t]+[^\s]/.test(s.slice(0, 65536)) /* (a list, each dash on a line of its own) */ || /^[ \t]*- \S/m.test(s) /* ([ \t], not \s: the same lines -- ^ is tried at each -- and not quadratic: 160 KB of " \n" took 14 s) */ || /^(?:(?:#[^\n]*|%[^\n]*|---[ \t]*)?\r?\n)*(?:---[ \t]+)?\?[ \t][^\n]*\r?\n[ \t]*:(\s|$)/.test(s); // (at the start only -- after comments, directives, "---": a JS ternary, a "? " line of prose was YAML)
 }
@@ -76,8 +79,24 @@ function yamlHead({ rows, delim }) {
   if (/:\s+["'&*!|>]/.test(all) || (/:\s+[[{]/.test(all) && all.split(/[[{]/).length > all.split(/[\]}]/).length)) return true;
   return delim === ',' && rows.length < 3 && bare.some((v) => /^\s/.test(v));
 }
+// Lines of JSON with a few others among them -- a server's "Listening on: 8080" before its log, a stack trace in it -- :
+// of the first 20, 3 or more a whole object or array at the margin, three quarters of them. (Indented, they may be a
+// block text's in a YAML; after "---", its documents)
+export function mostlyJsonLines(text) {
+  let n = 0, whole = 0;
+  for (let i = text.charCodeAt(0) === 0xfeff ? 1 : 0; i < text.length && n < 20;) {
+    let j = text.indexOf('\n', i); if (j < 0) j = text.length;
+    const l = text.slice(i, Math.min(j, i + 65536)).trimEnd(); i = j + 1;
+    if (!l) continue;
+    n++;
+    if (/^---(?:\s|$)/.test(l)) return false;
+    if (/^[[{].*[\]}]$/.test(l)) { try { JSON.parse(l); whole++; } catch { /* (no whole one) */ } }
+  }
+  return whole >= 3 && whole * 4 >= n * 3;
+}
 export function sniffYaml(text) {
   if (/^\ufeff?\u001e/.test(text) && startsAsJson(text.replace(/^\ufeff?\u001e+/, ''))) return false;
+  if (mostlyJsonLines(text)) return false;
   const table = csvShape(text);
   if (table) {
     const lines = text.trimStart().slice(0, 65536).split(/\r\n?|\n/, 21), head = lines.shift();

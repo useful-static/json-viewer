@@ -10,13 +10,23 @@ const parses = (s) => { if (!/^\s*[[{]/.test(s)) return false; try { JSON.parse(
 const short = (s) => { const w = s.trim().replace(/\s+/g, ' '); return w.length > 40 ? w.slice(0, 40) + '…' : w; };
 const ENTITY = { quot: '"', '#34': '"', '#x22': '"', '#39': "'", '#x27': "'", apos: "'", lt: '<', gt: '>', nbsp: ' ', amp: '&' };
 
-// characters not seen, outside strings
+// (the first quote from the first bracket on: whether the text's own quotes are written as &quot; or \" -- in
+// {'a': 'x &quot;y&quot;'} and {'re': '\\d \"'} they are a value's characters)
+const firstQuote = (t, re) => { const i = t.search(/[[{]/), m = i < 0 ? null : /["'`\u201c\u2018\u00b4]|\\"|&(?:quot|#34|#x22|#39|#x27|apos);/i.exec(t.slice(i)); return !m || re.test(m[0]); };
+// characters not seen, outside strings: between two marks of JSON's own. (Next to a letter it may be a value's, in quotes
+// of another kind: 'می‌خواهم' and an emoji of a family lost theirs)
 function unseen(t) {
   if (!/[\u200b-\u200d\u2060\u00ad]/.test(t)) return null;
+  const isUnseen = (c) => (c >= 0x200b && c <= 0x200d) || c === 0x2060 || c === 0xad;
   let out = '', last = 0, n = 0;
   for (let i = 0; i < t.length; i++) {
     const c = t.charCodeAt(i);
-    if (c === 34) { for (i++; i < t.length && t.charCodeAt(i) !== 34; i++) if (t.charCodeAt(i) === 92) i++; } else if ((c >= 0x200b && c <= 0x200d) || c === 0x2060 || c === 0xad) { out += t.slice(last, i); last = i + 1; n++; }
+    if (c === 34) { for (i++; i < t.length && t.charCodeAt(i) !== 34; i++) if (t.charCodeAt(i) === 92) i++; } else if (isUnseen(c)) {
+      let j = i + 1; while (j < t.length && isUnseen(t.charCodeAt(j))) j++;
+      const a = t.slice(Math.max(0, i - 6), i), b = t.slice(j, j + 6);
+      if (/(?:^|[\s[\]{},:"'`\u201d\u2019\d]|\b(?:true|false|null))$/.test(a) && /^(?:$|[\s[\]{},:"'`\u201c\u2018\d-]|(?:true|false|null)\b)/.test(b) && !(/\d$/.test(a) && /^\d/.test(b))) { out += t.slice(last, i); last = j; n += j - i; }
+      i = j - 1;
+    }
   }
   return n ? { text: out + t.slice(last), did: `${n === 1 ? 'a character' : `${n.toLocaleString('en-US')} characters`} not seen (zero-width) taken out`, sure: true } : null;
 }
@@ -25,7 +35,7 @@ function linePrefix(t) {
   const ls = t.split('\n'), full = ls.filter((l) => l.trim());
   if (full.length < 2) return null;
   const quote = /^[ \t]*([>|\u2502+])(?: |(?=[\t[\]{}"+>|\u2502]|\s|$))/, m0 = quote.exec(full[0]);
-  if (m0) { const out = ls.map((l) => { if (!l.trim()) return l; const m = quote.exec(l); return m && m[1] === m0[1] ? l.slice(m[0].length) : null; }); return out.includes(null) ? null : { text: out.join('\n'), did: `the “${m0[1]}” before each line taken off`, sure: true }; }
+  if (m0) { const out = ls.map((l) => { if (!l.trim()) return l; const m = quote.exec(l); return m && m[1] === m0[1] ? l.slice(m[0].length) : null; }); return out.includes(null) || !out.some((l) => /[[{]/.test(l)) ? null : { text: out.join('\n'), did: `the “${m0[1]}” before each line taken off`, sure: true }; }
   let n = null; const out = [];
   for (const l of ls) {
     if (!l.trim()) { out.push(l); if (n !== null) n++; continue; }
@@ -36,21 +46,22 @@ function linePrefix(t) {
   return full.length > 2 && /^\s*[[{]/.test(out.find((l) => l.trim())) ? { text: out.join('\n'), did: 'the line numbers taken off', sure: true } : null;
 }
 function entities(t) {
-  if (t.includes('"') || !/&(?:quot|#34|#x22);/i.test(t)) return null;
+  if (t.includes('"') || !/&(?:quot|#34|#x22);/i.test(t) || !firstQuote(t, /^&/)) return null;
   return { text: t.replace(/&(quot|#34|#x22|#39|#x27|apos|lt|gt|nbsp|amp);/gi, (_, e) => ENTITY[e.toLowerCase()]), did: 'HTML’s &quot; and the like read as their characters', sure: true };
 }
 function escaped(t) {
   const s = t.trim().replace(/^"(?=\s*[[{])/, '').replace(/([\]}]\s*)"$/, '$1');
-  if (!/^[[{]/.test(s) || !/\\["n]/.test(s) || /(?:^|[^\\])(?:\\\\)*"/.test(s)) return null;
+  if (!/^[[{]/.test(s) || !/\\["n]/.test(s) || /(?:^|[^\\])(?:\\\\)*"/.test(s) || !firstQuote(s, /^\\/)) return null;
   try { return { text: JSON.parse('"' + s.replace(/[\u0000-\u001f]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')) + '"'), did: 'its \\" read as " (JSON escaped inside a string)', sure: /\\"/.test(s) }; } catch { return null; }
 }
 const ASSIGN = /^\s*(?:json[5cl]?[ \t]*\n|(?:export\s+default|return|module\.exports\s*=|(?:(?:export\s+)?(?:const|let|var)\s+)?[A-Za-z_$][\w$.]*(?:\s*:\s*[\w<>[\], ]+)?\s*=))\s*(?=[[{])/i;
 function assigned(t) {
   const m = ASSIGN.exec(t); if (!m) return null;
-  return { text: t.slice(m[0].length).replace(/;\s*$/, ''), did: `“${short(m[0])}” before it left out`, sure: true };
+  return { text: t.slice(m[0].length).replace(/;\s*$/, ''), did: `“${short(m[0])}” before it left out`, sure: true, solo: /[=]\s*$/.test(m[0]) }; // (solo: "a = {…}\nb = {…}" was [{…}, "b =", {…}])
 }
-// (words: no quote, no brace, no list of its own, no "key: value," -- a piece of the document is not words)
-const words = (s) => !/["{}`]|\[[^\]]*[,'[]|\[\s*[-\d.]*\s*\]|(?:^|[^:])\/[/*]|^\s*#|[\w$]\s*:\s*[^\n]*,/.test(s) && /[A-Za-z\u0080-\uffff$>]/.test(s);
+// (words: no quote, no brace, no list of its own, no "key: value,", no 'key': nor a comma first -- a piece of the document
+// is not words. Nor 20,000 characters: each ":" of one long line looked for a comma to its end, 300 KB took minutes)
+const words = (s) => s.length < 20000 && !/["{}`]|\[[^\]]*[,'[]|\[\s*[-\d.]*\s*\]|(?:^|[^:])\/[/*]|^\s*[#,]|['\u2019\u201d]\s*:|[\w$]\s*:\s*[^\n]*,/.test(s) && /[A-Za-z\u0080-\uffff$>]/.test(s);
 function around(t) {
   const out = [], z = Math.max(t.lastIndexOf('}'), t.lastIndexOf(']')) + 1; if (!z) return out;
   const tail = t.slice(z); if (tail.trim() && !words(tail)) return out;
@@ -59,14 +70,14 @@ function around(t) {
     if (t[i] !== '{' && t[i] !== '[') continue;
     k++; const lead = t.slice(0, i); if ((lead.trim() && !words(lead)) || (!lead.trim() && !tail.trim()) || /\($/.test(lead.trim())) continue;
     const said = [lead, tail].filter((x) => x.trim()).map((x) => `“${short(x)}”`).join(' and ');
-    out.push({ text: t.slice(i, z), did: `the words around it (${said}) left out`, again: k === 1 });
+    out.push({ text: t.slice(i, z), did: `the words around it (${said}) left out`, again: k === 1, tail: !!tail.trim(), solo: true });
   }
   return out;
 }
 // lines that are no part of it, "Show more": up to 3, and only where JSON is left
 function foreign(t) {
   const ls = t.split('\n'), at = [];
-  for (let i = 0; i < ls.length; i++) if (/[A-Za-z]/.test(ls[i]) && !/["'{}[\]:,\\/#]/.test(ls[i]) && !/^\s*(?:true|false|null|True|False|None|undefined|NaN|-?Infinity)\s*$/.test(ls[i])) { if (at.length === 3) return null; at.push(i); }
+  for (let i = 0; i < ls.length; i++) if (/[A-Za-z]/.test(ls[i]) && !/["'{}[\]:,\\/#]/.test(ls[i]) && !/^\s*(?:true|false|null|True|False|None|undefined|NaN|-?Infinity)\s*$/.test(ls[i])) { if (at.length === 3 || !/\S\s+\S/.test(ls[i])) return null; at.push(i); /* (a word alone may be a value, its quotes gone) */ }
   if (!at.length) return null;
   // (values without their quotes, not words from elsewhere: first in a list, after a colon, or all there is in its braces)
   for (const i of at) { let a = i - 1, b = i + 1; while (a >= 0 && (at.includes(a) || !ls[a].trim())) a--; while (b < ls.length && (at.includes(b) || !ls[b].trim())) b++; if (/[[:]\s*$/.test(ls[a] || '[') || (/\{\s*$/.test(ls[a]) && /^\s*\}/.test(ls[b] || '}'))) return null; }
@@ -79,14 +90,22 @@ function hardWrap(t) {
   // (one break alone may be a string's own: only at a width terminals have)
   if (ls.filter((l) => l.length === w).length < 2 && ![72, 76, 80, 100, 120, 132, 160].includes(w)) return null;
   let out = ''; ls.forEach((l, i) => { out += l + (i === ls.length - 1 || l.length === w ? '' : '\n'); });
+  // (rows of numbers, equally long, the comma between them missing -- "…, 1008\n1009, …" was 10081009: each break between
+  // two digits, or before the list's end, and a list with a comma put there)
+  const digits = (l, i) => /\d$/.test(l) && /^\d/.test(ls[i + 1]);
+  if (ls.every((l, i) => i === ls.length - 1 || l.length !== w || digits(l, i) || /^\s*[\]}]/.test(ls[i + 1])) && parses(ls.map((l, i) => (i < ls.length - 1 && l.length === w && digits(l, i) ? l + ',' : l)).join('\n'))) return null;
   return { text: out, did: `lines broken at ${w} characters joined again` };
 }
 
-export function repairWrapped(t, one) {
+export { linePrefix, assigned, short }; // (js/json-around.js: the same, before a paste is read)
+// (how many brackets a text starts with: one more after its repair, and it was several values, "a = {…}\nb = {…}")
+const opens = (s) => /^[[{]*/.exec(s.slice(0, 1000).replace(/\s+/g, ''))[0].length;
+export function repairWrapped(t, one, deep = 0) {
   if (t.length > 32 << 20) return one(t);
   const all = [unseen(t), linePrefix(t), entities(t), escaped(t), assigned(t), ...around(t), foreign(t), hardWrap(t)].filter((w) => w && w.text !== t);
   for (const w of all) if (parses(w.text)) return { text: w.text, note: {}, did: [w.did] };
-  const taken = (w) => { const r = one(w.text); if (r.error) return null; const did = [w.did, ...(r.did || [])]; if (r.emptyAt != null) { delete r.emptyAt; did.push('check the empty element (,,) it had'); } return { ...r, did }; };
+  // (one inside another: "> " before lines of &quot;. Cut off with words after it: those are inside it, not words)
+  const taken = (w) => { const r = deep < 2 ? repairWrapped(w.text, one, deep + 1) : one(w.text); if (r.error || (w.solo && (r.docs > 1 || opens(r.text) > opens(w.text))) || (w.tail && (r.cutOff || (r.note && r.note.cut)))) return null; const did = [w.did, ...(r.did || [])]; if (r.emptyAt != null) { delete r.emptyAt; did.push('check the empty element (,,) it had'); } return { ...r, did }; };
   for (const w of all) if (w.sure) { const r = taken(w); if (r) return r; }
   const r = one(t); if (!r.error || t.length > 2e6) return r;
   for (const w of all) if (w.again) { const q = taken(w); if (q && !q.docs) return q; }

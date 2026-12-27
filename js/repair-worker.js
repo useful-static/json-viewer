@@ -8,9 +8,10 @@
 // in:  { id, text }   out: { id, text, emptyAt } | { id, error }
 import { loadLib } from './lib-load.js';
 import { repairNote } from './limits.js';
-import { nearJson } from './near-json.js';
+import { nearJson, DRIVE } from './near-json.js';
 import { repairLines } from './repair-lines.js';
 import { repairWrapped } from './json-wraps.js';
+import { repairAround } from './json-around.js';
 
 // An empty element -- "[1,2,3,,4]", "[,1]", "{,"a":1}": jsonrepair reads its
 // second comma as the start of a new array, [[1,2,3],4], and says nothing.
@@ -182,7 +183,7 @@ export function jsonishFixes(text, hashes = false, withTuples = false) {
     if (c === '"') {
       let j = i + 1, goesOn = null;
       // (a Windows path, its backslashes single -- "C:\temp\new" -- was a tab and a line break: each kept, one before its closing " too)
-      const drive = /^[A-Za-z]:\\(?!\\)/.test(text.slice(j, j + 4));
+      const drive = DRIVE.test(text.slice(j, j + 5));
       for (; j < len && text[j] !== '"'; j++) {
         const d = text[j], k = d.charCodeAt(0);
         if (d === '\\') {
@@ -283,14 +284,16 @@ export function repairSideBySide(jsonrepair, text) {
 if (typeof WorkerGlobalScope !== 'undefined') self.postMessage({ ready: true });
 // in, for a JSON Lines document: { id, text, lines: true }   out: { id, text, lines } | { id, notLines } | { id, error }
 if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
-  const { id, text, lines } = e.data;
+  const { id, text, lines, around } = e.data;
   try {
     const { jsonrepair } = await loadLib(new URL('../vendor/jsonrepair.mjs', import.meta.url), 'Repair (jsonrepair)', undefined, 'jsonrepair');
     const one = (t) => {
       const x = { cut: false, did: [] }; let r = null; repairDoc(jsonrepair, t, x, (m) => { r = m; });
       return r.error ? r : { ...r, ...(x.cut ? { cutOff: true } : null), ...(x.did.length ? { did: x.did } : null) };
     };
-    const r = lines ? repairLines(text, one, topValues) : repairWrapped(text, one);
+    // (around: a document read as YAML -- repaired only as JSON with something around it)
+    let r = around ? repairAround(text, one) : lines ? repairLines(text, one, topValues) : repairWrapped(text, one);
+    if (r.error && !lines && !around) { const q = repairAround(text, one); if (!q.error) r = q; }
     self.postMessage({ ...r, id });
   } catch (err) {
     self.postMessage({ id, error: String(err && err.message || err) });

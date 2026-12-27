@@ -76,7 +76,9 @@ export function repairLines(t, one, split) {
     place(it.open ? it.raw : it.body, it.open, it.k); r.leftN++;
     if (r.left.length < 5) r.left.push({ line: out.length, why: m.replace(/ at line 1, column (\d+)/g, ' at column $1').replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()) });
   }
-  const named = r.left.map((x) => `line ${x.line.toLocaleString('en-US')} (${x.why})`).join(', ') + (r.leftN > r.left.length ? ` and ${(r.leftN - r.left.length).toLocaleString('en-US')} more` : '');
+  // (each reason once, with its lines: five times the same advice filled half a phone)
+  const why = new Map(); for (const x of r.left) { const k = x.why.replace(/ at column \d+/g, ''); (why.get(k) || why.set(k, []).get(k)).push(x); }
+  const named = [...why.values()].map((l) => (l.length === 1 ? `line ${l[0].line.toLocaleString('en-US')} (${l[0].why})` : `lines ${l.map((x) => x.line.toLocaleString('en-US')).join(', ')} (${l[0].why.replace(/ at column \d+/g, '')})`)).join(', ') + (r.leftN > r.left.length ? ` and ${(r.leftN - r.left.length).toLocaleString('en-US')} more` : '');
   r.named = named;
   if (!r.mended) return { error: `${r.broken === 1 ? 'the broken line' : `none of the ${r.broken.toLocaleString('en-US')} broken lines`} could${r.broken === 1 ? ' not' : ''} be mended — ${named}` };
   if (!last) return { error: 'no line holds a JSON value' };

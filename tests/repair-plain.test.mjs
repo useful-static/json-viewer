@@ -96,3 +96,14 @@ test('Repair: words one a line in a list are its values; a missing comma goes af
   assert.equal(nearJson('{\n"a": 1\n"b": 2\n}').text, '{\n"a": 1,\n"b": 2\n}');
   assert.equal(nearJson('[1 2 3]').text, '[1, 2, 3]');
 });
+
+test('Repair: what stands in a value is no wrap, and stays', () => {
+  const seen = (t) => { const a = []; repairWrapped(t, (x) => { a.push(x); return { text: x, note: {} }; }); return a; };
+  for (const t of ["{'t': '\u0645\u06cc\u200c\u062e\u0648', 'n': None}", "{'html': '&lt;a href=&quot;x&quot;&gt;Tom', 'n': None}", String.raw`{re: '\\d+ \"x\"', n: 1}`, '["red",\ngreen\n"blue"]', "{'user': {'id': 1},, 'total': 97"]) assert.deepEqual(seen(t), [t], t);
+  assert.equal(nearJson(String.raw`{"qa": "Q:\nWhat now?", "n": 1,}`).text.replace(/\s/g, ''), String.raw`{"qa":"Q:\nWhatnow?","n":1}`);
+});
+
+test('repairLines: a reason several broken lines share is said once', () => {
+  const bad = '{"a":[1,,{]:', r = lines(`[{"a":2},\n${kept(bad)}\n,${kept(bad)}\n]`);
+  assert.match(r.error, /lines 2, 3 \([^()]*(?:\([^()]*\)[^()]*)*\)$/);
+});
