@@ -1,3 +1,5 @@
+import { hashText } from './json-parse.js';
+
 // JSON Lines: one line's own shape, for the worker that makes the lines one
 // array and for the page that writes them back as lines -- one scanner, so
 // the comma one puts in is the comma the other takes out
@@ -9,7 +11,7 @@ export function valueEnd(l) {
   for (let i = 0; i < l.length; i++) {
     const c = l.charCodeAt(i);
     if (s) { if (c === 92) i++; else if (c === 34) s = false; continue; }
-    if (c === 35) { while (i > 0 && /\s/.test(l[i - 1])) i--; return i; } // (a "#" comment, as the parser passes over it)
+    if (c === 35 && hashText(l, i) < 0 && (/^(?:\s|$)/.test(l.slice(i + 1, i + 2)) || /(?:^|[\]}",:[{])\s*$/.test(l.slice(Math.max(0, i - 40), i)))) { while (i > 0 && /\s/.test(l[i - 1])) i--; return i; } // (a "#" comment, as the parser passes over it -- not {"color":#fff} nor {"at":Room #5}: such a line was kept as its text)
     if (c === 34) s = true; else if (c === 47 && (l.charCodeAt(i + 1) === 47 || l.charCodeAt(i + 1) === 42)) { while (i > 0 && /\s/.test(l[i - 1])) i--; return i; }
   }
   return l.length;

@@ -53,7 +53,7 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => { //
     // (`input` with no input left: the library said "break", at no place -- error("break") has one)
     let said = jqMessage(msg);
     if (said === 'break' && /^jq: error \(at <unknown>\): break$/m.test(msg) && /\binputs?\b/.test(filter)) said = 'no more inputs — this document is the only input';
-    self.postMessage({ id, error: said + why, ...(await partialOut(text, filter, msg, flags)) });
+    self.postMessage({ id, error: said + (why || jqHint(filter, said, text)), ...(await partialOut(text, filter, msg, flags)) });
   } finally { if (running === id) running = null; } // (a rejection after the run is not its)
 };
 
@@ -127,5 +127,72 @@ export function jqMessage(s) {
   if (!said.length) { const x = /Non-zero exit code: (\d+)/.exec(s); return lines.join(' ') || (x ? `halt_error stopped the filter with exit code ${x[1]}` : s); }
   // (one place said once: "…INVALID_CHARACTER at line 1; try .[\"field\"] … at line 1")
   for (let k = 0; k < said.length - 1; k++) { const at = / at line \d+$/.exec(said[k]); if (at && said[said.length - 1].endsWith(at[0])) said[k] = said[k].slice(0, -at[0].length); }
-  return said.join('; ') + (quoted !== null ? ` (${quoted.length > 60 ? quoted.slice(0, 59) + '…' : quoted})` : '');
+  // (not in brackets: "(.users | map(.name)" showed the missing ")" as there)
+  return said.join('; ') + (quoted !== null ? ` — in: ${quoted.length > 60 ? quoted.slice(0, 59) + '…' : quoted}` : '');
+}
+
+// What to type instead, for the everyday slips: jq's own words -- "users/0 is
+// not defined", "unexpected INVALID_CHARACTER" -- do not say it. '' for none.
+const OTHER_NAMES = {
+  len: 'length', count: 'length', size: 'length', filter: 'map(select(…))', where: 'map(select(…))', find: 'map(select(…))',
+  sortby: 'sort_by(…)', groupby: 'group_by(…)', sum: 'add', avg: 'add / length', average: 'add / length', mean: 'add / length',
+  upper: 'ascii_upcase', uppercase: 'ascii_upcase', toUpperCase: 'ascii_upcase', lower: 'ascii_downcase', lowercase: 'ascii_downcase', toLowerCase: 'ascii_downcase',
+  delete: 'del(…)', remove: 'del(…)', to_csv: '@csv', tocsv: '@csv', distinct: 'unique', startsWith: 'startswith(…)', endsWith: 'endswith(…)', includes: 'contains(…)',
+};
+const otherName = (n) => (Object.hasOwn(OTHER_NAMES, n) ? OTHER_NAMES[n] : null);
+export function jqHint(filter, said, text = '') {
+  if (/^\s*\$(?:\.|\[)/.test(filter)) return ''; // (a JSONPath: the page says so)
+  const h = hintOf(filter, said, text);
+  return h ? ' — ' + h : '';
+}
+function hintOf(filter, said, text) {
+  const bare = filter.replace(/"(?:[^"\\]|\\.)*"/g, '""'); // (its strings emptied)
+  const undef = /^([A-Za-z_]\w*)\/(\d+) is not defined at line \d/.exec(said), syntax = /^syntax error[^]* at line \d/.test(said);
+  if (undef || syntax) {
+    if (/^\s*jq\s|^\s*'[^]*'\s*$/.test(filter)) return 'type the filter alone: no "jq" before it, no quotes around it, no file name after it';
+    if (/[“”„‘’]/.test(bare)) return 'text goes in straight quotes ("), not curly ones';
+    if (bare.includes("'")) return 'text goes in double quotes ("), not single ones';
+    if (/\[\*\]/.test(bare)) return 'each item is [] in jq, not [*]';
+    if (/&&|\|\||===|!==|!(?!=)/.test(bare)) return 'jq writes and, or, == and != — and for “not”, | not after the value';
+    let m = /\.([A-Za-z_]\w*)\(\s*(\))?/.exec(bare);
+    if (m) return `a function goes after a |, not after a dot: | ${otherName(m[1]) || m[1] + (m[2] ? '' : '(…)')}`;
+    m = /\.([A-Za-z_]\w*(?:-\w+)+)/.exec(bare);
+    if (m) return `a key with a hyphen goes in quotes: ."${m[1]}"`;
+    m = /\[([A-Za-z_][\w-]*)\]/.exec(bare);
+    if (m) return `a key in brackets goes in quotes: ["${m[1]}"]`;
+  }
+  if (undef) {
+    const n = undef[1], first = new RegExp(`^\\s*${n}\\b`).test(bare), other = otherName(n);
+    if (other && !first) return `jq’s name for it is ${other}`;
+    if (new RegExp(`"${n}"\\s*:`).test(text)) return `a key begins with a dot: .${n}`;
+    if (other) return `jq’s name for it is ${other}`;
+    if (n === 'join') return 'it needs what goes between the items: join(",")';
+    if (undef[2] === '1' && /^(?:unique|sort|max|min|group)$/.test(n)) return `with something in the brackets it is ${n}_by(…)`;
+    return `jq has no such function; a key begins with a dot (.${n}), text goes in double quotes ("${n}")`;
+  }
+  if (syntax) {
+    if (bare.replace(/""/g, '').includes('"')) return 'a closing " is missing';
+    const open = [];
+    for (const c of bare) {
+      if ('([{'.includes(c)) open.push(c);
+      else if (')]}'.includes(c) && open.pop() !== '([{'[')]}'.indexOf(c)]) return `a ${c} with no opening one before it`;
+    }
+    if (open.length) return `not closed: ${open.join(' ')}`;
+    if (/\|\s*$/.test(bare)) return 'nothing comes after the last |';
+    let m = /\.\.([A-Za-z_]\w*)/.exec(bare);
+    if (m) return `for a key at any depth: .. | .${m[1]}? // empty`;
+    m = /\.([A-Za-z_]\w*) +(?!(?:and|or|as|then|elif|else|end|not|if|catch)\b)([A-Za-z_]\w*)(\s*:)?/.exec(bare);
+    if (m) return m[3] ? `a comma is missing before ${m[2]}:` : `a function goes after a | (.${m[1]} | ${otherName(m[2]) || m[2]}); a key with a space goes in quotes (."${m[1]} ${m[2]}")`;
+    return '';
+  }
+  let m = /^Cannot index array with string "([^"]*)"$/.exec(said);
+  if (m && m[1] === 'length') return 'the number of items is | length, not .length';
+  if (m && /^\d+$/.test(m[1])) return `an item’s number has no quotes: [${m[1]}]`;
+  // (a document that is an array itself: the page gives the filter for it)
+  if (m && !/^\s*\[/.test(text)) return `an array is in the way: put [] after its name for each of its items, or [0] for the first, then .${/^[A-Za-z_]\w*$/.test(m[1]) ? m[1] : JSON.stringify(m[1])}`;
+  if (/^Cannot index object with number$/.test(said)) return 'an object has keys, not numbers: a dot and the key, or .[] for every value';
+  if (/^Cannot iterate over null\b/.test(said)) return 'the value before [] is null, or there is no such key (capitals count); []? passes over it';
+  m = /^(string|number) \([^]*\) and (string|number) \([^]*\) cannot be added$/.exec(said);
+  if (m && m[1] !== m[2]) return 'to put a number into text: (.key | tostring)';
+  return '';
 }

@@ -4,7 +4,7 @@ import { jsonPath } from '../js/jsonpath.js';
 import { diff, diffPreview } from '../js/diff.js';
 import { collectTexts, resultDocument } from '../js/tree-query.js';
 import { parse } from '../js/json-parse.js';
-import { jqMessage } from '../js/jq-worker.js';
+import { jqMessage, jqHint } from '../js/jq-worker.js';
 
 const doc = { a: { b: 7 }, items: [{ name: 'x', status: 'ok' }, { name: 'y', status: 'warn' }, { name: 'z', status: 'ok' }], n: [10, 20, 30, 40] };
 
@@ -226,7 +226,7 @@ test('search returns the best matches of the whole tree, not the first found', a
 });
 
 test('jqMessage: the stderr of jq as one line', () => {
-  assert.equal(jqMessage('Non-zero exit code: 3\njq: error: syntax error, unexpected end of file (Unix shell quoting issues?) at <top-level>, line 1:\n.[ \njq: 1 compile error'), 'syntax error, unexpected end of file at line 1 (.[)');
+  assert.equal(jqMessage('Non-zero exit code: 3\njq: error: syntax error, unexpected end of file (Unix shell quoting issues?) at <top-level>, line 1:\n.[ \njq: 1 compile error'), 'syntax error, unexpected end of file at line 1 — in: .[');
   assert.equal(jqMessage('Non-zero exit code: 5\njq: parse error: Unfinished JSON term at EOF at line 1, column 5'), 'Unfinished JSON term at EOF at line 1, column 5');
   assert.equal(jqMessage('Non-zero exit code: 5\njq: error (at <stdin>:0): Cannot index number with "a"'), 'Cannot index number with "a"');
   assert.equal(jqMessage('jq did not load'), 'jq did not load');
@@ -445,4 +445,19 @@ test('jqMessage: a run\'s error has all its lines, and none of debug\'s or stder
   assert.equal(run(`${at}jq: 3 compile errors`), 'jq: 3 compile errors');
   assert.equal(run('["DEBUG:","a"]\nbye\nyou', 3), 'bye you');
   assert.equal(run(''), 'halt_error stopped the filter with exit code 5');
+});
+
+test('jqHint: what to type instead, and nothing where it cannot tell', () => {
+  const undef = (n, k = 0) => `${n}/${k} is not defined at line 1 — in: ${n}`, syn = 'syntax error, unexpected INVALID_CHARACTER at line 1';
+  assert.match(jqHint('users', undef('users'), '{"users": []}'), /a key begins with a dot: \.users$/);
+  assert.match(jqHint('.users | len', undef('len')), /length$/);
+  assert.match(jqHint(".users[] | select(.name == 'Ann')", syn), /double quotes/);
+  assert.match(jqHint('.users | map(.name', syn), /not closed: \($/);
+  assert.match(jqHint('.first-name', undef('name')), /\."first-name"$/);
+  assert.match(jqHint('.users.name', 'Cannot index array with string "name"', '{"users": []}'), /put \[\] after its name/);
+  assert.equal(jqHint('$.users[0]', syn), ''); assert.equal(jqHint('.a', 'Cannot index number with "a"'), ''); assert.equal(jqHint('constructor', undef('constructor')).includes('native'), false);
+});
+test('JSONPath: what was expected is said as expected, and a jq filter as one', () => {
+  const e = (q) => { try { jsonPath({ users: [{ name: 'Ann' }] }, q); return ''; } catch (x) { return x.message; } };
+  assert.match(e('$.'), /expected a name/); assert.match(e('$.users[].name'), /\[\*\] here, not \[\]: \$\.users\[\*\]\.name$/); assert.match(e('.users | map(.name)'), /jq box/);
 });

@@ -6,6 +6,18 @@
 // in:  { schemaText, doc }   out: { valid, errors: [{ message, path }], total } | { error }
 import { loadLib } from './lib-load.js';
 import { inexactNumberIn } from './limits.js';
+import { parse as parseJson } from './json-parse.js';
+// Why a schema is no JSON, in the page's words and with its line: the
+// browser's own ("Unexpected token 'h', "https://ex"... is not valid JSON")
+// were shown. (comments and a last comma are read past: not named)
+function notJson(text, err) {
+  if (/^\s*https?:\/\/\S+\s*$/i.test(text)) return 'a link is not read here — paste the schema’s text, or open it with Schema from a file';
+  // (a pasted YAML schema said as one, as a dropped .yaml file is)
+  if (!/^\s*[[{]/.test(text) && /^[ \t]*[\w"'-][^:\n]*:(\s|$)/m.test(text)) return 'the schema is YAML: the validator reads a JSON schema — open it as the document and use File → Export JSON first';
+  let why = ''; // (its own parser's; failing that, the browser's words)
+  try { const e = parseJson(text).errors.find((x) => x.severity !== 'warning' && !/comment|trailing comma/i.test(x.message)); if (e) why = e.message + (e.line ? ` (line ${e.line})` : ''); } catch { /* (none) */ }
+  return 'the schema is not JSON: ' + (why || err.message);
+}
 
 const SHOWN_ERRORS = 200;
 // (a member named by the error's own params -- additionalProperties says "$
@@ -298,7 +310,7 @@ export async function runValidate(schemaText, doc, ready) {
   const ajv = makeAjv();
   let schema;
   // (comments, as a .jsonc or a schema.json headed "// see …" has them: read past -- dropped, it was refused as "not JSON")
-  try { schema = JSON.parse(schemaText); } catch (err) { const s2 = noComments(schemaText); try { if (s2 === schemaText) throw err; schema = JSON.parse(s2); } catch { throw new Error('the schema is not JSON: ' + err.message + (!/^\s*[[{]/.test(schemaText) && /^[ \t]*[\w"'-][^:\n]*:(\s|$)/m.test(schemaText) ? ' — it looks like YAML: the validator reads a JSON schema — open it as the document and use JSON (Export) first' : '')); } } /* (a pasted YAML schema said as one, as a dropped .yaml file is) */ // (said as the schema's: it read as the document's)
+  try { schema = JSON.parse(schemaText); } catch (err) { const s2 = noComments(schemaText); try { if (s2 === schemaText) throw err; schema = JSON.parse(s2); } catch { throw new Error(notJson(schemaText, err)); } } // (said as the schema's: it read as the document's)
   if (schema === null || (typeof schema !== 'object' && typeof schema !== 'boolean') || Array.isArray(schema)) throw new Error('the schema must be an object (or true / false)'); // ("Cannot read properties of null")
   // (another draft said in the validator's words: no schema with key or ref
   // "http://json-schema.org/draft-07/schema#")

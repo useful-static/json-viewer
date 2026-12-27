@@ -30,6 +30,7 @@ export function holdsJson(s, fenced = false) {
   if (s.length > 1e6) s = `${s.slice(0, 5e5)}\n${s.slice(-5e5)}`; // (on the page's own thread: 3.9 MB of such lines took 3.8 s)
   s = s.replace(/(`+)[^`\n]+\1/g, '``');
   if (/\{[ \t]*\r?\n\s*"|(?<![\w)\]])\[[ \t]*\r?\n\s*(?:["{[\d-]|true\b|false\b|null\b)/.test(s)) return true;
+  if (/^[ \t]*(?:[\w .-]{1,40}:[ \t]*)?\{[ \t]*"[^\n]*,[ \t]*\r?$/m.test(s)) return true; // (Request: {"id": 5,\n "b": 6})
   for (const l0 of s.split('\n')) {
     const l = l0.trimEnd(); if (!/[\]}][,;]?$/.test(l)) continue;
     if (/^\s*(?:[\w .-]{1,40}:\s*)?\{\s*"/.test(l)) return true; // (after a label, whole or not)
@@ -45,7 +46,12 @@ export function holdsJson(s, fenced = false) {
 // (JSON within the words left out, for the message: "send {"id": 7} for one")
 export function jsonIn(s) {
   const m = /\{\s*"[^\n]{0,60}|\[\s*(?:["{]|-?\d[^\]\n]{0,40},)[^\n]{0,60}/.exec(s.replace(/(`+)[^`\n]+\1/g, '``')); if (!m) return '';
-  const e = m[0].lastIndexOf(m[0][0] === '{' ? '}' : ']'); return short(e > 0 ? m[0].slice(0, e + 1) : m[0]);
+  // (its first piece that reads as JSON: "with {"a": 1} to {b}" ran on to {b}; and that there is another after it)
+  const w = m[0][0] === '{' ? '}' : ']'; let e = -1, k = m[0].indexOf(w);
+  for (; k > 0; k = m[0].indexOf(w, k + 1)) if (parses(m[0].slice(0, k + 1))) { e = k; break; }
+  if (e < 0) e = m[0].lastIndexOf(w);
+  const one = e > 0 ? m[0].slice(0, e + 1) : m[0], more = /\{\s*"|\[\s*(?:["{]|-?\d[^\]\n]{0,40},)/.test(s.replace(/(`+)[^`\n]+\1/g, '``').slice(m.index + one.length));
+  return short(one) + (more ? ' and more' : '');
 }
 // (words, by their lines: no brace, no bracket or quote left open, no member or list of a document, no YAML that may stand before a { at the margin)
 function isWords(ls) {

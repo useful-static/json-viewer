@@ -139,6 +139,8 @@ const table = createTable($('tablepane'), { query, onNotArray: async (note) => {
   const gen = loadGen, was = note.textContent; let r; try { r = await ask('arrays'); } catch { return; }
   if (gen !== loadGen || note.hidden || note.textContent !== was) return;
   const arrs = r.arrays;
+  // (none to select: "select an array" could not be done)
+  if (!arrs.length && !r.cut) { note.textContent = 'Not an array, and no array with items is in this document — the table shows arrays only. Table again, or Esc, closes it.'; return; }
   if (!arrs.length) { if (r.cut) note.textContent = 'Not an array, and the document is too large to look for its arrays here. Select one in the tree or the code.'; return; }
   note.textContent = `Not an array. ${r.cut ? 'Some arrays' : r.of > arrs.length ? `The largest of ${r.of.toLocaleString('en-US')} arrays` : 'Arrays'} in this document: `;
   for (const n of arrs) { const b = document.createElement('button'); b.type = 'button'; b.className = 'preview-load'; b.textContent = `${cutLabel(jsonPath(n.parts), 80)} [${n.size.toLocaleString('en-US')}]`; b.addEventListener('click', () => { Promise.resolve(tree.select(n.parts)).then(() => $('tablepane').focus()); }); note.append(b, ' '); }
@@ -1823,9 +1825,11 @@ async function doFormat(minify) {
 // (a nesting past the parser's limit is no problem to fix: said as the limit)
 // (the limit, when it is the only error: a syntax one beside it is to fix)
 function deepOnly() { const errs = (state.errors || []).filter((e) => e.severity === 'error'), deep = errs.length === 1 && /^nesting deeper than/.test(errs[0].message) ? errs[0] : null; const n = deep && /\d+/.exec(deep.message); return n ? +n[0] : 0; }
+// (Repair named for JSON, as Transform's refusal names it: a comment or a trailing comma was to be mended by hand)
+const fixBefore = (what) => `fix the problems listed before ${what}` + (state.kind === 'yaml' ? '' : ' (Repair mends many of them: comments, trailing commas, quotes)');
 function fixFirst() {
   const n = deepOnly() ? [String(deepOnly())] : null;
-  return n ? `cannot format: the document nests deeper than ${n[0]} levels, the most this page reads` : 'fix the problems listed before formatting';
+  return n ? `cannot format: the document nests deeper than ${n[0]} levels, the most this page reads` : fixBefore('formatting');
 }
 // (st.clean: nothing was typed since st.from, the text it formats -- read
 // before the Format alone, words typed while it ran were taken as saved, and a
@@ -1944,7 +1948,8 @@ async function toClipboard(s) {
 async function copyText(text, what) {
   const gen = shownDoc();
   try { const t0 = tellAt0 = tellCount, out = what === 'value' ? wellFormed(text, state.kind === 'yaml' ? 'application/yaml' : 'application/json') : text; await toClipboard(out); if (gen === shownDoc() && (tellCount === t0 || waitedFor(t0))) tell(`copied ${what}`); } // (a value's lone surrogate escaped, or said, as Copy's)
-  catch { if (gen === shownDoc()) tell('clipboard blocked — select the text and copy manually'); }
+  // (a jq result past what is shown: its text selected was the first part alone, unsaid)
+  catch { if (gen === shownDoc()) tell(what === 'jq result' ? 'clipboard blocked — Download result saves all of it as a file' : 'clipboard blocked — select the text and copy manually'); }
 }
 // (or the tree has the focus, the selection not in it: a row reached by the
 // arrow keys left the page's selection on the row before -- "5" -- and the
@@ -2325,7 +2330,7 @@ async function doExportYaml() {
   if (!haveDoc()) return;
   await flushEdits(); // export the text as typed
   if (noValue()) return;
-  if (state.hasError && !yamlInfOnly()) { tell('fix the problems listed before exporting'); return; } // (a YAML .inf: exported as null, said with the notes)
+  if (state.hasError && !yamlInfOnly()) { tell(fixBefore('exporting')); return; } // (a YAML .inf: exported as null, said with the notes)
   let res; const fname = asExt(state.kind === 'yaml' ? 'json' : 'yaml'); // (at the press: New while it is written, and it was "document")
   if (state.kind === 'yaml') {
     try { res = await work('writing JSON…', 'json', { notes: true }); } catch (err) { tell(err.message); return; }
@@ -2884,7 +2889,7 @@ async function doCSV() {
   if (!haveDoc()) return;
   await flushEdits(); // (the worker writes its copy)
   if (noValue()) return;
-  if (state.hasError && !yamlValuesOnly()) { tell('fix the problems listed before exporting'); return; } // (a recovered tree: keys made up, members lost; a YAML .inf read as the table and jq read it: said)
+  if (state.hasError && !yamlValuesOnly()) { tell(fixBefore('exporting')); return; } // (a recovered tree: keys made up, members lost; a YAML .inf read as the table and jq read it: said)
   // (named at the press: New while a large one was written, and it was saved as "document.csv")
   // (the name saved and the name said: data.csv.json saved data.csv, said data.csv.csv; data..json.json no "data..csv")
   const csvName = (docBase().replace(/\.(?:json|ya?ml|csv)$/i, '').replace(/[.\s]+$/, '') || 'document') + '.csv';
@@ -3001,6 +3006,8 @@ async function doRepair() {
     rep = await repairText(sentOrig ? orig0 : spareCommas(orig0), gen, !sentOrig);
     if (rep.notLines) { if (gen !== loadGen) return; rep = await repairText(linesForRepair(orig0), gen); }
   } catch (err) {
+    // (blanks or comments alone: the library's "Unexpected end of json string at line 2, column 2")
+    if (gen === loadGen && /^Unexpected end of json string/.test(err.message) && !state.rootDesc) { tell('repair failed: no value was found in the document — see the problems listed'); return; }
     // (the repairer slows with size squared: "worker timeout" said nothing of why)
     if (gen !== loadGen) return;
     tell(err.message === 'timeout' ? 'repair did not finish in 2 minutes — it slows sharply with size (about 10 s for 1 MB with many problems): repair a smaller part' : err.message === 'stopped' ? 'repair stopped — the document is as it was' : /^the repairer/.test(err.message) ? err.message : 'repair failed: ' + err.message);
@@ -3043,6 +3050,8 @@ async function doRepair() {
   const made = [bare.cut && 'the text ended early: what was open is closed — check the end', (bare.comments || rep.hashes) && 'comments taken out', rep.escapes && `${rep.escapes === 1 ? 'a backslash' : `${rep.escapes.toLocaleString('en-US')} backslashes`} before a character JSON does not escape kept as text, \\q as \\\\q`, rep.docs > 1 && `${rep.docs.toLocaleString('en-US')} documents side by side became one array`, rep.hex && `${rep.hex === 1 ? 'a hex number' : `${rep.hex.toLocaleString('en-US')} hex numbers`} (0x…) written in decimal`, bare.mongo && 'MongoDB types (ObjectId(…), ISODate(…), NumberLong(…)) became plain strings and numbers', bare.nan && 'NaN and Infinity became strings', bare.badNums && `${bare.badNums === 1 ? 'a number' : `${bare.badNums.toLocaleString('en-US')} numbers`} JSON does not allow written as the repairer read ${bare.badNums === 1 ? 'it' : 'them'} (01234 as the text "01234", a lone - as -0, 2e as 2e0) — check ${bare.badNums === 1 ? 'it' : 'them'}`, rep.tuples && `${rep.tuples === 1 ? 'a Python tuple' : `${rep.tuples.toLocaleString('en-US')} Python tuples`} (…) became ${rep.tuples === 1 ? 'an array' : 'arrays'}`, rep.fence && 'the Markdown code fence (```) taken off', bare.jsonp && 'the function call around it (JSONP) taken off', bare.python && 'Python\'s True, False and None became true, false and null', bare.ellipsis && 'a "..." placeholder taken out', bare.undef && 'undefined became null', rep.bom && `${rep.bom === 1 ? 'a byte order mark' : `${rep.bom.toLocaleString('en-US')} byte order marks`} (U+FEFF) inside the text taken out`].filter(Boolean).join(', ');
   // (a result that still has problems -- a JSON5 line continuation became a raw line break -- is no "repaired")
   if (rep.did) emptyNote = `; ${rep.did.join('; ')}${emptyNote}`; // (what near-json.js and json-wraps.js put right or left out)
+  // (prose, XML: put in quotes and said "repaired" alone -- no JSON was in it)
+  if (state.rootDesc && /^(?:string|array)$/.test(state.rootDesc.type) && !/[[{]/.test(orig0) && /^\s*[^\s"'`“‘\d/#-]/.test(orig0)) emptyNote = `; no object or array was in the text — it became ${state.rootDesc.type === 'string' ? 'one JSON string' : 'an array of its parts'}${emptyNote}`;
   const left = state.hasError && !yamlValuesOnly();
   tell((left ? 'repaired in part — problems remain, listed in Problems' : 'repaired') + (second ? ` — ${UNDO} puts back the document as it was before the first change` : before ? ` — ${UNDO} puts the original back` : '') + (made ? ` (${made})` : '') + emptyNote, emptyNote || left ? 12000 : undefined);
 }
@@ -3450,20 +3459,22 @@ async function runDiff() {
   if (req.otherText) { req.otherText = endsTidied(req.otherText); unwrapped = unwrapPasted(req.otherText); if (unwrapped) req.otherText = unwrapped.text; }
   const askedOther = diffOther, askedText = $('difftext').value; // (typed during the run: its list marked once shown)
   if (loading) { tell('wait for the document to load, then diff'); return; } // (it said "paste a second document")
-  if ((!req.otherFile && !req.otherText.trim()) || !state.rootDesc) { tell('paste a second document to diff against'); return; }
+  // (no first document: "paste a second" was said with the second in the box)
+  if (!state.rootDesc) { if (haveDoc()) tell('nothing to compare — the document open holds no value: see the problems listed'); return; }
+  if (!req.otherFile && !req.otherText.trim()) { tell('paste a second document to diff against'); return; }
   hideTell('paste a second document to diff against'); hideTell('wait for the document to load, then diff'); // (a toast of an earlier try -- "paste a second document" -- stood 10 s over the result)
   await flushEdits(); // (the worker compares its copy)
   // (this document with syntax errors: its tree is a guess -- "~ $.b[2]: null → 3" was of it, unsaid)
   if (my !== diffSeq) return; // (a later run since: its list, not this one's too)
-  if (state.hasError && !yamlValuesOnly()) { box.replaceChildren(errLi('fix the problems listed before diffing — the tree is a guess at what was meant')); announce(box.lastChild.textContent); return; } // (announced, as the second document's problem is) // (not "syntax": a YAML .inf, which JSON cannot hold, is one)
+  if (state.hasError && !yamlValuesOnly()) { box.replaceChildren(errLi('fix the problems listed before diffing — the tree is a guess at what was meant')); return; } // (the alert says it: announced too, twice) // (not "syntax": a YAML .inf, which JSON cannot hold, is one)
   const gen = loadGen;
-  let r; diffBusy = my; try { r = await work('comparing…', 'diff', req); } catch (err) { if (diffBusy === my && gen !== loadGen) { await diffDropped(my); return; } if (diffBusy === my) diffBusy = 0; if (gen === loadGen && my === diffSeq) { box.replaceChildren(errLi(err.message)); announce(err.message); } return; }
+  let r; diffBusy = my; try { r = await work('comparing…', 'diff', req); } catch (err) { if (diffBusy === my && gen !== loadGen) { await diffDropped(my); return; } if (diffBusy === my) diffBusy = 0; if (gen === loadGen && my === diffSeq) box.replaceChildren(errLi(err.message)); return; }
   if (diffBusy === my && gen !== loadGen) { await diffDropped(my); return; }
   if (diffBusy === my) diffBusy = 0;
   if (gen !== loadGen || my !== diffSeq) return; // (another document, or another run, since: not its diff -- the first said where the list is emptied)
   box.replaceChildren();
   // (its tree a guess, as this document's is refused: "~ $.b: 2 → null" was in neither)
-  if (!r.otherOk) { box.append(errLi(`the second document has a problem${r.otherWhy ? ' — ' + cutText(r.otherWhy, 200) : ''}; fix it before diffing (its tree is a guess at what was meant)`)); announce(box.lastChild.textContent); return; }
+  if (!r.otherOk) { box.append(errLi(`the second document has a problem${r.otherWhy ? ' — ' + cutText(r.otherWhy, 200) : ''}; fix it before diffing (its tree is a guess at what was meant)`)); return; }
   box.append(fineLi(r.more ? `more than ${r.changes.length.toLocaleString('en-US')} changes (the first ${r.changes.length.toLocaleString('en-US')} found)` : `${r.changes.length.toLocaleString('en-US')} change${r.changes.length === 1 ? '' : 's'}`));
   // (its caveats with it: "0 changes" was heard for null against .inf, the note that made it so only shown)
   // (no brackets read out; and the second document's caveat as general as its cause -- an alias or a map key was heard as ".inf … compared as null")

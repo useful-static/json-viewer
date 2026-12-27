@@ -61,3 +61,8 @@ test('holdsJson: a piece within a sentence, a command or code is an example; a v
   assert.equal(jsonIn('If there is no name, just send {"id": 7}.'), '{"id": 7}'); assert.equal(jsonIn('See [1] and `{"a": 1}`:'), '');
   assert.equal(jsonAround('HTTP/2 200\nx-pagination: {"totalCount":50}\n\n{"id": 2}').text, '{"id": 2}');
 });
+
+test('jsonIn: the first piece alone, and that there is more', () => {
+  assert.equal(jsonIn('I sent {"id": 5} to it.\nAnd {"id": 6} gave nothing.'), '{"id": 5} and more'); assert.equal(jsonIn('with {"a": 1} to {b} in them'), '{"a": 1}');
+  assert.equal(holdsJson('Request: {"id": 5,\n "b": 6}\n\nAnswer:', true), true);
+});

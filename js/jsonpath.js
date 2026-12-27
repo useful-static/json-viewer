@@ -51,7 +51,7 @@ const STOP = Symbol('stop');
 
 export function jsonPath(value, expr, opts = {}) {
   const cap = opts.cap ?? Infinity;
-  const q = parse(expr);
+  const q = parseQuery(expr);
   const out = [];
   const ctx = { root: value, steps: 0, limit: CHUNK, cap: 0, t0: Date.now(), timedOut: false };
   const parts = [];
@@ -73,6 +73,17 @@ export function jsonPath(value, expr, opts = {}) {
 
 // -- parsing ---------------------------------------------------------------
 class Syntax extends Error {}
+// (a jq filter typed here: said, as the jq box says it of a JSONPath)
+function parseQuery(expr) {
+  try { return parse(expr); } catch (e) {
+    if (!(e instanceof Syntax)) throw e;
+    const t = String(expr).trim(), bare = t.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, '""');
+    const jq = /(?:^|[^|])\|(?!\|)|\b(?:map|select|sort_by|group_by|del|to_entries)\s*\(/.test(bare);
+    if (jq) throw new Syntax(e.message + ' — this reads as a jq filter: type it in the jq box below');
+    if (/\[\]/.test(bare)) throw new Syntax(e.message + ' — each item is [*] here, not []' + (t === bare && t.length <= 200 ? `: ${t.replace(/\[\]/g, '[*]')}` : ''));
+    throw e;
+  }
+}
 function parse(expr) {
   const raw = String(expr ?? '');
   let s = raw.trim();
@@ -91,7 +102,10 @@ function parse(expr) {
   return { segs };
 }
 // (by character as typed: an emoji before it counted 2 -- "at character 8" over the note's "at 7")
-function fail(p, msg) { const k = p.i + (p.off || 0); throw new Syntax(`JSONPath: ${msg} at character ${k <= 0 ? 1 : p.raw ? [...p.raw.slice(0, k)].length + 1 : k + 1}`); }
+// (what was expected, said so: "a name after "." at character 3" read as what is there)
+const EXPECTED = /^(?:an? (?!comparison after|low surrogate \(\\u[0-9a-fA-F]{4}\) only)|the closing |four hex |"==")/;
+const saidOf = (msg) => (/^match\(/.test(msg) ? 'use ' : EXPECTED.test(msg) ? 'expected ' : '') + msg;
+function fail(p, msg) { const k = p.i + (p.off || 0); throw new Syntax(`JSONPath: ${saidOf(msg)} at character ${k <= 0 ? 1 : p.raw ? [...p.raw.slice(0, k)].length + 1 : k + 1}`); }
 function ws(p) { while (p.i < p.s.length && ' \t\n\r'.includes(p.s[p.i])) p.i++; }
 
 function segments(p) {
@@ -149,7 +163,7 @@ function selector(p) {
     if (p.s[p.i] === ':') { p.i++; ws(p); step = /[-0-9]/.test(p.s[p.i] || '') ? int(p) : undefined; }
     return { t: 'slice', start: a, end: b, step };
   }
-  fail(p, p.i >= p.s.length ? 'a selector' : 'a selector instead of ' + JSON.stringify(c));
+  fail(p, 'a number, a name in quotes, * or ?(…)' + (p.i >= p.s.length ? '' : ' instead of ' + JSON.stringify(c)));
 }
 // an index or slice bound: a whole number, no leading zero, within +-(2^53 - 1)
 function int(p) {

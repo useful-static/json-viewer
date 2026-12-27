@@ -303,11 +303,11 @@ function twoFilled(rows) {
 // met on Monday, and it was fine." over another -- a space after every comma, no quoted cell, the first line ending as a
 // sentence in two words or more, each part after a comma in a small letter ("City, Avg. temp. max." is a header): "Nr, Bez." is a header, and so is a survey's question, or one over two answers)
 // (or the last part four words or more, "Dear Ann, I hope you are well." -- three, where the second line ends so too: names, German nouns and "I" begin with a capital)
-// (only over a second line that begins with two words or more and holds no number of its own: "Nr, Preis in EUR inkl. MwSt." over "1, 20" is a table)
+// (only over a second line with no number of its own: "Nr, Preis in EUR inkl. MwSt." over "1, 20" is a table -- "Dear Ann, I will be there at noon." over "Thanks, Bob" is none)
 function noTable(rows, delim) {
   if (rows.every((r) => !r[0].q && /^\s*(?:export\s+)?[A-Za-z_][\w.]*=/.test(r[0].v))) return true;
   const h = rows[0];
-  const prose = () => /\S\s+\S/.test(rows[1][0].v) && !rows[1].some((f) => /^\s*[-+]?\d[\d.,%]*\s*$/.test(f.v)) && h[h.length - 1].v.trim().split(/\s+/).length > (/[.!\u2026\u3002]\s*$/.test(rows[1][rows[1].length - 1].v) ? 2 : 3);
+  const prose = () => !rows[1].some((f) => /^\s*[-+]?\d[\d.,%]*\s*$/.test(f.v)) && h[h.length - 1].v.trim().split(/\s+/).length > (/[.!\u2026\u3002]\s*$/.test(rows[1][rows[1].length - 1].v) ? 2 : 3);
   return delim === ',' && rows.length === 2 && (h.every((f, i) => !i || /^\s+\p{Ll}/u.test(f.v)) || prose()) && rows.every((r) => r.every((f, i) => !f.q && (!i || /^\s/.test(f.v)))) && /\S\s+\S.*[.!\u2026\u3002]\s*$/.test(h[h.length - 1].v);
 }
 // (month names, short and whole, as the browser's own locale data has them -- a list by hand had "okt", not "Oktober"; not those

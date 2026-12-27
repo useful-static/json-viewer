@@ -368,3 +368,14 @@ test('editCompact: a comment or an odd space that touches the next key is listed
     assert.equal(w.errors.length, n, t2); if (g && g !== INVALID) assert.deepEqual(g.errors.map((e) => [e.offset, e.message]), w.errors.map((e) => [e.offset, e.message]), t2);
   }
 });
+
+test('a slip keeps what stands around it, and says what to write', () => {
+  const val = (t) => { const c = parseLoose(t); return [c.nodes, c.errors.map((e) => e.message)]; };
+  const has = (t, re, n) => { const [k, m] = val(t); assert.ok(m.some((x) => re.test(x)), `${t}: ${m.join(' | ')}`); if (n) assert.ok(k >= n, `${t}: ${k} nodes`); };
+  has('{"channel": #general chat, "b": 2, "c": 3}', /write "#general chat"/, 6);
+  has('{"at": 2026-12-27T10:30:00Z, "b": 1}', /write "2026-12-27T10:30:00Z"/, 4); has('{"u": https://example.com/a, "b": 1}', /write "https:\/\/example.com\/a"/, 4);
+  has('{"p": C:\\temp, "b": 1}', /write "C:\\\\temp"/, 4);
+  has('[{"id": 1}, {"id": 2], {"id": 3}, {"id": 4}]', /write "}"/, 13);
+  assert.ok(!val('{"n": +007}')[1].some((m) => /write 007$/.test(m)));
+  for (const t of ['{"a": ' + ':'.repeat(20000) + '1}', '{' + ','.repeat(100000) + '"a": 1}', '{"a": x' + ' '.repeat(50000) + 'y}']) { const t0 = performance.now(); val(t); assert.ok(performance.now() - t0 < 1500); }
+});

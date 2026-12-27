@@ -15,3 +15,5 @@ test('a two-line table whose last header ends in a point is one', () => {
 test('two lines of prose, a capital after the comma', () => { for (const s of ['Dear Ann, I hope you are well.\nBest wishes, Bo\n', 'Wir trafen uns am Montag, Anna war dabei.\nDann gingen wir, Bo blieb.\n']) assert.equal(looksLikeCsv(s), false, s); });
 
 test('two-line tables under a header that reads as a sentence', () => { for (const s of ['Name, Rating out of 5 max.\nAnn, 4\n', 'Nr, Preis in EUR inkl. MwSt.\n1, 20\n']) assert.equal(looksLikeCsv(s), true, s); });
+
+test('a two-line letter is no table', () => { for (const s of ['Dear Ann, I will be there at noon.\nThanks, Bob', 'Dear Ann, I will be there at noon.\nRegards, Bo Li\n']) assert.equal(looksLikeCsv(s), false, s); });

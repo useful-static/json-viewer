@@ -123,7 +123,8 @@ function sayBroken(t, errors) {
     if (++k > ERR_CAP || !/^[\r\n\s]*[,\]]/.test(t.slice(e.offset, e.offset + 200))) continue;
     const a = t.lastIndexOf('\n', e.offset - 1) + 1, l = t.slice(a, e.offset).replace(/\r$/, '').replace(a ? /^,/ : /^\s*\[/, '');
     if (!isOpenLine(l) || !decodes(l)) continue;
-    const r = parse(JSON.parse(l + '"')).errors.sort((x, y) => x.offset - y.offset)[0];
+    // (a slip within the line before the end it brought about: {"id":2,"b":"x} "ends before its }", which is there)
+    const es = parse(JSON.parse(l + '"')).errors.sort((x, y) => x.offset - y.offset), r = es.find((x) => !/^unterminated (?:object|array)/.test(x.message)) || es[0];
     if (r) e.said = `this line is not whole JSON (kept as its text): ${/^unterminated (object|array)/.test(r.message) ? `the line ends before its ${r.message.slice(-1)}` : `${r.message} (at column ${r.col} of the line)`}`;
   }
 }

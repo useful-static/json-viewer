@@ -396,6 +396,8 @@ export function editCompact(c, text, from, to) {
   // descend to the deepest container whose brackets enclose [from, to)
   const inside = (v) => (type[v] === OBJ || type[v] === ARR) && start[v] < from && to < end[v] && !(open && open.has(start[v]));
   if (c.frail) return null; // (a container closed by what follows it: an edit there changes it -- all of it read again)
+  // (at an odd space, whose run is one problem with its count: part of it before what is read again was listed twice)
+  if (loose && /[\u00a0\u00ad\u1680\u180e\u2000-\u200d\u2028\u2029\u202f\u205f\u2060\u3000\ufeff]/.test(text.slice(Math.max(0, from - 1), from) + text.slice(to + text.length - c.text.length, to + text.length - c.text.length + 1))) return null;
   if (!c.len || !inside(0)) return null;
   let C = 0, depthC = 0;
   const ancestors = [];
@@ -885,6 +887,7 @@ export function parseLoose(text, range = null) {
     }
     if (depth > maxDepth) maxDepth = depth;
     ws();
+    while (close && text.charCodeAt(pos) === 58) { error(COLON_MSG); pos++; ws(); }
     if (pos >= n) { error('unexpected end of input: a value was expected'); return errorNode(); }
     const s = pos;
     const c = text.charCodeAt(pos);
@@ -895,7 +898,6 @@ export function parseLoose(text, range = null) {
       if (!strClean) vals.set(id, v);
       return id;
     }
-    if (close && c === 58) { error(COLON_MSG); pos++; return leaf(depth, close); }
     const slip = close ? slipValue(text, pos) : null;
     if (slip) { error(slip.message); if (slip.wide) frail = true; pos = slip.end; return errorNode(s); }
     if (c === 45 || isDigit(c)) return number(s);
@@ -960,9 +962,9 @@ export function parseLoose(text, range = null) {
   // an open container's next value: READ, at it; DONE, the container ended
   function nextKey(f) {
     ws();
+    while (text.charCodeAt(pos) === 44) { error(COMMA_MSG); f.comma = -1; pos++; ws(); } // (not by a call each: 100,000 of them were past the stack)
     if (pos >= n) { error('unterminated object: missing }', f.s); return DONE; }
     if (text.charCodeAt(pos) === 125) { pos++; return DONE; }
-    if (text.charCodeAt(pos) === 44) { error(COMMA_MSG); f.comma = -1; pos++; return nextKey(f); }
     if (text.charCodeAt(pos) === 93) return wrongCloser(f) ? nextKey(f) : DONE;
     if ((text.charCodeAt(pos) === 123 || text.charCodeAt(pos) === 91) && f.comma >= 0) { frail = true; if (f.par && !f.par.obj && f.errs === errors.length + cut) { pos = f.comma; error(OPEN_OBJECT); return DONE; } }
     const ks = pos;

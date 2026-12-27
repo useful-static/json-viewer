@@ -27,41 +27,59 @@ export const NEWLINE_MSG = 'unterminated string: a raw newline is not allowed in
 const LITERAL = /(?:true|false|null|NaN|Infinity)(?![\w$])/y, BARE = /[^,:{}[\]"\n\r]+/y;
 // (2026-12-27, 10px, 1_000: from its first digit on; 1e and 0x1F have their own words)
 const NUMBERISH = /-?\d+(?:\.\d+){2,}[^\s,:{}[\]"']*|-?\d[\d.]*(?:[eE][+-]?\d+)?(?=[\p{L}_%-])[^\s,:{}[\]"']*/uy;
+// (a time, a URL, a Windows path: their ":" is their own -- of 2026-12-27T10:30:00Z it said to write "2026-12-27T10", of http://… "http")
+const TIME = /(?:\d{4}-\d\d-\d\d[T ])?\d{1,2}:\d\d(?!\d)[^\s,{}[\]"']*/y, PLACE = /[A-Za-z][\w+.-]*:\/\/[^\s",{}[\]]*|[A-Za-z]:\\[^\n\r",{}[\]]*/y;
 // "#": a comment to its line's end -- but {"color": #fff, "id": #42} are texts without quotes, and what follows them on the
 // line is read: a word after a ":", or a colour anywhere, and then , } ] or the line's end. Where it ends, or -1
-const HASH = /#[\w-]+(?=[ \t]*(?:[,}\]\r\n]|$))/y, COLOUR = /#[\da-fA-F]{3,8}(?=[ \t]*[,}\]])/y;
+// (after a ":" several words too, up to a , } ] on the line -- "#general chat", "#café": as a comment they took the members after them along)
+const HASH = /#[^\n\r"{}[\],]*(?=[,}\]])|#[\w-]+(?=[ \t]*(?:[\r\n]|$))/y, COLOUR = /#[\da-fA-F]{3,8}(?=[ \t]*[,}\]])/y;
 export function hashText(t, p) {
   let b = p - 1; while (b >= 0 && (t[b] === ' ' || t[b] === '\t')) b--;
   const re = t[b] === ':' ? HASH : COLOUR; re.lastIndex = p; const m = re.exec(t);
-  return m ? p + m[0].length : -1;
+  const e = m ? m[0].trimEnd().length : 0; return e > 1 ? p + e : -1;
 }
 const shown = (w) => showUnseen(w.length > 40 ? w.slice(0, 40).replace(/[\ud800-\udbff]$/, '') + '…' : w);
+const quoted = (w) => `"${shown(w.replace(/\\/g, '\\\\'))}"`;
+// (where a call's ")" is, its own ( ) and "…" passed over; on its line, or -1)
+function callEnd(t, o) {
+  let d = 0;
+  for (let i = o, n = Math.min(t.length, o + 2000); i < n; i++) {
+    const c = t[i];
+    if (c === '\n') return -1;
+    if (c === '"') { for (i++; i < n && t[i] !== '"' && t[i] !== '\n'; i++) if (t[i] === '\\') i++; if (t[i] !== '"') return -1; } else if (c === '(') d++; else if (c === ')' && !--d) return i;
+  }
+  return -1;
+}
+// (a curly quote's text ends at a quote before , } ] or the line's end: at any quote, “the "big" one” ended within, and a “x with none took the next key's)
+const CURLY_END = /[^\n]{0,2000}?[“”„‟«»`"](?=[ \t]*(?:[,}\]\r\n]|$))/y;
 // a value that is none, read whole: { message, end, wide: it ends by what is past the next , or bracket }, or null (a value, or nothing this names)
 export function slipValue(t, p) {
   const c = t[p];
   if (c === '#') { const e = hashText(t, p); return e < 0 ? null : { message: `a text without quotes: write "${shown(t.slice(p, e))}"`, end: e }; }
   if (c >= '0' && c <= '9' || c === '-') {
+    TIME.lastIndex = p; const tm = TIME.exec(t); if (tm) return { message: `${shown(tm[0])} is no number: a text stands in double quotes — write ${quoted(tm[0])}`, end: p + tm[0].length };
     NUMBERISH.lastIndex = p; const m = NUMBERISH.exec(t), w = m && m[0];
     if (!w || /^-?(?:[\d.]+[eE][+-]?\d*|0[xX][\da-fA-F]+)$/.test(w)) return null;
-    return { message: /^-?\d[\d_]*$/.test(w) ? `a number with "_" in it: write ${shown(w.replace(/_/g, ''))}` : `${shown(w)} is no number: a text stands in double quotes — write "${shown(w)}"`, end: p + w.length };
+    return { message: /^-?[1-9][\d_]*$/.test(w) ? `a number with "_" in it: write ${shown(w.replace(/_/g, ''))}` : `${shown(w)} is no number: a text stands in double quotes — write ${quoted(w)}`, end: p + w.length };
   }
   if ('“”„‟«»`'.includes(c)) {
-    let e = p + 1; while (e < t.length && !'\n“”„‟«»`"'.includes(t[e])) e++;
-    if (t[e] === '\n' || e >= t.length) { BARE.lastIndex = p; e = p + BARE.exec(t)[0].trimEnd().length; } else e++;
+    CURLY_END.lastIndex = p + 1; const m = CURLY_END.exec(t); let e;
+    if (!m || /"[ \t]*:/.test(m[0])) { BARE.lastIndex = p; e = p + BARE.exec(t)[0].trimEnd().length; } else e = p + 1 + m[0].length;
     return { message: c === '`' ? 'a text in backticks: JSON takes only double quotes, "' : `a curly quote ${c} — JSON takes only the straight double quote, ", before and after a text`, end: e, wide: true };
   }
+  PLACE.lastIndex = p; const at = PLACE.exec(t); if (at) { const w = at[0].trimEnd(); return { message: `a text without quotes: write ${quoted(w)}`, end: p + w.length }; }
   LITERAL.lastIndex = p; if (LITERAL.test(t)) return null;
   BARE.lastIndex = p; const m = BARE.exec(t); if (!m) return null;
-  const w = m[0].replace(/\s+(?:\/[/*]|#)[^]*$/, '').trimEnd(), low = w.toLowerCase(), end = p + w.length;
+  const w = m[0].replace(/(?<=\s)(?:\/[/*]|#(?=\s|$))[^]*$/, '').trimEnd(), low = w.toLowerCase(), end = p + w.length; // ("Room #5" is a text, "x # note" one and a comment)
   const word = low === 'none' || low === 'nil' || low === 'undefined' ? 'null' : low.length > 1 ? ['true', 'false', 'null'].find((x) => x.startsWith(low)) : undefined;
   if (word) return { message: `${w} is not JSON: write ${word}`, end };
-  if (/^\+\d[\d.]*(?:[eE][+-]?\d+)?$/.test(w)) return { message: `a number with "+" before it: write ${shown(w.slice(1))}`, end };
+  if (/^\+(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(w)) return { message: `a number with "+" before it: write ${shown(w.slice(1))}`, end };
   if (/^\.\d+(?:[eE][+-]?\d+)?$/.test(w)) return { message: `a number with no digit before its point: write ${shown('0' + w)}`, end };
   if (/^(?:\.\.\.|…)/.test(w)) return { message: '"..." stands for something left out: delete it, or put the values in', end };
   if (!/^[\p{L}_$]/u.test(w)) return null;
-  if (/^(?:new\s+)?[\w$.]+\s*\(/.test(w)) { const o = t.indexOf('(', p); let e = t.indexOf(')', o); const nl = t.indexOf('\n', o); if (e < 0 || (nl >= 0 && nl < e)) e = end - 1; return { message: `code, not JSON: write the value ${shown(w.slice(0, o - p))}(…) holds, alone`, end: e + 1, wide: true }; }
-  if (t[end] === '"' && /^"[ \t]*(?:[,}\]\r\n]|$)/.test(t.slice(end, end + 80))) return { message: `a text without its opening quote: write "${shown(w)}"`, end: end + 1 };
-  return { message: `a text without quotes: write "${shown(w)}"`, end };
+  if (/^(?:new\s+)?[\w$.]+\(/.test(w)) { const o = t.indexOf('(', p); let e = callEnd(t, o); if (e < 0) e = end - 1; return { message: `code, not JSON: write the value ${shown(w.slice(0, o - p))}(…) holds, alone`, end: e + 1, wide: true }; }
+  if (t[end] === '"' && /^"[ \t]*(?:[,}\]\r\n]|$)/.test(t.slice(end, end + 80))) return { message: `a text without its opening quote: write ${quoted(w)}`, end: end + 1 };
+  return { message: `a text without quotes: write ${quoted(w)}`, end };
 }
 // a key not in double quotes, as it stands (bare: up to its ":")
 export function slipKey(bare) {
@@ -75,7 +93,7 @@ export function slipKey(bare) {
 // what follows a value where "," or its container's end was expected
 export function slipAfter(obj, t, p) {
   const m = obj ? 'expected "," or "}" after object value' : 'expected "," or "]" after array value', c = t[p];
-  if (c === ':') return m + (obj ? ', not ":" — a "{" is missing before the key here, or a "," before it' : ', not ":" — a "key": value stands in an object: a "]" is missing before it, or a "}" above is one too many');
+  if (c === ':') return m + (obj ? ', not ":" — a "{" is missing before the key here, or a "," before it' : ', not ":" — a "key": value stands only in an object: put { } around it, or close the list with "]" before it');
   if (';.=)'.includes(c)) return `${m}, not "${c}"`;
   if (t[p - 1] === '"' && /["\p{L}\p{N}_]/u.test(c)) return `${m} — or a quote inside the text before must be written \\", or that text's closing quote is missing`;
   return m;
@@ -85,11 +103,15 @@ export function slipAfter(obj, t, p) {
 const NEXT_KEY = /[}\]]\s*,\s*"[^"\\\n]*(?:\\.[^"\\\n]*)*"\s*:/y, NEXT_VALUE = /[}\]]\s*(?:,\s*[^"\s]|\])/y, KEY = /"[^"\\\n]*(?:\\.[^"\\\n]*)*"\s*:/y;
 const isAt = (re, t, p) => { re.lastIndex = p; return re.test(t); };
 export const keyAhead = (t, p) => isAt(KEY, t, p);
+const THEN_OBJ_END = /\]\s*\}/y, MORE = /[}\]]\s*\S/y;
 export function slipCloser(obj, t, p, par, grand) {
   const w = t[p], own = obj ? '}' : ']', key = isAt(NEXT_KEY, t, p);
   let b = p - 1; while (b > 0 && ' \t\r\n'.includes(t[b])) b--;
-  if (t[b] === w && (obj ? key : isAt(NEXT_VALUE, t, p))) return { how: 'extra', message: `one "${w}" too many: delete it` };
-  if (par !== undefined && par !== obj && !(key && !obj && !grand)) return { how: 'missing', message: `a "${own}" is missing before this "${w}"` };
+  if (t[b] === w && (obj ? key || par === true && isAt(THEN_OBJ_END, t, p) : isAt(NEXT_VALUE, t, p))) return { how: 'extra', message: `one "${w}" too many: delete it` };
+  // (the text's own object with members after it, and a list's "[" lost: ended here, all after it was outside the tree)
+  if (obj && par === undefined && key) return { how: 'extra', message: `one "]" too many, or its "[" is missing above` };
+  // (an object right in the text's own list, and more after it: a "]" for its "}" -- as that list's end, every JSON Lines line after {"id": 2] was gone)
+  if (par !== undefined && par !== obj && !(key && !obj && !grand) && !(obj && grand === undefined && isAt(MORE, t, p))) return { how: 'missing', message: `a "${own}" is missing before this "${w}"` };
   return { how: 'typed', message: `"${w}" where a "${own}" closes the ${obj ? 'object' : 'array'}: write "${own}"` };
 }
 export const OPEN_OBJECT = 'a "}" is missing before this comma: another value of the list follows, not a key';
@@ -242,13 +264,13 @@ class Parser {
     }
     if (depth > this.maxDepth) this.maxDepth = depth;
     this.skipWs();
+    while (close && this.peek() === ':') { this.error(COLON_MSG); this.advance(); this.skipWs(); } // (not by a call each: 20,000 of them were past the stack)
     if (this.eof()) { this.error('unexpected end of input: a value was expected'); return this.errorNode(); }
     const start = this.here();
     const ch = this.peek();
     if (ch === '{') return this.parseObject(depth, start);
     if (ch === '[') return this.parseArray(depth, start);
     if (ch === '"') return this.parseString(start);
-    if (close && ch === ':') { this.error(COLON_MSG); this.advance(); return this.parseValue(depth, close); }
     const slip = close ? slipValue(this.text, this.pos) : null;
     if (slip) { this.error(slip.message); this.col += slip.end - this.pos; this.pos = slip.end; return this.errorNode(start); }
     if (ch === '-' || (ch >= '0' && ch <= '9')) return this.parseNumber(start);
