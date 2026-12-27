@@ -19,6 +19,16 @@ const APP = [
 // on its own -- one not there does not stop the rest
 const OPTIONAL = ['help/index.html', 'help/open-url.html', 'help/share.html', 'help/view-json.html', 'help/yaml.html', 'llms.txt', 'wasm/parse.wasm', 'vendor/codemirror.mjs', 'vendor/yaml.mjs', 'vendor/jq.mjs', 'vendor/jq.wasm', 'vendor/ajv2020.mjs', 'vendor/jsonrepair.mjs'];
 const CACHE = 'jp-app-' + [...APP.join('\n')].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7).toString(36);
+// One deploy's files, all of them: the version (stamp-version.sh) asked
+// before the first and after the last, and the page's own -- a deploy landing
+// among them left a copy of two versions, which offline did not start.
+// (not stamped, or not answered: not checked, as before)
+const VERSION = /^[0-9a-f]{16}$/;
+const liveVersion = async () => { try { const r = await fetch('./version.txt', { cache: 'no-store' }); const v = r.ok ? (await r.text()).trim() : ''; return VERSION.test(v) ? v : ''; } catch { return ''; } };
+const pageVersion = async (res) => (/<meta name="jp-version" content="([0-9a-f]{16})">/.exec(await res.clone().text()) || [])[1] || '';
+async function oneVersion(before, page) {
+  if (before && (before !== await pageVersion(page) || before !== (await liveVersion() || before))) throw new Error('an update arrived meanwhile');
+}
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
@@ -33,6 +43,7 @@ self.addEventListener('install', (e) => {
     if (est && est.quota - est.usage < 11 * 1048576) throw new Error('no room to keep the app offline');
     const had = await caches.has(CACHE);
     const c = await caches.open(CACHE + '~');
+    const before = await liveVersion();
     try {
     // (the page kept as index.html, from './': a host may answer index.html
     // with a redirect to '/', and a redirect is no page offline)
@@ -58,6 +69,7 @@ self.addEventListener('install', (e) => {
       if (res.status === 404 || res.status === 410) return;
       for (const name of await caches.keys()) { if (name === CACHE + '~' || !name.startsWith('jp-app-')) continue; /* (this app's caches only: another's file of that name broke the editor) */ const old = await (await caches.open(name)).match(key); if (old) { await c.put(key, old); return; } }
     }));
+      await oneVersion(before, await c.match(PAGE));
       const live = await caches.open(CACHE);
       for (const k of await c.keys()) await live.put(k, await c.match(k));
     } catch (err) {
@@ -96,6 +108,7 @@ const keyOf = (url) => { let p = url.pathname.slice(scope.length);
 // changed -- a deploy that leaves sw.js as it was otherwise left the files
 // not used since (Repair's library) of the old version beside the new ones.
 self.addEventListener('message', (e) => {
+  if (e.data === 'reload') { asked = Date.now(); return; } // (the update note's Reload: see ASKED_MS)
   if (e.data !== 'refresh') return;
   e.waitUntil((async () => {
     // (not while any open page is served from the kept copy -- the copy
@@ -112,6 +125,7 @@ self.addEventListener('message', (e) => {
     // none is replaced. Some new beside some old was a page of two versions
     // offline, a module of one importing another's)
     let fresh;
+    const before = await liveVersion();
     try {
       fresh = await Promise.all([...urls].map(async (u) => {
         const res = await fetch(u === PAGE ? './' : u, { cache: 'no-cache' });
@@ -121,6 +135,7 @@ self.addEventListener('message', (e) => {
         if (!keepable(res, u)) { if ((res.status === 404 || (res.ok && wrongType(res, u))) && !APP.some((f) => f !== './' && keyOf(new URL(f, self.location.href)) === u)) return [u, null]; throw new Error(u); }
         return [u, new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers: res.headers })]; // (read whole now: a body cut off midway failed its put, the ones before it put)
       }));
+      await oneVersion(before, fresh.find(([u]) => u === PAGE)[1]);
     } catch { return; } // (offline, or a file failing: the cache as it was)
     // (a put failing -- the quota -- puts back the ones before it: 51 new
     // beside an old one, and every refresh after failing at the same file)
@@ -140,7 +155,18 @@ function isApp(url) {
   return APP.includes(p || './') || OPTIONAL.includes(p) || /^help(?:\/(?:[\w-]+(?:\.html)?)?)?$/.test(p) || /^js\/[\w.-]+\.js$/.test(p) || /^css\/[\w.-]+\.css$/.test(p) || /^(?:wasm|vendor)\/[\w.-]+\.(?:wasm|m?js)$/.test(p);
 }
 
+// A kept file given to a page that came from the network: the page told of
+// which version it is, and says so when that is not its own (js/main.js) --
+// a new page ran the old main.js, its new button dead, nothing said.
+async function tellKept(id) {
+  try { const page = await (await caches.open(CACHE)).match(PAGE), v = page && await pageVersion(page), c = id && await self.clients.get(id); if (v && c) c.postMessage({ keptVersion: v }); } catch { /* (not told, as before) */ }
+}
 const WAIT_MS = 4000;
+// (the update note's Reload, on a line whose page takes longer than WAIT_MS:
+// the kept, old copy each time, the note again, and the copy not refreshed
+// under it -- the new version never came. That one reload waits longer)
+const ASKED_MS = 30000;
+let asked = 0;
 // The pages served from the kept copy (and the workers they start): their
 // files from it too. Written down (KEPT), not held only here: the worker
 // stopped when idle, as browsers stop it, forgot them, and the page's next
@@ -183,12 +209,19 @@ self.addEventListener('fetch', (e) => {
       // every open page is: on a hung network Validate waited 52 s for lib-load.js, saying nothing)
       if (!nav && !e.clientId && (await keptSet()).size && await allKept()) { const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); if (hit) return hit; }
       if (!nav && e.clientId && (await keptSet()).has(e.clientId)) { if (e.resultingClientId) await keepClient(e.resultingClientId); const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); if (hit) return hit; }
-      const net = fetch(req);
+      // (Back, a tab reopened: the browser asks its own cache, however old
+      // ('force-cache') -- the page of /?src=… there from before a deploy, its
+      // modules, another address's too, from after it: it did not start. The
+      // server asked, as on any other visit)
+      const old = req.cache === 'force-cache';
+      const net = !old ? fetch(req) : nav ? fetch(new Request(req.url, { cache: 'no-cache', redirect: 'manual', credentials: 'include' }))
+        : fetch(req, { cache: 'no-cache' });
       let res = null;
       if (nav) {
         const kept = (await caches.open(CACHE)).match(key, { ignoreSearch: true });
         let timer;
-        res = await Promise.race([net, new Promise((r) => { timer = setTimeout(() => r(null), WAIT_MS); })]);
+        const ms = Date.now() - asked < 60000 ? ASKED_MS : WAIT_MS; asked = 0;
+        res = await Promise.race([net, new Promise((r) => { timer = setTimeout(() => r(null), ms); })]);
         clearTimeout(timer);
         if (res === null) { const hit = await kept; if (hit) { await keepClient(e.resultingClientId); e.waitUntil(net.then(() => {}, () => {})); return hit; } }
       }
@@ -200,11 +233,11 @@ self.addEventListener('fetch', (e) => {
       // (an error answer -- a 5xx, a captive portal, a deploy missing a
       // module: the kept copy, as with no network; the server's "down" was
       // the page, and one module's 404 left the app dead online)
-      else if (res.status >= 500 || res.status === 404 || wrongType(res, req.url)) { const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); /* (the live copy only, never an install's staging) */ if (hit) return hit; }
+      else if (res.status >= 500 || res.status === 404 || wrongType(res, req.url)) { const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); /* (the live copy only, never an install's staging) */ if (hit) { if (!nav) e.waitUntil(tellKept(e.clientId)); return hit; } }
       return res;
     } catch (err) {
       const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); /* (the live copy only, never an install's staging) */
-      if (hit) return hit;
+      if (hit) { if (req.mode !== 'navigate') e.waitUntil(tellKept(e.clientId)); return hit; }
       // (a help page not kept, offline: the help index -- the browser's network-error page was all there was)
       if (req.mode === 'navigate' && /\/help\//.test(new URL(req.url).pathname)) { const idx = await (await caches.open(CACHE)).match(keyOf(new URL('help/index.html', self.location.href))); if (idx) return idx; }
       return Response.error(); // (the page's own fetch fails as before; rethrown, an uncaught TypeError in the worker's console each time)

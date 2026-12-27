@@ -3953,11 +3953,13 @@ if ('serviceWorker' in navigator) {
   const noOffline = (why) => { const o = $('offlineword'); if (o) o.textContent = `not kept for offline use here (${why})`; };
   navigator.serviceWorker.register('./sw.js').then((reg) => {
     const w = reg.installing;
-    if (w && !reg.active) w.addEventListener('statechange', () => { if (w.state === 'redundant' && !reg.active && !reg.installing && !reg.waiting) noOffline('no room, or the files did not load — tried again next visit'); });
+    if (w && !reg.active) w.addEventListener('statechange', () => { if (w.state === 'redundant' && !reg.active && !reg.installing && !reg.waiting) noOffline('no room, the files did not load, or an update arrived meanwhile — tried again next visit'); });
   }).catch((err) => noOffline(err && err.name === 'SecurityError' ? 'this browser blocks site storage here — allow it for json.place to keep a copy' : 'it could not be set up — tried again next visit')); // (storage blocked: "tried again" could not help)
   // (another version's worker took this tab over -- a tab opened since, the
   // device offline: the files this page loads later come from that version's
   // copy -- jq's from v2 under a v1 page, nothing said. Said now)
+  // (a file did not load and the worker gave the copy it keeps, of another version than this page: said)
+  navigator.serviceWorker.addEventListener('message', (e) => { const v = e.data && e.data.keptVersion; if (v && myVersion !== 'dev' && v !== myVersion && versionDismissed !== myVersion) updateNote(myVersion, 'A file of json.place did not load, and one of another version kept on this device runs in its place: some things may not work. Reload this tab'); });
   let hadController = !!navigator.serviceWorker.controller;
   // (the version it serves read from its page -- the cached one offline, the live one online: a v1 worker that served this
   // v2 page, then v2's took over, said "updated" over the version shown; noted by that version, so × keeps it dismissed)
@@ -4014,13 +4016,13 @@ addEventListener('beforeprint', () => {
 addEventListener('afterprint', () => { document.documentElement.classList.remove('printing-doc'); $('printdoc').textContent = ''; });
 // (dismissed: not said again for that version -- the next command a minute on brought it back)
 let versionDismissed = null;
-function updateNote(live) {
+function updateNote(live, why = 'json.place was updated. Reload this tab to use the new version') {
   if ($('updatenote')) return;
   const p = document.createElement('p');
   p.id = 'updatenote'; p.className = 'updatenote'; p.setAttribute('role', 'status');
-  p.textContent = 'json.place was updated. Reload this tab to use the new version' + (unsaved() ? ' — save or download your edits first. ' : '. ');
+  p.textContent = why + (unsaved() ? ' — save or download your edits first. ' : '. ');
   const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Reload';
-  b.addEventListener('click', () => location.reload());
+  b.addEventListener('click', () => { const w = navigator.serviceWorker && navigator.serviceWorker.controller; if (w) w.postMessage('reload'); location.reload(); }); // (sw.js: this reload waits for the network)
   const x = document.createElement('button'); x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label', 'Dismiss');
   x.addEventListener('click', () => { versionDismissed = live; const had = p.contains(document.activeElement); p.remove(); if (had) focusShownView(); }); // (the button in focus goes with it)
   p.append(b, x);
