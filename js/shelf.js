@@ -108,12 +108,15 @@ export async function shelfSaveReplacing(name, text, kind = 'json', { bom = fals
   const doc = { id, name: name || 'document', text, kind, savedAt: Date.now(), ...(bom ? { bom: true } : {}) };
   const size = textBytes(text);
   let replaced = 0;
-  await tx('readwrite', ([d, m]) => {
+  // (a copy that cannot be read -- its file gone from the disk, "Data lost due to missing file": the browser gives the whole
+  // transaction up, and the document could never be saved under its name again. Left as it is, the save made beside it)
+  const unread = new Set();
+  const save = () => tx('readwrite', ([d, m]) => {
     const all = m.getAll();
     all.onsuccess = () => {
       // (the copy it replaces keeps its id -- a page entry, a reload, another tab holding it: a new id
       // said "deleted since" of a document still there); written once every candidate is read
-      const cands = (all.result || []).filter((it) => same(it.name, doc.name) && (it.kind || 'json') === kind && (it.size === size || it.size === text.length));
+      const cands = (all.result || []).filter((it) => !unread.has(String(it.id)) && same(rowName(it.name), doc.name) && (it.kind || 'json') === kind && (it.size === size || it.size === text.length));
       let left = cands.length;
       const done = () => { m.put(metaOf(doc)); d.put(doc); };
       if (!left) { done(); return; }
@@ -124,10 +127,11 @@ export async function shelfSaveReplacing(name, text, kind = 'json', { bom = fals
           if (r && r.text === text && !!r.bom === !!bom) { if (!replaced) doc.id = it.id; else { d.delete(it.id); m.delete(it.id); } replaced++; }
           if (--left === 0) done();
         };
-        g.onerror = (e) => { e.preventDefault(); if (--left === 0) done(); };
+        g.onerror = () => { if (g.error && g.error.name !== 'AbortError') unread.add(String(it.id)); }; // (the transaction ends with it, the other reads as aborted: tried again without this one)
       }
     };
   }, [STORE, META]);
+  for (let n = -1; ;) { try { await save(); break; } catch (err) { if (unread.size <= Math.max(n, 0)) throw err; n = unread.size; replaced = 0; doc.id = id; } }
   changed(); askPersist();
   return { id: doc.id, replaced };
 }

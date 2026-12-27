@@ -414,8 +414,9 @@ async function initCode() {
 const MODE_KEY = 'jp.mode';
 // (on touch read-only unless Edit was pressed: a tap to read a line raised the
 // keyboard over half the document)
-function editByDefault() { let v = null; try { v = localStorage.getItem(MODE_KEY); } catch { /* private mode */ } return v === 'read' ? false : v === 'edit' ? true : !matchMedia('(pointer: coarse)').matches; }
-function rememberMode(read) { try { localStorage.setItem(MODE_KEY, read ? 'read' : 'edit'); } catch { /* private mode: not kept */ } }
+function editByDefault() { let v = null; try { v = localStorage.getItem(MODE_KEY); } catch { /* private mode */ } v = modeHeld || v; return v === 'read' ? false : v === 'edit' ? true : !matchMedia('(pointer: coarse)').matches; }
+let modeHeld = null; // (refused by the browser: the choice for this page only, as theme.js holds the theme's -- the next document opened in the mode just left)
+function rememberMode(read) { const v = read ? 'read' : 'edit'; try { localStorage.setItem(MODE_KEY, v); modeHeld = null; } catch { modeHeld = v; } }
 function onEditClick() { if (!state.editMode && $('viewer').hidden && loading) return; /* (during a load on the start page: nothing -- the mode was kept as Edit's) */ rememberMode(state.editMode); toggleEdit(true); }
 let doneTyped = 0; // (Done pressed with edits not yet sent, counted: a Format or Repair under way sees them no more in an editor)
 let entering = false; // an editor is being created: a second enter must not make another
@@ -925,7 +926,7 @@ function applyParsed(res, text, opts = {}) {
   state.errorsTotal = res.errorsTotal ?? res.errors.length; state.hasError = res.hasError ?? res.errors.some((e) => e.severity === 'error');
   table.setGuess(state.hasError ? (yamlValuesOnly() ? 'values' : true) : false); // (a YAML .inf, a repeated key: no syntax error -- the banner said one)
   if (!opts.fromEdit && !opts.caret) state.selectedPath = null; // (caret: the editor's Format -- its selection as it was)
-  $('empty').hidden = true; $('viewer').hidden = false;
+  $('empty').hidden = true; $('viewer').hidden = false; openMark(true);
   $('urlwarn').hidden = true;
   // (a document past the editor's size opened while the editor was on, from an earlier one: read-only before its text
   // goes in -- filled into the editor, a 50 MB line held the page 858 ms in its bracket matching, then left it anyway)
@@ -2304,6 +2305,26 @@ function docUnsaved() {
   return !!t && !isKept(keptIn.where(t));
 }
 addEventListener('beforeunload', (e) => { if (unsaved()) { e.preventDefault(); e.returnValue = ''; } });
+// (ended by the browser -- a crash, its memory taken: no question asked, and the reload showed an empty page, or the link's
+// document without the edits, no word. A mark in this tab's sessionStorage while a document is open -- that one was, nothing of
+// it -- taken away as the page leaves in order; found by a reload, it did not. Not by another way in: a duplicated tab has a
+// copy of the storage, its first still open)
+const OPEN_KEY = 'jp.open';
+function openMark(on) { try { if (on) sessionStorage.setItem(OPEN_KEY, '1'); else sessionStorage.removeItem(OPEN_KEY); } catch { /* (storage refused: no mark, nothing said) */ } }
+addEventListener('pagehide', () => openMark(false));
+addEventListener('pageshow', (e) => { if (e.persisted) openMark(docOpen()); }); // (Back, the page kept as it was)
+{
+  let was = null; try { was = sessionStorage.getItem(OPEN_KEY); } catch { /* (as above) */ }
+  openMark(false);
+  const how = performance.getEntriesByType('navigation')[0];
+  if (was && ((how && how.type === 'reload') || document.wasDiscarded)) {
+    const p = document.createElement('p'), x = document.createElement('button');
+    p.id = 'endednote'; p.className = 'updatenote'; p.setAttribute('role', 'status');
+    p.textContent = 'the browser ended this page while a document was open (a crash, or its memory was needed) — edits to it not downloaded or saved to the shelf are gone';
+    x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label', 'Dismiss'); x.addEventListener('click', () => { p.remove(); focusShownView(); });
+    p.append(x); document.body.append(p);
+  }
+}
 function saveAs(text, type, name, note, ms, json) {
   const t0 = tellCount, blob = new Blob([wellFormed(text, type, json)], { type }), told = tellCount !== t0;
   const a = document.createElement('a');
@@ -2532,7 +2553,7 @@ function newDoc(asked = false) {
   $('tablepane').hidden = true; $('graphpane').hidden = true; $('tree').hidden = false;
   $('insightpanel').hidden = true; $('schemapanel').hidden = true; $('transformpanel').hidden = true; $('diffpanel').hidden = true; $('shelfpanel').hidden = true;
   syncPressed(); // (the panes closed, their buttons up: Table stayed pressed over the tree after New)
-  $('viewer').hidden = true; $('empty').hidden = false; $('lint').hidden = true;
+  $('viewer').hidden = true; $('empty').hidden = false; $('lint').hidden = true; openMark(false);
   if (!(pasteTyped && $('paste').value.trim())) { $('paste').value = ''; pasteTyped = false; } $('status').textContent = ''; // (text typed into the box and not opened stays: New threw it away, unasked)
    $('selpath').textContent = '$'; $('selpath').dataset.path = '$'; $('selpath').title = 'Copy this path: $'; $('selpath').setAttribute('aria-label', 'Copy this path: $'); // (the last document's path stayed in its title)
   document.title = BASE_TITLE; // (as the page starts: "json.place" after New, the full title on load)
@@ -3705,7 +3726,9 @@ async function refreshGraph(sel0) {
 function shelfHas(items) {
   shelfIds = new Set(items.map((it) => it.id));
 }
-onShelfChange(() => { if (!$('shelfpanel').hidden) refreshShelf(); else if ([keptIn, ...[...entryDocs.values()].map((e) => e.keptIn)].some((k) => k.ids().length)) shelfList().then(shelfHas, () => {}); }); // (a save or delete in another tab: this list shown again)
+const shelfSeen = () => { if ([keptIn, ...[...entryDocs.values()].map((e) => e.keptIn)].some((k) => k.ids().length)) shelfList().then(shelfHas, () => {}); };
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') shelfSeen(); }); // (the site's data cleared meanwhile: no message comes of it, and a document saved there only was left unasked)
+onShelfChange(() => { if (!$('shelfpanel').hidden) refreshShelf(); else shelfSeen(); }); // (a save or delete in another tab: this list shown again)
 function toggleShelf() { const p = $('shelfpanel'); if (isCovered(p)) { focusPanel(p.id, true); return; } p.hidden = !p.hidden; if (!p.hidden) { if (matchMedia('(max-width: 700px)').matches && !$('search').hidden) closePanel('search'); /* (a phone: one panel -- the shelf stacked on the search's results) */ refreshShelf(); focusPanel('shelfpanel'); } syncPressed(); }
 // (one list at a time, built after it is read: three saves in another tab
 // at once listed 18 rows for 6; the row focused kept focused)
@@ -3762,7 +3785,7 @@ async function refreshShelf() {
       if (await openShelfEntry(it.id)) { $('shelfpanel').hidden = true; syncPressed(); focusShownView(); }
     });
     const del = document.createElement('button'); del.dataset.id = it.id; del.textContent = '×'; del.className = 'x'; del.setAttribute('aria-label', 'Delete ' + (plainName(it.name) || 'document'));
-    del.addEventListener('click', async () => { const sib = (el) => el && el.querySelector('button.shelf-open') && el.querySelector('button.shelf-open').dataset.id, nextId = sib(li.nextElementSibling) || '', prevId = sib(li.previousElementSibling) || ''; try { const rec = await shelfLoad(it.id).catch(() => null); await shelfDelete(it.id); const ok = rec && typeof rec.text === 'string'; let dropped = 0, big = false; if (ok) { shelfUndos.push(rec); let held = 0; for (const r of shelfUndos) held += r.text.length; while (shelfUndos.length > 1 && (shelfUndos.length > 20 || held > UNDO_CHARS)) { big = big || shelfUndos.length <= 20; held -= shelfUndos.splice(Math.max(0, shelfUndos.findIndex((r, i) => !r.stuck && i < shelfUndos.length - 1)), 1)[0].text.length; dropped++; } } tell(`deleted ${plainName(it.name) || 'document'} from the shelf${ok ? ' — Undo at the top of the list' : ''}${dropped ? ` (the oldest ${dropped === 1 ? 'delete' : dropped + ' deletes'} can no longer be undone: ${big ? 'too much to hold' : 'the last 20 are kept'})` : ''}`); /* (an Undo dropped was not said: a large document lost with no word) */ } catch (err) { tell('shelf: ' + err.message); } await refreshShelf(); const box = $('shelflist'); box.dataset.next = nextId; box.dataset.prev = prevId; /* (set after the list is redrawn: any other redraw clears them) */ if (box.querySelector('button')) { box.tabIndex = -1; box.focus(); } else $('shelfname').focus(); }); // (none left: the name field, not an empty list; the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
+    del.addEventListener('click', async () => { const sib = (el) => el && el.querySelector('button.shelf-open') && el.querySelector('button.shelf-open').dataset.id, nextId = sib(li.nextElementSibling) || '', prevId = sib(li.previousElementSibling) || ''; try { const rec = await shelfLoad(it.id).catch(() => null); await shelfDelete(it.id); const ok = rec && typeof rec.text === 'string'; let dropped = 0, big = false; if (ok) { shelfUndos.push(rec); let held = 0; for (const r of shelfUndos) held += r.text.length; while (shelfUndos.length > 1 && (shelfUndos.length > 20 || held > UNDO_CHARS)) { big = big || shelfUndos.length <= 20; held -= shelfUndos.splice(Math.max(0, shelfUndos.findIndex((r, i) => !r.stuck && i < shelfUndos.length - 1)), 1)[0].text.length; dropped++; } } tell(`deleted ${plainName(it.name) || 'document'} from the shelf${ok ? ' — Undo at the top of the list' : ''}${dropped ? ` (the oldest ${dropped === 1 ? 'delete' : dropped + ' deletes'} can no longer be undone: ${big ? 'too much to hold' : 'the last 20 are kept'})` : ''}`); /* (an Undo dropped was not said: a large document lost with no word) */ } catch (err) { tell('shelf: not deleted: ' + ((err && err.message) || 'the browser refused it')); } await refreshShelf(); const box = $('shelflist'); box.dataset.next = nextId; box.dataset.prev = prevId; /* (set after the list is redrawn: any other redraw clears them) */ if (box.querySelector('button')) { box.tabIndex = -1; box.focus(); } else $('shelfname').focus(); }); // (none left: the name field, not an empty list; the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
     li.append(load, del); box.append(li);
   }
 }
@@ -3772,7 +3795,7 @@ async function refreshShelf() {
 let shelfAsk = 0; // (two rows clicked at once: the last one's opens -- the first did, the second dropped unsaid)
 async function openShelfEntry(id, quiet = false, nav = false) {
   const gen = loadGen, mine = ++shelfAsk; // (New while it is read: not wanted)
-  let rec; try { rec = await shelfLoad(id); } catch (err) { if (!quiet) tell('shelf: ' + err.message); return false; }
+  let rec; try { rec = await shelfLoad(id); } catch (err) { if (quiet) return gen === loadGen ? { unread: err } : false; tell('shelf: ' + err.message); return false; }
   if (gen !== loadGen || mine !== shelfAsk) return false;
   // (its row too, if one is left with no document -- a click said "no longer on the shelf" and the row stayed)
   if (!rec) { try { await shelfDropOrphan(id); } catch { /* (gone too) */ } if (!quiet) { tell('that document is no longer on the shelf'); refreshShelf(); } return null; } // (null: gone -- a reload of it said "open it again", nowhere to)
@@ -3791,6 +3814,8 @@ function notKeptOrShelf(id, hs = history.state, then = null) {
   if (!s) { notKept(id); return; }
   openShelfEntry(s, true, true).then((ok) => {
     if (ok === null) { $('urlwarn').hidden = false; $('urlwarn').textContent = 'that document was opened from the shelf and is no longer there — deleted since'; return; }
+    // (the shelf not read this time -- refused, not answering, another version's: "documents are kept only until then" was said of one still on it)
+    if (ok && ok.unread) { $('urlwarn').hidden = false; $('urlwarn').textContent = `that document was opened from the shelf, which could not be read now: ${shelfError(ok.unread).replace(/^not saved: /, '')}`; return; }
     if (!ok) { notKept(id); return; }
     if (then) { then(true); return; }
     if (Array.isArray(hs.sel) && hs.sel.length) tree.select(hs.sel).catch(() => {});
@@ -4451,7 +4476,7 @@ addEventListener('afterprint', () => { document.documentElement.classList.remove
 // (dismissed: not said again for that version -- the next command a minute on brought it back)
 let versionDismissed = null;
 function updateNote(live, why = 'json.place was updated. Reload this tab to use the new version') {
-  if ($('updatenote')) return;
+  if ($('updatenote') || $('endednote')) return; // (not over what was lost: said at the next look)
   const p = document.createElement('p');
   p.id = 'updatenote'; p.className = 'updatenote'; p.setAttribute('role', 'status');
   p.textContent = why + (unsaved() ? ' — save or download your edits first. ' : '. ');
