@@ -103,7 +103,7 @@ function watchWorker() {
   }, PING_MS);
 }
 worker.onmessageerror = () => rejectAll(new Error('worker message error'));
-function ask(cmd, data = {}) {
+function ask(cmd, data = {}, endless = false) {
   const id = ++reqId;
   if (workerDead) return Promise.reject(new Error(WORKER_DEAD));
   // (asked of a worker already said not to answer: said again -- "saved as …" had taken the warning's place, and a file
@@ -111,7 +111,7 @@ function ask(cmd, data = {}) {
   if (warned && ($('tell').hidden || $('tell').textContent !== WORKER_SLOW)) tell(WORKER_SLOW, 0);
   return new Promise((resolve, reject) => {
     // (a load includes a download, which takes as long as the network does)
-    const timer = cmd === 'load' ? null : awakeLimit(() => { pending.delete(id); warned = false; reject(new Error('worker timeout on ' + cmd)); }, REQ_TIMEOUT); // (warned again: its message replaced the warning)
+    const timer = cmd === 'load' || endless ? null : awakeLimit(() => { pending.delete(id); warned = false; reject(new Error('worker timeout on ' + cmd)); }, REQ_TIMEOUT); // (warned again: its message replaced the warning)
     pending.set(id, { resolve, reject, timer });
     watchWorker();
     maybeStartYamlHelpers(worker, cmd, data);
@@ -331,7 +331,8 @@ function giveBack(force = false) {
   if (loading || !code || !docOpen() || !(force || workerVer !== docVer)) return;
   if (code.isEditor) code.takeChanges(); // (in the text sent)
   const t = currentText(), gen = loadGen;
-  reparse(t).then((r) => {
+  // (no time limit: a document that takes longer to read was answered late, and given back again for that, for ever)
+  ask('parse', { text: t, yaml: state.kind === 'yaml' }, true).then((r) => {
     if (gen !== loadGen) return;
     if (currentText() !== t) { giveBack(); return; } // (a Format's answer, or typing, meanwhile)
     applyParsed(r, code.isEditor ? null : t, { fromEdit: true, keepTree: true, len: t.length });

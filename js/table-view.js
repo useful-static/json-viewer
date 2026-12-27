@@ -135,9 +135,11 @@ export function createTable(container, opts = {}) {
     if (grab.gen !== generation) { grab = null; return; }
     if (tall.top() !== grab.top || body.scrollLeft !== grab.left) grab.redrawn = true;
     if (Math.hypot(grab.x - grab.x0, grab.y - grab.y0) > 3) grab.moved = true;
+    // (below a short table's last row: the browser's selection ran from the first row there -- [3] to below [5] copied rows 0 to 3)
+    const under = grab.moved && grab.r >= 0 && tall.top() + grab.y - body.getBoundingClientRect().top > total * ROW_H; if (under) grab.redrawn = true;
     if (!grab.redrawn || (!grab.moved && performance.now() - grab.at < 400)) return; // (a click while a wheel still scrolls: the rows went by under it -- 16 of them became a block)
     const e = cellAt(grab.x, grab.y);
-    span = e.r === grab.r && e.c === grab.c ? null : { r0: Math.min(e.r, grab.r), r1: Math.max(e.r, grab.r), c0: Math.min(e.c, grab.c), c1: Math.max(e.c, grab.c), gen: generation };
+    span = !under && e.r === grab.r && e.c === grab.c ? null : { r0: Math.min(e.r, grab.r), r1: Math.max(e.r, grab.r), c0: Math.min(e.c, grab.c), c1: Math.max(e.c, grab.c), gen: generation };
     markSpan();
   };
   const dropSpan = () => { grab = null; hold = false; if (span) { span = null; markSpan(); } };
@@ -265,7 +267,14 @@ export function createTable(container, opts = {}) {
     if (e.target === body) { const b = body.getBoundingClientRect(); if (e.clientX - b.left >= body.clientWidth || e.clientY - b.top >= body.clientHeight) return; } // (its scrollbar, as a wheel: the block kept)
     dropSpan(); const el = e.pointerType === 'mouse' && !e.shiftKey && e.target.closest ? e.target.closest('.table-td, .table-th[aria-colindex]') : null;
     if (el && (layer.contains(el) || head.contains(el))) grab = { r: Number(el.parentNode.getAttribute('aria-rowindex')) - 2, c: Number(el.getAttribute('aria-colindex')) - 1, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, at: performance.now(), moved: false, top: tall.top(), left: body.scrollLeft, gen: generation, redrawn: false };
+    // (Shift+press: the block from the cursor's cell to this one. A cell's click draws its rows again, the browser's caret in
+    // it gone: its own took from the first row drawn, or from the code -- [5] then Shift+[8] copied rows 0 to 8, or the document)
+    const to = e.pointerType === 'mouse' && e.shiftKey && e.target.closest ? e.target.closest('.table-td[aria-colindex]') : null;
+    shifted = !!(to && layer.contains(to) && total);
+    if (shifted && cur.r >= 0) { grab = { r: cur.r, c: cur.c, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, at: 0, moved: true, top: tall.top(), left: body.scrollLeft, gen: generation, redrawn: true }; track(); }
   }, true);
+  let shifted = false;
+  container.addEventListener('mousedown', (e) => { if (!shifted || e.button) return; shifted = false; e.preventDefault(); const s = getSelection(); if (s) s.removeAllRanges(); container.focus({ preventScroll: true }); });
   if (typeof addEventListener === 'function') {
     addEventListener('pointermove', (e) => { if (!grab) return; if (!(e.buttons & 1)) { letGo(null); return; } grab.x = e.clientX; grab.y = e.clientY; track(); }, true);
     addEventListener('pointerup', letGo, true);

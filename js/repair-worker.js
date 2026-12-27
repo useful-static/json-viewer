@@ -338,6 +338,46 @@ export function plainPunct(text) {
   const said = [seen.size && `${[...seen].slice(0, 6).join(' ')} between the values read as JSON’s own punctuation`, marks && `${marks === 1 ? 'a direction mark' : `${marks.toLocaleString('en-US')} direction marks`} not seen (U+200E and the like) between the values taken out`].filter(Boolean).join('; ');
   return { text: out + text.slice(last), said };
 }
+// Python's '''…''' and """…""", a text over lines: written as a JSON text. The repairer reads the first two quotes as an
+// empty text: {'x': '''a,⏎b'''} became {"x": "", "a,⏎b": ""}, the text a key, unsaid. Only where a key or a value begins,
+// and one ends after it; quoted texts and comments passed over. null: none such
+export function tripleTexts(text) {
+  if (!text.includes("'''") && !text.includes('"""')) return null;
+  const len = text.length, none = {}; let out = '', last = 0, n = 0, prev = '';
+  for (let i = 0; i < len; i++) {
+    const c = text[i];
+    if (/\s/.test(c)) continue;
+    const starts = !prev || '[{(,:，：、［｛'.includes(prev);
+    if ((c === '"' || c === "'") && starts) {
+      const q = c + c + c;
+      if (text.startsWith(q, i) && !none[c]) {
+        let j = i + 3; while (j < len && !text.startsWith(q, j)) j += text[j] === '\\' ? 2 : 1;
+        if (j >= len) none[c] = true; // (cut off: looked for once)
+        else {
+          const s = text.slice(i + 3, j);
+          // (after it a mark or a comment; not what stands between two texts of a stray quote each: {x: ''', y: '''})
+          if (/^\s*(?:[,:\]})，、：；｝］]|#|\/[/*]|$)/.test(text.slice(j + 3, j + 203)) && !/^\s*[,:\]}][^]*[,:[{]\s*$/.test(s)) { out += text.slice(last, i) + pyText(s); last = j + 3; i = j + 2; n++; prev = '"'; continue; }
+        }
+      }
+      let j = i + 1; while (j < len && text[j] !== c && (c === '"' || text[j] !== '\n')) j += text[j] === '\\' ? 2 : 1;
+      if (j < len && text[j] === c) i = j; // (none on its line: a stray quote)
+      prev = '"'; continue;
+    }
+    if (c === '"') { let j = i + 1; while (j < len && text[j] !== '"' && text[j] !== '\n') j += text[j] === '\\' ? 2 : 1; if (text[j] === '"') i = j; prev = '"'; continue; }
+    if ((c === '/' && (text[i + 1] === '/' || text[i + 1] === '*')) || (c === '#' && /[\s#!]/.test(text[i + 1] || ' '))) { const block = c === '/' && text[i + 1] === '*', e = text.indexOf(block ? '*/' : '\n', i + 1); if (e < 0) break; i = block ? e + 1 : e; continue; }
+    prev = c;
+  }
+  return n ? { text: out + text.slice(last), said: `${n === 1 ? 'a text' : `${n.toLocaleString('en-US')} texts`} in three quotes (''' or """) read as Python’s` } : null;
+}
+// (Python's escapes: \' \xe9, a line's end after a \ none; one it does not know keeps its \)
+const PY_ESC = { "'": "'", a: '\\u0007', v: '\\u000b' };
+const pyText = (s) => '"' + s.replace(/\\(?:\r\n|x[\da-fA-F]{2}|u[\da-fA-F]{4}|[^])|\r\n?|["\u0000-\u001f]/g, (m) => {
+  if (m[0] !== '\\') return m[0] === '\r' ? '\\n' : JSON.stringify(m).slice(1, -1);
+  const c = m[1]; if (c === '\n' || c === '\r') return '';
+  if (c === 'x' && m.length === 4) return '\\u00' + m.slice(2);
+  if (m.length === 6 || 'bfnrt\\"'.includes(c)) return m;
+  return PY_ESC[c] || '\\\\' + (c < ' ' ? JSON.stringify(c).slice(1, -1) : c);
+}) + '"';
 export function repairSideBySide(jsonrepair, text) {
   try { return [jsonrepair(text), 1]; } catch (err) {
     if (!/^Unexpected character "([{[])" at position (\d+)/.test(String(err && err.message || err))) throw err;
@@ -483,10 +523,13 @@ const repairDoc = (jsonrepair, text, x, post) => {
     // (a failing text's: the repairer fails on it, nothing nested -- "1,,2" has no array to say)
     const emptyRefusal = () => { const at = emptySeen.t === src && emptySeen.at >= 0 ? emptySeen.at : (() => { try { const h = holes(src); return h ? h.at[0] : -1; } catch { return -1; } })(), where = at >= 0 ? ` at ${lineCol(text.slice(0, back(at)))}` : ''; return emptySeen.fail ? `an empty element (,,)${where} stops Repair — write null there, or take the comma out, then Repair` : `an empty element (,,) in an array${where}: Repair would put the items before it in an array of their own — write null there, or take the comma out, then Repair`; };
     // (the punctuation of another keyboard first, where that text will repair; else the text as it was)
-    const wide = plainPunct(src);
-    if (wide) {
+    // (Python's '''…''' before it, its marks a text's: both, then each alone)
+    const tri = tripleTexts(src), both = tri && (() => { const w = plainPunct(tri.text); return w && { text: w.text, said: `${tri.said}; ${w.said}` }; });
+    for (const f of [both, tri && (() => tri), () => plainPunct(src)]) {
+      const wide = f && f(); if (!wide) continue;
       try { run(wide.text); if (!emptySeen) { src = x.read = wide.text; x.wide = wide.said; } } catch { /* the text as it was */ }
       emptySeen = null; x.near = false; x.cut = false; x.did = [];
+      if (x.wide) break;
     }
     let fix = null;
     try { [out, docs, hex, fix] = run(src); if (emptySeen) { post({ id, error: emptyRefusal() }); return; } if (fence) out = out.replace(/^[ \t]*\r?\n/, '').replace(/(?:\r?\n[ \t]*)+$/, ''); /* (the blanked fence lines only: trimmed whole, the first line lost its indent) */ } catch (err) {
