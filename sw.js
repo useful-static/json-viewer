@@ -159,9 +159,11 @@ function isApp(url) {
 // A kept file given to a page that came from the network: the page told of
 // which version it is, and says so when that is not its own (js/main.js) --
 // a new page ran the old main.js, its new button dead, nothing said.
-// (a worker's file: the pages told, a worker shows nothing)
+// (a worker's file: the page that started it told, a worker shows nothing. Not known -- this worker stopped since, or a
+// worker's own worker -- the only page open; not every page: one of an older version, its own files all there, said it)
+const ownerOf = new Map(); // (a worker: the page, or worker, that started it)
 async function tellKept(id) {
-  try { const page = await (await caches.open(CACHE)).match(PAGE), v = page && await pageVersion(page), c = id && await self.clients.get(id); if (v) for (const w of c && c.type === 'window' ? [c] : await self.clients.matchAll({ type: 'window' })) w.postMessage({ keptVersion: v }); } catch { /* (not told, as before) */ }
+  try { const page = await (await caches.open(CACHE)).match(PAGE), v = page && await pageVersion(page), all = v ? await self.clients.matchAll({ type: 'window' }) : []; let at = id; while (ownerOf.has(at)) at = ownerOf.get(at); const own = all.filter((w) => w.id === at); for (const w of own.length || all.length > 1 ? own : all) w.postMessage({ keptVersion: v }); } catch { /* (not told, as before) */ }
 }
 const WAIT_MS = 4000;
 // (the update note's Reload, on a line whose page takes longer than WAIT_MS:
@@ -208,6 +210,7 @@ self.addEventListener('fetch', (e) => {
       // late file from the copy mixed an old module into a new page, after
       // a deploy, and it did not start)
       const nav = req.mode === 'navigate';
+      if (!nav && e.clientId && e.resultingClientId) ownerOf.set(e.resultingClientId, e.clientId);
       // (a worker such a page starts -- jq's, the parser's: its own files from the copy too)
       // (a worker started by a worker -- Validate's: Chromium gives its own files no clientId. From the copy when
       // every open page is: on a hung network Validate waited 52 s for lib-load.js, saying nothing)

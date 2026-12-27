@@ -419,7 +419,10 @@ export async function createEditor(container, opts = {}) {
     });
     view.dispatch(setDiagnostics(view.state, diags));
   };
-  const applySel = ([start, end], still = false) => view.dispatch({ selection: { anchor: clamp(start), head: clamp(end) }, scrollIntoView: !still });
+  // (a YAML block text's node ends past its last line break: selected with it, the next key typed or a Ctrl+X joined
+  // the line below to it -- "- |" replaced took the next item in, a map's last such value the key after the map)
+  const selEnd = (start, end) => (language === 'yaml' && end - start > 1 && view.state.doc.sliceString(clamp(end - 1), clamp(end)) === '\n' ? end - 1 : end);
+  const applySel = ([start, end], still = false) => view.dispatch({ selection: { anchor: clamp(start), head: clamp(selEnd(start, end)) }, scrollIntoView: !still });
   // (the text did not go in: filling stays on -- the page's own copy is the document, Download gives it whole -- and
   // what the view holds takes no typing, which would be lost; the next setText that goes in clears both)
   let bad = false;

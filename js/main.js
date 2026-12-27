@@ -621,6 +621,14 @@ async function pickWhole() {
 // (a node picked while edits were not read yet: its place was a guess from their text. Settled by its path once they are
 // in, unless the caret, the text or the choice is another since)
 let marked = null;
+// (what the editor selects of a node at [start, end). A YAML "key:" with no value is null, its place its key's: a caret
+// after the colon -- the key was selected, and the next key typed renamed it, the bar saying the value)
+function codeSpot(d, start, end) {
+  if (!d || d.type !== 'null' || state.kind !== 'yaml' || !code || !code.isEditor || start === end) return [start, end];
+  const t = currentText(), colon = /^[ \t]*:/.exec(t.slice(end, end + 200));
+  if (!colon && /^[&!*]|(?:^|\s)(?:~|null|Null|NULL)$/.test(t.slice(start, end))) return [start, end];
+  const at = end + (colon ? colon[0].length : 0); return [at, at];
+}
 async function settleMark() {
   const m = marked;
   const mine = () => { if (marked !== m) return false; if (m.gen === loadGen && code.isEditor && !code.isFilling() && m.moves === caretMoves && code.selectionFrom() === m.from && code.selectionTo() === m.to) return true; marked = null; return false; };
@@ -629,7 +637,7 @@ async function settleMark() {
     if (!mine()) return;
     let parts = state.selectedParts;
     if (m.how !== 2) { // (its place first: its path is the one before the edits)
-      const n = await nodeAt(m.from, m.to, parts.length);
+      const n = await nodeAt(m.a, m.b, parts.length);
       if (!mine() || code.hasChanges() || flushing) return;
       if (n) { caretNode({ hit: n }); parts = state.selectedParts; }
     }
@@ -645,7 +653,7 @@ async function settleMark() {
     // (not over text neither picked nor put in by the edit: a quote left open, a "/*" -- the node there is the rest of the
     // text, or the root, and the next key replaced it all. The bar says that node; the value picked stays selected)
     const { start, end } = loc.desc;
-    if ((start !== m.from || end !== m.to) && parts.length && (((m.how || start === m.from) && !state.hasError) || grownBy(m.edits, currentText(), m.from, m.to, start, end))) { const still = code.inSight(m.from); code.selectRange(start, end, !still); if (m.how === 2 && still) code.scrollToOffset(start); } // (scrolled away since the pick: the view left there)
+    if ((start !== m.a || end !== m.b) && parts.length && (((m.how || start === m.a) && !state.hasError) || grownBy(m.edits, currentText(), m.a, m.b, start, end))) { const still = code.inSight(m.from); code.selectRange(...codeSpot(loc.desc, start, end), !still); if (m.how === 2 && still) code.scrollToOffset(start); } // (scrolled away since the pick: the view left there)
   } catch { /* (another document since) */ }
 }
 // (the node whose text is just there, as deep as the one asked for: a YAML map begins where its first key does, and
@@ -697,10 +705,11 @@ function selectNode(parts, desc, behind = -1, edits = []) {
   if (desc && parts.length) {
     let at = [desc.start, desc.end], how = Math.max(0, behind), unread = behind >= 0;
     if (code.isEditor && !code.isFilling()) for (const c of [...(flushing && sentNow || []), code.changesNow()]) if (c) { unread = true; edits = [...edits, c]; at = placeAfter(c, at[0], at[1]); how = Math.max(how, at[2]); }
-    mark({ start: at[0], end: page ? at[0] : at[1] }); // (a load's, the code in focus -- Back, a link: a caret, as Edit's; the whole node selected, the next key replaced it)
+    const [x, y] = codeSpot(desc, at[0], at[1]);
+    mark({ start: x, end: page ? x : y }); // (a load's, the code in focus -- Back, a link: a caret, as Edit's; the whole node selected, the next key replaced it)
     if (how === 3 || (page && unread)) onCaret(); // (deleted by them: its path is another's then -- the caret's node, once they are read)
     else if (unread && code.isEditor) { // (whatever they touched: a list's first item typed is before its old start, a YAML map's last key after its end)
-      marked = { gen: loadGen, moves: caretMoves, from: code.selectionFrom(), to: code.selectionTo(), how, edits, behind: behind >= 0 };
+      marked = { gen: loadGen, moves: caretMoves, from: code.selectionFrom(), to: code.selectionTo(), a: at[0], b: at[1], how, edits, behind: behind >= 0 };
       if (!flushing && !code.hasChanges()) settleMark(); // (else as the edit is in)
     }
   }
@@ -1258,7 +1267,8 @@ function caretNode(h, renamed = false) {
 // worker's text is not the editor's: left to the edit's own follow)
 // (a node picked in the tree, all of it still selected -- the root, its caret at the start: a Format keeps it. Asked of
 // its offset, a YAML map's is its first key's too: $.b went to $.b.x)
-const nodeWhole = () => { const d = state.selectedDesc; if (!d || !code.selectionTo) return false; const a = code.selectionFrom(), b = code.selectionTo(); return state.selectedParts.length ? a !== b && a === d.start && b === d.end : a === b && a === d.start; };
+// (as the editor selects it: a YAML block text without its last line break, a value not there as a caret)
+const nodeWhole = () => { const d = state.selectedDesc; if (!d || !code.selectionTo) return false; const a = code.selectionFrom(), b = code.selectionTo(), [x, y] = codeSpot(d, d.start, d.end); return state.selectedParts.length ? (a !== b || x === y) && a === x && (b === y || (state.kind === 'yaml' && b === y - 1)) : a === b && a === d.start; };
 let caretTimer = 0, caretAsk = 0;
 function onCaret() {
   clearTimeout(caretTimer);
@@ -3852,7 +3862,13 @@ window.addEventListener('paste', (e) => {
   if (text && text.trim()) {
     e.preventDefault();
     const had = docOpen(), entry = shownEntry, n = tellCount;
-    Promise.resolve(loadPasted(text)).then((r) => { if (r && had && ($('tell').hidden || tellCount === n)) tell(entryDocs.has(entry) ? 'opened the pasted text as a new document — Back brings back the one before (to paste into the text, click in it first)' : 'opened the pasted text as a new document, in place of the one before', 8000); }, () => {});
+    // (after the load's own note, which waits a turn: "opens read-only" of a large one went unsaid -- said with it)
+    Promise.resolve(loadPasted(text)).then((r) => { const g = loadGen; if (r && had) setTimeout(() => {
+      if (g !== loadGen) return;
+      const own = $('tell').hidden || tellCount === n ? '' : $('tell').textContent, back = entryDocs.has(entry) ? 'Back brings back the one before' : '';
+      if (!own) tell('opened the pasted text as a new document' + (back ? ` — ${back}` : ', in place of the one before') + (code.isEditor ? ' (to paste into the text, click in it first)' : ''), 8000);
+      else if (back && (own === roNote() || own === yamlSlowText())) tell(`${own} — the pasted text is a new document: ${back}`, 10000, `the pasted text is a new document: ${back}`);
+    }, 30); }, () => {});
     return;
   }
   // (nothing as text -- an image, a file, a page's HTML alone: said; nothing happened)
