@@ -367,7 +367,7 @@ async function toggleEdit(ev) {
     $('code').replaceChildren();
     let ed;
     let edErr = null;
-    try { ed = await createEditor($('code'), { language: state.kind, onLoadError: (err) => { edErr = err; }, onChange: scheduleEdit, onCaret: () => onCaret(), onStep: () => onCaret(true), onMove: () => { caretMoves++; }, onBusy: (typed) => tell(typed ? 'the text is still going in — that was not taken; do it again once it is in' : editorBroke ? 'the editor could not take the text in — reload the page to edit again; Download and Copy still have all of it' : 'the text is still going in — Undo and Redo once it is in', 2500), onUndoPast: () => undoPast() || undoEnd(), onRedoPast: () => (doRedo(), true), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } catch (err) { edErr = err; $('code').replaceChildren(); /* (its file not what it was, or no memory: read-only, said -- the pane stood blank) */ } finally { entering = false; }
+    try { ed = await createEditor($('code'), { language: state.kind, onLoadError: (err) => { edErr = err; }, onChange: scheduleEdit, onCaret: () => onCaret(), onStep: () => onCaret(true), onTyped: () => onCaret('typed'), onMove: () => { caretMoves++; }, onBusy: (typed) => tell(typed ? 'the text is still going in — that was not taken; do it again once it is in' : editorBroke ? 'the editor could not take the text in — reload the page to edit again; Download and Copy still have all of it' : 'the text is still going in — Undo and Redo once it is in', 2500), onUndoPast: () => undoPast() || undoEnd(), onRedoPast: () => (doRedo(), true), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } catch (err) { edErr = err; $('code').replaceChildren(); /* (its file not what it was, or no memory: read-only, said -- the pane stood blank) */ } finally { entering = false; }
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); const keptEd = navigator.onLine === false && self.caches ? await caches.match(new URL('vendor/codemirror.mjs', location.href).href).catch(() => null) : null; /* (kept, and still failing: damaged -- "not kept" was untrue) */ tell(keptEd ? 'the editor\'s files kept for offline use did not run (damaged?) — online, a reload fetches them again; read-only here' : navigator.onLine === false ? 'the editor is not available offline — it was not kept from an online visit; read-only here' : edErr && /\(HTTP \d+|not a script/.test(edErr.message) ? `${edErr.message.replace(/ — try again$/, '')} — read-only here` : 'the editor could not be loaded — try Edit again'); editLoadFailed = true; return; } // (fetch-deps.sh: the developer's words, not a visitor's)
     editLoadFailed = false; mark('jp:edit-created');
     // (New while the editor loaded: Done and Undo stood over the start page, and Done there made the next file open read-only)
@@ -624,14 +624,18 @@ let marked = null;
 // (what the editor selects of a node at [start, end). A YAML "key:" with no value is null, its place its key's: a caret
 // after the colon -- the key was selected, and the next key typed renamed it, the bar saying the value)
 function codeSpot(d, start, end) {
-  if (!d || d.type !== 'null' || state.kind !== 'yaml' || !code || !code.isEditor || start === end) return [start, end];
+  if (!d || (d.type !== 'null' && d.type !== 'string') || state.kind !== 'yaml' || !code || !code.isEditor) return [start, end];
+  // (before the space there, a comment after it: at the "#", the value typed joined it)
+  if (start === end) { const at = start > 0 && / #/.test(code.around(start)) ? start - 1 : start; return [at, at]; }
   // (after an anchor or a tag alone, and one space there already; a key without a colon -- {a, b} -- selected as before)
-  const colon = /^[ \t]*:(?:[ \t]+[&!][^\s,[\]{}]*)*[ \t]?/.exec(currentText().slice(end, end + 400));
-  if (!colon) return [start, end];
+  const colon = /^[ \t]*:((?:[ \t]+[&!][^\s,[\]{}]*)*)(?:[ \t](?!#))?/.exec(currentText().slice(end, end + 400));
+  if (!colon || (d.type === 'string' && !colon[1])) return [start, end]; // (a text: "k: !!str", empty, its place the key's)
   const at = end + colon[0].length; return [at, at];
 }
 // (set by a pick, that caret, or a "- " item's: what is typed there is the value)
-const valueSpot = (d, x, y) => { if (x === y && d && d.type === 'null' && state.kind === 'yaml' && code.isEditor) code.valueSpot(); };
+let spotOf = null; // (the node it was set for: an Undo, a Redo or a Format that leaves its caret there sets it again -- not "http:" typed)
+const valueSpot = (d, x, y) => { spotOf = null; if (x === y && d && (d.type === 'null' || d.type === 'string') && state.kind === 'yaml' && code.isEditor) { code.valueSpot(); spotOf = partsKey(state.selectedParts || []); } };
+const spotAgain = () => { if (spotOf !== null && code && code.isEditor && !code.hasChanges() && spotOf === partsKey(state.selectedParts || []) && nodeWhole()) code.valueSpot(); };
 async function settleMark() {
   const m = marked;
   const mine = () => { if (marked !== m) return false; if (m.gen === loadGen && code.isEditor && !code.isFilling() && m.moves === caretMoves && code.selectionFrom() === m.from && code.selectionTo() === m.to) return true; marked = null; return false; };
@@ -693,7 +697,7 @@ function selectNode(parts, desc, behind = -1, edits = []) {
   // (answered late, a click or a key in the code since: the caret stays -- a table cell's node was selected under the
   // typing, and the next key replaced it)
   if (typing && parts.length && ask0 && ask0.from !== codeMoves()) { tablePick = null; keepNode(state.selectedParts || [], true); onCaret(); return; }
-  clearTimeout(caretTimer); caretAsk++; marked = null; // (the caret's node, being asked for from before: this one is chosen since)
+  clearTimeout(caretTimer); caretStep = null; caretAsk++; marked = null; // (the caret's node, being asked for from before: this one is chosen since)
   const tap = tapPick === key; if (!asked.includes(key)) picks++;
   state.selectedPath = formatPath(parts);
   state.selectedParts = parts; state.selectedDesc = desc;
@@ -1272,17 +1276,26 @@ function caretNode(h, renamed = false) {
 // its offset, a YAML map's is its first key's too: $.b went to $.b.x)
 // (as the editor selects it: a YAML block text without its last line break, a value not there as a caret)
 const nodeWhole = () => { const d = state.selectedDesc; if (!d || !code.selectionTo) return false; const a = code.selectionFrom(), b = code.selectionTo(), [x, y] = codeSpot(d, d.start, d.end); return state.selectedParts.length ? (a !== b || x === y) && a === x && (b === y || (state.kind === 'yaml' && b === y - 1)) : a === b && a === d.start; };
-let caretTimer = 0, caretAsk = 0;
+// (typing past a value's end, a comma, a line break: the node around it is no better a name than the one there)
+const isAbove = (h) => { const np = h && h.hit ? h.hit.parts : [], sp = state.selectedParts || []; return np.length <= sp.length && partsKey(np) === partsKey(sp.slice(0, np.length)); };
+let caretTimer = 0, caretAsk = 0, caretStep = null;
 function onCaret(step = false) {
   clearTimeout(caretTimer);
+  // (a click, a key at once after it: the click's node still, whatever the key made of the text)
+  if ((step === 'typed' || step === 'spot') && caretStep !== null) step = caretStep;
+  caretStep = step;
   caretTimer = setTimeout(() => {
+    caretStep = null;
     if (!code || !code.isEditor || !state.rootDesc) return;
     // (edits waiting: asked again once they are in -- a click then a key at once left the bar on the old node)
     // (a load under way: its document's caret then -- the old one's node was marked in the new tree)
     if (code.hasChanges() || code.isFilling() || flushing || loading || (step && (descAsked || followP))) { onCaret(step); return; }
-    if (step && nodeWhole()) return; // (an Undo that gave back a node picked whole: that one still, not its first key's)
+    if (step === 'spot') { spotAgain(); return; }
+    // (typing: not on a text broken for the moment, nor while a pick waits for its place)
+    if (step === 'typed' && (marked || state.hasError || code.selectionFrom() !== code.selectionTo())) return;
+    if (step && nodeWhole()) { if (step === true) spotAgain(); return; } // (an Undo that gave back a node picked whole: that one still, not its first key's)
     const gen = loadGen, my = ++caretAsk, off = code.selectionFrom ? code.selectionFrom() : code.cursorOffset();
-    ask('atOffset', { offset: off }).then((h) => { if (gen !== loadGen || my !== caretAsk) return; if (code.isEditor && (code.hasChanges() || flushing)) onCaret(); else caretNode(h); }, () => {});
+    ask('atOffset', { offset: off }).then((h) => { if (gen !== loadGen || my !== caretAsk) return; if (code.isEditor && (code.hasChanges() || flushing)) onCaret(step); else if (step !== 'typed' || !isAbove(h)) caretNode(h); }, () => {});
   }, 150);
 }
 let lintSaid = -1;
@@ -1717,6 +1730,7 @@ async function doFormat(minify) {
   const st = { clean: true };
   const run = formatOnce(minify, st).catch((err) => tell(err.message)).finally(() => {
     if (code && code.isEditor && !code.isFilling() && code.hasChanges()) scheduleEdit(); // (typing held while it formatted)
+    else if (spotOf !== null) onCaret('spot');
   });
   formatRun = run;
   try { await run; } finally { if (formatRun === run) formatRun = null; }
@@ -3624,6 +3638,16 @@ $('searchclose').addEventListener('click', () => closePanel('search'));
 // (by the worker: the path read as a path is -- each key its last member --
 // another node than the one selected; a key repeated elsewhere is not this one's)
 $('selpath').addEventListener('click', async () => {
+  // (a key, then the path at once: the path before the edit was copied -- another value's, in the text now. The edits read
+  // first, as Copy value does; a node whose path went is asked for after them, so two questions more: its answer is in)
+  if (!loading && code && code.isEditor && !code.isFilling() && (flushing || formatRun || followP || descAsked || code.hasChanges())) {
+    const gen = loadGen, seq = ++copySeq;
+    try {
+      for (let i = 0; i < 5; i++) { await flushEdits(); if (followP) await followP; if (!code.isEditor || !code.hasChanges()) break; }
+      for (let i = 0; i < 2; i++) await ask('locate', { parts: [] });
+    } catch { /* (the worker gone: the path as shown) */ }
+    if (gen !== loadGen || seq !== copySeq) return; // (another document, or another copy, since)
+  }
   const sel = state.selectedParts || [], text = $('selpath').dataset.path || $('selpath').textContent;
   const norm = (p) => (p.index !== undefined ? { index: p.index } : { key: typeof p === 'object' ? p.key : p, ...(p.nth ? { nth: p.nth } : {}) });
   let rep = false;
@@ -3858,7 +3882,8 @@ window.addEventListener('paste', (e) => {
     try { p = parsePath(one); } catch { /* a query, or not a path */ }
     if (!p) { tell('the pasted text is a JSONPath query, not a path to one place — to run it, use Transform; the document is kept', 8000); return; }
     const gen = loadGen;
-    tree.select(p).then((d) => { if (d == null && gen === loadGen) tell('the pasted path is not one this document has — the document is kept', 6000); }, () => {});
+    // (read as a link's path is: a repeated key its last member, a dotted number a key where an object is)
+    heroParts(p).then((s) => ask('lastParts', { parts: s }).then((r) => (r && r.parts) || s, () => s)).then((s) => (gen === loadGen ? tree.select(s) : null)).then((d) => { if (d == null && gen === loadGen) tell('the pasted path is not one this document has — the document is kept', 6000); }, () => {});
     return;
   }
   // (a row or a button in focus, not the code: the paste is a document, in place of the one open -- meant for the value

@@ -201,6 +201,9 @@ export async function createEditor(container, opts = {}) {
   // (readOnly only: editable false would take the focus from the editor, and
   // the typing after a Format would go elsewhere)
   const locked = [EditorState.readOnly.of(true)];
+  let composeAt = -1;
+  let stepSels = []; // (the texts Undo and Redo went to, and the selection each had)
+  const noStep = () => view.state.update({}).constructor.addToHistory.of(false); // (Transaction, which the vendored file does not export)
   let spotAt = -1; // (valueSpot's caret, until it moves or the text changes)
   const lock = (on) => { held = on ? held || [] : null; view.dispatch({ effects: lockC.reconfigure(on ? locked : []) }); };
   // (what is typed, pasted or erased while it is locked -- a fifth of a second and more on a few MB -- put in once the
@@ -281,15 +284,13 @@ export async function createEditor(container, opts = {}) {
     bidiIso,
     hidMarks,
     // (the caret of a picked YAML value that is not there -- "key:", "-": see valueSpot. What is typed or pasted is the value,
-    // parted from the colon, and from a comment after it: "f:5" was a text; a cut takes nothing, it took the line and all beside it)
+    // parted from the colon: "f:5" was a text; a cut takes nothing, it took the line and all beside it)
     EditorState.transactionFilter.of((tr) => {
-      if (spotAt < 0 || !tr.docChanged || !tr.isUserEvent('input') || tr.isUserEvent('input.type.compose')) return tr;
+      if (spotAt < 0 || !tr.docChanged || !tr.isUserEvent('input')) return tr;
+      if (tr.isUserEvent('input.type.compose')) { composeAt = spotAt; return tr; } // (parted once the composition is over)
       let put = null, n = 0; tr.changes.iterChanges((from, to, a, b, ins) => { n++; if (from === spotAt && to === from) put = ins.toString(); });
       if (n !== 1 || !put || /^\s/.test(put)) return tr;
-      const d = tr.startState.doc, parts = [tr];
-      if (d.sliceString(spotAt, spotAt + 1) === '#') parts.push({ changes: { from: spotAt + put.length, insert: ' ' }, sequential: true });
-      if (/\S/.test(d.sliceString(Math.max(0, spotAt - 1), spotAt))) parts.push({ changes: { from: spotAt, insert: ' ' }, sequential: true });
-      return parts.length > 1 ? parts : tr;
+      return /\S/.test(tr.startState.sliceDoc(Math.max(0, spotAt - 1), spotAt)) ? [tr, { changes: { from: spotAt, insert: ' ' }, sequential: true }] : tr;
     }),
     EditorView.domEventHandlers({ cut: (e) => { if (spotAt < 0) return false; e.preventDefault(); return true; } }),
     EditorView.updateListener.of((u) => {
@@ -306,9 +307,23 @@ export async function createEditor(container, opts = {}) {
       // (onMove: while a text goes in too -- a click then was undone by a Repair selecting its node after)
       // (the editor's go to line has no user event: a selection with an effect beside it, which the page's own never has)
       if (!u.docChanged && u.selectionSet && u.transactions.some((tr) => tr.selection && (tr.isUserEvent('select') || tr.effects.length))) { if (opts.onMove) opts.onMove(); if (!suppress && opts.onCaret) opts.onCaret(); }
+      // (an Undo after a Redo: the history guesses the selection from before the change by mapping it back through it -- a Format's,
+      // the whole text one change: a node picked became all of the document, and the next key replaced it. What it was the
+      // first time is kept instead, by text; outside the history, or it is the step's own from then on)
+      if (u.docChanged && !suppress && u.transactions.length === 1 && (u.transactions[0].isUserEvent('undo') || u.transactions[0].isUserEvent('redo'))) {
+        let wide = 0; u.changes.iterChangedRanges((a, b, c, d) => { wide = Math.max(wide, b - a, d - c); });
+        if (wide > 1) {
+          const doc = u.state.doc, i = stepSels.findIndex((s) => s.doc.length === doc.length && s.doc.eq(doc)), was = i >= 0 ? stepSels.splice(i, 1)[0].sel : null, sel = was || u.state.selection;
+          stepSels.push({ doc, sel }); while (stepSels.length > 1 && (stepSels.length > 12 || stepSels.reduce((n, s) => n + s.doc.length, 0) > BIG_KEEP_CHARS)) stepSels.shift();
+          if (was && !was.eq(u.state.selection)) u.view.dispatch({ selection: was, scrollIntoView: true, annotations: noStep() });
+        }
+      }
+      else if (u.docChanged) { const d0 = u.startState.doc; stepSels = stepSels.filter((s) => s.doc.length !== d0.length || !s.doc.eq(d0)); } // (a new step from that text: its own selection)
       if (!u.docChanged || suppress) return;
       // (its Undo, Redo and replace take the caret to another node: the bar and the tree stayed on the one clicked last)
       if (opts.onStep && u.transactions.some((tr) => tr.selection && (tr.isUserEvent('undo') || tr.isUserEvent('redo') || tr.isUserEvent('input.replace')))) opts.onStep();
+      // (typed, pasted, erased: a new key put in after the selected node left the bar, and Copy path, on that one)
+      else if (opts.onTyped && u.transactions.some((tr) => tr.isUserEvent('input') || tr.isUserEvent('delete') || tr.isUserEvent('move'))) opts.onTyped();
       // (an edit after an Undo: no Redo, as the editor's own -- but not the editor's
       // own undo or redo: undoing the typing in a state put back emptied it, the
       // Minify and the Format after it no longer redone)
@@ -336,7 +351,7 @@ export async function createEditor(container, opts = {}) {
     e.preventDefault(); e.stopPropagation(); held.push(s);
   }, true);
   view.dom.addEventListener('paste', (e) => { const s = held && view.contentDOM.contains(e.target) && e.clipboardData ? e.clipboardData.getData('text/plain') : ''; if (s) { e.preventDefault(); e.stopPropagation(); held.push(s.replace(/\r\n?/g, '\n')); } }, true);
-  view.contentDOM.addEventListener('compositionend', () => { if (composeWaiting) { composeWaiting = false; setTimeout(() => { if (opts.onChange) opts.onChange(); }, 0); } });
+  view.contentDOM.addEventListener('compositionend', () => { const at = composeAt; composeAt = -1; if (at > 0) setTimeout(() => { if (/^\S\S$/.test(view.state.sliceDoc(at - 1, at + 1))) view.dispatch({ changes: { from: at, insert: ' ' }, userEvent: 'input.type' }); }, 0); if (composeWaiting) { composeWaiting = false; setTimeout(() => { if (opts.onChange) opts.onChange(); }, 0); } });
   // a whole-text step kept out of the history (BIG_STEP): a fresh state, the
   // text before it in the one slot (and Undo's in a redo slot), with what a
   // fresh state loses put back: the caret's line (or the selection the slot
@@ -442,15 +457,17 @@ export async function createEditor(container, opts = {}) {
   // (a YAML block text's node ends past its last line break: selected with it, the next key typed or a Ctrl+X joined
   // the line below to it -- "- |" replaced took the next item in, a map's last such value the key after the map)
   const selEnd = (start, end) => (language === 'yaml' && end - start > 1 && view.state.doc.sliceString(clamp(end - 1), clamp(end)) === '\n' ? end - 1 : end);
-  // (a caret at its start first: the editor opens a fold only for the selection's head strictly inside it, and a YAML map's
-  // last value ends where its fold does -- picked in the tree it stayed hidden, and the next key went in beside it)
+  // (a caret first: the editor opens a fold only for the selection's head strictly inside it, and a YAML map's last value ends
+  // where its fold does -- picked in the tree it stayed hidden, and the next key went in beside it. At the start of the line
+  // its key is on: in the folds around it, not in its own, which stays closed)
+  const keyLine = (at) => { const d = view.state.doc; let l = d.lineAt(at); if (!l.text.slice(0, at - l.from).trim()) for (let n = l.number - 1; n > 0; n--) { const p = d.line(n); if (p.text.trim()) { l = p; break; } } return l.from; };
   const applySel = ([start, end], still = false) => {
     const anchor = clamp(start), head = clamp(selEnd(start, end));
-    if (head !== anchor) view.dispatch({ selection: { anchor } });
+    if (language === 'yaml' && head !== anchor) view.dispatch({ selection: { anchor: keyLine(anchor) }, annotations: noStep() });
     view.dispatch({ selection: { anchor, head }, scrollIntoView: !still });
   };
   // (a fold marker or a line number clicked while typing: the focus went to the scroller around the text, the keys after it nowhere)
-  view.scrollDOM.addEventListener('focus', (e) => { if (e.relatedTarget === view.contentDOM) view.focus(); });
+  view.scrollDOM.addEventListener('focus', (e) => { if (e.relatedTarget && view.dom.contains(e.relatedTarget)) view.focus(); });
   // (the text did not go in: filling stays on -- the page's own copy is the document, Download gives it whole -- and
   // what the view holds takes no typing, which would be lost; the next setText that goes in clears both)
   let bad = false;
@@ -503,7 +520,7 @@ export async function createEditor(container, opts = {}) {
           if (doc.length > BIG_STEP || len > BIG_STEP) bigStep(doc, selection);
           else formatStep({ from: 0, to: len, insert: doc }, selection);
         }
-        else { bigUndo = []; bigRedo = []; redoN = 0; redoFloor = 0; view.setState(EditorState.create({ doc, extensions: extensions() })); }
+        else { bigUndo = []; bigRedo = []; redoN = 0; redoFloor = 0; stepSels = []; view.setState(EditorState.create({ doc, extensions: extensions() })); }
       } catch (err) { broke(); throw err; }
       const ops = undoable ? held : null;
       bad = false; suppress = false; filling = false; pending = null; if (undoable) lock(false);
@@ -598,6 +615,7 @@ export async function createEditor(container, opts = {}) {
     cursorOffset() { return view.state.selection.main.head; },
     selectionFrom() { return view.state.selection.main.from; },
     // (the caret just set stands where a value would be)
+    around(at) { return view.state.sliceDoc(Math.max(0, at - 1), at + 1); },
     valueSpot() { const m = view.state.selection.main; if (!filling && m.empty) spotAt = m.from; },
     selectionTo() { return view.state.selection.main.to; }, // (a node's selection starts at it; its end is past it)
     undo() { return undo(view) || undoBig(); }, // (false: nothing to undo)
