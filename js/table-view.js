@@ -143,7 +143,8 @@ export function createTable(container, opts = {}) {
     markSpan();
   };
   const dropSpan = () => { grab = null; hold = false; if (span) { span = null; markSpan(); } };
-  const letGo = (e) => { hold = true; if (!grab) return; if (e) { grab.x = e.clientX; grab.y = e.clientY; } track(); if (grab && grab.moved && !grab.redrawn && grab.r >= 0 && !selectedBlock(getSelection())) { grab.redrawn = true; track(); } /* (over other cells, the browser's selection a caret still) */ grab = null; const s = kept(); if (s) { const off = () => { const sel = getSelection(); if (sel && kept() === s) { sel.removeAllRanges(); if (!container.contains(document.activeElement)) container.focus({ preventScroll: true }); } }; off(); setTimeout(off, 0); } }; // (the browser's own, over other rows, let go of; the focus too, which a drag let go of over the code had taken there: the cells marked, Ctrl+C copied the whole document)
+  let from = null; // (where the last drag over cells began, the cursor then: a Shift+click after it makes its block longer or shorter)
+  const letGo = (e) => { hold = true; if (!grab) return; if (e) { grab.x = e.clientX; grab.y = e.clientY; } track(); if (grab && grab.moved && !grab.redrawn && grab.r >= 0 && !selectedBlock(getSelection())) { grab.redrawn = true; track(); } /* (over other cells, the browser's selection a caret still) */ if (grab && grab.moved && grab.r >= 0 && (kept() || selectedBlock(getSelection()))) from = { r: grab.r, c: grab.c, gen: generation, cr: cur.r, cc: cur.c }; grab = null; const s = kept(); if (s) { const off = () => { const sel = getSelection(); if (sel && kept() === s) { sel.removeAllRanges(); if (!container.contains(document.activeElement)) container.focus({ preventScroll: true }); } }; off(); setTimeout(off, 0); } }; // (the browser's own, over other rows, let go of; the focus too, which a drag let go of over the code had taken there: the cells marked, Ctrl+C copied the whole document)
   if (!container.getAttribute('aria-label')) container.setAttribute('aria-label', 'Table'); // (the pane's own name kept)
   head.setAttribute('role', 'row');
   head.setAttribute('aria-rowindex', '1');
@@ -271,7 +272,9 @@ export function createTable(container, opts = {}) {
     // it gone: its own took from the first row drawn, or from the code -- [5] then Shift+[8] copied rows 0 to 8, or the document)
     const to = e.pointerType === 'mouse' && e.shiftKey && e.target.closest ? e.target.closest('.table-td[aria-colindex]') : null;
     shifted = !!(to && layer.contains(to) && total);
-    if (shifted && cur.r >= 0) { grab = { r: cur.r, c: cur.c, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, at: 0, moved: true, top: tall.top(), left: body.scrollLeft, gen: generation, redrawn: true }; track(); }
+    // (or from where a drag began, the cursor not moved since: [4] dragged to [6], then Shift+[9], copied from the cell clicked before the drag, or [9] alone)
+    if (!shifted) from = null; const a = from && from.gen === generation && from.cr === cur.r && from.cc === cur.c ? from : cur;
+    if (shifted && a.r >= 0) { grab = { r: a.r, c: a.c, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, at: 0, moved: true, top: tall.top(), left: body.scrollLeft, gen: generation, redrawn: true }; track(); }
   }, true);
   let shifted = false;
   container.addEventListener('mousedown', (e) => { if (!shifted || e.button) return; shifted = false; e.preventDefault(); const s = getSelection(); if (s) s.removeAllRanges(); container.focus({ preventScroll: true }); });

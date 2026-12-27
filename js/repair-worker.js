@@ -348,6 +348,12 @@ export function tripleTexts(text) {
     const c = text[i];
     if (/\s/.test(c)) continue;
     const starts = !prev || '[{(,:，：、［｛'.includes(prev);
+    // (r'''…''': its backslashes are its text; u'''…''' as without the u. Of b'''…''' and f'''…''' the value is not known here: left)
+    if (starts && 'rRuU'.includes(c) && /^(?:'''|""")/.test(text.slice(i + 1, i + 4)) && !none[text[i + 1]]) {
+      const q = text.slice(i + 1, i + 4); let j = i + 4; while (j < len && !text.startsWith(q, j)) j += text[j] === '\\' ? 2 : 1;
+      if (j >= len) none[q[0]] = true;
+      else if (/^\s*(?:[,:\]})，、：；｝］]|#|\/[/*]|$)/.test(text.slice(j + 3, j + 203))) { const s = text.slice(i + 4, j); out += text.slice(last, i) + (/r/i.test(c) ? JSON.stringify(s.replace(/\r\n?/g, '\n')) : pyText(s)); last = j + 3; i = j + 2; n++; prev = '"'; continue; }
+    }
     if ((c === '"' || c === "'") && starts) {
       const q = c + c + c;
       if (text.startsWith(q, i) && !none[c]) {
@@ -356,7 +362,7 @@ export function tripleTexts(text) {
         else {
           const s = text.slice(i + 3, j);
           // (after it a mark or a comment; not what stands between two texts of a stray quote each: {x: ''', y: '''})
-          if (/^\s*(?:[,:\]})，、：；｝］]|#|\/[/*]|$)/.test(text.slice(j + 3, j + 203)) && !/^\s*[,:\]}][^]*[,:[{]\s*$/.test(s)) { out += text.slice(last, i) + pyText(s); last = j + 3; i = j + 2; n++; prev = '"'; continue; }
+          if (/^\s*(?:[,:\]})，、：；｝］]|#|\/[/*]|$)/.test(text.slice(j + 3, j + 203)) && !/^\s*[,:\]}][^]*[,:[{]\s*$/.test(s) && !twoTexts(s, c)) { out += text.slice(last, i) + pyText(s); last = j + 3; i = j + 2; n++; prev = '"'; continue; }
         }
       }
       let j = i + 1; while (j < len && text[j] !== c && (c === '"' || text[j] !== '\n')) j += text[j] === '\\' ? 2 : 1;
@@ -368,6 +374,13 @@ export function tripleTexts(text) {
     prev = c;
   }
   return n ? { text: out + text.slice(last), said: `${n === 1 ? 'a text' : `${n.toLocaleString('en-US')} texts`} in three quotes (''' or """) read as Python’s` } : null;
+}
+// (two texts, their quotes doubled as CSV and SQL do: {"a": """Hi"" he said", "n": 1, "b": "she said ""yo"""} became the one
+// member a. The first quote alone ends a text, the last one begins another)
+function twoTexts(s, c) {
+  const alone = c === '"' ? /\\[^]|"+/g : /\\[^]|'+/g; let first = -1, end = -1;
+  for (const m of s.matchAll(alone)) { if (m[0][0] === '\\' || !(m[0].length % 2)) continue; end = m.index; if (first < 0) { first = end + m[0].length; if (!/^\s*[,:\]})]/.test(s.slice(first, first + 200))) return false; } }
+  return first >= 0 && (/[,:[{(]\s*$/.test(s.slice(Math.max(0, end - 200), end)) || /[,:[{(]\s*$/.test(s.slice(-200)));
 }
 // (Python's escapes: \' \xe9, a line's end after a \ none; one it does not know keeps its \)
 const PY_ESC = { "'": "'", a: '\\u0007', v: '\\u000b' };
@@ -525,14 +538,15 @@ const repairDoc = (jsonrepair, text, x, post) => {
     // (the punctuation of another keyboard first, where that text will repair; else the text as it was)
     // (Python's '''…''' before it, its marks a text's: both, then each alone)
     const tri = tripleTexts(src), both = tri && (() => { const w = plainPunct(tri.text); return w && { text: w.text, said: `${tri.said}; ${w.said}` }; });
+    let done = null; // (what the try gave: run again for the result, a repair took twice its time)
     for (const f of [both, tri && (() => tri), () => plainPunct(src)]) {
       const wide = f && f(); if (!wide) continue;
-      try { run(wide.text); if (!emptySeen) { src = x.read = wide.text; x.wide = wide.said; } } catch { /* the text as it was */ }
+      try { const r = run(wide.text); if (!emptySeen) { src = x.read = wide.text; x.wide = wide.said; done = { r, near: x.near, cut: x.cut, did: x.did }; } } catch { /* the text as it was */ }
       emptySeen = null; x.near = false; x.cut = false; x.did = [];
       if (x.wide) break;
     }
     let fix = null;
-    try { [out, docs, hex, fix] = run(src); if (emptySeen) { post({ id, error: emptyRefusal() }); return; } if (fence) out = out.replace(/^[ \t]*\r?\n/, '').replace(/(?:\r?\n[ \t]*)+$/, ''); /* (the blanked fence lines only: trimmed whole, the first line lost its indent) */ } catch (err) {
+    try { if (done) { [out, docs, hex, fix] = done.r; x.near = done.near; x.cut = done.cut; x.did = done.did; done = null; } else [out, docs, hex, fix] = run(src); if (emptySeen) { post({ id, error: emptyRefusal() }); return; } if (fence) out = out.replace(/^[ \t]*\r?\n/, '').replace(/(?:\r?\n[ \t]*)+$/, ''); /* (the blanked fence lines only: trimmed whole, the first line lost its indent) */ } catch (err) {
       // (every try failed: one for an array's ,,, or the document's own -- {"k": [1,,2]} the repairer fails on, the marked
       // text it reads -- that said)
       if (!emptySeen && !(err instanceof RangeError)) { try { const h = holes(src); if (h) emptySeen = { t: src, at: h.at[0], fail: true }; } catch { /* not said */ } }

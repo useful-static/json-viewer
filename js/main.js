@@ -169,7 +169,7 @@ const table = createTable($('tablepane'), { query, onNotArray: async (note) => {
   // (a string as its text, any other value as its JSON -- as a spreadsheet takes a
   // cell. The text shown is already on the clipboard (table-view.js): written over
   // when the value is read, kept when it is not or the clipboard refuses)
-  if (loading) { copySeq++; tell('copied the cell as shown — another document is being opened'); return; } // (the worker's next answer is of that one: its cell went over this one's on the clipboard)
+  if (loading) { copySeq++; tell(`copied the cell as shown${String(cell.text).endsWith('…') ? ', cut short' : ''} — another document is being opened`); return; } // (the worker's next answer is of that one: its cell went over this one's on the clipboard)
   const gen = loadGen, seq = ++copySeq, c = cellNode(cell, true);
   // (a scalar item is its row's one cell -- "value", or column 1 of rows: that member is none, the item is)
   const itself = cell.rowsMode ? cell.index === 0 : cell.col === 'value';
@@ -192,7 +192,8 @@ const table = createTable($('tablepane'), { query, onNotArray: async (note) => {
 }, onCopyBlock: (rows0, cut = null) => { // (cut: a drag that scrolled -- its rows, of how many, its columns, the rows on the clipboard already; rows0 may be a promise of them)
   // (several cells: the text shown is on the clipboard already, as onCopy's; written over by their
   // values. A string a spreadsheet would run as a formula has a ' first, as in Export CSV, and that is said)
-  if (loading) { copySeq++; tell('copied the cells as shown — another document is being opened', 8000); return; } // (as one cell's)
+  // (as one cell's. Of a block longer than the rows held here only those are on the clipboard: 64 of 5,000 marked, said as "the cells")
+  if (loading) { copySeq++; Promise.resolve(rows0).catch(() => {}); const few = cut && cut.have < cut.of; tell(few && !cut.have ? 'nothing copied — another document is being opened' : `copied ${few ? `only ${cut.have.toLocaleString('en-US')} of the ${cut.of.toLocaleString('en-US')} rows marked` : 'the cells'} as shown, long values cut — another document is being opened`, 8000); return; }
   const gen = loadGen; let seq = ++copySeq, quoted = 0;
   const json = (p) => ask('nodeJson', { parts: p }).then((r) => (r && r.text != null ? r.text : null));
   const safe = (s) => (/^[=+\-@\t\r]/.test(s) && !/^-\d[\d.,]*(?:[eE][+-]?\d+)?$/.test(s) ? (quoted++, "'" + s) : s);
