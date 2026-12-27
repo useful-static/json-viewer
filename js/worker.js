@@ -23,7 +23,7 @@ import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
 import { loadYaml, yamlDocument, yamlEdit, yamlSplit, yamlLocate, pieceJob, runPieceJob, yamlJoin, formatYamlConverted, jsonToYaml, isYamlName, looksLikeYaml, sniffYaml } from './yaml.js';
 import { csvToJson, looksLikeCsv, startsAsJson, csvDelimiterOfName } from './csv-import.js';
-import { valueEnd } from './jsonl-lines.js';
+import { valueEnd, lineWhole } from './jsonl-lines.js';
 import { PIECES_MIN } from './yaml-helpers.js';
 import { loadLib } from './lib-load.js';
 
@@ -543,17 +543,6 @@ function looksLikeJsonl(t, named = false) {
   return bad <= Math.max(1, n / (named ? 2 : 4));
 }
 function isJsonValue(l) { try { JSON.parse(l); return true; } catch { return false; } }
-// a line's brackets all closed, and its strings: one not -- {"b": -- read the
-// lines after it into itself
-function lineWhole(l) {
-  let d = 0, s = false;
-  for (let i = 0, e = valueEnd(l); i < e; i++) {
-    const c = l.charCodeAt(i);
-    if (s) { if (c === 92) i++; else if (c === 34) s = false; continue; }
-    if (c === 34) s = true; else if (c === 123 || c === 91) d++; else if (c === 125 || c === 93) { if (--d < 0) return false; }
-  }
-  return d === 0 && !s;
-}
 function isJsonScalar(l) { try { const v = JSON.parse(l); return v === null || typeof v !== 'object'; } catch { return false; } }
 function jsonlToJson(t) {
   // (the comma at the end of the value before: a problem's column is the file's too)

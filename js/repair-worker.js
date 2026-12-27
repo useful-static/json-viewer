@@ -8,6 +8,9 @@
 // in:  { id, text }   out: { id, text, emptyAt } | { id, error }
 import { loadLib } from './lib-load.js';
 import { repairNote } from './limits.js';
+import { nearJson } from './near-json.js';
+import { repairLines } from './repair-lines.js';
+import { repairWrapped } from './json-wraps.js';
 
 // An empty element -- "[1,2,3,,4]", "[,1]", "{,"a":1}": jsonrepair reads its
 // second comma as the start of a new array, [[1,2,3],4], and says nothing.
@@ -178,10 +181,15 @@ export function jsonishFixes(text, hashes = false, withTuples = false) {
     if (c === '[' || c === '{') open.push(c); else if ((c === ']' || c === '}') && open.length) open.pop();
     if (c === '"') {
       let j = i + 1, goesOn = null;
+      // (a Windows path, its backslashes single -- "C:\temp\new" -- was a tab and a line break: each kept, one before its closing " too)
+      const drive = /^[A-Za-z]:\\(?!\\)/.test(text.slice(j, j + 4));
       for (; j < len && text[j] !== '"'; j++) {
         const d = text[j], k = d.charCodeAt(0);
         if (d === '\\') {
           const e = text[j + 1];
+          if (drive && e === '"' && /^\s*[,}\]]/.test(text.slice(j + 2, j + 200))) { put(j, j + 1, '\\\\'); esc++; j++; break; }
+          if (drive && e !== undefined && !'\\"\n\r'.includes(e)) { put(j, j + 1, '\\\\'); esc++; continue; }
+          if (e === "'") { put(j, j + 1, ''); other++; j++; continue; } // (JavaScript's \': "it\'s" was "it\\'s", a backslash more)
           if (e === 'u' ? /^[0-9a-fA-F]{4}$/.test(text.slice(j + 2, j + 6)) : e !== undefined && '"\\/bfnrt'.includes(e)) { j++; continue; }
           if (e === undefined) continue; // (a cut text: the repairer's)
           // (a line continued, where the string ends as one on a line after: "C:\ with its quote missing is the repairer's)
@@ -273,10 +281,25 @@ export function repairSideBySide(jsonrepair, text) {
 }
 
 if (typeof WorkerGlobalScope !== 'undefined') self.postMessage({ ready: true });
+// in, for a JSON Lines document: { id, text, lines: true }   out: { id, text, lines } | { id, notLines } | { id, error }
 if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
-  const { id, text } = e.data;
+  const { id, text, lines } = e.data;
   try {
     const { jsonrepair } = await loadLib(new URL('../vendor/jsonrepair.mjs', import.meta.url), 'Repair (jsonrepair)', undefined, 'jsonrepair');
+    const one = (t) => {
+      const x = { cut: false, did: [] }; let r = null; repairDoc(jsonrepair, t, x, (m) => { r = m; });
+      return r.error ? r : { ...r, ...(x.cut ? { cutOff: true } : null), ...(x.did.length ? { did: x.did } : null) };
+    };
+    const r = lines ? repairLines(text, one, topValues) : repairWrapped(text, one);
+    self.postMessage({ ...r, id });
+  } catch (err) {
+    self.postMessage({ id, error: String(err && err.message || err) });
+  }
+};
+// (one text repaired: post({ text, … } | { error }); x: what near-json.js did in it)
+const repairDoc = (jsonrepair, text, x, post) => {
+  const id = 0;
+  try {
     let at = firstEmptyElement(text);
     let out;
     // (a failure said with the ,, that may be its cause: "Colon expected at
@@ -289,9 +312,12 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     let bom = 0, hex = 0;
     // (the fixes first, # comments with them where what is left starts as a JSON value -- "# Title\nSome text" is markdown's, kept; then the text as it was)
     const run = (t0) => { try { return runPlain(t0); } catch (err) { if (!emptySeen) { const g = jsonishFixes(t0, true, true); if (g.tuples && !g.stray) { try { return [...run1(g.text), g]; } catch { /* the first failure said */ } } } throw err; } };
+    // (slips of one plain reading, and a text cut off: near-json.js -- first on the text as it is, then with the fixes in)
+    const near = (t1, f) => { const r = nearJson(t1); if (!r) return null; x.cut = r.cut; x.did = r.did; return [r.text, 0, 0, f]; };
     const runPlain = (t0) => {
+      { const r = near(t0, null); if (r) return r; }
       let f = jsonishFixes(t0, true); if (f.hash && !/^(?:\s|\/\/[^\n]*|\/\*[^]*?\*\/)*(?:[[{"\d-]|true\b|false\b|null\b)/.test(f.text.replace(/^\ufeff/, ''))) f = jsonishFixes(t0);
-      if (f.changed) { try { return [...run1(f.text), f]; } catch { /* the text as it was */ } }
+      if (f.changed) { const r = near(f.text, f); if (r) return r; try { return [...run1(f.text), f]; } catch { /* the text as it was */ } }
       const bold = () => { const g = jsonishFixes(t0, 2); if (g.hash > f.hash) { try { return [...run1(g.text), g]; } catch { /* the text as it was */ } } return null; };
       if (f.hash) { const r = bold(); if (r) return r; }
       // (no comment taken out carefully: the text as it was first -- "\"a\" # b\"" is a stray quote's -- then those comments, last: "[1, 2] # x \"y")
@@ -362,16 +388,16 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     // (a failing text's: the repairer fails on it, nothing nested -- "1,,2" has no array to say)
     const emptyRefusal = () => { const at = emptySeen.t === src && emptySeen.at >= 0 ? emptySeen.at : (() => { try { const h = holes(src); return h ? h.at[0] : -1; } catch { return -1; } })(), where = at >= 0 ? ` at ${lineCol(text.slice(0, back(at)))}` : ''; return emptySeen.fail ? `an empty element (,,)${where} stops Repair — write null there, or take the comma out, then Repair` : `an empty element (,,) in an array${where}: Repair would put the items before it in an array of their own — write null there, or take the comma out, then Repair`; };
     let fix = null;
-    try { [out, docs, hex, fix] = run(src); if (emptySeen) { self.postMessage({ id, error: emptyRefusal() }); return; } if (fence) out = out.replace(/^[ \t]*\r?\n/, '').replace(/(?:\r?\n[ \t]*)+$/, ''); /* (the blanked fence lines only: trimmed whole, the first line lost its indent) */ } catch (err) {
+    try { [out, docs, hex, fix] = run(src); if (emptySeen) { post({ id, error: emptyRefusal() }); return; } if (fence) out = out.replace(/^[ \t]*\r?\n/, '').replace(/(?:\r?\n[ \t]*)+$/, ''); /* (the blanked fence lines only: trimmed whole, the first line lost its indent) */ } catch (err) {
       // (every try failed: one for an array's ,,, or the document's own -- {"k": [1,,2]} the repairer fails on, the marked
       // text it reads -- that said)
       if (!emptySeen && !(err instanceof RangeError)) { try { const h = holes(src); if (h) emptySeen = { t: src, at: h.at[0], fail: true }; } catch { /* not said */ } }
-      if (emptySeen) { self.postMessage({ id, error: emptyRefusal() }); return; }
+      if (emptySeen) { post({ id, error: emptyRefusal() }); return; }
       // (nested past the stack: said as Format says it -- "Maximum call stack size exceeded" was the repairer's)
       if (err instanceof RangeError || (err && err.name === 'InternalError')) throw new Error('the document nests too deeply to repair here'); const msg0 = String(err && err.message || err), m = /position (\d+)/.exec(msg0), b = text.slice(0, at); const msg = m ? msg0.replace(/at position \d+/, () => { const p = back(+m[1]), q = text.slice(0, p); return `at ${lineCol(q)}`; }) : msg0; /* (a character count said as the Problems list says places) */ throw new Error(msg + (at >= 0 && (!m || back(+m[1]) >= at) ? ` — perhaps the empty element (,,) at ${lineCol(b)}: remove it, then Repair` : '')); }
     // (what it did, read here: on the page's thread, a 95 MB text's scan held it 3 s)
-    self.postMessage({ id, text: out, note: repairNote(fix && fix.tuples ? fix.text : fence ? src : text, out), /* (fenced: the text inside -- the fence's ``` read as cut off) */ ...(at >= 0 ? { emptyAt: at } : null), ...(fence ? { fence } : null), ...(docs > 1 ? { docs } : null), ...(hex ? { hex } : null), ...(bom ? { bom } : null), ...(fix && fix.esc ? { escapes: fix.esc } : null), ...(fix && fix.hash ? { hashes: fix.hash } : null), ...(fix && fix.tuples ? { tuples: fix.tuples } : null) });
+    post({ id, text: out, note: repairNote(fix && fix.tuples ? fix.text : fence ? src : text, out), /* (fenced: the text inside -- the fence's ``` read as cut off) */ ...(at >= 0 ? { emptyAt: at } : null), ...(fence ? { fence } : null), ...(docs > 1 ? { docs } : null), ...(hex ? { hex } : null), ...(bom ? { bom } : null), ...(fix && fix.esc ? { escapes: fix.esc } : null), ...(fix && fix.hash ? { hashes: fix.hash } : null), ...(fix && fix.tuples ? { tuples: fix.tuples } : null) });
   } catch (err) {
-    self.postMessage({ id, error: String(err && err.message || err) });
+    post({ id, error: String(err && err.message || err) });
   }
 };

@@ -23,7 +23,8 @@ import { looksLikeYaml, sniffYaml, isYamlName } from './yaml.js';
 import { maybeStartYamlHelpers } from './yaml-helpers.js';
 import { looksLikeCsv, looksLikeCsvLoosely, csvDelimiterOfName, startsAsJson } from './csv-import.js';
 import { modKey, keyLetter, MOD } from './keys.js';
-import { separatorAt } from './jsonl-lines.js';
+import { separatorAt, isOpenLine, decodes } from './jsonl-lines.js';
+import { linesSaid } from './repair-lines.js';
 import { busyAfter } from './busy.js';
 import { urlFailText, localTarget, shownUrl, maskUrl } from './url-fail.js';
 import { hiddenRe } from './hidden.js';
@@ -2261,14 +2262,6 @@ function jsonlBack(t, endNl, marks = null) {
   if (marks) for (const l of marks) { const s = parts[l * 2]; if (s && s[0] === ' ') parts[l * 2] = '\ufeff' + s.slice(1); }
   return parts.join('');
 }
-const decodes = (l) => { try { JSON.parse(l + '"'); return true; } catch { return false; } };
-// a line jsonlToJson (worker) kept as its text: a string from its first
-// column never closed on it -- no line of JSON Lines is one
-function isOpenLine(l) {
-  if (l[0] !== '"') return false;
-  for (let i = 1; i < l.length; i++) { const c = l[i]; if (c === '\\') i++; else if (c === '"') return false; }
-  return true;
-}
 // an edited JSON Lines document, as lines again when each value is still on
 // its own line (it was saved as the wrapper JSON, "[{…},\n{…}\n]", .json)
 // (a line kept as its text is one of them, as it came; laid out again --
@@ -2982,7 +2975,12 @@ async function doRepair() {
   let res, rep;
   if (repairStop) return; // (two presses at once: the first's runs)
   const sentOrig = state.jsonlAs == null;
-  try { rep = await repairText(sentOrig ? orig0 : linesForRepair(orig0), gen); } catch (err) {
+  try {
+    // (JSON Lines: each broken line on its own, js/repair-lines.js -- as one text, a line cut in a key kept every other from
+    // being mended; its values no longer one a line: the text whole, as before)
+    rep = await repairText(sentOrig ? orig0 : spareCommas(orig0), gen, !sentOrig);
+    if (rep.notLines) { if (gen !== loadGen) return; rep = await repairText(linesForRepair(orig0), gen); }
+  } catch (err) {
     // (the repairer slows with size squared: "worker timeout" said nothing of why)
     if (gen !== loadGen) return;
     tell(err.message === 'timeout' ? 'repair did not finish in 2 minutes — it slows sharply with size (about 10 s for 1 MB with many problems): repair a smaller part' : err.message === 'stopped' ? 'repair stopped — the document is as it was' : /^the repairer/.test(err.message) ? err.message : 'repair failed: ' + err.message);
@@ -3015,13 +3013,16 @@ async function doRepair() {
   // (the oldest kept, as Format's: a second Repair, the first one in part, made its Undo the half-repaired text)
   const second = before && preRepair;
   if (before) { if (!preRepair) setPre(before); preRepair.after = currentText(); }
+  if (rep.lines) { tell(linesSaid(rep.lines, second ? ` — ${UNDO} puts back the document as it was before the first change` : before ? ` — ${UNDO} puts the original back` : ''), 15000); return; }
   // (said by the text before and after: limits.js repairNote)
   const bare = sentOrig && rep.note && rep.text === currentText() ? rep.note : repairNote(orig0, currentText()); /* (the repairer's own reading when it read this text and its result is the one shown) */ // (walks, not replaces -- that overflowed on a 10 M string)
   // (an empty element: said where, after -- the repairer may have read it as a new array, [1,2,3,,4] as [[1,2,3],4])
+  if (rep.cutOff) bare.cut = true;
   let emptyNote = '';
   if (rep.emptyAt != null) { const b0 = orig0.slice(0, rep.emptyAt); emptyNote = `; check the empty element (,,) that was at line ${b0.split('\n').length}, column ${rep.emptyAt - b0.lastIndexOf('\n')}: the repairer may read it as a new array`; }
   const made = [bare.cut && 'the text ended early: what was open is closed — check the end', (bare.comments || rep.hashes) && 'comments taken out', rep.escapes && `${rep.escapes === 1 ? 'a backslash' : `${rep.escapes.toLocaleString('en-US')} backslashes`} before a character JSON does not escape kept as text, \\q as \\\\q`, rep.docs > 1 && `${rep.docs.toLocaleString('en-US')} documents side by side became one array`, rep.hex && `${rep.hex === 1 ? 'a hex number' : `${rep.hex.toLocaleString('en-US')} hex numbers`} (0x…) written in decimal`, bare.mongo && 'MongoDB types (ObjectId(…), ISODate(…), NumberLong(…)) became plain strings and numbers', bare.nan && 'NaN and Infinity became strings', bare.badNums && `${bare.badNums === 1 ? 'a number' : `${bare.badNums.toLocaleString('en-US')} numbers`} JSON does not allow written as the repairer read ${bare.badNums === 1 ? 'it' : 'them'} (01234 as the text "01234", a lone - as -0, 2e as 2e0) — check ${bare.badNums === 1 ? 'it' : 'them'}`, rep.tuples && `${rep.tuples === 1 ? 'a Python tuple' : `${rep.tuples.toLocaleString('en-US')} Python tuples`} (…) became ${rep.tuples === 1 ? 'an array' : 'arrays'}`, rep.fence && 'the Markdown code fence (```) taken off', bare.jsonp && 'the function call around it (JSONP) taken off', bare.python && 'Python\'s True, False and None became true, false and null', bare.ellipsis && 'a "..." placeholder taken out', bare.undef && 'undefined became null', rep.bom && `${rep.bom === 1 ? 'a byte order mark' : `${rep.bom.toLocaleString('en-US')} byte order marks`} (U+FEFF) inside the text taken out`].filter(Boolean).join(', ');
   // (a result that still has problems -- a JSON5 line continuation became a raw line break -- is no "repaired")
+  if (rep.did) emptyNote = `; ${rep.did.join('; ')}${emptyNote}`; // (what near-json.js and json-wraps.js put right or left out)
   const left = state.hasError && !yamlValuesOnly();
   tell((left ? 'repaired in part — problems remain, listed in Problems' : 'repaired') + (second ? ` — ${UNDO} puts back the document as it was before the first change` : before ? ` — ${UNDO} puts the original back` : '') + (made ? ` (${made})` : '') + emptyNote, emptyNote || left ? 12000 : undefined);
 }
@@ -3046,7 +3047,7 @@ function repairEsc(e) {
   e.preventDefault(); e.stopPropagation(); repairStop();
 }
 addEventListener('keydown', repairEsc, true);
-function repairText(text, gen) {
+function repairText(text, gen, lines = false) {
   return new Promise((resolve, reject) => {
     if (!repairW) checkVersion(true).catch(() => {});
     let w = repairW, unwait = () => {}, done = false; const id = ++repairId;
@@ -3063,7 +3064,7 @@ function repairText(text, gen) {
     const run = () => {
     w.onmessage = (e) => { if (e.data.id !== id) return; if (e.data.error) end(e.data.error, null, true); else end(null, e.data, true); };
     w.onerror = (e) => { e.preventDefault(); noStart(); };
-    w.postMessage({ id, text });
+    w.postMessage({ id, text, lines });
     };
     tell(REPAIRING, 120000);
     if (w) run(); else unwait = lateWorker(new URL('./repair-worker.js', import.meta.url), 20000, (err, got) => { if (err) { if (err.message === 'no answer') end('timeout'); else noStart(); return; } w = repairW = got; run(); });

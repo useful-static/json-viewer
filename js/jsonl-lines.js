@@ -14,6 +14,27 @@ export function valueEnd(l) {
   return l.length;
 }
 
+// a line's brackets all closed, and its strings: one not -- {"b": -- read the
+// lines after it into itself
+export function lineWhole(l) {
+  let d = 0, s = false;
+  for (let i = 0, e = valueEnd(l); i < e; i++) {
+    const c = l.charCodeAt(i);
+    if (s) { if (c === 92) i++; else if (c === 34) s = false; continue; }
+    if (c === 34) s = true; else if (c === 123 || c === 91) d++; else if (c === 125 || c === 93) { if (--d < 0) return false; }
+  }
+  return d === 0 && !s;
+}
+
+// a line jsonlToJson (worker) kept as its text: a string from its first
+// column never closed on it -- no line of JSON Lines is one
+export function isOpenLine(l) {
+  if (l[0] !== '"') return false;
+  for (let i = 1; i < l.length; i++) { const c = l[i]; if (c === '\\') i++; else if (c === '"') return false; }
+  return true;
+}
+export const decodes = (l) => { try { JSON.parse(l + '"'); return true; } catch { return false; } };
+
 // where the comma between two lines is in the first, -1 for none: right
 // after its value -- "{…}, // note", the comment after it ("{…} // note,"
 // put it inside the comment: a problem of its own, and one more after)
