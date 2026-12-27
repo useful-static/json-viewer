@@ -65,6 +65,13 @@
   var pressed = false;
   setTimeout(waiting, 1500);
   document.addEventListener('click', function (e) { if (!window.__jpStarted && e.target && e.target.closest && e.target.closest('button, [role="button"], a[href], select')) { pressed = true; waiting(); } }, true);
+  // (typed into the box before the app ran: no other copy of it -- a reload, the failure note's too, dropped it unasked.
+  // main.js takes __jpTyped as its own from its start on; pasted, the clipboard has it still, as there)
+  document.addEventListener('input', function (e) {
+    if (window.__jpStarted || !e.target || e.target.id !== 'paste') return;
+    if (!e.target.value) window.__jpTyped = false; else if (e.inputType && !/^insertFrom(?:Paste|Drop)/.test(e.inputType)) window.__jpTyped = true;
+  }, true);
+  window.addEventListener('beforeunload', function (e) { if (!window.__jpStarted && window.__jpTyped) { e.preventDefault(); e.returnValue = ''; } });
   // (module scripts run before load; a moment more for a slow one)
   window.addEventListener('load', function () { setTimeout(show, 1500); });
 })();

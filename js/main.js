@@ -168,7 +168,7 @@ const table = createTable($('tablepane'), { query, onNotArray: async (note) => {
   const { item, at, want } = cellNode(cell), from = codeMoves();
   tablePick = { arr: cell.parts, row: cell.row };
   want.then((p) => tree.select(p, { from })).then((d) => (d || at === item ? d : tree.select(item, { from }))).then((d) => { if (!d) tablePick = null; }, () => { tablePick = null; }); // (nothing selected: not left for the next selection to take)
-}, onCopyBlock: (rows) => {
+}, onCopyBlock: (rows0, cut = null) => { // (cut: a drag that scrolled -- its rows, of how many, its columns, the rows on the clipboard already; rows0 may be a promise of them)
   // (several cells: the text shown is on the clipboard already, as onCopy's; written over by their
   // values. A string a spreadsheet would run as a formula has a ' first, as in Export CSV, and that is said)
   const gen = loadGen; let seq = ++copySeq, quoted = 0;
@@ -184,12 +184,12 @@ const table = createTable($('tablepane'), { query, onNotArray: async (note) => {
     let s; try { s = JSON.parse(j); } catch { return { text: j }; }
     return { text: safe(s) };
   };
-  const n = (k, w) => `${k.toLocaleString('en-US')} ${w}${k === 1 ? '' : 's'}`, size = `${n(rows.length, 'row')} × ${n(rows[0].length, 'column')}`;
-  Promise.all(rows.map((r) => Promise.all(r.map(value)))).then(async (vals) => {
+  const n = (k, w) => `${k.toLocaleString('en-US')} ${w}${k === 1 ? '' : 's'}`, size = `${cut && cut.of > cut.rows ? `the first ${cut.rows.toLocaleString('en-US')} of ` : ''}${n(cut ? cut.of : rows0.length, 'row')} × ${n(cut ? cut.cols : rows0[0].length, 'column')}${cut && cut.of > cut.rows ? ' (1,500 cells at most)' : ''}`;
+  Promise.resolve(rows0).then((rows) => Promise.all(rows.map((r) => Promise.all(r.map(value))))).then(async (vals) => {
     if (gen !== loadGen || seq !== copySeq) return;
     const put = toClipboard(gridText(vals)); seq = copySeq; await put; // (a slow clipboard said meanwhile; the copy counted there is this one)
     if (gen === loadGen && seq === copySeq) tell(`copied ${size}, for a spreadsheet${quoted ? ` — ${n(quoted, 'cell')} that would run as a formula ${quoted === 1 ? 'has' : 'have'} a ' put first` : ''} — Export CSV has the whole table`, 8000);
-  }).catch(() => { if (gen === loadGen && seq === copySeq) tell(`copied ${size} as shown — long values are cut; Export CSV has them whole`, 8000); });
+  }).catch(() => { if (gen === loadGen && seq === copySeq) tell(cut && cut.have < cut.rows ? `the clipboard did not take the ${n(cut.rows, 'row')} — ${cut.have ? `only the ${cut.have.toLocaleString('en-US')} held here are on it, as shown` : 'nothing copied'}; Export CSV has the whole table` : `copied ${size} as shown — long values are cut; Export CSV has them whole`, 8000); });
 } });
 const graph = createGraph($('graphpane'), { announce: (s, o) => announce(s, o), onSelect: (parts) => tree.select(parts), onClose: () => { if (state.graphView) toggleGraph(); } });
 
@@ -339,7 +339,7 @@ async function asLoad(fn) {
 let docSeq = 0, origSeq = 0, shelfOrigSeq = -1, cameSeq = 0; // (a load's text, numbered: the shelf entry shown is the one opened -- a Format since read as it)
 // (unsaved(): what the page asks about before it goes. keptIn: where the document's texts are kept; shelfIds: the shelf's
 // entries as last listed, null before)
-let keptIn = new Kept(), shelfIds = null, pasteTyped = false;
+let keptIn = new Kept(), shelfIds = null, pasteTyped = !!window.__jpTyped; // (typed before this module ran: js/boot-check.js)
 const isKept = (ids) => ids.some((id) => id === null || !shelfIds || shelfIds.has(id));
 const keepOnShelf = (k, text, id) => { k.add(text, id); if (shelfIds) shelfIds.add(id); };
 // (keys waiting for a Format's text to go in: both in now, the document about to be left -- they were lost, unsaid)
@@ -407,7 +407,8 @@ async function toggleEdit(ev) {
   // Replace's at Done, "Ctrl+Z puts it back" still up)
   if (preRepair) { const t = currentText(); if (t !== preRepair.after && !sameButCR(t, preRepair.after)) { setPre(null); const el = $('tell'); if (!el.hidden && / — (?:(?:Ctrl|Cmd)\+Z|Undo) /.test(el.textContent)) el.hidden = true; } }
   if (!state.editMode) {
-    if (entering) return;
+    if (entering) { if (ev) tell('the editor is still loading — the text can be edited once it is in'); return; } // (10 s on a slow line: Edit did nothing, unsaid)
+    hideTell('the editor could not be loaded — try Edit again'); // (tried again: it stood over the editor that came)
     const text0 = state.text; // (by the text: a load begun and failed meanwhile -- a damaged .gz -- is no other document)
     if (ev && state.kind === 'yaml' && docBytes() > YAML_EDIT_DEFAULT_MAX) tell('editing a large YAML document: an edit that makes a parse error converts all of it again — seconds per key', 8000);
     entering = true; const new0 = newGen;
@@ -418,7 +419,7 @@ async function toggleEdit(ev) {
     let edErr = null;
     try { ed = await createEditor($('code'), { language: state.kind, onLoadError: (err) => { edErr = err; }, onChange: scheduleEdit, onCaret: () => onCaret(), onStep: () => onCaret(true), onTyped: () => onCaret('typed'), onMove: () => { caretMoves++; }, onBusy: (typed) => tell(typed ? 'the text is still going in — that was not taken; do it again once it is in' : editorBroke ? 'the editor could not take the text in — reload the page to edit again; Download and Copy still have all of it' : 'the text is still going in — Undo and Redo once it is in', 2500), onUndoPast: () => undoPast() || undoEnd(), onRedoPast: () => (doRedo(), true), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } catch (err) { edErr = err; $('code').replaceChildren(); /* (its file not what it was, or no memory: read-only, said -- the pane stood blank) */ } finally { entering = false; }
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); const keptEd = navigator.onLine === false && self.caches ? await caches.match(new URL('vendor/codemirror.mjs', location.href).href).catch(() => null) : null; /* (kept, and still failing: damaged -- "not kept" was untrue) */ tell(keptEd ? 'the editor\'s files kept for offline use did not run (damaged?) — online, a reload fetches them again; read-only here' : navigator.onLine === false ? 'the editor is not available offline — it was not kept from an online visit; read-only here' : edErr && /\(HTTP \d+|not a script/.test(edErr.message) ? `${edErr.message.replace(/ — try again$/, '')} — read-only here` : 'the editor could not be loaded — try Edit again'); editLoadFailed = true; return; } // (fetch-deps.sh: the developer's words, not a visitor's)
-    editLoadFailed = false; mark('jp:edit-created');
+    hideTell('the editor is still loading — the text can be edited once it is in'); editLoadFailed = false; mark('jp:edit-created');
     // (New while the editor loaded: Done and Undo stood over the start page, and Done there made the next file open read-only)
     if (newGen !== new0 && !loading && $('viewer').hidden) { if (ed.destroy) ed.destroy(); $('code').replaceChildren(); code = makeReadOnly(); return; }
     // (a YAML past the limit opened while the editor loaded -- not asked for
@@ -1299,7 +1300,16 @@ function openOwnShare(text) {
   location.hash = u.hash; // (a navigation: its own entry, opened by hashchange as a link is)
   return true;
 }
+// (typed by hand in the box, View pressed: it has no other copy until it is open. A load that failed -- the worker's file
+// did not come, "reload the page" -- left it as if kept: the reload dropped it unasked)
+let boxOpening = false;
 const loadPasted = (text) => {
+  const box = $('paste').value, typed = pasteTyped && text === box && !/^\s*https?:\/\/\S+\s*$/i.test(text);
+  const settled = (r) => { if (typed) { boxOpening = false; if (!r && $('paste').value === box) pasteTyped = true; } return r; };
+  if (typed) boxOpening = true;
+  return Promise.resolve(loadPasted1(text)).then(settled, (err) => { settled(false); throw err; });
+};
+const loadPasted1 = (text) => {
   if (!text.replace(/^\uFEFF/, '').trim()) { tell('nothing to open — the box is empty'); return; } // (spaces only: "empty document" opened in the editor; pasted on the page it was "nothing to open")
   if (/^\s*https?:\/\/\S+\s*$/i.test(text)) {
     if (openOwnShare(text)) return;
@@ -2228,7 +2238,7 @@ function wellFormed(text, type, json = /^application\/(json|x-ndjson|geo\+json)$
 const typedIn = new Map(); // (the box's id -> its text as last typed; filled from a file or emptied since, it is another)
 const noteTyped = (e) => { const b = e.target; if ((e.inputType && !/^insertFrom(?:Paste|Drop)/.test(e.inputType)) || typedIn.has(b.id)) typedIn.set(b.id, b.value); };
 function unsaved() {
-  if (pasteTyped && $('paste').value.trim() && $('paste').getClientRects().length) return true;
+  if ((pasteTyped || boxOpening) && $('paste').value.trim() && $('paste').getClientRects().length) return true;
   for (const [id, t] of typedIn) if (t.trim() && $(id).value === t) return true;
   // (another entry's edits, kept for Back only: in memory, nowhere else)
   for (const [id, e] of entryDocs) if (e.dirty && id !== shownEntry) return true;
@@ -3975,7 +3985,7 @@ $('pastego').addEventListener('click', () => loadPasted($('paste').value));
 $('paste').addEventListener('input', (e) => { if (!$('paste').value) pasteTyped = false; else if (e.inputType && !/^insertFrom(?:Paste|Drop)/.test(e.inputType)) pasteTyped = true; });
 // (a large paste: opened, not put in the box -- 60 MB set in it and read back
 // took 22 s, the page frozen 16 s; the Diff box does the same)
-$('paste').addEventListener('paste', (e) => { const t = e.clipboardData.getData('text'); if (t.length <= BIG_PASTE) return; e.preventDefault(); e.stopPropagation(); loadPasted(t); });
+$('paste').addEventListener('paste', (e) => { const t = e.clipboardData.getData('text'); if (t.length <= ($('paste').value ? BIG_PASTE : 1 << 16)) return; e.preventDefault(); e.stopPropagation(); loadPasted(t); }); // (into the empty box: the browser lays a text box out whole -- 900 KB stood a slow computer's page still 9 s, 100 KB 1 s; opened at once instead, as a paste on the page is)
 
 // (a drag that started in this page -- text moved within the editor, a
 // tree label -- is the editor's or nothing: the overlay took it, and the

@@ -282,31 +282,39 @@ export function hexToDecimal(text) {
 // a quoted text, nor in one without quotes: {a: 你好，世界} is kept. null: none such
 const WIDE_ANY = /[\uff0c\u3001\uff1a\uff1b\uff5b\uff5d\uff3b\uff3d\uff02\u060c\u061b\u00ab\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]/;
 const WIDE_MARK = /[\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]/;
-const VALUE_DONE = /^(?:"|\}|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)$/;
-const ITEM_NEXT = /^\s*(?:["'“‘„«＂{[｛［}\]｝］-]|\d|(?:true|false|null)\b)/;
-const KEY_NEXT = /^\s*(?:["'“‘„«＂}｝]|[\p{L}_$][^\s:：,"]*\s*[:：])/u;
+// (Python's and JavaScript's words and numbers too, and a comment after the mark; a number after it whole: [1、2号楼] is one text)
+const VALUE_DONE = /^(?:"|\}|[-+]?(?:\d[\d_]*(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?n?|0[xX][\da-fA-F]+|[Tt]rue|[Ff]alse|TRUE|FALSE|null|NULL|None|nil|undefined|NaN|[-+]?Infinity)$/;
+const ITEM_NEXT = /^[\s\u200e\u200f\u061c]*(?:["'“‘„«＂{[｛［}\]｝］]|[-+]?\.?\d[\w.+-]*[\s\u200e\u200f\u061c]*(?:[,\]，、；،؛］/#]|$)|(?:[Tt]rue|[Ff]alse|TRUE|FALSE|null|NULL|None|nil|undefined|NaN|-?Infinity)\b|\/[/*]|#\s|\.\.\.|…)/;
+const KEY_NEXT = /^[\s\u200e\u200f\u061c]*(?:["'“‘„«＂}｝]|\/[/*]|#\s|[\p{L}_$][^\s:：,"]*\s*[:：])/u;
 const TEXT_OVER = /^\s*(?:[,:\]}，、：；｝］،؛]|$)/;
 export function plainPunct(text) {
   if (!WIDE_ANY.test(text)) return null;
   const open = [], len = text.length, seen = new Set();
-  let out = '', last = 0, marks = 0, tok = '', key = false;
+  let out = '', last = 0, marks = 0, tok = '', key = false, guil = 0;
   const put = (at, s) => { out += text.slice(last, at) + s; last = at + 1; };
   const top = () => open[open.length - 1];
   const closer = (i, q) => { const end = Math.min(len, i + 5000); for (let j = i + 1; j < end && text[j] !== '\n'; j++) { if (text[j] === '\\') j++; else if (q.includes(text[j])) return j; } return -1; };
+  const inText = (j) => /^[\p{L}\p{N}]/u.test(text.slice(j + 1, j + 3)); // (the quote at j closes none: "he said "yes, 1، 2" ok")
   for (let i = 0; i < len; i++) {
     const c = text[i];
-    if (/\s/.test(c)) { if (tok) tok += ' '; continue; }
+    if (/\s/.test(c)) { if (tok && !tok.endsWith(' ')) tok += ' '; continue; } // (one for a run: a long text without quotes grew by its spaces, copied at every letter -- 400 KB 17 s)
     const t = tok.trimEnd();
     if (c === '"') {
       let j = i + 1; while (j < len && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
       if (j >= len) break; // (cut off: the rest is in it)
+      if (inText(j)) break;
       tok = t + '"'; i = j; continue;
     }
+    // (a # comment, its quotes and brackets its own -- not a value after a ":", {"tag": #fff})
+    if (c === '#' && /[\s#!]/.test(text[i + 1] || ' ') && (VALUE_DONE.test(t) || (!t && (key || top() !== '{')))) { const e = text.indexOf('\n', i); if (e < 0) break; i = e; continue; }
     if (!t) {
       const q = c === '„' ? '“”' : CLOSE[c];
-      if (q) { const j = closer(i, q); if (j > 0) { tok = '"'; i = j; continue; } }
+      // (a template or '''…''' over lines, to its end; no end found, or a letter right after it -- 'it's here, 名：x' -- and
+      // what follows may be inside a text: left as it is from there)
+      if (q) { let j; if (c === '`') { j = i + 1; while (j < len && text[j] !== '`') j += text[j] === '\\' ? 2 : 1; if (j >= len) j = -1; } else if (text.startsWith("'''", i)) { j = text.indexOf("'''", i + 3); if (j > 0) j += 2; } else j = closer(i, q); if (j < 0 || inText(j)) break; tok = '"'; i = j; continue; }
       if (c === '＂' || c === '«') {
-        const j = closer(i, c === '«' ? '»' : c), inner = j > 0 ? text.slice(i + 1, j) : '"';
+        if (c === '«' && guil >= 0 && guil <= i) guil = text.indexOf('»', i + 1); // (looked for once: 200 KB of « with none took 6 s)
+        const j = c === '«' && (guil < 0 || guil - i >= 5000) ? -1 : closer(i, c === '«' ? '»' : c), inner = j > 0 ? text.slice(i + 1, j) : '"';
         if (!/["\\]/.test(inner) && TEXT_OVER.test(text.slice(j + 1, j + 200))) {
           const sp = c === '«' && inner.length > 2 && /^[ \u00a0\u202f][^]*[ \u00a0\u202f]$/.test(inner); // (« nom »: the French spaces are the quotes')
           if (sp) { put(i, ' '); put(i + 1, '"'); put(j - 1, '"'); put(j, ' '); } else { put(i, '"'); put(j, '"'); }
@@ -317,7 +325,7 @@ export function plainPunct(text) {
     if (c === '/' && (text[i + 1] === '/' || text[i + 1] === '*') && (!t || VALUE_DONE.test(t))) { const e = text.indexOf(text[i + 1] === '/' ? '\n' : '*/', i + 2); if (e < 0) break; i = text[i + 1] === '/' ? e : e + 1; continue; }
     if (WIDE_MARK.test(c) && (!t || (VALUE_DONE.test(t) && /^(?:[\s,:\]}，、：；｝］،؛]|$)/.test(text.slice(i + 1, i + 2).replace(WIDE_MARK, ' '))))) { put(i, ' '); marks++; continue; }
     const o = c === '｛' ? '{' : c === '［' ? '[' : (c === '{' || c === '[') ? c : '';
-    if (o && !t) { if (o !== c) { put(i, o); seen.add(c); } open.push(o); key = o === '{'; tok = ''; continue; }
+    if (o && (!t || !open.length)) { /* (at the top: a document after another, or after words) */ if (o !== c) { put(i, o); seen.add(c); } open.push(o); key = o === '{'; tok = ''; continue; }
     const s = c === '｝' ? '}' : c === '］' ? ']' : (c === '}' || c === ']') ? c : '';
     if (s && top() === (s === '}' ? '{' : '[')) { if (s !== c) { put(i, s); seen.add(c); } open.pop(); key = false; tok = '}'; continue; }
     if ((c === ':' || c === '：') && top() === '{' && key && t) { if (c !== ':') { put(i, ':'); seen.add(c); } key = false; tok = ''; continue; }

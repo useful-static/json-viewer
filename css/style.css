@@ -343,6 +343,7 @@ main > .empty:not([hidden]) ~ #doch, #doch:has(~ .empty:not([hidden])) { display
 .table-row { position: absolute; left: 0; right: 0; display: grid; height: 24px; font-size: 12px; overflow: hidden; }
 .table-row.pending { opacity: 0.4; }
 .table-row.selected { background: var(--sel); }
+.table-td.picked { background: var(--sel); } /* (a drag that scrolled: table-view.js) */
 .table-td { padding: 2px 8px; border-right: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: pre; cursor: pointer; }
 .table-th, .table-td { text-align: left; } /* (an all right-to-left one is dir=rtl, table-view.js: at the left as the others) */
 
