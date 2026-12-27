@@ -13,6 +13,7 @@ import { nearJson, DRIVE } from './near-json.js';
 import { repairLines } from './repair-lines.js';
 import { repairWrapped } from './json-wraps.js';
 import { repairAround } from './json-around.js';
+import { checkRepair, checkSaid } from './repair-check.js';
 
 // An empty element -- "[1,2,3,,4]", "[,1]", "{,"a":1}": jsonrepair reads its
 // second comma as the start of a new array, [[1,2,3],4], and says nothing.
@@ -293,7 +294,9 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     const { jsonrepair } = await loadLib(new URL('../vendor/jsonrepair.mjs', import.meta.url), 'Repair (jsonrepair)', undefined, 'jsonrepair');
     const one = (t) => {
       const x = { cut: false, did: [] }; let r = null; repairDoc(jsonrepair, t, x, (m) => { r = m; });
-      return r.error ? r : { ...r, ...(x.cut ? { cutOff: true } : null), ...(x.did.length ? { did: x.did } : null) };
+      // (every reader's result, beside the text it was given: where a text may hold several values, said -- repair-check.js)
+      if (!r.error) { const say = checkSaid(checkRepair(t, r.text), r.text, !lines); if (say) x.did = [...x.did, say]; }
+      return r.error ? r : { ...r,...(x.cut ? { cutOff: true } : null), ...(x.did.length ? { did: x.did } : null) };
     };
     // (around: a document read as YAML -- repaired only as JSON with something around it)
     let r = around ? repairAround(text, one) : lines ? repairLines(text, one, topValues) : repairWrapped(text, one);
