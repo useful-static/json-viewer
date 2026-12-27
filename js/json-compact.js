@@ -4,6 +4,7 @@
 // demand (a string's range; a binary search of the line-start index). Any
 // syntax error throws BAIL and the caller uses the full parser (json-parse.js),
 // which recovers and reports every error. Stats and warnings match parse().
+import { oddEnd, oddMsg, hashText, slipValue, slipKey, slipAfter, slipCloser, slipEnd, keyAhead, COLON_MSG, COMMA_MSG, EQUALS_MSG, NEWLINE_MSG, OPEN_OBJECT, OPEN_ARRAY } from './json-parse.js';
 // (a character the eye does not see -- a no-break space, a zero-width one, a
 // BOM mid-text -- named by its code point: the message showed '" "' or '""b""')
 const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}   -   　ᅟᅠㅤﾠ]/u;
@@ -394,6 +395,7 @@ export function editCompact(c, text, from, to) {
   const open = loose ? new Set(c.errors.filter((e) => e.severity === 'error' && /^unterminated (object|array):/.test(e.message)).map((e) => e.offset)) : null;
   // descend to the deepest container whose brackets enclose [from, to)
   const inside = (v) => (type[v] === OBJ || type[v] === ARR) && start[v] < from && to < end[v] && !(open && open.has(start[v]));
+  if (c.frail) return null; // (a container closed by what follows it: an edit there changes it -- all of it read again)
   if (!c.len || !inside(0)) return null;
   let C = 0, depthC = 0;
   const ancestors = [];
@@ -753,6 +755,8 @@ export function parseLoose(text, range = null) {
   // 24 M of them, a 7.5 GB heap; a tree with uncounted ones re-parses whole
   // on an edit -- editCompact merges the list)
   let cut = 0, cutError = false;
+  // (a container ended by another's closer or by what follows its comma, a string by a guess: read by its range alone, it may end elsewhere)
+  let frail = false;
   const error = (message, at = pos) => {
     if (errors.length >= LOOSE_ERR_CAP) { cut++; cutError = true; return; }
     errors.push({ message, offset: at, severity: 'error' }); errMeta.push({ emit: pos, member: -1 });
@@ -764,13 +768,15 @@ export function parseLoose(text, range = null) {
   };
   // (a comment named and passed over, as space: "// note" before a key was
   // "object key must be a double-quoted string", and its text a key)
+  // (raised at its start, before it is passed over: raised at its end, where the next key may begin -- {/* c */"a": 1} --, an
+  // edit of either listed it twice or lost it)
   const comment = () => {
     const at = pos;
-    if (text.charCodeAt(pos + 1) === 47) { const e = text.indexOf('\n', pos); pos = e < 0 ? text.length : e; error(COMMENT_MSG, at); return; }
+    if (text.charCodeAt(pos) === 35 || text.charCodeAt(pos + 1) === 47) { const e = text.indexOf('\n', pos); error(COMMENT_MSG, at); pos = e < 0 ? text.length : e; return; }
     const e = text.indexOf('*/', pos + 2);
-    if (e < 0) { pos = text.length; error('unterminated comment: missing */ (and JSON has no comments)', at); } else { pos = e + 2; error(COMMENT_MSG, at); }
+    error(e < 0 ? 'unterminated comment: missing */ (and JSON has no comments)' : COMMENT_MSG, at); pos = e < 0 ? text.length : e + 2;
   };
-  const ws = () => { for (;;) { const c = text.charCodeAt(pos); if (c === 32 || c === 9 || c === 10 || c === 13) pos++; else if (c === 47 && (text.charCodeAt(pos + 1) === 47 || text.charCodeAt(pos + 1) === 42)) comment(); else return; } };
+  const ws = () => { for (;;) { const c = text.charCodeAt(pos); if (c === 32 || c === 9 || c === 10 || c === 13) pos++; else if (c === 35 && hashText(text, pos) < 0 || c === 47 && (text.charCodeAt(pos + 1) === 47 || text.charCodeAt(pos + 1) === 42)) comment(); else if (c >= 0xa0 && oddEnd(text, pos) > pos) { const e = oddEnd(text, pos); error(oddMsg(text, pos, e)); pos = e; } else return; } };
   const isDigit = (c) => c >= 48 && c <= 57;
   const digits = () => { while (isDigit(text.charCodeAt(pos))) pos++; };
   // (its place in a container counts to the depth, as a value's there does: {"a"} read whole was depth 0, an edit's 1)
@@ -798,7 +804,7 @@ export function parseLoose(text, range = null) {
   // a string at pos ('"'): its value, and whether its literal IS that value
   // (no error on the way, so the source slice decodes to it)
   let strClean = true;
-  function string(s) {
+  function string(s, asKey = false) {
     // fast path: no escape, no control char, a closing quote
     let q = pos + 1;
     for (;;) { const c = text.charCodeAt(q); if (c === 34 || c === 92 || !(c >= 0x20)) break; q++; }
@@ -810,7 +816,7 @@ export function parseLoose(text, range = null) {
       if (pos >= n) { error('unterminated string', s); clean = false; break; }
       const ch = text.charCodeAt(pos);
       if (ch === 34) { pos++; break; }
-      if (ch === 10) { error('unterminated string: a raw newline is not allowed inside a JSON string', pos); clean = false; break; } // (at the newline: at the quote, the caret went to the string's start)
+      if (ch === 10) { const nl = pos, k = slipEnd(text, s, pos, asKey); if (k >= 0) { pos = k; out = text.slice(s + 1, k); frail = true; } error(NEWLINE_MSG, nl); clean = false; break; } // (at the newline: at the quote, the caret went to the string's start)
       if (ch === 92) {
         pos++;
         if (pos >= n) { error('unterminated escape sequence', s); clean = false; break; }
@@ -853,7 +859,7 @@ export function parseLoose(text, range = null) {
         const s = pos, obj = text.charCodeAt(pos) === 123, id = alloc(obj ? OBJ : ARR, s);
         pos++; ws();
         if (text.charCodeAt(pos) === (obj ? 125 : 93)) { pos++; end[id] = pos; nodes++; v = id; }
-        else { if (f) up.push(f); f = { id, s, obj, depth: depth + 1, close: obj ? 125 : 93, last: -1, cnt: 0, seen: null, only: null, ks: -1, key: null, keyClean: true }; }
+        else { if (f) up.push(f); f = { id, s, obj, par: f, comma: -1, errs: 0, depth: depth + 1, close: obj ? 125 : 93, last: -1, cnt: 0, seen: null, only: null, ks: -1, key: null, keyClean: true }; }
       }
       for (;;) {
         if (v >= 0 && !f) return v;
@@ -889,6 +895,9 @@ export function parseLoose(text, range = null) {
       if (!strClean) vals.set(id, v);
       return id;
     }
+    if (close && c === 58) { error(COLON_MSG); pos++; return leaf(depth, close); }
+    const slip = close ? slipValue(text, pos) : null;
+    if (slip) { error(slip.message); if (slip.wide) frail = true; pos = slip.end; return errorNode(s); }
     if (c === 45 || isDigit(c)) return number(s);
     if (text.startsWith('true', pos)) return word(4, TRUE, s);
     if (text.startsWith('false', pos)) return word(5, FALSE, s);
@@ -953,24 +962,27 @@ export function parseLoose(text, range = null) {
     ws();
     if (pos >= n) { error('unterminated object: missing }', f.s); return DONE; }
     if (text.charCodeAt(pos) === 125) { pos++; return DONE; }
+    if (text.charCodeAt(pos) === 44) { error(COMMA_MSG); f.comma = -1; pos++; return nextKey(f); }
+    if (text.charCodeAt(pos) === 93) return wrongCloser(f) ? nextKey(f) : DONE;
+    if ((text.charCodeAt(pos) === 123 || text.charCodeAt(pos) === 91) && f.comma >= 0) { frail = true; if (f.par && !f.par.obj && f.errs === errors.length + cut) { pos = f.comma; error(OPEN_OBJECT); return DONE; } }
     const ks = pos;
     let key = null, keyClean = true;
     if (text.charCodeAt(pos) === 34) {
-      key = string(ks); keyClean = strClean; nodes++;
+      key = string(ks, true); keyClean = strClean; nodes++;
     } else {
       const sq = text.charCodeAt(pos) === 39; // (named, as a single-quoted value is: a key error and an "unquoted key" warning both)
-      error(sq ? 'single-quoted key: JSON requires double quotes' : 'object key must be a double-quoted string');
       let bare = '';
       for (;;) { const ch = text.charCodeAt(pos); if (pos >= n || ch === 58 || ch === 44 || ch === 123 || ch === 125) break; bare += text[pos++]; }
+      error(slipKey(bare), ks);
       key = bare.trim() || null;
       keyClean = false;
       if (sq && key !== null) key = key.replace(/^'|'$/g, '');
-      else if (key !== null) warn(`unquoted key "${showUnseen(bare.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ''))}"`, ks);
     }
     ws();
     f.ks = ks; f.key = key; f.keyClean = keyClean;
     // (no ":" and no value -- {a,b}: the colon's error says it, as json-parse.js)
     if (text.charCodeAt(pos) === 58) { pos++; return READ; }
+    if (text.charCodeAt(pos) === 61) { error(EQUALS_MSG); pos += text.charCodeAt(pos + 1) === 62 ? 2 : 1; return READ; }
     error('expected ":" after object key');
     const ch = text.charCodeAt(pos);
     if (ch !== 44 && ch !== 125) return READ;
@@ -981,6 +993,8 @@ export function parseLoose(text, range = null) {
     ws();
     if (pos >= n) { error('unterminated array: missing ]', f.s); return DONE; }
     if (text.charCodeAt(pos) === 93) { pos++; return DONE; }
+    if (text.charCodeAt(pos) === 125) return wrongCloser(f) ? nextItem(f) : DONE;
+    if (text.charCodeAt(pos) === 34 && f.comma >= 0 && keyAhead(text, pos)) { frail = true; if (f.par && f.par.obj && f.errs === errors.length + cut) { pos = f.comma; error(OPEN_ARRAY); return DONE; } }
     return READ;
   }
   // a value read, put in its container, and what follows it: true when another may come
@@ -997,27 +1011,35 @@ export function parseLoose(text, range = null) {
       }
     }
     link(f, v);
-    return after(f, 'trailing comma in object', 'unterminated object: missing }', 'expected "," or "}" after object value');
+    return after(f);
   }
   function tookItem(f, v) {
     link(f, v);
-    return after(f, 'trailing comma in array', 'unterminated array: missing ]', 'expected "," or "]" after array value');
+    return after(f);
   }
-  function after(f, trailing, open, expected) {
+  // the other kind's closer in f: true when f goes on (as json-parse.js)
+  function wrongCloser(f) {
+    frail = true;
+    const r = slipCloser(f.obj, text, pos, f.par ? f.par.obj : undefined, f.par && f.par.par ? f.par.par.obj : undefined);
+    error(r.message);
+    if (r.how !== 'missing') pos++;
+    return r.how === 'extra' ? after(f) : false;
+  }
+  function after(f) {
     ws();
     const ch = text.charCodeAt(pos);
-    if (ch === 44) { const cm = pos++; ws(); if (text.charCodeAt(pos) === f.close) { error(trailing, cm); pos++; return false; } return true; }
+    if (ch === 44) { f.comma = pos; f.errs = errors.length + cut; pos++; ws(); if (text.charCodeAt(pos) === f.close) { error(f.obj ? 'trailing comma in object' : 'trailing comma in array', f.comma); pos++; return false; } return true; }
     if (ch === f.close) { pos++; return false; }
-    if (pos >= n) { error(open, f.s); return false; }
-    error(expected);
+    if (pos >= n) { error(f.obj ? 'unterminated object: missing }' : 'unterminated array: missing ]', f.s); return false; }
+    if (ch === 125 || ch === 93) return wrongCloser(f);
+    error(slipAfter(f.obj, text, pos));
     resync(f.close);
+    f.comma = -1;
     if (text.charCodeAt(pos) === 44) { pos++; return true; }
-    if (text.charCodeAt(pos) === f.close) { pos++; return false; }
-    if (pos >= n) { error(open, f.s); return false; }
-    return true;
+    return after(f);
   }
 
-  try { return finish(); } finally { reach = pos; }
+  try { const c = finish(); if (c && frail) { if (range) return null; c.frail = true; } return c; } finally { reach = pos; }
   function finish() {
   const lines = [];
   if (range && range.run && range.run.obj) {
@@ -1038,22 +1060,13 @@ export function parseLoose(text, range = null) {
       if (text.charCodeAt(pos) === 125) { pos++; closed = true; break; }
       const ks = pos;
       let key = null, keyClean = true;
-      if (text.charCodeAt(pos) === 34) {
-        key = string(ks); keyClean = strClean; nodes++;
-      } else {
-        const sq = text.charCodeAt(pos) === 39; // (named, as a single-quoted value is: a key error and an "unquoted key" warning both)
-        error(sq ? 'single-quoted key: JSON requires double quotes' : 'object key must be a double-quoted string');
-        let bare = '';
-        for (;;) { const ch = text.charCodeAt(pos); if (pos >= n || ch === 58 || ch === 44 || ch === 123 || ch === 125) break; bare += text[pos++]; }
-        key = bare.trim() || null;
-        keyClean = false;
-        if (sq && key !== null) key = key.replace(/^'|'$/g, '');
-        else if (key !== null) warn(`unquoted key "${showUnseen(bare.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ''))}"`, ks);
-      }
+      if (text.charCodeAt(pos) !== 34) return null; // (a key that is none, a second comma: the edit takes the whole object, nextKey's words)
+      key = string(ks, true); keyClean = strClean; nodes++;
       ws();
       // (no ":" and no value -- {a,b}: the colon's error says it, as json-parse.js)
       let v;
       if (text.charCodeAt(pos) === 58) { pos++; v = value(range.depth, 125); }
+      else if (text.charCodeAt(pos) === 61) return null;
       else { error('expected ":" after object key'); const ch = text.charCodeAt(pos); if (ch === 44 || ch === 125) { if (range.depth > maxDepth) maxDepth = range.depth; v = errorNode(); } else v = value(range.depth, 125); }
       keyStart[v] = ks;
       if (!keyClean) keys.set(v, key);
@@ -1066,7 +1079,8 @@ export function parseLoose(text, range = null) {
       if (ch === 44) { const cm = pos++; ws(); if (text.charCodeAt(pos) === 125) { error('trailing comma in object', cm); pos++; closed = true; break; } continue; }
       if (ch === 125) { pos++; closed = true; break; }
       if (pos >= n) return null;
-      error('expected "," or "}" after object value');
+      if (ch === 93) return null;
+      error(slipAfter(true, text, pos));
       resync(125);
       if (text.charCodeAt(pos) === 44) { pos++; continue; }
       if (text.charCodeAt(pos) === 125) { pos++; closed = true; break; }
@@ -1096,6 +1110,8 @@ export function parseLoose(text, range = null) {
       if (stop >= 0) { if (pos === stop) break; if (pos > stop) return null; }
       if (pos >= n) return null; // unterminated
       if (text.charCodeAt(pos) === 93) { pos++; closed = true; break; }
+      const c0 = text.charCodeAt(pos);
+      if (c0 === 125 || c0 === 34 && keyAhead(text, pos)) return null; // (what closes this array is for the container around it to say)
       const v = value(range.depth, 93);
       if (last < 0) tf = v; else next[last] = v;
       last = v; cnt++;
@@ -1104,7 +1120,8 @@ export function parseLoose(text, range = null) {
       if (ch === 44) { const cm = pos++; ws(); if (text.charCodeAt(pos) === 93) { error('trailing comma in array', cm); pos++; closed = true; break; } continue; }
       if (ch === 93) { pos++; closed = true; break; }
       if (pos >= n) return null;
-      error('expected "," or "]" after array value');
+      if (ch === 125) return null;
+      error(slipAfter(false, text, pos));
       resync(93);
       if (text.charCodeAt(pos) === 44) { pos++; continue; }
       if (text.charCodeAt(pos) === 93) { pos++; closed = true; break; }

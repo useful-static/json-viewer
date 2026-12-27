@@ -1,7 +1,7 @@
 // JSON pasted with something around it (js/json-around.js)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { jsonAround, holdsJson, repairAround } from '../js/json-around.js';
+import { jsonAround, holdsJson, jsonIn, repairAround } from '../js/json-around.js';
 import { loadYaml, yamlDocument } from '../js/yaml.js';
 
 const P = '{\n  "id": 7,\n  "tags": ["a", "b"]\n}', L = '{"id": 7, "name": "Ann"}';
@@ -53,4 +53,11 @@ test('jsonAround: words or headers that hold JSON of their own are not left out'
   assert.equal(jsonAround('HTTP/2 200\ncontent-type: application/json\nnel: {"report_to":"x"}\nreport-to: {"group":"x"}\n\n{"id": 2}').text, '{"id": 2}');
   assert.equal(jsonAround('Set `{"a": 1}` as here:\n{"id": 2}'), null); // (a brace: as before)
   assert.equal(holdsJson('Use `{"a": 1}` and [1], see {name}:'), false); assert.equal(holdsJson('Request:\n{"id": 1}\n\nResponse:\n'), true); assert.equal(holdsJson('Request:\n{\n  "id": 1\n}\n'), true);
+});
+
+test('holdsJson: a piece within a sentence, a command or code is an example; a value of its own is not', () => {
+  for (const s of ['The ids [1, 2, 3] are reserved, so:', 'If there is no name, just send {"id": 7}.', 'Sources: [1, 4, 7]', '- tags: ["a"] or ["b"]', '| tags | ["a"] |', 'curl example.com -d \'{"name": "Ann"}\'\n\nResponse:', 'Then data["tags"][0] is "a".']) assert.equal(holdsJson(s, true), false, s);
+  for (const s of ['Request: {"id": 1}\n\nResponse:', 'Request:\n{\n  "id": 1\n}\n', '["Ann", "Bo"]\nFirst:']) assert.equal(holdsJson(s, true), true, s);
+  assert.equal(jsonIn('If there is no name, just send {"id": 7}.'), '{"id": 7}'); assert.equal(jsonIn('See [1] and `{"a": 1}`:'), '');
+  assert.equal(jsonAround('HTTP/2 200\nx-pagination: {"totalCount":50}\n\n{"id": 2}').text, '{"id": 2}');
 });

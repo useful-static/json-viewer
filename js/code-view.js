@@ -379,7 +379,7 @@ export function createCode(container, opts = {}) {
       const { line, col } = e.offset != null ? lineColAt(e.offset) : { line: e.line, col: e.col };
       const li = line - 1;
       if (!errorLines.has(li)) errorLines.set(li, []);
-      errorLines.get(li).push(`${e.severity === 'warning' ? 'warning' : 'error'}: ${e.message} (col ${col})`);
+      errorLines.get(li).push(`${e.severity === 'warning' ? 'warning' : 'error'}: ${e.said || e.message} (col ${col})`);
     }
     if (same) { render(); return; }
     selRange = null;

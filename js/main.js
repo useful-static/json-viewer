@@ -20,7 +20,7 @@ import { shelfSave, shelfSaveReplacing, shelfList, shelfLoad, shelfDelete, shelf
 import { createFold } from './fold.js';
 import { createMenus } from './menus.js';
 import { looksLikeYaml, sniffYaml, isYamlName } from './yaml.js';
-import { jsonAround, holdsJson } from './json-around.js';
+import { jsonAround, holdsJson, jsonIn } from './json-around.js';
 import { maybeStartYamlHelpers } from './yaml-helpers.js';
 import { looksLikeCsv, looksLikeCsvLoosely, csvDelimiterOfName, startsAsJson } from './csv-import.js';
 import { modKey, keyLetter, MOD } from './keys.js';
@@ -1242,7 +1242,7 @@ function unwrapPasted(text) {
     const q = o ? text.slice(0, f[0].index).replace(/""/g, '') : '', inCell = (q.split('"').length & 1) === 0 && /^$|[\n,;\t|]/.test(q.charAt(q.lastIndexOf('"') - 1)); // (a quote open there, at a cell's start)
     if (o && !inCell && (!f[1] || /^```\s*$/.test(f[1][0]))) {
       const from = f[0].index + f[0][0].length, inner = text.slice(from, f[1] ? f[1].index : text.length).replace(/^\r?\n/, ''), words = text.slice(0, f[0].index) + (f[1] ? text.slice(f[1].index + f[1][0].length) : '');
-      if (words.trim() && inner.trim() && !holdsJson(words) && (/^(?:json[5cl]?|ndjson|ya?ml)$/i.test(o[1]) || (!o[1] && /^\s*(?:\{|\[\s*(?:[[{"'\]]|(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*[,\]]))/.test(inner)))) return { text: inner, what: 'the words and the ``` code fence around it' };
+      if (words.trim() && inner.trim() && !holdsJson(words, true) && (/^(?:json[5cl]?|ndjson|ya?ml)$/i.test(o[1]) || (!o[1] && /^\s*(?:\{|\[\s*(?:[[{"'\]]|(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*[,\]]))/.test(inner)))) { const j = jsonIn(words); return { text: inner, what: `the words${j ? `, with ${j} in them,` : ''} and the \`\`\` code fence around it` }; }
     }
   }
   // (one fence: a fence line inside is two blocks, text between them)
@@ -1383,7 +1383,7 @@ function renderLint() {
     const lc = !code.isEditor && code.lineCol && e.offset != null ? code.lineCol(e.offset) : e;
     // (shown, not as raised: a key's U+202E in "duplicate key …" turned the message around)
     // (a long message -- a duplicate key of 200,000 characters -- cut, as the tree cuts the key: the bar scrolled 1.5 million pixels)
-    const msg = e.message.length > 300 ? cutText(e.message, 300) + '…' : e.message;
+    const why = e.said || e.message, msg = why.length > 300 ? cutText(why, 300) + '…' : why; // (said: a JSON Lines line's own fault)
     li.textContent = `${e.severity === 'warning' ? '⚠' : '✕'} line ${lc.line}, col ${lc.col}: ${shownText(msg)}`;
     li.setAttribute('aria-label', `${e.severity === 'warning' ? 'warning' : 'error'}, line ${lc.line}, column ${lc.col}: ${shownText(msg)}`); // (the glyph and colour alone said which)
     // (typed since the list: its place there -- the edit sent and read first, the

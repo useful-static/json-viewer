@@ -478,7 +478,7 @@ export async function createEditor(container, opts = {}) {
     // (a warning too -- a repeated key -- as the read-only view and Problems mark it)
     const diags = (errors || []).map((e) => {
       const from = clamp(e.offset ?? 0);
-      return { from, to: clamp(from + 1), severity: e.severity === 'warning' ? 'warning' : 'error', message: e.message };
+      return { from, to: clamp(from + 1), severity: e.severity === 'warning' ? 'warning' : 'error', message: e.said || e.message };
     });
     view.dispatch(setDiagnostics(view.state, diags));
   };

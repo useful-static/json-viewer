@@ -670,7 +670,7 @@ if (adoc) {
     rows[2]?.click();
     await new Promise((res) => setTimeout(res, 300));
     const sel = adoc.getElementById('selpath').textContent;
-    ok(/^\d+ errors?$/.test(head) && /^\$\[0\]\.name must be number$/.test(first) && sel === '$[1].name',
+    ok(/^\d+ errors?$/.test(head) && /^\$\[0\]\.name must be number; it is the string "[^"]+"$/.test(first) && sel === '$[1].name',
       `app validation errors are counted, read as paths and select their node [${JSON.stringify(head)}, ${JSON.stringify(first)}, selected ${sel}]`);
     adoc.getElementById('schemaclose').click();
   }

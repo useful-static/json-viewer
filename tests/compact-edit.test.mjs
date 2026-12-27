@@ -301,9 +301,9 @@ test('parseLoose and parse keep at most 100,000 problems, count the rest; an edi
   const t = '{' + 'a,'.repeat(100000) + '}';
   const c = parseLoose(t);
   assert.equal(c.errors.length, 100000);
-  // (four per "a,": key, unquoted, no colon, and a repeat of "a" -- each "a" its own
+  // (three per "a,": an unquoted key, no colon, and a repeat of "a" -- each "a" its own
   // member since a missing value leaves the , to the object; every other one was swallowed)
-  assert.equal(c.errors.length + c.errorsCut, 400000);
+  assert.equal(c.errors.length + c.errorsCut, 300000);
   assert.equal(c.ok, false);
   const p = parse(t);
   assert.equal(p.errors.length, 100000);
@@ -360,4 +360,11 @@ test('an object: an edit reads only the members around it, unless a key it had o
   same(got, want);
   assert.deepEqual(got.errors.map((e) => [e.message, e.offset]), want.errors.map((e) => [e.message, e.offset]));
   assert.equal((editStats.objRuns || 0) - n0, 1);
+});
+
+test('editCompact: a comment or an odd space that touches the next key is listed once after an edit beside it', () => {
+  for (const [t, at, ins, n] of [['{/* c */"a": 75}', 4, 'x', 1], ['{/* c */"a": 75}', 14, '1', 1], ['[1, /* c */{"k": 1, "l": 2}]', 17, '1', 1], ['{"a": 1,\u00a0"b": 2, "c": 3}', 14, '1', 1], ['{\u00a0"b": 2, "c": 3}', 7, '1', 1]]) {
+    const t2 = t.slice(0, at) + ins + t.slice(at), g = editCompact0(parseLoose(t), t2, at, at), w = parseLoose(t2);
+    assert.equal(w.errors.length, n, t2); if (g && g !== INVALID) assert.deepEqual(g.errors.map((e) => [e.offset, e.message]), w.errors.map((e) => [e.offset, e.message]), t2);
+  }
 });

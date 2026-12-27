@@ -9,6 +9,7 @@ export function valueEnd(l) {
   for (let i = 0; i < l.length; i++) {
     const c = l.charCodeAt(i);
     if (s) { if (c === 92) i++; else if (c === 34) s = false; continue; }
+    if (c === 35) { while (i > 0 && /\s/.test(l[i - 1])) i--; return i; } // (a "#" comment, as the parser passes over it)
     if (c === 34) s = true; else if (c === 47 && (l.charCodeAt(i + 1) === 47 || l.charCodeAt(i + 1) === 42)) { while (i > 0 && /\s/.test(l[i - 1])) i--; return i; }
   }
   return l.length;

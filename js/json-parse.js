@@ -14,6 +14,96 @@ const WS = new Set([' ', '\t', '\n', '\r']);
 const COMMENT_MSG = 'a comment: JSON has none (Repair takes them out)'; // (as json-parse.js / json-compact.js says it: the same words)
 const HEX = new Set('0123456789abcdefABCDEF');
 
+// -- one slip, one problem, named: what both parsers say of it (json-compact.js takes these from here) --
+// (a hidden character or an odd space between values: named, and passed over as space; read as the key's or the value's
+// first character, it was "object key must be a double-quoted string" of a key whose quotes are there)
+const ODD = /[\u00a0\u00ad\u1680\u2000-\u200f\u2028-\u202f\u205f-\u2064\u3000\ufeff]+/y;
+export function oddEnd(t, p) { ODD.lastIndex = p; const m = ODD.exec(t); return m ? p + m[0].length : p; }
+export const oddMsg = (t, p, e) => `${showUnseen(t[p])}${e - p > 1 ? ` (${e - p} such characters)` : ''} between the values: JSON takes only plain spaces, tabs and line breaks there — delete it`;
+export const COLON_MSG = 'one ":" too many: delete it';
+export const COMMA_MSG = 'one "," too many: delete it';
+export const EQUALS_MSG = '"=" after a key: JSON writes ":"';
+export const NEWLINE_MSG = 'unterminated string: a raw newline is not allowed inside a JSON string (its closing quote is missing, or write the line break as \\n)';
+const LITERAL = /(?:true|false|null|NaN|Infinity)(?![\w$])/y, BARE = /[^,:{}[\]"\n\r]+/y;
+// (2026-12-27, 10px, 1_000: from its first digit on; 1e and 0x1F have their own words)
+const NUMBERISH = /-?\d+(?:\.\d+){2,}[^\s,:{}[\]"']*|-?\d[\d.]*(?:[eE][+-]?\d+)?(?=[\p{L}_%-])[^\s,:{}[\]"']*/uy;
+// "#": a comment to its line's end -- but {"color": #fff, "id": #42} are texts without quotes, and what follows them on the
+// line is read: a word after a ":", or a colour anywhere, and then , } ] or the line's end. Where it ends, or -1
+const HASH = /#[\w-]+(?=[ \t]*(?:[,}\]\r\n]|$))/y, COLOUR = /#[\da-fA-F]{3,8}(?=[ \t]*[,}\]])/y;
+export function hashText(t, p) {
+  let b = p - 1; while (b >= 0 && (t[b] === ' ' || t[b] === '\t')) b--;
+  const re = t[b] === ':' ? HASH : COLOUR; re.lastIndex = p; const m = re.exec(t);
+  return m ? p + m[0].length : -1;
+}
+const shown = (w) => showUnseen(w.length > 40 ? w.slice(0, 40).replace(/[\ud800-\udbff]$/, '') + '…' : w);
+// a value that is none, read whole: { message, end, wide: it ends by what is past the next , or bracket }, or null (a value, or nothing this names)
+export function slipValue(t, p) {
+  const c = t[p];
+  if (c === '#') { const e = hashText(t, p); return e < 0 ? null : { message: `a text without quotes: write "${shown(t.slice(p, e))}"`, end: e }; }
+  if (c >= '0' && c <= '9' || c === '-') {
+    NUMBERISH.lastIndex = p; const m = NUMBERISH.exec(t), w = m && m[0];
+    if (!w || /^-?(?:[\d.]+[eE][+-]?\d*|0[xX][\da-fA-F]+)$/.test(w)) return null;
+    return { message: /^-?\d[\d_]*$/.test(w) ? `a number with "_" in it: write ${shown(w.replace(/_/g, ''))}` : `${shown(w)} is no number: a text stands in double quotes — write "${shown(w)}"`, end: p + w.length };
+  }
+  if ('“”„‟«»`'.includes(c)) {
+    let e = p + 1; while (e < t.length && !'\n“”„‟«»`"'.includes(t[e])) e++;
+    if (t[e] === '\n' || e >= t.length) { BARE.lastIndex = p; e = p + BARE.exec(t)[0].trimEnd().length; } else e++;
+    return { message: c === '`' ? 'a text in backticks: JSON takes only double quotes, "' : `a curly quote ${c} — JSON takes only the straight double quote, ", before and after a text`, end: e, wide: true };
+  }
+  LITERAL.lastIndex = p; if (LITERAL.test(t)) return null;
+  BARE.lastIndex = p; const m = BARE.exec(t); if (!m) return null;
+  const w = m[0].replace(/\s+(?:\/[/*]|#)[^]*$/, '').trimEnd(), low = w.toLowerCase(), end = p + w.length;
+  const word = low === 'none' || low === 'nil' || low === 'undefined' ? 'null' : low.length > 1 ? ['true', 'false', 'null'].find((x) => x.startsWith(low)) : undefined;
+  if (word) return { message: `${w} is not JSON: write ${word}`, end };
+  if (/^\+\d[\d.]*(?:[eE][+-]?\d+)?$/.test(w)) return { message: `a number with "+" before it: write ${shown(w.slice(1))}`, end };
+  if (/^\.\d+(?:[eE][+-]?\d+)?$/.test(w)) return { message: `a number with no digit before its point: write ${shown('0' + w)}`, end };
+  if (/^(?:\.\.\.|…)/.test(w)) return { message: '"..." stands for something left out: delete it, or put the values in', end };
+  if (!/^[\p{L}_$]/u.test(w)) return null;
+  if (/^(?:new\s+)?[\w$.]+\s*\(/.test(w)) { const o = t.indexOf('(', p); let e = t.indexOf(')', o); const nl = t.indexOf('\n', o); if (e < 0 || (nl >= 0 && nl < e)) e = end - 1; return { message: `code, not JSON: write the value ${shown(w.slice(0, o - p))}(…) holds, alone`, end: e + 1, wide: true }; }
+  if (t[end] === '"' && /^"[ \t]*(?:[,}\]\r\n]|$)/.test(t.slice(end, end + 80))) return { message: `a text without its opening quote: write "${shown(w)}"`, end: end + 1 };
+  return { message: `a text without quotes: write "${shown(w)}"`, end };
+}
+// a key not in double quotes, as it stands (bare: up to its ":")
+export function slipKey(bare) {
+  const k = bare.trim();
+  if (!k) return 'object key must be a double-quoted string';
+  if (k[0] === "'") return 'single-quoted key: JSON requires double quotes';
+  if ('“”„‟«»'.includes(k[0])) return `a curly quote ${k[0]} — JSON takes only the straight double quote, ", before and after a key`;
+  if (/^[^"]+"$/.test(k)) return `a key without its opening quote: write "${shown(k.slice(0, -1))}"`;
+  return `unquoted key "${shown(k)}": object key must be a double-quoted string`;
+}
+// what follows a value where "," or its container's end was expected
+export function slipAfter(obj, t, p) {
+  const m = obj ? 'expected "," or "}" after object value' : 'expected "," or "]" after array value', c = t[p];
+  if (c === ':') return m + (obj ? ', not ":" — a "{" is missing before the key here, or a "," before it' : ', not ":" — a "key": value stands in an object: a "]" is missing before it, or a "}" above is one too many');
+  if (';.=)'.includes(c)) return `${m}, not "${c}"`;
+  if (t[p - 1] === '"' && /["\p{L}\p{N}_]/u.test(c)) return `${m} — or a quote inside the text before must be written \\", or that text's closing quote is missing`;
+  return m;
+}
+// the other kind's closer in a container: one too many ('extra'), this one's own missing before it ('missing': left to the
+// container around it), or written for its own ('typed'). par, grand: the containers around, true an object, undefined none
+const NEXT_KEY = /[}\]]\s*,\s*"[^"\\\n]*(?:\\.[^"\\\n]*)*"\s*:/y, NEXT_VALUE = /[}\]]\s*(?:,\s*[^"\s]|\])/y, KEY = /"[^"\\\n]*(?:\\.[^"\\\n]*)*"\s*:/y;
+const isAt = (re, t, p) => { re.lastIndex = p; return re.test(t); };
+export const keyAhead = (t, p) => isAt(KEY, t, p);
+export function slipCloser(obj, t, p, par, grand) {
+  const w = t[p], own = obj ? '}' : ']', key = isAt(NEXT_KEY, t, p);
+  let b = p - 1; while (b > 0 && ' \t\r\n'.includes(t[b])) b--;
+  if (t[b] === w && (obj ? key : isAt(NEXT_VALUE, t, p))) return { how: 'extra', message: `one "${w}" too many: delete it` };
+  if (par !== undefined && par !== obj && !(key && !obj && !grand)) return { how: 'missing', message: `a "${own}" is missing before this "${w}"` };
+  return { how: 'typed', message: `"${w}" where a "${own}" closes the ${obj ? 'object' : 'array'}: write "${own}"` };
+}
+export const OPEN_OBJECT = 'a "}" is missing before this comma: another value of the list follows, not a key';
+export const OPEN_ARRAY = 'a "]" is missing before this comma, or a "}" above is one too many: a "key": value follows';
+// a string with no closing quote on its line: where it most likely ends -- a key at its ":", a value at the "," the line
+// ends in -- or -1 (then the line's end). Not a JSON Lines line kept as its text: the next begins with its comma
+export function slipEnd(t, s, nl, asKey) {
+  let n = nl + 1; while (' \t\r\n'.includes(t[n] || 'x')) n++;
+  if (t[n] === ',' || n >= t.length) return -1;
+  const b = t.slice(s + 1, nl); if (b.includes('\n')) return -1; // (a \\ before a line break: more than one line)
+  const m = asKey ? /^[\w$ .-]+(?=:[^}\]]*$)/.exec(b) : /^[^]*?(?=,[ \t\r]*$)/.exec(b);
+  return m && m[0] ? s + 1 + m[0].length : -1;
+}
+
 // (a text of nothing but errors makes ~1.5 per char: the first ERRORS_KEPT are
 // kept, the rest counted -- errorsTotal)
 export const ERRORS_KEPT = 100000;
@@ -39,6 +129,7 @@ class Parser {
     this.cut = 0; this.cutError = false; // (problems past ERRORS_KEPT: counted, not kept)
     this.nodes = 0;
     this.maxDepth = 0;
+    this.stack = []; // (the containers open here: { obj, comma: its last plain comma's place, errs: the problems by then })
   }
 
   // -- scanning helpers ----------------------------------------------------
@@ -60,13 +151,14 @@ class Parser {
       const c = t.charCodeAt(p);
       if (c === 32 || c === 9 || c === 13) { p++; this.col++; }
       else if (c === 10) { p++; this.line++; this.col = 1; }
-      else if (c === 47 && (t.charCodeAt(p + 1) === 47 || t.charCodeAt(p + 1) === 42)) { this.pos = p; this.comment(); p = this.pos; } // (named, passed over as space -- as json-compact.js)
+      else if (c === 35 && hashText(t, p) < 0 || c === 47 && (t.charCodeAt(p + 1) === 47 || t.charCodeAt(p + 1) === 42)) { this.pos = p; this.comment(); p = this.pos; } // (named, passed over as space -- as json-compact.js)
+      else if (c >= 0xa0 && oddEnd(t, p) > p) { const e = oddEnd(t, p); this.pos = p; this.error(oddMsg(t, p, e)); this.col += e - p; p = e; }
       else break;
     }
     this.pos = p;
   }
   comment() {
-    const t = this.text, at = this.here(), line = t.charCodeAt(this.pos + 1) === 47;
+    const t = this.text, at = this.here(), line = t.charCodeAt(this.pos) === 35 || t.charCodeAt(this.pos + 1) === 47;
     let e = line ? t.indexOf('\n', this.pos) : t.indexOf('*/', this.pos + 2);
     const open = e < 0;
     e = open ? t.length : line ? e : e + 2;
@@ -156,6 +248,9 @@ class Parser {
     if (ch === '{') return this.parseObject(depth, start);
     if (ch === '[') return this.parseArray(depth, start);
     if (ch === '"') return this.parseString(start);
+    if (close && ch === ':') { this.error(COLON_MSG); this.advance(); return this.parseValue(depth, close); }
+    const slip = close ? slipValue(this.text, this.pos) : null;
+    if (slip) { this.error(slip.message); this.col += slip.end - this.pos; this.pos = slip.end; return this.errorNode(start); }
     if (ch === '-' || (ch >= '0' && ch <= '9')) return this.parseNumber(start);
     if (this.text.startsWith('true', this.pos)) return this.literal('true', true, start);
     if (this.text.startsWith('false', this.pos)) return this.literal('false', false, start);
@@ -190,6 +285,32 @@ class Parser {
     return { type, start: start.offset, end: this.pos, line: start.line, col: start.col, ...extra };
   }
 
+  // the other kind's closer in the container open here: true when the container goes on
+  wrongCloser() {
+    const s = this.stack, f = s[s.length - 1], par = s[s.length - 2], g = s[s.length - 3];
+    const r = slipCloser(f.obj, this.text, this.pos, par && par.obj, g && g.obj);
+    this.error(r.message);
+    if (r.how !== 'missing') this.advance();
+    return r.how === 'extra' ? this.after() : false;
+  }
+  // back to the container's last comma, which is the one's around it
+  backToComma(f, message) { this.pos = f.comma.offset; this.line = f.comma.line; this.col = f.comma.col; this.error(message); }
+  // what follows a value in its container: true when another may come (json-compact.js after)
+  after() {
+    const f = this.stack[this.stack.length - 1], close = f.obj ? '}' : ']';
+    this.skipWs();
+    const ch = this.peek();
+    if (ch === ',') { f.comma = this.here(); f.errs = this.errors.length + this.cut; this.advance(); this.skipWs(); if (this.peek() === close) { this.error(f.obj ? 'trailing comma in object' : 'trailing comma in array', f.comma); this.advance(); return false; } return true; } // (said at the comma, not the bracket)
+    if (ch === close) { this.advance(); return false; }
+    if (this.eof()) { this.error(f.obj ? 'unterminated object: missing }' : 'unterminated array: missing ]', f.start); return false; }
+    if (ch === '}' || ch === ']') return this.wrongCloser();
+    this.error(slipAfter(f.obj, this.text, this.pos));
+    this.resync(close);
+    f.comma = null;
+    if (this.peek() === ',') { this.advance(); return true; }
+    return this.after();
+  }
+
   // -- object --------------------------------------------------------------
   parseObject(depth, start) {
     this.advance(); // {
@@ -198,30 +319,35 @@ class Parser {
     let only = null;
     this.skipWs();
     if (this.peek() === '}') { this.advance(); return this.node('object', start, { children, size: 0 }); }
+    const f = { obj: true, comma: null, errs: 0, start }, par = this.stack[this.stack.length - 1];
+    this.stack.push(f);
     for (;;) {
       this.skipWs();
       if (this.eof()) { this.error('unterminated object: missing }', start); break; }
       if (this.peek() === '}') { this.advance(); break; }
+      if (this.peek() === ',') { this.error(COMMA_MSG); f.comma = null; this.advance(); continue; }
+      if (this.peek() === ']') { if (this.wrongCloser()) continue; break; }
+      if ((this.peek() === '{' || this.peek() === '[') && f.comma && par && !par.obj && f.errs === this.errors.length + this.cut) { this.backToComma(f, OPEN_OBJECT); break; }
       const keyStart = this.here();
       let key = null;
       if (this.peek() === '"') {
-        const kn = this.parseString(keyStart);
+        const kn = this.parseString(keyStart, true);
         key = kn.type === 'string' ? kn.value : null;
       } else {
         const sq = this.peek() === "'"; // (named, as a single-quoted value is -- as json-compact.js)
-        this.error(sq ? 'single-quoted key: JSON requires double quotes' : 'object key must be a double-quoted string');
         // read a bare key up to ':' so recovery can continue
         let bare = '';
         while (!this.eof() && !':,{}'.includes(this.peek())) bare += this.advance();
+        this.error(slipKey(bare), keyStart); // (one problem a key: it was an error and an "unquoted key" warning both)
         key = bare.trim() || null;
         if (sq && key !== null) key = key.replace(/^'|'$/g, '');
-        else if (key !== null) this.warn(`unquoted key "${showUnseen(bare.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, ''))}"`, keyStart);
       }
       this.skipWs();
       // (no ":" and no value -- {a,b}: the colon's error says it; a second,
       // "a value was expected", for the same gap was noise)
       let value;
       if (this.peek() === ':') { this.advance(); value = this.parseValue(depth + 1, '}'); }
+      else if (this.peek() === '=') { this.error(EQUALS_MSG); this.advance(); if (this.peek() === '>') this.advance(); value = this.parseValue(depth + 1, '}'); }
       else { this.error('expected ":" after object key'); if (this.peek() === ',' || this.peek() === '}') { if (depth + 1 > this.maxDepth) this.maxDepth = depth + 1; value = this.errorNode(); } else value = this.parseValue(depth + 1, '}'); } // (its depth, as json-compact.js)
       if (key !== null) {
         if (only === null && !seen) only = key;
@@ -233,17 +359,9 @@ class Parser {
       } else {
         children.push({ key: null, keyStart: keyStart.offset, keyEnd: this.pos, node: value });
       }
-      this.skipWs();
-      const ch = this.peek();
-      if (ch === ',') { const comma = this.here(); this.advance(); this.skipWs(); if (this.peek() === '}') { this.error('trailing comma in object', comma); this.advance(); break; } continue; } // (said at the comma, not the bracket)
-      if (ch === '}') { this.advance(); break; }
-      if (this.eof()) { this.error('unterminated object: missing }', start); break; }
-      this.error('expected "," or "}" after object value');
-      this.resync('}');
-      if (this.peek() === ',') { this.advance(); continue; }
-      if (this.peek() === '}') { this.advance(); break; }
-      if (this.eof()) { this.error('unterminated object: missing }', start); break; }
+      if (!this.after()) break;
     }
+    this.stack.pop();
     return this.node('object', start, { children, size: children.length });
   }
 
@@ -253,27 +371,23 @@ class Parser {
     const children = [];
     this.skipWs();
     if (this.peek() === ']') { this.advance(); return this.node('array', start, { children, size: 0 }); }
+    const f = { obj: false, comma: null, errs: 0, start }, par = this.stack[this.stack.length - 1];
+    this.stack.push(f);
     for (;;) {
       this.skipWs();
       if (this.eof()) { this.error('unterminated array: missing ]', start); break; }
       if (this.peek() === ']') { this.advance(); break; }
+      if (this.peek() === '}') { if (this.wrongCloser()) continue; break; }
+      if (this.peek() === '"' && f.comma && par && par.obj && f.errs === this.errors.length + this.cut && keyAhead(this.text, this.pos)) { this.backToComma(f, OPEN_ARRAY); break; }
       children.push(this.parseValue(depth + 1, ']'));
-      this.skipWs();
-      const ch = this.peek();
-      if (ch === ',') { const comma = this.here(); this.advance(); this.skipWs(); if (this.peek() === ']') { this.error('trailing comma in array', comma); this.advance(); break; } continue; }
-      if (ch === ']') { this.advance(); break; }
-      if (this.eof()) { this.error('unterminated array: missing ]', start); break; }
-      this.error('expected "," or "]" after array value');
-      this.resync(']');
-      if (this.peek() === ',') { this.advance(); continue; }
-      if (this.peek() === ']') { this.advance(); break; }
-      if (this.eof()) { this.error('unterminated array: missing ]', start); break; }
+      if (!this.after()) break;
     }
+    this.stack.pop();
     return this.node('array', start, { children, size: children.length });
   }
 
   // -- string --------------------------------------------------------------
-  parseString(start) {
+  parseString(start, asKey = false) {
     // fast path: a string with no escape and no control char is its slice
     const t = this.text, s = this.pos + 1;
     let q = s;
@@ -289,7 +403,12 @@ class Parser {
       if (this.eof()) { this.error('unterminated string', start); break; }
       const ch = this.peek();
       if (ch === '"') { this.advance(); break; }
-      if (ch === '\n') { this.error('unterminated string: a raw newline is not allowed inside a JSON string', this.here()); break; }
+      if (ch === '\n') {
+        const nl = this.here(), k = slipEnd(t, start.offset, this.pos, asKey);
+        if (k >= 0) { this.col -= this.pos - k; this.pos = k; out = t.slice(start.offset + 1, k); }
+        this.error(NEWLINE_MSG, nl);
+        break;
+      }
       if (ch === '\\') {
         this.advance();
         const esc = this.peek(), escAt = this.here(); // (its letter's place, as json-compact says it)

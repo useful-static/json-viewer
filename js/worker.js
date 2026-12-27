@@ -23,7 +23,7 @@ import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
 import { loadYaml, yamlDocument, yamlEdit, yamlSplit, yamlLocate, pieceJob, runPieceJob, yamlJoin, formatYamlConverted, jsonToYaml, isYamlName, looksLikeYaml, sniffYaml } from './yaml.js';
 import { csvToJson, looksLikeCsv, startsAsJson, csvDelimiterOfName } from './csv-import.js';
-import { valueEnd, lineWhole } from './jsonl-lines.js';
+import { valueEnd, lineWhole, isOpenLine, decodes } from './jsonl-lines.js';
 import { PIECES_MIN } from './yaml-helpers.js';
 import { loadLib } from './lib-load.js';
 
@@ -113,6 +113,20 @@ function send(msg, transfer) {
 }
 
 // hold a compact tree; what the main thread is told of it
+// (a JSON Lines line kept as its text: what is wrong with the line itself, for the list and the marks -- said as the
+// parser has it, every one was "a raw newline is not allowed inside a JSON string", of a line whose "}" is missing.
+// Beside the message, not in it: the page tells such a line by it)
+function sayBroken(t, errors) {
+  let k = 0;
+  for (const e of errors) {
+    if (e.said || !/^unterminated string: a raw newline/.test(e.message)) continue;
+    if (++k > ERR_CAP || !/^[\r\n\s]*[,\]]/.test(t.slice(e.offset, e.offset + 200))) continue;
+    const a = t.lastIndexOf('\n', e.offset - 1) + 1, l = t.slice(a, e.offset).replace(/\r$/, '').replace(a ? /^,/ : /^\s*\[/, '');
+    if (!isOpenLine(l) || !decodes(l)) continue;
+    const r = parse(JSON.parse(l + '"')).errors.sort((x, y) => x.offset - y.offset)[0];
+    if (r) e.said = `this line is not whole JSON (kept as its text): ${/^unterminated (object|array)/.test(r.message) ? `the line ends before its ${r.message.slice(-1)}` : `${r.message} (at column ${r.col} of the line)`}`;
+  }
+}
 // (a tree from parseLoose carries its own errors and ok)
 function takeCompact(c) {
   compact = c; root = null; text = c.text;
@@ -123,6 +137,7 @@ function takeCompact(c) {
     return { kind: 'json', ok: c.ok ?? true, errors, errorsTotal: c.dups.length, hasError: false, stats: { nodes: c.nodes, bytes: utf8Bytes(c.text), depth: c.depth }, root: descC(c, 0) };
   }
   const errors = c.errors;
+  sayBroken(c.text, errors);
   if (c.errorsCut) return { kind: 'json', ok: c.ok ?? true, errors, errorsTotal: errors.length + c.errorsCut, hasError: !c.ok || errors.some((e) => e.severity === 'error'), stats: { nodes: c.nodes, bytes: utf8Bytes(c.text), depth: c.depth }, root: descC(c, 0) };
   return { kind: 'json', ok: c.ok ?? true, errors, stats: { nodes: c.nodes, bytes: utf8Bytes(c.text), depth: c.depth }, root: descC(c, 0) };
 }

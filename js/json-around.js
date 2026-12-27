@@ -19,11 +19,34 @@ function parses(s) {
 const PROMPT = /^\s*(?:PS [^\n>]*>|>>>|\[[^\]\n]+\]\s?[$#%]|[\w.-]+@[\w.-]+[^\n$#%]{0,80}[$#%]|[\u279c\u276f\u03bb]|[$%](?!\s+Total\b))(?:\s+\S|\s*$)/;
 const COMMAND = /^\s*(?:sudo\s+)?(?:curl|wget|https?|xh|kubectl|aws|az|gcloud|gh|docker|jq|cat|npm|node|python3?)\s+\S/;
 const STATUS = /^(?:HTTP\/[\d.]+ \d{3}\b|(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) \S+(?: HTTP\/[\d.]+)?\s*$)/;
-const HEADER = /^(?:(?:report-to|nel|reporting-endpoints):|[A-Za-z][\w-]*:(?!\s*[[{])(?:\s|$))/i, KNOWN_HEADER = /^(?:content-(?:type|length|encoding)|date|server|cache-control|etag)\s*:/i;
+// (a name with a - in it may hold JSON, as X-Pagination, HX-Trigger, Report-To do -- "Request: {…}" and "Request-Body: {…}" are no headers)
+const HEADER = /^(?:nel:|(?=\w+-)(?![\w-]*(?:body|payload|data|json|request|response):)[A-Za-z][\w-]*:(?:\s|$)|[A-Za-z][\w-]*:(?!\s*[[{])(?:\s|$))/i, KNOWN_HEADER = /^(?:content-(?:type|length|encoding)|date|server|cache-control|etag)\s*:/i;
 
 // Does what would be left out hold JSON of its own -- "Request: {"id": 1}" over an answer? Then which of the two is
-// meant is not known, and the text stays whole. (Not in `…`: an example in a sentence)
-export const holdsJson = (s) => /\{\s*"|\[\s*(?:["{]|-?\d[^\]\n]{0,200},[^\]\n]{0,200},)/.test(s.replace(/`[^`\n]*`/g, '``')) || s.split('\n').some(parses);
+// meant is not known, and the text stays whole. A value of its own ends its line, or goes over several lines: one in `…`,
+// within a sentence ("send {"id": 1} for one", "papers agree [1, 2, 3]."), a command's or code's (d["id"]) is an example.
+// (fenced: beside a ``` block, a list is one on lines of its own only: "- tags: ["a", "b"]" explains the block)
+export function holdsJson(s, fenced = false) {
+  if (s.length > 1e6) s = `${s.slice(0, 5e5)}\n${s.slice(-5e5)}`; // (on the page's own thread: 3.9 MB of such lines took 3.8 s)
+  s = s.replace(/(`+)[^`\n]+\1/g, '``');
+  if (/\{[ \t]*\r?\n\s*"|(?<![\w)\]])\[[ \t]*\r?\n\s*(?:["{[\d-]|true\b|false\b|null\b)/.test(s)) return true;
+  for (const l0 of s.split('\n')) {
+    const l = l0.trimEnd(); if (!/[\]}][,;]?$/.test(l)) continue;
+    if (/^\s*(?:[\w .-]{1,40}:\s*)?\{\s*"/.test(l)) return true; // (after a label, whole or not)
+    if (/^\s*[[{]/.test(l) && parses(l.replace(/[,;]$/, ''))) return true;
+    const re = /(?<![\w)\]])(?:\{\s*"|\[\s*(?:["{[]|-?\d|true\b|false\b|null\b))/g; let m, k = 0;
+    while (k++ < 5 && (m = re.exec(l))) {
+      if (fenced && l[m.index] === '[' && !/^\[\s*\{/.test(l.slice(m.index, m.index + 9))) continue;
+      if (parses(l.slice(m.index).replace(/[,;]$/, ''))) return true;
+    }
+  }
+  return false;
+}
+// (JSON within the words left out, for the message: "send {"id": 7} for one")
+export function jsonIn(s) {
+  const m = /\{\s*"[^\n]{0,60}|\[\s*(?:["{]|-?\d[^\]\n]{0,40},)[^\n]{0,60}/.exec(s.replace(/(`+)[^`\n]+\1/g, '``')); if (!m) return '';
+  const e = m[0].lastIndexOf(m[0][0] === '{' ? '}' : ']'); return short(e > 0 ? m[0].slice(0, e + 1) : m[0]);
+}
 // (words, by their lines: no brace, no bracket or quote left open, no member or list of a document, no YAML that may stand before a { at the margin)
 function isWords(ls) {
   const s = ls.join('\n');

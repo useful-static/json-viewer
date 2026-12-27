@@ -19,6 +19,23 @@ import { loadLib } from './lib-load.js';
 import { csvShape, startsAsJson, namesOf } from './csv-import.js';
 import { YAML_NEST, afterComments } from './limits.js';
 import { fastYaml, foldLines, decimalJson, numberKey, differs11, msg11 } from './yaml-fast.js';
+// the library's words for the commonest slips, in a person's: what is wrong and what mends it ("Nested mappings are not
+// allowed in compact mappings" was said of "title: Note: read this")
+const WORDS = [
+  [/^Nested mappings are not allowed in compact mappings$/, 'a second "key: value" inside this value: put the value in quotes if its ": " is text — else the line below is indented too far'],
+  [/^Implicit keys need to be on a single line$/, 'a key that runs over more than one line: a ":" needs a space after it, or a line here is indented wrongly'],
+  [/^Implicit map keys need to be followed by map values$/, 'a "key: value" was expected: the ": " after the key is missing'],
+  [/^All mapping items must start at the same column$/, 'this line is indented like none of the keys above it: line it up with the keys it belongs to'],
+  [/^Unexpected scalar at node end$/, 'more text after a value has ended: a quoted text ends at its closing quote (inside \'…\' write \'\' for a quote, inside "…" write \\")'],
+  [/^A block sequence may not be used as an implicit map key$/, 'a "- " item among "key: value" lines: put the list under a key of its own'],
+  [/^Sequence item without - indicator$/, 'a line of a list without its "- ": begin it with "- ", or indent it to line up with the keys of the item above'],
+  [/^Plain value cannot start with (?:reserved character|directive indicator character) (.)$/, 'a value cannot start with $1: put it in quotes'],
+  [/^Flow sequence in block collection must be sufficiently indented and end with a \]$/, 'the list opened with [ above is not closed: its ] is missing, or stands too far left'],
+  [/^Flow map in block collection must be sufficiently indented and end with a \}$/, 'the map opened with { above is not closed: its } is missing, or stands too far left'],
+  [/^Tabs are not allowed as indentation$/, 'a tab in the indentation: YAML takes only spaces there'],
+  [/^Unexpected flow-(?:seq|map)-end token in YAML stream: "(.)"$/, 'one $1 too many: delete it'],
+];
+export function plainWords(m) { for (const [re, s] of WORDS) if (re.test(m)) return m.replace(re, s); return m; }
 
 let lib = null;
 // the YAML parser (vendor/yaml.mjs, staged by fetch-deps.sh), loaded on first use
@@ -396,7 +413,7 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
   };
   // (the library's message without its "at line L, column C": each problem
   // has its own line and column)
-  const said = (m) => m.split('\n')[0].replace(/:$/, '').replace(/ at line \d+, column \d+$/, '');
+  const said = (m) => plainWords(m.split('\n')[0].replace(/:$/, '').replace(/ at line \d+, column \d+$/, ''));
   // (parse errors: the yaml library's recovery from one reads the text around
   // it, so a whole conversion with one keeps no segs -- or, keepSegs, keeps
   // them with parseEnd, where its last parse error is, which yamlEdit does not

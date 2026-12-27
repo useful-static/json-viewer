@@ -17,18 +17,20 @@ const firstQuote = (t, re) => { const i = t.search(/[[{]/), m = i < 0 ? null : /
 // of another kind: 'می‌خواهم' and an emoji of a family lost theirs)
 // (but before or after a key without quotes: {​name: 1} was a key of that character and "name", unsaid)
 const bareKey = (a, b) => (/[{,\n]\s*$/.test(a) && /^[A-Za-z_$][\w$-]*\s*:/.test(b)) || (/[{,\n]\s*[A-Za-z_$][\w$-]*$/.test(a) && /^\s*:/.test(b));
-// (not in a value in quotes of another kind, open on its line: 'x, ​note: y' lost its own)
-const inOther = (t, i) => ((t.slice(Math.max(t.lastIndexOf('\n', i - 1) + 1, i - 400), i).match(/(?<![A-Za-z\d])['`\u2018\u201c]|['`\u2019\u201d](?![A-Za-z\d])/g) || []).length & 1) === 1;
+// (not in a value in quotes of another kind, open on its line: 'x, ​note: y' lost its own. Is the character at i such a quote -- not
+// an apostrophe in a word, nor \'? Counted on the way, past "…": one ' in a value before it, "5' 11", was a quote open)
+const otherQuote = (t, i, c) => (c === 39 || c === 96 || (c >= 0x2018 && c <= 0x201d)) && t[i - 1] !== '\\' && ((/['`\u2018\u201c]/.test(t[i]) && !/[A-Za-z\d]/.test(t[i - 1] || '')) || (/['`\u2019\u201d]/.test(t[i]) && !/[A-Za-z\d]/.test(t[i + 1] || '')));
 function unseen(t) {
   if (!/[\u200b-\u200d\u2060\u00ad]/.test(t)) return null;
   const isUnseen = (c) => (c >= 0x200b && c <= 0x200d) || c === 0x2060 || c === 0xad;
-  let out = '', last = 0, n = 0;
+  let out = '', last = 0, n = 0, other = false;
   for (let i = 0; i < t.length; i++) {
     const c = t.charCodeAt(i);
+    if (c === 10) other = false; else if (otherQuote(t, i, c)) other = !other;
     if (c === 34) { for (i++; i < t.length && t.charCodeAt(i) !== 34; i++) if (t.charCodeAt(i) === 92) i++; } else if (isUnseen(c)) {
       let j = i + 1; while (j < t.length && isUnseen(t.charCodeAt(j))) j++;
       const a = t.slice(Math.max(0, i - 6), i), b = t.slice(j, j + 6);
-      if (/(?:^|[\s[\]{},:"'`\u201d\u2019\d]|\b(?:true|false|null))$/.test(a) && /^(?:$|[\s[\]{},:"'`\u201c\u2018\d-]|(?:true|false|null)\b)/.test(b) && !(/\d$/.test(a) && /^\d/.test(b)) || (bareKey(t.slice(Math.max(0, i - 64), i), t.slice(j, j + 64)) && !inOther(t, i))) { out += t.slice(last, i); last = j; n += j - i; }
+      if (/(?:^|[\s[\]{},:"'`\u201d\u2019\d]|\b(?:true|false|null))$/.test(a) && /^(?:$|[\s[\]{},:"'`\u201c\u2018\d-]|(?:true|false|null)\b)/.test(b) && !(/\d$/.test(a) && /^\d/.test(b)) || (!other && bareKey(t.slice(Math.max(0, i - 64), i), t.slice(j, j + 64)))) { out += t.slice(last, i); last = j; n += j - i; }
       i = j - 1;
     }
   }

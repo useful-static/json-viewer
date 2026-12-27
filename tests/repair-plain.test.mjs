@@ -112,3 +112,8 @@ test('Repair: two values after a word are both kept; a zero-width character besi
   assert.deepEqual(JSON.parse(repairWrapped('Response: {"a": 1}\n{"b": 2}', one).text), [{ a: 1 }, { b: 2 }]);
   assert.deepEqual(JSON.parse(repairWrapped('{\n  \u200bname: 1,\n  b: 2\n}', one).text), { name: 1, b: 2 });
 });
+
+test('Repair: a zero-width character beside a bare key goes, an apostrophe in a value before it or not', () => {
+  for (const v of ["5' 11", "the dogs' bowl", "'tis", 'a ` b']) assert.deepEqual(JSON.parse(repairWrapped(`{"h": "${v}", \u200bname: "Ann"}`, one).text), { h: v, name: 'Ann' }, v);
+  const t = '{' + '"h": "x", \u200bname: 1, '.repeat(20000) + '"z": 1}', t0 = performance.now(); repairWrapped(t, (x) => ({ text: x, note: {} })); assert.ok(performance.now() - t0 < 2500);
+});

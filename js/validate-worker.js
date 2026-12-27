@@ -200,7 +200,17 @@ function placed(e, doc) {
   // (a limit past every double -- the schema's 1e400 -- "must be >= Infinity" said a word the schema never wrote)
   if (typeof p.limit === 'number' && !Number.isFinite(p.limit) && !Number.isNaN(p.limit)) return { message: e.message.replace(/-?Infinity\b/, (w) => `the schema's limit (${w[0] === '-' ? 'below the most negative' : 'beyond the largest'} double)`), path: e.instancePath };
   if (e.keyword === 'multipleOf' && p.multipleOf === Infinity) return { message: e.message.replace(/Infinity\b/, "the schema's number (beyond the largest double)"), path: e.instancePath };
-  return { message: e.message, path: e.instancePath };
+  // (the validator's own words, for one who does not know the standard: what is there beside what must be, and which
+  // part of the schema asks)
+  if (e.keyword === 'type') { const v = valueAt(doc, e.instancePath); return { message: `must be ${[].concat(p.type).join(' or ').split(',').join(' or ')}; it is ${v === null ? 'null' : Array.isArray(v) ? 'an array' : typeof v === 'object' ? 'an object' : `the ${typeof v} ${shownValue(v)}`}`, path: e.instancePath }; }
+  const words = {
+    oneOf: () => `must match exactly one schema in oneOf: ${Array.isArray(p.passingSchemas) ? `it matches choices ${p.passingSchemas.map((i) => i + 1).join(' and ')}` : 'it matches none (what each choice misses is listed with it; one of them is enough)'}`,
+    anyOf: () => 'must match a schema in anyOf: it matches none (what each choice misses is listed with it; one of them is enough)',
+    not: () => 'must NOT be valid against the schema\'s "not", and it is',
+    if: () => `must match "${p.failingKeyword}" schema: the schema's "if" ${p.failingKeyword === 'else' ? 'does not hold' : 'holds'} here`,
+    'false schema': () => 'the schema allows no value here (false)',
+  }[e.keyword];
+  return { message: words ? words() : e.message, path: e.instancePath };
 }
 
 // (a "format" keyword or a "__proto__" property in the schema -- not a
