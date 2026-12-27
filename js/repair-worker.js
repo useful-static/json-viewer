@@ -418,6 +418,61 @@ const pyText = (s) => '"' + s.replace(/\\(?:\r\n|x[\da-fA-F]{2}|u[\da-fA-F]{4}|[
   if (m.length === 6 || 'bfnrt\\"'.includes(c)) return m;
   return PY_ESC[c] || '\\\\' + (c < ' ' ? JSON.stringify(c).slice(1, -1) : c);
 }) + '"';
+// The repairer copies all it has written at each text joined with +, and a text whole at each quote inside it: 1 MB of
+// "…" +⏎"…" took 11 s and more, 4,000 of them in one value ended its stack ("nests too deeply"). So those texts are written whole
+// before it, in one pass, as it reads them itself: a quote ends its text before a mark, a quote, a digit or the end, else it is a
+// character of it. Read only as far as that is plain -- a text it would read a second time, a word with a quote in it, a
+// comment after a text: from there on as it was. null: nothing to write
+const RW = /[ \n\t\r\u00a0\u2000-\u200a\u202f\u205f\u3000]/, RD = /[,:[\]/{}()\n+]/, RQ = /["\u201c\u201d'\u2018\u2019`\u00b4]/;
+const R_VALUE = /^(?:-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[tT]rue|[fF]alse|null|None)[ \t\r]*$/, R_STOP = /["\\\u201c\u201d'\u2018\u2019`\u00b4]/g;
+export function wholeTexts(text) {
+  const len = text.length; let out = '', last = 0, tok = -1; // (tok: where a bare word began)
+  const skip = (j) => { while (j < len && RW.test(text[j])) j++; return j; };
+  // (what is before a place is a mark: the repairer reads such a text again, another way)
+  const marked = (j) => { while (j > 0 && ' \n\t\r'.includes(text[j])) j--; return RD.test(text[j]); };
+  pass: for (let i = 0; i < len; i++) {
+    const c = text[i];
+    if (RW.test(c)) continue;
+    if (c === '\\') break;
+    if (c === '/') {
+      if ((tok >= 0 && !R_VALUE.test(text.slice(tok, i))) || (text[i + 1] !== '/' && text[i + 1] !== '*')) break;
+      const e = text[i + 1] === '/' ? text.indexOf('\n', i) : text.indexOf('*/', i + 1); if (e < 0) break; // (it reads /*/ as a whole one)
+      i = text[i + 1] === '/' ? e : e + 1; tok = -1; continue;
+    }
+    if (!RQ.test(c)) { if (RD.test(c)) tok = -1; else if (tok < 0) tok = i; continue; }
+    if (tok >= 0 && !(RW.test(text[i - 1]) && R_VALUE.test(text.slice(tok, i)))) break;
+    tok = -1;
+    let t = '', n = 0, j = i; // (n: what is put right in it)
+    for (let more = true; more;) { // (one text of a chain)
+      const q = text[j], ends = q === '"' || q === "'" ? q : '"\u201c\u201d'.includes(q) ? '"\u201c\u201d' : "'\u2018\u2019`\u00b4";
+      let from = ++j;
+      for (;;) {
+        R_STOP.lastIndex = j; const m = R_STOP.exec(text);
+        if (!m) { if (marked(len - 1) || !/[^ \n\t\r]/.test(text.slice(from))) break pass; if (n) { out += text.slice(last, i) + '"' + t + text.slice(from); last = len; } break pass; } // (cut off in it: ended by the repairer)
+        j = m.index; const d = text[j];
+        if (d === '\\') {
+          const e = text[j + 1];
+          if (e === undefined || e < ' ' || (e === 'u' && !/^[\da-fA-F]{4}$/.test(text.slice(j + 2, j + 6)))) break pass;
+          if (!'"\\/bfnrtu'.includes(e)) { t += text.slice(from, j); from = j + 1; }
+          j += 2; continue;
+        }
+        if (!ends.includes(d)) { if (d === '"') { t += text.slice(from, j) + '\\"'; from = j + 1; } j++; continue; }
+        t += text.slice(from, j); const k = skip(j + 1), a = text[k];
+        if (a === '/') break pass;
+        if (a === undefined || RD.test(a) || RQ.test(a) || (a >= '0' && a <= '9')) {
+          j++; more = false;
+          if (a === '+') { const p = skip(k + 1); if (p >= len || !RQ.test(text[p])) break pass; j = p; n++; more = true; }
+          break;
+        }
+        if (marked(j - 1)) break pass;
+        t += '\\"'; n++; from = ++j;
+      }
+    }
+    if (n) { out += text.slice(last, i) + '"' + t + '"'; last = j; }
+    i = j - 1;
+  }
+  return last ? out + text.slice(last) : null;
+}
 export function repairSideBySide(jsonrepair, text) {
   try { return [jsonrepair(text), 1]; } catch (err) {
     if (!/^Unexpected character "([{[])" at position (\d+)/.test(String(err && err.message || err))) throw err;
@@ -434,7 +489,9 @@ if (typeof WorkerGlobalScope !== 'undefined') self.postMessage({ ready: true });
 if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
   const { id, text, lines, around } = e.data;
   try {
-    const { jsonrepair } = await loadLib(new URL('../vendor/jsonrepair.mjs', import.meta.url), 'Repair (jsonrepair)', undefined, 'jsonrepair');
+    const lib = await loadLib(new URL('../vendor/jsonrepair.mjs', import.meta.url), 'Repair (jsonrepair)', undefined, 'jsonrepair');
+    // (a failure is the text's own, at its own places)
+    const jsonrepair = (t) => { const w = wholeTexts(t); if (w !== null) try { return lib.jsonrepair(w); } catch { /* the text as it was */ } return lib.jsonrepair(t); };
     const one = (t) => {
       const x = { cut: false, did: [] }; let r = null; repairDoc(jsonrepair, t, x, (m) => { r = m; });
       // (every reader's result, beside the text it was given: where a text may hold several values, said -- repair-check.js)

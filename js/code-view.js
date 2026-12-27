@@ -258,20 +258,22 @@ export function createCode(container, opts = {}) {
   let anchorOff = null, extendFrom = null, extAt = null;
   // (dragging: a press held. The wheel turned meanwhile takes its row out of view, and the browser moves the start to a
   // row drawn: 518 characters copied of 6,188 -- the place pressed kept, whatever the start then is)
-  let dragging = null;
+  let dragging = null, before = null; // (before: the selection a press found, and where it was from)
   // (let go of past the pane -- over the status bar, the tree, the header, as a drag that scrolls ends: the selection's end is
   // in no line, and the browser's own copy took the rows drawn, not from the line pressed, with the status bar's or the menus'
   // words, unsaid. Taken to the last line in view, or from the first; outAt: where that was, while the selection is still that)
   let outAt = null;
+  // (past the window's left edge the end is the pane's own start, in no line either)
+  const paneTop = (n, o) => o === 0 && (n === container || n === spacer || n === layer), inLines = (n, o) => container.contains(n) && !paneTop(n, o);
   const paneEnd = (node, off) => {
     const r = document.createRange(); r.selectNode(container); const y = viewTop();
-    if (r.comparePoint(node, off) < 0) return lineStarts[Math.min(lineCount - 1, Math.floor(y / ROW_H))];
+    if (paneTop(node, off) || r.comparePoint(node, off) < 0) return lineStarts[Math.min(lineCount - 1, Math.floor(y / ROW_H))];
     const i = Math.max(0, Math.min(lineCount, Math.floor((y + container.clientHeight) / ROW_H)) - 1);
     return lineStarts[i] + lineAt(i).length;
   };
   const focusAt = (sel) => {
     const n = sel.focusNode, o = sel.focusOffset;
-    if (!n || container.contains(n) || extendFrom == null) return offsetAt(n, o);
+    if (!n || inLines(n, o) || extendFrom == null) return offsetAt(n, o);
     return dragging ? paneEnd(n, o) : outAt && outAt.node === n && outAt.at === o ? outAt.off : null;
   };
   document.addEventListener('selectionchange', () => {
@@ -300,12 +302,13 @@ export function createCode(container, opts = {}) {
   const plainPress = (e) => e.button === 0 && !(e.ctrlKey && e.pointerType === 'mouse');
   container.addEventListener('pointerdown', (e) => {
     if (!plainPress(e)) return;
+    { const s = document.getSelection(); before = !e.shiftKey && extendFrom != null && s && s.rangeCount && !s.isCollapsed ? { at: [s.anchorNode, s.anchorOffset, s.focusNode, s.focusOffset], extendFrom, extAt } : null; }
     extendFrom = e.shiftKey && anchorOff != null ? anchorOff : null; extAt = null;
     dragging = !e.shiftKey && e.pointerType !== 'touch' && e.target !== container ? {} : null;
   }, { capture: true, signal: ac.signal });
   container.addEventListener('mousedown', (e) => { if (dragging) dragging.clicks = e.detail; }, { capture: true, signal: ac.signal });
   // (its last selectionchange comes after it)
-  for (const type of ['pointerup', 'pointercancel', 'dragend']) window.addEventListener(type, () => { const d = dragging; if (d) setTimeout(() => { if (dragging !== d) return; const s = document.getSelection(), n = s && s.focusNode; outAt = n && extendFrom != null && !container.contains(n) ? { node: n, at: s.focusOffset, off: paneEnd(n, s.focusOffset) } : null; dragging = null; }, 60); }, { capture: true, signal: ac.signal });
+  for (const type of ['pointerup', 'pointercancel', 'dragend']) window.addEventListener(type, () => { const d = dragging; if (d) setTimeout(() => { if (dragging !== d) return; const s = document.getSelection(), n = s && s.focusNode; outAt = n && extendFrom != null && !inLines(n, s.focusOffset) ? { node: n, at: s.focusOffset, off: paneEnd(n, s.focusOffset) } : null; dragging = null; }, 60); }, { capture: true, signal: ac.signal });
   const offsetAt = (node, off) => {
     const el = node && (node.nodeType === 1 ? node : node.parentElement);
     const row = el && el.closest && el.closest('.code-row');
@@ -346,6 +349,9 @@ export function createCode(container, opts = {}) {
   container.addEventListener('dragstart', (e) => {
     const sel = document.getSelection(), r0 = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
     if (!r0 || sel.isCollapsed || !e.dataTransfer) return;
+    // (the marked text itself is dragged, what is marked stays: so do the places it was marked from and to -- let go outside the
+    // pane before, the rows drawn went with it, and into the next copy, the tree's words among them)
+    if (before && [sel.anchorNode, sel.anchorOffset, sel.focusNode, sel.focusOffset].every((x, i) => x === before.at[i])) { ({ extendFrom, extAt } = before); dragging = null; }
     let text = null;
     if (r0.startContainer === layer && r0.endContainer === layer) { if (!wasAll) return; selectAll = true; text = src; }
     else { const a = extendFrom ?? offsetAt(sel.anchorNode, sel.anchorOffset), b = focusAt(sel); if (a != null && b != null) text = src.slice(Math.min(a, b), Math.max(a, b)); }

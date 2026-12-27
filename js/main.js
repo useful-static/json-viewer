@@ -2333,8 +2333,9 @@ addEventListener('pageshow', (e) => { if (e.persisted) openMark(docOpen()); }); 
   };
   if (was && ((how && how.type === 'reload') || document.wasDiscarded)) ended();
   else if (was && how && how.type === 'navigate') try {
-    const q = `${was} ${OPEN_ID}`, heard = (e) => { if (e.key === HERE_KEY && e.newValue === q) { removeEventListener('storage', heard); clearTimeout(t); } };
-    const t = setTimeout(() => { removeEventListener('storage', heard); ended(); }, 1500);
+    // (an answer late, its tab busy or asleep: the note is taken away again -- it stayed, nothing of that tab gone)
+    const q = `${was} ${OPEN_ID}`, heard = (e) => { if (e.key === HERE_KEY && e.newValue === q) { removeEventListener('storage', heard); clearTimeout(t); const p = document.getElementById('endednote'); if (p) p.remove(); } };
+    const t = setTimeout(ended, 1500);
     addEventListener('storage', heard);
     localStorage.setItem(ASK_KEY, q); localStorage.removeItem(ASK_KEY);
   } catch { /* (storage refused: the time is up, and it is said) */ }
