@@ -150,7 +150,7 @@ export function createTable(container, opts = {}) {
     const sel = getSelection(); if (sel && !sel.isCollapsed && (container.contains(sel.anchorNode) || (sel.containsNode && sel.containsNode(container, true)))) return;
     const t = cur.r >= 0 ? cellText(cur.r, cur.c) : '';
     // (a missing member's cell: said -- nothing was, the clipboard keeping what it had)
-    if (!t && cur.r >= 0 && cache.has(cur.r) && opts.onCopyEmpty) { opts.onCopyEmpty(); return; }
+    if (!t && cur.r >= 0 && cache.has(cur.r) && opts.onCopyEmpty) { e.preventDefault(); e.stopImmediatePropagation(); opts.onCopyEmpty(); return; } // (stopped here: the editor's own copy, its selection left in it, put the whole array on the clipboard under "nothing copied")
     if (!t || !e.clipboardData) return;
     // (the value itself, read for it -- what the cell shows is cut at 120, its
     // line breaks and tabs marks, a string "null" quoted: those were copied)
@@ -285,6 +285,7 @@ export function createTable(container, opts = {}) {
       const empty = from === 0 && res.total === 0 && columns.length > 0;
       note.textContent = empty ? 'An empty array — no rows.' : NOT_ARRAY;
       note.hidden = columns.length > 0 && !empty; describe(); // (heard with the region's name: "Document table" alone was)
+      if (!note.hidden && !empty && opts.onNotArray) opts.onNotArray(note);
       if (empty) { columns = []; shownCols = 0; }
       container.setAttribute('role', note.hidden ? 'grid' : 'region'); // (the note is a paragraph: no child of a table)
       head.setAttribute('role', note.hidden ? 'row' : 'none'); body.setAttribute('role', note.hidden ? 'rowgroup' : 'none'); // (nor rows in a region)

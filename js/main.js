@@ -132,7 +132,15 @@ function cellNode({ parts, row, col, index, text, rowsMode }, copy = false) {
   // (a repeated key: its last member, the one the cell shows)
   return { item, at, want: at.length > item.length ? ask('lastParts', { parts: [...at.slice(0, -1).map((p) => (p.index !== undefined || p.nth !== undefined ? p : { key: p.key, nth: 0 })), at[at.length - 1]] }).then((r) => (r && r.parts) || at, () => at) : Promise.resolve(at) };
 }
-const table = createTable($('tablepane'), { query, onClose: () => { if (state.tableView) { toggleTable(); $('tree').focus(); } }, onCopyEmpty: () => tell('the cell is empty (no such member) — nothing copied'), onCopy: (cell) => {
+const table = createTable($('tablepane'), { query, onNotArray: async (note) => {
+  // (the arrays there are, to press: a document whose top is an object -- most are -- showed no table and named none)
+  const gen = loadGen, was = note.textContent; let r; try { r = await ask('graph', { parts: [], maxNodes: 200, sel: [] }); } catch { return; }
+  if (gen !== loadGen || note.hidden || note.textContent !== was) return;
+  const arrs = r.nodes.filter((n) => n.type === 'array' && n.size > 0).sort((a, b) => b.size - a.size).slice(0, 6);
+  if (!arrs.length) return;
+  note.textContent = 'Not an array. Arrays in this document: ';
+  for (const n of arrs) { const b = document.createElement('button'); b.type = 'button'; b.className = 'preview-load'; b.textContent = `${cutLabel(jsonPath(n.parts), 80)} [${n.size.toLocaleString('en-US')}]`; b.addEventListener('click', () => { Promise.resolve(tree.select(n.parts)).then(() => $('tablepane').focus()); }); note.append(b, ' '); }
+}, onClose: () => { if (state.tableView) { toggleTable(); $('tree').focus(); } }, onCopyEmpty: () => tell('the cell is empty (no such member) — nothing copied'), onCopy: (cell) => {
   // (a string as its text, any other value as its JSON -- as a spreadsheet takes a
   // cell. The text shown is already on the clipboard (table-view.js): written over
   // when the value is read, kept when it is not or the clipboard refuses)
@@ -1303,7 +1311,12 @@ const nodeWhole = () => { const d = state.selectedDesc; if (!d || !code.selectio
 // (typing past a value's end, a comma, a line break: the node around it is no better a name than the one there)
 const isAbove = (h) => { const np = h && h.hit ? h.hit.parts : [], sp = state.selectedParts || []; return np.length <= sp.length && partsKey(np) === partsKey(sp.slice(0, np.length)); };
 // (a log's lines, a YAML file's documents are one array here: "Cannot index array" and "0 matches" said no more)
-function itemsHint(box, q) { if (state.rootDesc && state.rootDesc.type === 'array' && !state.hasError) box.append(fineLi(`${state.jsonlAs != null ? 'the lines are one array here' : 'the document is an array'} — for each of its items: ${cutText(q, 200)}`)); }
+// (where its first item is an object: of [1, 2] the query said would have failed too)
+function itemsHint(box, q) {
+  if (!state.rootDesc || state.rootDesc.type !== 'array' || state.hasError) return;
+  const li = fineLi(`${state.jsonlAs != null ? 'the lines are one array here' : 'the document is an array'} — for each of its items: ${cutText(q, 200)}`); li.hidden = true; box.append(li);
+  ask('graph', { parts: [], maxNodes: 2, sel: [] }).then((r) => { li.hidden = !(r.nodes[1] && r.nodes[1].type === 'object'); }, () => {});
+}
 let caretTimer = 0, caretAsk = 0, caretStep = null;
 function onCaret(step = false) {
   clearTimeout(caretTimer);
@@ -2250,7 +2263,7 @@ function asLines(t) {
   }
   return jsonlBack(state.crlf && !t.includes('\r') ? t.replace(/\n/g, '\r\n') : t, state.jsonlFrom.endNl);
 }
-function doDownload() { if (!haveDoc()) return; keptIn.add(currentText()); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs))) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + jsonlBack(state.jsonlAs, state.jsonlFrom.endNl, state.jsonlFrom.marks), 'application/x-ndjson', `${docBase()}.${ext}`); return; } { const l = state.jsonlAs != null && state.kind !== 'yaml' ? editedLines(currentText()) : null; if (l != null) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + l, 'application/x-ndjson', `${docBase()}.${ext}`); return; } } if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + (/\.yml(?:\.gz)?$/i.test(docName() || '') ? '.yml' : '.yaml')); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else if (state.jsonlAs == null && JSON_NAMES.test(docBase())) saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase()); else { const ext = (/\.(jsonc|json5|jsonl|ndjson)(\.gz)?$/i.exec(docName() || '') || [])[1]; /* (a .jsonl not read as lines -- too many broken -- its own text: as .json it was misnamed; one read as lines is an array here, .json) */ if (ext && /^(jsonl|ndjson)$/i.test(ext) && state.jsonlAs != null) { saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.json'); return; } { const keep = ext && state.hasError, name = docBase() + '.' + (keep ? ext.toLowerCase() : 'json'), seq = state.jsonlFrom && state.jsonlFrom.kind === 'JSON text sequence' && /^\s*\[/.test(currentText()); /* (still the array: edited into an object, said of it all the same) */ /* (a JSON text sequence read as an array: written as the array, said -- "saved as s1.json-seq.json" alone, its records' marks gone unsaid) */ saveAs(asLoaded(currentText(), { bom: true }), keep && /^json[c5]$/i.test(ext) ? 'text/plain' : 'application/json', name, seq ? `saved as ${name} — the JSON text sequence as the JSON array it was read as (its record marks left out)` : undefined, seq ? 8000 : undefined, true); } /* (a .jsonc kept with its comments is no JSON: not typed as it) */ } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
+function doDownload() { if (!haveDoc()) return; keptIn.add(currentText()); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs))) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + jsonlBack(state.jsonlAs, state.jsonlFrom.endNl, state.jsonlFrom.marks), 'application/x-ndjson', `${docBase()}.${ext}`); return; } { const l = state.jsonlAs != null && state.kind !== 'yaml' ? editedLines(currentText()) : null; if (l != null) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + l, 'application/x-ndjson', `${docBase()}.${ext}`); return; } } if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + (/\.yml(?:\.gz)?$/i.test(docName() || '') ? '.yml' : '.yaml')); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else if (state.jsonlAs == null && JSON_NAMES.test((docName() || '').replace(/\.gz$/i, ''))) saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase()); else { const ext = (/\.(jsonc|json5|jsonl|ndjson)(\.gz)?$/i.exec(docName() || '') || [])[1]; /* (a .jsonl not read as lines -- too many broken -- its own text: as .json it was misnamed; one read as lines is an array here, .json) */ if (ext && /^(jsonl|ndjson)$/i.test(ext) && state.jsonlAs != null) { saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.json'); return; } { const keep = ext && state.hasError, name = docBase() + '.' + (keep ? ext.toLowerCase() : 'json'), seq = state.jsonlFrom && state.jsonlFrom.kind === 'JSON text sequence' && /^\s*\[/.test(currentText()); /* (still the array: edited into an object, said of it all the same) */ /* (a JSON text sequence read as an array: written as the array, said -- "saved as s1.json-seq.json" alone, its records' marks gone unsaid) */ saveAs(asLoaded(currentText(), { bom: true }), keep && /^json[c5]$/i.test(ext) ? 'text/plain' : 'application/json', name, seq ? `saved as ${name} — the JSON text sequence as the JSON array it was read as (its record marks left out)` : undefined, seq ? 8000 : undefined, true); } /* (a .jsonc kept with its comments is no JSON: not typed as it) */ } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
 // the document in the other language: a JSON one as YAML (worker: yaml.js
 // jsonToYaml; numbers as written, an exponent as YAML 1.1 reads it too), a YAML one as the JSON it converts to
 // (comments or white space only: an export did nothing, unsaid)
@@ -2478,6 +2491,7 @@ async function updateInsight(parts) {
   // (an object or array with its size, as its tree row: "object" alone said nothing of {2} or [1,000,000])
   const plain = () => { const d = ins.desc, t = !d ? 'no value' : d.type === 'object' && d.size != null ? `object · ${d.size.toLocaleString('en-US')} key${d.size === 1 ? '' : 's'}` : d.type === 'array' && d.size != null ? `array · ${d.size.toLocaleString('en-US')} item${d.size === 1 ? '' : 's'}` : d.type; if (ins.value == null || !ins.desc) return fineText(t); const p = fineText(`${t}: `); const b = document.createElement('bdi'); b.className = 'asis'; const v = ins.desc.type === 'string' ? JSON.stringify(String(ins.value)) : String(ins.value); b.textContent = (ins.desc.type === 'string' ? jsonShown : showHidden)(v.length > 300 ? cutText(v, 299) + '…' : v); p.append(b); return p; }; // (a string as JSON, its hidden characters as \u escapes: \u0000 and <U+200B> were mixed in one)
   pv.append((ins.preview && ins.preview.kind !== 'none' && renderPreview(ins.preview, ins.value)) || plain());
+  { const x = ins.desc && ins.desc.type === 'string' && (!ins.preview || ins.preview.kind === 'none') && stringText(String(ins.value), parts); if (x) pv.append(x); }
   body.append(pv);
   if (cen.census && cen.census.arrayPath !== null && cen.census.total > 1) {
     const cs = document.createElement('div'); cs.className = 'insight-sec';
@@ -2499,6 +2513,27 @@ async function updateInsight(parts) {
   const sh = document.createElement('h3'); sh.textContent = 'Schema (this node)'; ss.append(sh);
   const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.tabIndex = 0; pre.setAttribute('aria-label', 'Schema of this node'); pre.setAttribute('role', 'group'); pre.textContent = sch.text; /* (group: a name on a plain pre's role is not allowed) */ ss.append(pre); // (focusable as it scrolls: it had no name)
   body.append(ss);
+}
+// A string of several lines, a long one, or one holding JSON: its text as it reads -- line breaks and tabs
+// as such -- copied whole, and the JSON in it opened as a document (Back returns to this one)
+function stringText(v, parts) {
+  const json = /^\s*[[{]/.test(v) && /(?:[\]}]\s*|…)$/.test(v);
+  if (!json && !/[\r\n]/.test(v) && v.length <= 300) return null;
+  const box = document.createElement('div');
+  const pre = document.createElement('pre'); pre.className = 'insight-schema'; pre.style.whiteSpace = 'pre-wrap'; pre.dir = 'auto'; pre.tabIndex = 0; pre.setAttribute('role', 'group'); pre.setAttribute('aria-label', 'Text of this string');
+  pre.textContent = v.replace(/\r\n?/g, '\n').split(/([\n\t])/).map((s) => (s === '\n' || s === '\t' ? s : showHidden(s))).join('');
+  const bar = document.createElement('p');
+  // (read when asked, whole: the panel's copy of a long one is cut at 4,096 characters)
+  const whole = async () => { const gen = loadGen; await flushEdits(); const r = await ask('nodeJson', { parts }); if (gen !== loadGen) return null; const s = JSON.parse(r.text); return typeof s === 'string' ? s : null; };
+  const btn = (label, f) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'preview-load'; b.textContent = label; b.addEventListener('click', () => { whole().then((s) => { if (s != null) f(s); }).catch((err) => tell('could not read the string: ' + err.message)); }); bar.append(b, ' '); };
+  btn('Copy text', (s) => copyText(s, 'text'));
+  if (json) btn('Open its JSON', (s) => {
+    try { JSON.parse(s); } catch { tell('not JSON as a whole — Copy text, then paste it on the page to see its problems'); return; }
+    const k = parts.length ? parts[parts.length - 1] : null;
+    loadText(s, { name: `${docBase()}.${k ? String(k.key ?? k.index).replace(/[^\p{L}\p{N}_-]+/gu, '_').slice(0, 60) : 'value'}.json`, nameUrl: null });
+  });
+  box.append(pre); if (v.length >= 4096 && v.endsWith('…')) box.append(fineText('the first 4,095 characters shown — Copy text takes all')); box.append(bar);
+  return box;
 }
 // a list item that acts on a click -- and on Enter or Space, focused by Tab
 function actionable(li, fn, role = 'button') {
@@ -2856,7 +2891,7 @@ function linesForRepair(t) {
     let line = ls[i], lead = '';
     // (the last line cut off, a log still being written: the text ends where it does, without the "]" the page put after
     // it -- a line cut in a key took it in, "Colon expected at line 401", and nothing was repaired)
-    if (prevOpen && line.trim() === ']' && !ls.slice(i + 1).some((l) => l.trim())) return ls.slice(0, i).join('\n');
+    if (prevOpen && line.trim() === ']' && !ls.slice(i + 1).some((l) => l.trim())) { while (i > 0 && !ls[i - 1].trim()) i--; return ls.slice(0, i).join('\n').replace(/\r$/, ''); } // (nor the empty lines and the CR after it: they went into the string cut)
     // (the separator back at the end of the line before, before its CR -- not
     // after a backslash there, which made it a character of the string: "x,"
     // saved as "repaired"; and not a second one after its own comma: ",,"
@@ -2896,6 +2931,8 @@ async function doRepair() {
     return;
   }
   if (gen !== loadGen) return; // (New, or another document, since: not this one's)
+  // (the page's ] on a line of its own again: Download lost the file's last line end)
+  if (!sentOrig && state.jsonlFrom.endNl && /^\s*\[/.test(rep.text) && /[^\n]\]$/.test(rep.text)) rep.text = rep.text.slice(0, -1) + (rep.text.includes('\r\n') ? '\r\n]' : '\n]');
   // (the worker holds the repaired text only now, taken: a repair given up
   // finished later and swapped it for the one shown)
   // (an empty element: pointed at, not repaired -- jsonrepair made [1,2,3,,4] [[1,2,3],4])

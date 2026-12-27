@@ -275,7 +275,7 @@ const NAMES_SECRET = new RegExp(`(?:(?:^|[_.-])(?:${NAME_WORDS})|(?:^|[_.-]|(?<=
 // (a placeholder, whole or in parts -- ${DB_PASSWORD}, {{ .pw }}, <password>, %(pw)s, $DB_PASS_2 -- is no secret; a default
 // written in it is one: ${DB_PASSWORD:-Xk29dk3kd93k} is read as its default; nor is the bare word, a fixture's "password123")
 // (each character read one way only: a "_" the name's or the separator's hung on "$A_$A_…!")
-const PLACEHOLDER = /^(?:(?:\$\{[^{}]*\}|\$?\{\{[^{}]*\}\}|<[^<>]*>|%\([^()]*\)s)[-_.:\/@]*|\$[A-Z_][A-Z0-9_]*[-.:\/@]*)+$/;
+const PLACEHOLDER = /^(?:(?:\$\{[^{}]*\}|\$?\{\{[^{}]*\}\}|<[^<>]*>|%\([^()]*\)s|\$\([A-Za-z0-9_.-]+\))[-_.:\/@]*|\$[A-Z_][A-Z0-9_]*[-.:\/@]*)+$/;
 const WITH_DEFAULT = /^\$\{(?:\w+:-|[A-Z_][A-Z0-9_]*(?:-|:(?![?+=-])))(.*)\}$/;
 // (${NAME:?a message} too, its value here cut at the message's first space)
 const REQUIRED = /^\$\{[A-Za-z_]\w*:?\?/;
@@ -329,6 +329,7 @@ export function secretHints(t, max = 4) {
     // (decoded: "Contrase\u00f1a" had a letter and digits in its escape)
     if (m[2] && v.includes('\\')) { try { v = JSON.parse('"' + v + '"'); } catch { /* as written */ } }
     for (let d, n = 0; n < 3 && (d = WITH_DEFAULT.exec(v)); n++) v = d[1];
+    if (each === pair && (key.includes('.') || /^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?$/.test(v))) continue; // (a message's id, "password.help"; a host's name)
     if (PLACEHOLDER.test(v) || BARE_WORD.test(v) || REQUIRED.test(v) || isName(v)) continue;
     if (secretKey(key) && v.length >= (STRONG_KEY.test(key) ? 8 : 16) && /[A-Za-z]/.test(v) && /\d/.test(v) && !/:\\?\/\\?\//.test(v)) add(JSON.stringify(key.length > 40 ? key.slice(0, 40) + '…' : key));
   }

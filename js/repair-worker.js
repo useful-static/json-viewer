@@ -162,7 +162,9 @@ function tupleEnd(text, i, left) {
   }
   return -1;
 }
-export function jsonishFixes(text, hashes = false) {
+// (tuples: asked for, when nothing else repairs the text -- in 'O'Neil, (jr, sr)' a stray quote ends the string for this
+// scan, and the value's own (jr, sr) became [jr, sr], unsaid)
+export function jsonishFixes(text, hashes = false, withTuples = false) {
   let out = '', i = 0, last = 0, esc = 0, hash = 0, other = 0; const len = text.length;
   const put = (from, to, s) => { out += text.slice(last, from) + s; last = to; };
   let start = true; // (at a value's start: after [ { , : ( or a line start)
@@ -171,7 +173,7 @@ export function jsonishFixes(text, hashes = false) {
   const open = []; // (the brackets open outside strings: an object's or an array's)
   while (i < len) {
     const c = text[i];
-    if (c === '(' && start && open.length && tuples < 100000) { const e = tupleEnd(text, i, left); if (e > 0) { put(i, i + 1, '['); tupleEnds.add(e); tuples++; i++; continue; } }
+    if (withTuples && c === '(' && start && (open.length || tuples || (i < 1000 && !text.slice(0, i).trim()))) { const e = tupleEnd(text, i, left); if (e > 0) { put(i, i + 1, '['); tupleEnds.add(e); tuples++; i++; continue; } }
     if (c === ')' && tupleEnds.has(i)) { put(i, i + 1, ']'); start = false; i++; continue; }
     if (c === '[' || c === '{') open.push(c); else if ((c === ']' || c === '}') && open.length) open.pop();
     if (c === '"') {
@@ -284,7 +286,8 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     // (tried only when the text as it is will not repair: a BOM in a single-quoted string is a value's -- taken out first, it changed -- and the failure said is the text's own, at its own columns)
     let bom = 0, hex = 0;
     // (the fixes first, # comments with them where what is left starts as a JSON value -- "# Title\nSome text" is markdown's, kept; then the text as it was)
-    const run = (t0) => {
+    const run = (t0) => { try { return runPlain(t0); } catch (err) { if (!emptySeen) { const g = jsonishFixes(t0, true, true); if (g.tuples) { try { return [...run1(g.text), g]; } catch { /* the first failure said */ } } } throw err; } };
+    const runPlain = (t0) => {
       let f = jsonishFixes(t0, true); if (f.hash && !/^(?:\s|\/\/[^\n]*|\/\*[^]*?\*\/)*(?:[[{"\d-]|true\b|false\b|null\b)/.test(f.text.replace(/^\ufeff/, ''))) f = jsonishFixes(t0);
       if (f.changed) { try { return [...run1(f.text), f]; } catch { /* the text as it was */ } }
       const bold = () => { const g = jsonishFixes(t0, 2); if (g.hash > f.hash) { try { return [...run1(g.text), g]; } catch { /* the text as it was */ } } return null; };
