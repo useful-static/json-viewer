@@ -849,7 +849,7 @@ function applyParsed(res, text, opts = {}) {
   // changed, as the editor's sameText says)
   const unchanged = opts.sameText || (text != null && text === state.text);
   if (text != null || (code.isEditor && !code.isFilling())) state.text = text;
-  state.len = text != null ? text.length : opts.len; state.rootDesc = res.root; state.errors = res.errors; state.stats = res.stats;
+  state.len = text != null ? text.length : opts.len; state.rootDesc = res.root; state.errors = commaLeft(res.errors); state.stats = res.stats;
   // (the worker sends the first problems: how many, and whether any is an error)
   state.errorsTotal = res.errorsTotal ?? res.errors.length; state.hasError = res.hasError ?? res.errors.some((e) => e.severity === 'error');
   table.setGuess(state.hasError ? (yamlValuesOnly() ? 'values' : true) : false); // (a YAML .inf, a repeated key: no syntax error -- the banner said one)
@@ -1231,6 +1231,16 @@ function unwrapPasted(text) {
   if (text.length > 64 << 20) return null;
   const head = text.slice(0, 64), tail = text.slice(-64);
   let m;
+  // (words around one code fence, as a chat's answer is copied -- "Here is the config:" made it YAML of 6 problems with
+  // valid JSON inside, and Repair refused it. No JSON, YAML or CSV has a line that starts with ```; two blocks: left as they are.
+  // The closing fence may be missing, the end not copied)
+  if (text.length < 4 << 20 && !/^\s*[[{]/.test(head)) {
+    const f = [...text.matchAll(/^```.*$/gm)], o = f.length && f.length < 3 ? /^```([\w+-]*)\s*$/.exec(f[0][0]) : null;
+    if (o && (!f[1] || /^```\s*$/.test(f[1][0]))) {
+      const from = f[0].index + f[0][0].length, inner = text.slice(from, f[1] ? f[1].index : text.length).replace(/^\r?\n/, ''), words = text.slice(0, f[0].index) + (f[1] ? text.slice(f[1].index + f[1][0].length) : '');
+      if (words.trim() && inner.trim() && (/^(?:json[5cl]?|ndjson|ya?ml)$/i.test(o[1]) || /^\s*[[{]/.test(inner))) return { text: inner, what: 'the words and the ``` code fence around it' };
+    }
+  }
   // (one fence: a fence line inside is two blocks, text between them)
   if (/^\s*```/.test(head) && /```\s*$/.test(tail) && (m = /^\s*```[\w+-]*[ \t]*\r?\n([^]*?)\r?\n[ \t]*```\s*$/.exec(text)) && !/^[ \t]*```/m.test(m[1])) return { text: m[1], what: 'the ``` code fence around it' };
   if ((m = /^\s*\)\]\}'?,?[ \t]*\r?\n?/.exec(head)) && /^\s*[[{]/.test(text.slice(m[0].length, m[0].length + 64))) return { text: text.slice(m[0].length), what: `the ${m[0].trim()} prefix before it` };
@@ -2264,11 +2274,31 @@ function isOpenLine(l) {
 // the file's line ends as it had them: the editor's are LF)
 // (its first or last line deleted, the wrapper's "[", "]" or a comma went with it or stayed over: put right, tried after the
 // text as it is -- Download saved the broken array, ".json")
+// (its problem, said as what it is: the line it is on is a good one, listed as the broken one was, and was deleted next)
+function commaLeft(errors) {
+  if (state.jsonlAs == null || !errors.some((e) => e.col === 1 && /^unexpected character ",": a value/.test(e.message))) return errors;
+  const t = currentText();
+  return errors.map((e) => (e.col === 1 && /^unexpected character ",": a value/.test(e.message) && t[e.offset] === ',' && /,\s*$/.test(t.slice(Math.max(0, e.offset - 200), e.offset)) ? { ...e, message: 'only the comma here is over, left by the line deleted above — delete the comma, not the line' } : e));
+}
+// (a line kept as its text deleted whole: the comma after it, at the start of the next line, stayed over beside the one
+// before it -- "a," over ",b": the next line a problem, and Download saved the array)
+function spareCommas(t) {
+  if (!/\n,/.test(t)) return t;
+  const ls = t.split('\n'); let prev = '';
+  for (let i = 0; i < ls.length; i++) {
+    if (!ls[i].trim()) continue;
+    const bare = prev.replace(/^\s*\[/, '');
+    if (ls[i][0] === ',' && (!prev || bare.trimEnd().endsWith(',') && !isOpenLine(bare.replace(/^,/, '')))) ls[i] = ls[i].slice(1);
+    prev = ls[i];
+  }
+  return ls.join('\n');
+}
 function editedLines(t) {
   // (trimEnd, not /\s*$/: that one starts again at each space of a run -- 80,000 in a string froze a Format 3.4 s)
   const cut = (s, c) => { const u = s.trimEnd(); return u.endsWith(c) ? u.slice(0, -1) : u; };
   const tail = (s) => cut(s.trimEnd().endsWith(']') ? cut(s, ']') : s, ',') + '\n]';
-  for (const f of [(s) => s, tail, (s) => '[' + s.trimStart(), (s) => '[' + tail(s).trimStart(), (s) => cut(s, ',') + '\n]']) { const r = asLines(f(t)); if (r != null) return r; }
+  const one = spareCommas(t);
+  for (const f of [(s) => s, tail, (s) => '[' + s.trimStart(), (s) => '[' + tail(s).trimStart(), (s) => cut(s, ',') + '\n]']) for (const x of one === t ? [t] : [t, one]) { const r = asLines(f(x)); if (r != null) return r; }
   return null;
 }
 function asLines(t) {
@@ -2910,7 +2940,7 @@ function setPre(v) { preRepair = v; syncEditButtons(); }
 // came -- the comma after it at its end: as strings the repairer could not
 // see into them, and made a fifth element of 4)
 function linesForRepair(t) {
-  const ls = t.split('\n');
+  const ls = spareCommas(t).split('\n');
   let prev = -1, prevOpen = false;
   for (let i = 0; i < ls.length; i++) {
     if (!ls[i].trim()) continue;
@@ -3070,7 +3100,7 @@ async function runJsonPath() {
   await flushEdits(); // (the worker queries its copy)
   if (!state.rootDesc || my !== transformSeq) return;
   // (a broken document's tree is a guess: "$.b = null" was invented, a comment read as a key -- refused, as Diff does)
-  if (state.hasError && !yamlValuesOnly()) { box.append(errLi(queryGuess())); return; } /* (the alert says it: announced too, twice) */ // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
+  if (state.hasError && !yamlValuesOnly() && !keptLinesOnly()) { box.append(errLi(queryGuess())); return; } /* (the alert says it: announced too, twice) */ // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
   const gen = loadGen, edit0 = searchEdit; // (another document since -- New, a paste -- its answer dropped)
   let r; try { r = await work('querying…', 'jsonpath', { expr: typed }); } catch (err) { if (my === transformSeq && gen === loadGen) { const li = errLi(err.message); box.append(li); markInvalid($('jpathinput'), li); const h = queryHiddenLi(typed); if (h) box.append(h); } return; } /* (an error at an unseen character: named too) */
   if (my !== transformSeq || gen !== loadGen) return;
@@ -3079,7 +3109,7 @@ async function runJsonPath() {
   box.append(fineLi(r.more ? `more than ${r.total.toLocaleString('en-US')} matches (the first ${Math.min(200, r.total)} shown)` : `${r.total.toLocaleString('en-US')} match${r.total === 1 ? '' : 'es'}${r.total > 200 ? ' (the first 200 shown)' : ''}`));
   announce(box.lastChild.textContent);
   { const h = queryHiddenLi(typed); if (h) box.append(h); } // (the query that ran: the box may hold another by now)
-  if (state.hasError) box.append(fineLi(YAML_GUESS));
+  if (state.hasError && state.kind === 'yaml') box.append(fineLi(YAML_GUESS));
   // (as jq's result says it: {"a":1,"a":2} $.a gave the 2 alone, unsaid)
   if ((state.errors || []).some((e) => /^duplicate key/.test(e.message))) box.append(fineLi('the document repeats keys — a name selects the last member of its key'));
   if (!r.total && /^\s*\$(?:\.[A-Za-z_]|\[\s*['"])/.test(typed)) itemsHint(box, typed.trim().replace('$', '$[*]'));
@@ -3118,6 +3148,16 @@ const YAML_GUESS = '(the problems listed are read as the converter reads them: a
 const QUERY_GUESS_JSON = 'fix the problems listed before querying (Repair takes out comments and trailing commas) — the tree is a guess at what was meant';
 const QUERY_GUESS_YAML = 'fix the problems listed before querying — the tree is a guess at what was meant';
 const queryGuess = () => (state.kind === 'yaml' ? QUERY_GUESS_YAML : QUERY_GUESS_JSON);
+// (a JSON Lines document whose only problems are its lines kept as their text: no guess, each is that string -- one line
+// cut off in 50,000 refused every query, and Repair could not always mend it)
+function keptLinesOnly() {
+  return state.jsonlAs != null && state.kind !== 'yaml' && (state.errorsTotal ?? 0) <= state.errors.length && state.errors.every((e) => e.severity !== 'error' || /^unterminated string: a raw newline/.test(String(e.message)));
+}
+// the same text with those strings closed, for jq
+const closedLines = (t) => t.split('\n').map((l, i) => {
+  const cr = l.endsWith('\r') ? '\r' : '', head = i === 0 ? (/^\s*\[/.exec(l) || [''])[0] : /^,?/.exec(l)[0], b = l.slice(head.length, l.length - cr.length);
+  return isOpenLine(b) && decodes(b) ? `${head}${b}"${cr}` : l;
+}).join('\n');
 const JQ_MS = 120000; // (a run's longest)
 const JQ_SHOWN = 1 << 18; const JQ_LINES = 5000;
 let ranOn = null; // (the text jq ran on)
@@ -3134,7 +3174,8 @@ async function runJq(retried = null) {
   // (a document still opening: run once it is open, as JSONPath waits -- "run it again" was cleared by the load 250 ms later, unheard)
   if (loading) { const g = loadGen; box.append(fineLi('jq: runs once the document is open…')); announce('jq: runs once the document is open'); while (loading && g === loadGen) await new Promise((r) => setTimeout(r, 100)); if (!$('transformpanel') || $('transformpanel').hidden) return; if (g !== loadGen) { tell('jq: not run — the document changed while it waited (opened, failed or cleared); run it again'); return; } /* (a toast: a line in the list was cleared by the next load 200 ms later) */ return runJq(retried); } // (dropped unsaid: "runs once open" was the last word heard) // (it read the document being replaced)
   // (a YAML .inf or .nan went to jq as null, unsaid; a broken JSON one gave jq's parse error)
-  if (state.hasError && !yamlValuesOnly()) { box.append(errLi(queryGuess())); return; } /* (the alert says it: announced too, twice) */ // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
+  const keptLines = state.hasError && keptLinesOnly() ? state.errors.filter((e) => e.severity === 'error').length : 0;
+  if (state.hasError && !yamlValuesOnly() && !keptLines) { box.append(errLi(queryGuess())); return; } /* (the alert says it: announced too, twice) */ // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
   if (!jqWorker) { checkVersion(true).catch(() => {}); } // (a first use: its files the live version's)
   let w = jqWorker, unwait = () => {}; const id = ++jqSeq, btn = $('jqgo');
   const done = busyAfter($('status'), 'running jq…', 150, $('loadbar'));
@@ -3165,7 +3206,7 @@ async function runJq(retried = null) {
   // (jq reads JSON: a YAML document's is the worker's)
   // (after the last keystrokes reach it)
   ranOn = currentText();
-  const docText = state.kind === 'yaml' ? flushEdits().then(() => ask('json')).then((r) => r.text) : Promise.resolve(currentText());
+  const docText = state.kind === 'yaml' ? flushEdits().then(() => ask('json')).then((r) => r.text) : Promise.resolve(keptLines ? closedLines(currentText()) : currentText());
   const raw = $('jqraw').checked; // (jq -r: a string out as its text -- @csv, @tsv, a name -- not JSON-quoted)
   Promise.all([docText, up]).then(([t]) => { if (jqStop === stop) { w.runs = (w.runs || 0) + 1; w.postMessage({ id, text: t, filter, raw }); } }, (err) => finish({ error: err.message }));
   const r = await result;
@@ -3189,6 +3230,7 @@ async function runJq(retried = null) {
   }
   else if (r.crashed) end();
   if (!r.stopped && (state.len > 8 << 20 || aborted || (r.out && r.out.length > 8 << 20))) end();
+  if (keptLines) box.append(fineLi(`${keptLines.toLocaleString('en-US')} line${keptLines === 1 ? ' is' : 's are'} not whole JSON: a string here, its text — map(objects) leaves ${keptLines === 1 ? 'it' : 'them'} out`));
   else if (w && state.len > 1 << 20) w.big = true;
   if (r.stopped) { if (!jqStop && lg0 === loadGen) { box.append(fineLi('jq: stopped')); announce('jq: stopped'); } return; }
   // (a JSONPath run since took the list: the later ask's -- the jq result,
@@ -3196,6 +3238,8 @@ async function runJq(retried = null) {
   if (box.getAttribute('role') !== 'group') return;
   if (r.error != null) {
     // (the outputs before a runtime error, as jq prints them -- no Replace:
+    // (the path as the status bar copies it, a JSONPath: "unexpected FIELD, expecting '$'" said nothing of why)
+    if (/^syntax error/.test(r.error) && /^\s*\$(?:\.[A-Za-z_]|\[)/.test(typed)) box.append(fineLi(`a path that starts with $ is a JSONPath (the box above); in jq: ${cutText(typed.trim().replace(/^\$(?=\.)/, '').replace(/^\$/, '.').replace(/\[\*\]/g, '[]'), 200)}`));
     // the run did not finish)
     if (r.out != null) { const pre = jqPre(), n = jqFill(pre, r.out, raw); box.append(pre.parentNode); if (n < r.out.length) box.append(fineLi(`the first ${n.toLocaleString('en-US')} of ${r.out.length.toLocaleString('en-US')} characters before the error shown`)); } // (escaped and cut as a full result is: 100,000 lines were laid out)
     jqStderr(box, r); // (the run's debug output up to its error too)
@@ -3208,7 +3252,7 @@ async function runJq(retried = null) {
     return;
   }
   const text = r.out ?? '';
-  if (state.hasError) box.append(fineLi(YAML_GUESS)); // (jq read the YAML's JSON: a .inf as null)
+  if (state.hasError && state.kind === 'yaml') box.append(fineLi(YAML_GUESS)); // (jq read the YAML's JSON: a .inf as null)
   // (debug and stderr: in the console only, as a worker's warning)
   jqStderr(box, r);
   if (r.none) { box.append(fineLi('jq: no output')); announce('jq: no output'); return; } // (`empty`, `select(false)`)
@@ -3599,6 +3643,9 @@ async function doShelfSave() {
     // (saved again unchanged, under its name: the row dated now, not a second
     // one -- two identical rows; another text under the name is another row)
     const { id, replaced } = await shelfSaveReplacing(name, text, kind, { bom, same: (a, b) => plainName(a) === plainName(b) });
+    // (a pasted document has no name but this one: Download still wrote document.json, and a reload, which opens the
+    // shelf's entry, shop.json. One with a name of its own keeps it)
+    if (!state.name && doc === keptIn && currentText() === kept && !docName()) { state.name = name; document.title = `json.place — ${docTitle()}`; }
     // (one opened from a link and edited: the link's address goes -- a reload opened the link again, the document
     // without the edits just saved, unsaid and unasked. Unedited, the address stays: it is the document's still)
     if (currentText() === kept) putState(false, { ...history.state, shelf: id }, (location.hash || location.search) && state.orig != null && (origSeq !== cameSeq || (kept !== state.orig && !sameButCR(kept, state.orig))) ? location.pathname : undefined); // (the entry is on the shelf now: a reload reopens it -- it said "kept only until the page was reloaded")
@@ -3635,7 +3682,14 @@ function fmtBytes(n) { return n < 1024 ? n.toLocaleString('en-US') + ' B' : n < 
 document.addEventListener('mousedown', (e) => { const dlg = [...document.querySelectorAll('body > .dialog')].find((d) => !d.hidden); if (dlg && !dlg.contains(e.target) && !(e.target.closest && e.target.closest('.dialog'))) e.preventDefault(); }, true);
 $('open').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', (e) => { picked = true; openFile(e.target.files[0]); e.target.value = ''; });
-$('new').addEventListener('click', () => { newDoc(true); if (!$('empty').hidden) { $('emptyopen').focus(); announce('new document — open, paste or drop one'); } }); // (said: focus on Open alone did not say the document was gone) // (focus on the start page, not the body -- its Open button: in the paste box, a Ctrl+V went into the box, not opened)
+$('new').addEventListener('click', () => {
+  const had = docOpen(), entry = shownEntry;
+  newDoc(true);
+  if ($('empty').hidden) return;
+  $('emptyopen').focus(); // (focus on the start page, not the body -- its Open button: in the paste box, a Ctrl+V went into the box, not opened)
+  // (said, and shown: pressed by mistake, the edits looked gone -- they are one Back away)
+  if (had && entryDocs.has(entry)) tell('new document — Back brings back the one before, with its edits', 8000); else announce('new document — open, paste or drop one');
+});
 $('format').addEventListener('click', () => { if (loading || haveDoc()) doFormat(false); }); // (loading: doFormat says to wait) // (no document: said, as Download says it -- it did nothing)
 function doMinify() {
   if (state.kind === 'yaml' && !loading) tell('Minify is for JSON documents — export this one as JSON first'); // (a YAML document: nothing happened, unsaid)

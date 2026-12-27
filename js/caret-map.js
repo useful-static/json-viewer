@@ -42,12 +42,13 @@ export function mapCaret(old, next, at, prev = '') {
     const u = unitAt(old, k), len = u & 7;
     if (u >> 3 === 32) { k += len; run++; continue; } // ("\u0020", written as a space)
     run = 0;
+    const was = i; // (in what was dropped -- the "+" of a "|+" --: right after what is before it, not past the line)
     while (i < next.length && ws(next.charCodeAt(i))) i++;
     if (i >= next.length) return null;
     const v = unitAt(next, i);
     // (a YAML Format may write "|+" or "|2" as "|", or an anchor after its comment: on from where the two agree again --
     // every caret below one was put by its line's number, which is another line there)
-    if (v >> 3 !== u >> 3) { const r = meet(old, k, next, i); if (!r) return null; if (r[0] > at) return i; [k, i] = r; continue; }
+    if (v >> 3 !== u >> 3) { const r = meet(old, k, next, i); if (!r) return null; if (r[0] > at) return was; [k, i] = r; continue; }
     if (k + len > at) return i + Math.min(at - k, v & 7); // (inside the escape)
     k += len; i += v & 7;
   }

@@ -1341,6 +1341,7 @@ function rootNote(Y, d) {
 // library, which wrote it beside "data:": the note was on the wrong key. One no deeper than the key is given to what comes
 // next, or to the end of the list or map it is in line with; a deeper one -- a child commented out -- stays under its key)
 function notesAfterEmpty(Y, d, text) {
+  const places = new Map(), indexIn = (c, x) => { let m = places.get(c); if (!m) places.set(c, m = new Map(c.items.map((y, i) => [y, i]))); return m.get(x) ?? -1; };
   const col = (p) => p - (text.lastIndexOf('\n', p - 1) + 1), todo = [];
   const colOf = (c) => { const i = c.items[0], k = Y.isMap(c) ? i && i.key : null; return k && k.range ? col(k.range[0]) : c.srcToken ? col(c.srcToken.offset) : -1; };
   Y.visit(d, { Scalar: (key, n, path) => {
@@ -1355,14 +1356,14 @@ function notesAfterEmpty(Y, d, text) {
     const words = (ls) => ls.map((l) => { const m = /^[ \t]*#(.*)$/.exec(l); return m ? m[1] || ' ' : ''; }).join('\n');
     // (an empty "-": the library joins the comments above it to its own)
     let above = '';
-    if (item === n && c.srcToken && c.srcToken.items) { const it = c.srcToken.items[c.items.indexOf(n)], st = it && it.start || [], dash = st.findIndex((x) => x.type === 'seq-item-ind'); above = words(st.slice(0, Math.max(0, dash)).map((x) => x.source).join('').split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l))).replace(/^\n+|\n+$/g, ''); if (above && !n.comment.startsWith(above)) continue; }
+    if (item === n && c.srcToken && c.srcToken.items) { const it = c.srcToken.items[indexIn(c, n)], st = it && it.start || [], dash = st.findIndex((x) => x.type === 'seq-item-ind'); above = words(st.slice(0, Math.max(0, dash)).map((x) => x.source).join('').split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l))).replace(/^\n+|\n+$/g, ''); if (above && !n.comment.startsWith(above)) continue; }
     if (above) n.commentBefore = above;
-    if (at < 0) { if (above) n.comment = words(lines).replace(/^\n+|\n+$/g, '') || undefined; if (item !== n && n.commentBefore == null && !/#/.test(lines[0]) && lines.filter((l) => /#/.test(l)).length === 1) { n.commentBefore = n.comment; n.comment = undefined; } continue; }
+    if (at < 0) { if (above) n.comment = words(lines).replace(/^\n+|\n+$/g, '') || undefined; if (item !== n && n.commentBefore == null && !n.anchor && !n.tag && !/#/.test(lines[0]) && lines.filter((l) => /#/.test(l)).length === 1) { n.commentBefore = n.comment; n.comment = undefined; } continue; }
     const c0 = lines[at].indexOf('#'), blank = at > 1 && !lines[at - 1].trim(), gap = /^[ \t]*\r?\n[ \t]*(?:\r?\n|$)/.test(text.slice(end, end + 400));
     // (what comes next: in this list or map, or in one around it the comment is in line with)
     let next = null;
     for (;;) {
-      const i = c.items.indexOf(item); if (i < 0) break;
+      const i = indexIn(c, item); if (i < 0) break;
       if (i + 1 < c.items.length) { next = c.items[i + 1]; break; }
       let pi = ci - 1, it = c; if (pi >= 0 && Y.isPair(up[pi])) it = up[pi--];
       if (pi < 0 || c0 > colOf(up[pi])) break;
@@ -1372,10 +1373,27 @@ function notesAfterEmpty(Y, d, text) {
     if (next && !Y.isNode(next)) continue;
     const kept = words(lines.slice(0, at)).replace(/^\n+|\n+$/g, ''), moved = words(lines.slice(at));
     n.comment = kept || undefined; if (!kept) n.spaceBefore = undefined;
+    else if (item !== n && n.commentBefore == null && !n.anchor && !n.tag && !/#/.test(lines[0]) && !kept.includes('\n')) { n.commentBefore = kept; n.comment = undefined; }
     if (next) { next.commentBefore = moved + (gap ? '\n' : '') + (next.commentBefore ? '\n' + next.commentBefore : ''); next.spaceBefore = blank || undefined; }
-    else c.comment = (blank ? '\n' : '') + moved + (c.comment ? '\n' + (gap ? '\n' : '') + c.comment : '');
+    else if (gap) { // (the blank line after it: before what comes next in what it is in)
+      for (let j = ci, it = item; j >= 0; ) { const l = up[j], i = indexIn(l, it), x = l.items[i + 1], y = Y.isPair(x) ? x.key : x; if (i < 0) break; if (y) { if (Y.isNode(y)) y.spaceBefore = true; break; } it = l; if (--j >= 0 && Y.isPair(up[j])) it = up[j--]; }
+    }
+    if (!next) c.comment = (blank ? '\n' : '') + moved + (c.comment ? '\n' + (gap ? '\n' : '') + c.comment : '');
   }
 }
+// (comments under a last empty value, before a "---": the library reads them into no node -- "spec:" over "# paused: true"
+// over "---" -- and Format deleted them. Given to that value, else to the document's end)
+function notesBeforeNext(Y, d, next, text) {
+  if (!d.range || !next.range || next.range[0] <= d.range[2]) return;
+  const lost = text.slice(d.range[2], next.range[0]); if (!/^[ \t]*#/m.test(lost)) return;
+  const words = lost.split('\n').map((l) => /^[ \t]*#(.*?)\r?$/.exec(l)).filter(Boolean).map((m) => m[1] || ' ').join('\n');
+  let n = d.contents;
+  while (n && n.items && n.items.length && !n.flow) { const it = n.items[n.items.length - 1]; n = Y.isPair(it) ? it.value : it; }
+  if (n && Y.isScalar(n) && n.value === null && !n.source && n.range) { n.comment = n.comment == null ? words : n.comment + '\n' + words; n.range = [n.range[0], n.range[1], d.range[2] + lost.trimEnd().length]; }
+  else d.comment = d.comment ? d.comment + '\n' + words : words;
+}
+// (how many comments a text has: after the scalar mark, a "#" is a text's)
+function countNotes(Y, text) { if (!/(?:^|[ \t])#/m.test(text)) return 0; let k = 0, prev = ''; for (const t of new Y.Lexer().lex(text)) { if (t[0] === '#' && prev !== '\x1f') k++; prev = t; } return k; }
 export function formatYaml(Y, text, indent = 2) { return formatYamlConverted(Y, text, indent).text; }
 // (a comment beside a bare "-", an anchor or a tag, or on the line under one: the library writes it at a place where it reads
 // it as another node's, and a second Format moved it again. Written until it stays: once more, mostly, and only where one is left so)
@@ -1399,6 +1417,7 @@ function formatYamlOnce(Y, text, indent, before, maxLen, folded = true, openEnd 
   // (the library's own first error named: one the page's reading does not list -- 700 levels of maps -- left "fix the problems" over "no problems")
   { const bad = docs.find((d) => d.errors.length || duplicateKeys(Y, d)?.length !== 0); if (bad) { const m = bad.errors.length ? String(bad.errors[0].message).split('\n')[0] : ''; if (/call stack/i.test(m)) throw new Error('the YAML nests too deeply for the YAML writer to format it — Export JSON still works'); throw new Error('YAML: fix the problems before formatting' + (m ? ` — the YAML writer reads: ${m.length > 160 ? m.slice(0, 159) + '…' : m}` : '')); } }
   const open = mendBlocks(Y, docs, text, !openEnd) && openEnd;
+  for (let i = 1; i < docs.length; i++) notesBeforeNext(Y, docs[i - 1], docs[i], text);
   for (const d of docs) {
     rootNote(Y, d);
     notesAfterEmpty(Y, d, text);
@@ -1429,6 +1448,7 @@ function formatYamlOnce(Y, text, indent, before, maxLen, folded = true, openEnd 
   if ((before.text !== after.text || said(before) !== said(after)) && folded && docs.some((d) => { let f = false; Y.visit(d, { Scalar: (_, n) => { if (n.value instanceof RawFolded) { f = true; return Y.visit.BREAK; } } }); return f; })) return formatYamlOnce(Y, text, indent, before, maxLen, false, openEnd);
   if (open && (before.text !== after.text || said(before) !== said(after))) return formatYamlOnce(Y, text, indent, before, maxLen, true, false);
   if (before.text !== after.text || said(before) !== said(after)) throw new Error('YAML: formatting would change this document (a construct the YAML library writes back wrong) — left as written');
+  if (countNotes(Y, out) < countNotes(Y, text)) throw new Error('YAML: formatting would drop a comment of this document (one the YAML library does not read) — left as written');
   return { text: out, converted: after };
 }
 
