@@ -19,12 +19,15 @@ function parses(s) {
 const PROMPT = /^\s*(?:PS [^\n>]*>|>>>|\[[^\]\n]+\]\s?[$#%]|[\w.-]+@[\w.-]+[^\n$#%]{0,80}[$#%]|[\u279c\u276f\u03bb]|[$%](?!\s+Total\b))(?:\s+\S|\s*$)/;
 const COMMAND = /^\s*(?:sudo\s+)?(?:curl|wget|https?|xh|kubectl|aws|az|gcloud|gh|docker|jq|cat|npm|node|python3?)\s+\S/;
 const STATUS = /^(?:HTTP\/[\d.]+ \d{3}\b|(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) \S+(?: HTTP\/[\d.]+)?\s*$)/;
-const HEADER = /^[A-Za-z][\w-]*:(?:\s|$)/, KNOWN_HEADER = /^(?:content-(?:type|length|encoding)|date|server|cache-control|etag)\s*:/i;
+const HEADER = /^(?:(?:report-to|nel|reporting-endpoints):|[A-Za-z][\w-]*:(?!\s*[[{])(?:\s|$))/i, KNOWN_HEADER = /^(?:content-(?:type|length|encoding)|date|server|cache-control|etag)\s*:/i;
 
+// Does what would be left out hold JSON of its own -- "Request: {"id": 1}" over an answer? Then which of the two is
+// meant is not known, and the text stays whole. (Not in `…`: an example in a sentence)
+export const holdsJson = (s) => /\{\s*"|\[\s*(?:["{]|-?\d[^\]\n]{0,200},[^\]\n]{0,200},)/.test(s.replace(/`[^`\n]*`/g, '``')) || s.split('\n').some(parses);
 // (words, by their lines: no brace, no bracket or quote left open, no member or list of a document, no YAML that may stand before a { at the margin)
 function isWords(ls) {
   const s = ls.join('\n');
-  return /[\p{L}$%#>]/u.test(s) && !/[{}]/.test(s) && s.split('"').length % 2 === 1 && s.split('[').length === s.split(']').length && !ls.every((l) => /^\s*#/.test(l)) && !ls.some(parses) && // (a list on a line of its own, ["a", "b"], is a value too: which of two is meant is not known)
+  return /[\p{L}$%#>]/u.test(s) && !/[{}]/.test(s) && s.split('"').length % 2 === 1 && s.split('[').length === s.split(']').length && !ls.every((l) => /^\s*#/.test(l)) && !holdsJson(s) &&
     !ls.some((l) => /^\s*(?:---(?:\s|$)|\.\.\.\s*$|\/[/*]|[!&]\S|%(?:YAML|TAG)\b|,|"[^"\n]*"\s*:)|[,([]\s*$/.test(l));
 }
 // the lines before it (or after): what they are, for the message, or null
@@ -37,7 +40,7 @@ function linesSaid(text, yamlToo) {
     if (STATUS.test(h)) { http = inHead = true; continue; }
     if (inHead && HEADER.test(h)) continue;
     if (!h.trim()) { inHead = false; continue; }
-    if ((cmd || http) && /^(?:\* |[{}] \[\d+ bytes data\])/.test(l)) continue; // (curl -v's notes -- not { "id": 1 }, an answer of its own)
+    if ((cmd || http) && /^(?:\* |[{}] \[(?:\d+ bytes data|data not shown)\])/.test(l)) continue; // (curl -v's notes, an old curl's too -- not { "id": 1 }, an answer of its own)
     rest.push(l);
   }
   // (headers without their status line, as a browser's tools copy them)

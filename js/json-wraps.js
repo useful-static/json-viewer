@@ -17,6 +17,8 @@ const firstQuote = (t, re) => { const i = t.search(/[[{]/), m = i < 0 ? null : /
 // of another kind: 'می‌خواهم' and an emoji of a family lost theirs)
 // (but before or after a key without quotes: {​name: 1} was a key of that character and "name", unsaid)
 const bareKey = (a, b) => (/[{,\n]\s*$/.test(a) && /^[A-Za-z_$][\w$-]*\s*:/.test(b)) || (/[{,\n]\s*[A-Za-z_$][\w$-]*$/.test(a) && /^\s*:/.test(b));
+// (not in a value in quotes of another kind, open on its line: 'x, ​note: y' lost its own)
+const inOther = (t, i) => ((t.slice(Math.max(t.lastIndexOf('\n', i - 1) + 1, i - 400), i).match(/(?<![A-Za-z\d])['`\u2018\u201c]|['`\u2019\u201d](?![A-Za-z\d])/g) || []).length & 1) === 1;
 function unseen(t) {
   if (!/[\u200b-\u200d\u2060\u00ad]/.test(t)) return null;
   const isUnseen = (c) => (c >= 0x200b && c <= 0x200d) || c === 0x2060 || c === 0xad;
@@ -26,7 +28,7 @@ function unseen(t) {
     if (c === 34) { for (i++; i < t.length && t.charCodeAt(i) !== 34; i++) if (t.charCodeAt(i) === 92) i++; } else if (isUnseen(c)) {
       let j = i + 1; while (j < t.length && isUnseen(t.charCodeAt(j))) j++;
       const a = t.slice(Math.max(0, i - 6), i), b = t.slice(j, j + 6);
-      if (/(?:^|[\s[\]{},:"'`\u201d\u2019\d]|\b(?:true|false|null))$/.test(a) && /^(?:$|[\s[\]{},:"'`\u201c\u2018\d-]|(?:true|false|null)\b)/.test(b) && !(/\d$/.test(a) && /^\d/.test(b)) || bareKey(t.slice(Math.max(0, i - 64), i), t.slice(j, j + 64))) { out += t.slice(last, i); last = j; n += j - i; }
+      if (/(?:^|[\s[\]{},:"'`\u201d\u2019\d]|\b(?:true|false|null))$/.test(a) && /^(?:$|[\s[\]{},:"'`\u201c\u2018\d-]|(?:true|false|null)\b)/.test(b) && !(/\d$/.test(a) && /^\d/.test(b)) || (bareKey(t.slice(Math.max(0, i - 64), i), t.slice(j, j + 64)) && !inOther(t, i))) { out += t.slice(last, i); last = j; n += j - i; }
       i = j - 1;
     }
   }
@@ -63,7 +65,7 @@ function assigned(t) {
 }
 // (words: no quote, no brace, no list of its own, no "key: value,", no 'key': nor a comma first -- a piece of the document
 // is not words. Nor 20,000 characters: each ":" of one long line looked for a comma to its end, 300 KB took minutes)
-const words = (s) => s.length < 20000 && !/["{}`]|\[[^\]]*[,'[]|\[\s*[-\d.]*\s*\]|(?:^|[^:])\/[/*]|^\s*[#,]|['\u2019\u201d]\s*:|[\w$]\s*:\s*[^\n]*,/.test(s) && /[A-Za-z\u0080-\uffff$>]/.test(s);
+const words = (s) => s.length < 20000 && !/["{}`]|\[[^\]]*[,'[]|\[\s*(?:[-\d.]+\s*)?\]|(?:^|[^:])\/[/*]|^\s*[#,]|['\u2019\u201d]\s*:|[\w$]\s*:\s*[^\n]*,/.test(s) && /[A-Za-z\u0080-\uffff$>]/.test(s);
 function around(t) {
   const out = [], z = Math.max(t.lastIndexOf('}'), t.lastIndexOf(']')) + 1; if (!z) return out;
   const tail = t.slice(z); if (tail.trim() && !words(tail)) return out;

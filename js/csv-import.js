@@ -302,10 +302,11 @@ function twoFilled(rows) {
 // (rows alike that are no table: a .env's lists, "HOSTS=a,b" over "PORTS=1,2"; two lines of prose with a comma each, "We
 // met on Monday, and it was fine." over another -- a space after every comma, no quoted cell, the first line ending as a
 // sentence in two words or more, each part after a comma in a small letter ("City, Avg. temp. max." is a header): "Nr, Bez." is a header, and so is a survey's question, or one over two answers)
+// (or the last part four words or more, "Dear Ann, I hope you are well." -- three, where the second line ends so too: names, German nouns and "I" begin with a capital)
 function noTable(rows, delim) {
   if (rows.every((r) => !r[0].q && /^\s*(?:export\s+)?[A-Za-z_][\w.]*=/.test(r[0].v))) return true;
   const h = rows[0];
-  return delim === ',' && rows.length === 2 && h.every((f, i) => !i || /^\s+\p{Ll}/u.test(f.v)) && rows.every((r) => r.every((f, i) => !f.q && (!i || /^\s/.test(f.v)))) && /\S\s+\S.*[.!\u2026\u3002]\s*$/.test(h[h.length - 1].v);
+  return delim === ',' && rows.length === 2 && (h.every((f, i) => !i || /^\s+\p{Ll}/u.test(f.v)) || h[h.length - 1].v.trim().split(/\s+/).length > (/[.!\u2026\u3002]\s*$/.test(rows[1][rows[1].length - 1].v) ? 2 : 3)) && rows.every((r) => r.every((f, i) => !f.q && (!i || /^\s/.test(f.v)))) && /\S\s+\S.*[.!\u2026\u3002]\s*$/.test(h[h.length - 1].v);
 }
 // (month names, short and whole, as the browser's own locale data has them -- a list by hand had "okt", not "Oktober"; not those
 // that are an English word too: "Set 1 10:00:00" is a header)

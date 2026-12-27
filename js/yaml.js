@@ -62,6 +62,8 @@ export function looksLikeYaml(text) {
   // (a piece of a YAML file, indented, its first line a comment: that line trimmed, no key after it stood at the margin --
   // JSON with 2 problems. A key of one word: indented code after a comment is none)
   if (s[0] === '#' && /^["']?[\w./-]+["']?:(?:\s|$)/.test(s.slice(0, 65536).replace(/^(?:#[^\n]*\n\s*)+/, ''))) return true;
+  // (more than 64 KB of comments first: what stands after them is read alone -- a "? key" map was JSON with problems)
+  if (s[0] === '#') { let z = 0; while (s[z] === '#' || s[z] === '\n' || s[z] === '\r') { const n = s.indexOf('\n', z); if (n < 0) break; z = n + 1; } if (z > 65536 && looksLikeYaml(s.slice(z))) return true; }
   // ("? key" then ": value": an explicit-key map, taken for broken JSON)
   return /^---(\s|$)/.test(s) || /^[^\s#{[\]},][^\n]*?:(\s|$)/m.test(s) || /^(?:(?:#[^\n]*)?\r?\n)*-[ \t]*(?:\r?\n[ \t]*)*\r?\n[ \t]+[^\s]/.test(s.slice(0, 65536)) /* (a list, each dash on a line of its own) */ || /^[ \t]*- \S/m.test(s) /* ([ \t], not \s: the same lines -- ^ is tried at each -- and not quadratic: 160 KB of " \n" took 14 s) */ || /^(?:(?:#[^\n]*|%[^\n]*|---[ \t]*)?\r?\n)*(?:---[ \t]+)?\?[ \t][^\n]*\r?\n[ \t]*:(\s|$)/.test(s.slice(0, 65536) /* (1 MB of comments overflowed the regex's stack) */); // (at the start only -- after comments, directives, "---": a JS ternary, a "? " line of prose was YAML)
 }

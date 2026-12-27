@@ -15,3 +15,5 @@ test('numberKeyNote: a name that is not the text written is said, at its place',
 test('numberKeyNote: every other key is silent', () => {
   for (const t of ['80: a\n443: b', '"3.10": a', "'1.0': a", '!!str 3.10: a', '3.9: a', '1.2.3: a', '5 label: a', '5 label\nb: 1', '2026-12-27: a', '-1: a', '- 3.10\n- 1.0', 'a: 3.10', '-0.5: x', '12:30: x', '1.0 (beta): x']) assert.equal(note(t), null, t);
 });
+
+test('numberKeyNote: an alias under a number key', () => { assert.equal(note('web: &web\n  80: a\n  443: b\n2: *web\n'), null); assert.match(note('web: &web\n  80: a\n1.50: *web\n').message, /^the key 1\.50 .*"1\.5" —/); });

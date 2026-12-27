@@ -799,9 +799,9 @@ export function graphModelC(c, parts, maxNodes = 200, sel = null, walk = graphWa
 const NUM_KEY = /(?:[-+]?(?:0x[\da-f_]+|0o[0-7]+|0b[01_]+|\.inf|\d[\d_]*(?:\.[\d_]*)?(?:e[-+]?\d+)?|\.\d[\d_]*(?:e[-+]?\d+)?)|\.nan)(?=[ \t]*(?:$|[\r\n,}]|:(?:$|[\s,[\]{}])|[ \t]#))/iy, NUM_NAME = /^(?:-?(?:\d+(?:\.\d+)?(?:e[-+]?\d+)?|Infinity)|NaN)$/;
 export function numberKeyNote(c, src) {
   const K = c.src && c.src.key; if (!K) return null;
-  let n = 0, first = null;
+  let n = 0, first = null, prev = -1;
   for (let id = 0; id < c.len; id++) {
-    const at = K[id]; if (!(at >= 0)) continue;
+    const at = K[id]; if (!(at >= 0) || at === prev) continue; prev = at; // (under "2: *web" every key of the alias's value has its place at the "2", after it: "the key 2 is a number, its name is "80"" was said)
     const f = src.charCodeAt(at); if (!((f >= 48 && f <= 57) || f === 43 || f === 45 || f === 46)) continue; // (a digit, + - .)
     const ks = keyStartC(c, id); if (ks < 0) continue;
     NUM_KEY.lastIndex = at; const m = NUM_KEY.exec(src); if (!m) continue;

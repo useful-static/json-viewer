@@ -20,7 +20,7 @@ import { shelfSave, shelfSaveReplacing, shelfList, shelfLoad, shelfDelete, shelf
 import { createFold } from './fold.js';
 import { createMenus } from './menus.js';
 import { looksLikeYaml, sniffYaml, isYamlName } from './yaml.js';
-import { jsonAround } from './json-around.js';
+import { jsonAround, holdsJson } from './json-around.js';
 import { maybeStartYamlHelpers } from './yaml-helpers.js';
 import { looksLikeCsv, looksLikeCsvLoosely, csvDelimiterOfName, startsAsJson } from './csv-import.js';
 import { modKey, keyLetter, MOD } from './keys.js';
@@ -1242,14 +1242,14 @@ function unwrapPasted(text) {
     const q = o ? text.slice(0, f[0].index).replace(/""/g, '') : '', inCell = (q.split('"').length & 1) === 0 && /^$|[\n,;\t|]/.test(q.charAt(q.lastIndexOf('"') - 1)); // (a quote open there, at a cell's start)
     if (o && !inCell && (!f[1] || /^```\s*$/.test(f[1][0]))) {
       const from = f[0].index + f[0][0].length, inner = text.slice(from, f[1] ? f[1].index : text.length).replace(/^\r?\n/, ''), words = text.slice(0, f[0].index) + (f[1] ? text.slice(f[1].index + f[1][0].length) : '');
-      if (words.trim() && inner.trim() && (/^(?:json[5cl]?|ndjson|ya?ml)$/i.test(o[1]) || (!o[1] && /^\s*(?:\{|\[\s*(?:[[{"'\]]|(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*[,\]]))/.test(inner)))) return { text: inner, what: 'the words and the ``` code fence around it' };
+      if (words.trim() && inner.trim() && !holdsJson(words) && (/^(?:json[5cl]?|ndjson|ya?ml)$/i.test(o[1]) || (!o[1] && /^\s*(?:\{|\[\s*(?:[[{"'\]]|(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*[,\]]))/.test(inner)))) return { text: inner, what: 'the words and the ``` code fence around it' };
     }
   }
   // (one fence: a fence line inside is two blocks, text between them)
   if (/^\s*```/.test(head) && /```\s*$/.test(tail) && (m = /^\s*```[\w+-]*[ \t]*\r?\n([^]*?)\r?\n[ \t]*```\s*$/.exec(text)) && !/^[ \t]*```/m.test(m[1])) return { text: m[1], what: 'the ``` code fence around it' };
   if ((m = /^\s*\)\]\}'?,?[ \t]*\r?\n?/.exec(head)) && /^\s*[[{]/.test(text.slice(m[0].length, m[0].length + 64))) return { text: text.slice(m[0].length), what: `the ${m[0].trim()} prefix before it` };
   // (a call around JSON: what is inside must be JSON -- "Results ([a] and [b])" and two calls were cut into broken JSON)
-  if (/^\s*[A-Za-z_$][\w$.]*\s*\(\s*[[{]/.test(head) && /[\]}]\s*\)\s*;?\s*$/.test(tail)) { const a = text.indexOf('('), b = text.lastIndexOf(')'); try { JSON.parse(text.slice(a + 1, b)); } catch { const inner = text.slice(a + 1, b).trim(); if (!/^\s*[A-Za-z_$][\w$.]*\(\s*\{/.test(head) || !inner.endsWith('}') || /\)\s*[-+*/%,;|&^<>!=?:]*\s*[A-Za-z_$][\w$.]*\s*\(/.test(inner.replace(/"(?:[^"\\\n]|\\.)*"/g, '""'))) return null; } /* (outside its strings: "y(t)=x(t)" in one is no second call) */ /* (an object's only: "f([1,2]) + g([3])" and a CSV "id([x],…)" were cut) */ /* (not JSON inside: still a callback's, written name( -- broken JSON or JSON Lines in it shown as such -- but no second call) */ return { text: text.slice(a + 1, b).trim(), what: `the ${text.slice(0, a).trim()}( … ) call around it` }; }
+  if (/^\s*[A-Za-z_$][\w$.]*\s*\(\s*[[{]/.test(head) && /[\]}]\s*\)\s*;?\s*$/.test(tail)) { const a = text.indexOf('('), b = text.lastIndexOf(')'); try { JSON.parse(text.slice(a + 1, b)); } catch { const inner = text.slice(a + 1, b).trim(); if (!/^\s*[A-Za-z_$][\w$.]*\(\s*\{/.test(head) || !inner.endsWith('}') || /\)\s*[-+*/%,;|&^<>!=?:]*\s*[A-Za-z_$][\w$.]*\s*\(/.test(inner.replace(/"(?:[^"\\\n]|\\.)*"?/g, '""'))) return null; } /* (outside its strings: "y(t)=x(t)" in one is no second call) */ /* (an object's only: "f([1,2]) + g([3])" and a CSV "id([x],…)" were cut) */ /* (not JSON inside: still a callback's, written name( -- broken JSON or JSON Lines in it shown as such -- but no second call) */ return { text: text.slice(a + 1, b).trim(), what: `the ${text.slice(0, a).trim()}( … ) call around it` }; }
   return jsonAround(text); // (words, line numbers, a command, HTTP headers, a log's time around JSON that is whole: json-around.js)
 }
 // a share link of this page, pasted: opened as the link is, by its fragment
@@ -3100,7 +3100,8 @@ function undoRepair() {
   // (the text as opened as it was before the Replace -- its Undo made the typed text it: "nothing to undo", the opened text past reach;
   // the one after the Replace kept instead said "past it" with the opened text back)
   const keep = p && p.orig !== undefined ? { orig: p.orig, seq: p.origSeq } : null;
-  if (p) Promise.resolve(loadText(p.text, { inPlace: true, name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml', bom: p.bom, parts: state.selectedPath !== null ? state.selectedParts : undefined })).then((ok) => { if (ok && keep) { state.orig = keep.orig; origSeq = keep.seq; } else if (ok && p.seq !== undefined) origSeq = p.seq; if (ok && p.jsonlFrom) { state.jsonlAs = p.jsonlAs; state.jsonlFrom = p.jsonlFrom; } if (ok) { repairUndone = true; keptIn = p.keptIn; tell('undone — the document as it was before'); } }); // (a YAML document back as YAML)
+  // (p.parts: a Replace's, the node selected in the document before it -- the result's own path is another value there: $[3] of a filtered list)
+  if (p) Promise.resolve(loadText(p.text, { inPlace: true, name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml', bom: p.bom, parts: p.parts ?? (state.selectedPath !== null ? state.selectedParts : undefined) })).then((ok) => { if (ok && keep) { state.orig = keep.orig; origSeq = keep.seq; } else if (ok && p.seq !== undefined) origSeq = p.seq; if (ok && p.jsonlFrom) { state.jsonlAs = p.jsonlAs; state.jsonlFrom = p.jsonlFrom; } if (ok) { repairUndone = true; keptIn = p.keptIn; tell('undone — the document as it was before'); } }); // (a YAML document back as YAML)
   return !!p;
 }
 function toggleTransform() { const p = $('transformpanel'); if (isCovered(p)) { focusPanel(p.id, true); return; } p.hidden = !p.hidden; if (!p.hidden) focusPanel('transformpanel'); else if (jqStop) jqStop(); syncPressed(); } // (closed: its jq run stopped, as Escape stops it -- its Stop was in the closed panel) // (as every panel: on touch the keyboard raised as it opened)
@@ -3353,12 +3354,12 @@ async function runJq(retried = null) {
     // (typed into since jq ran: the result is the old text's -- applied, the
     // typing went, silently)
     if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { tell('the document changed since — run it again'); return; }
-    const before = { ...docBefore(), ...(preRepair && preRepair.orig !== undefined ? { orig: preRepair.orig, origSeq: preRepair.origSeq } : { orig: state.orig, origSeq }) }; // (orig: the text as opened, before this load makes the result it -- its Undo puts it back; a Replace after a Replace: the first one's, not its result)
+    const before = { ...docBefore(), parts: state.selectedPath !== null ? state.selectedParts : undefined, ...(preRepair && preRepair.orig !== undefined ? { orig: preRepair.orig, origSeq: preRepair.origSeq } : { orig: state.orig, origSeq }) }; // (orig: the text as opened, before this load makes the result it -- its Undo puts it back; a Replace after a Replace: the first one's, not its result)
     // (the document's name and line ends: saved as "jq result.json", LF, from a CRLF file; and the result is nowhere else -- leaving asks)
     const crlf = state.crlf && before.kind !== 'yaml', out = resultDocument(vals);
     // (named as a result: it kept "ryd.yaml" -- Download then saved ryd.json, a
     // re-save over the source's name; Undo gives the name back)
-    loadText(crlf ? out.replace(/\r?\n/g, '\r\n') : out, { name: jqBase() + '.jq.json', nameUrl: null }).then((ok) => { if (ok) { keptIn = new Kept(); setPre(before); preRepair.after = currentText(); tell('replaced' + (before.kind === 'yaml' ? ' (as JSON: jq writes JSON)' : '') + (vals.length > 1 ? ` (its ${vals.length.toLocaleString('en-US')} outputs as one array)` : '') + ` — ${UNDO} puts the document back`, 8000); } }); // (numbers as jq wrote them)
+    loadText(crlf ? out.replace(/\r?\n/g, '\r\n') : out, { name: jqBase() + '.jq.json', nameUrl: null }).then((ok) => { if (ok) { keptIn = new Kept(); setPre(before); preRepair.after = currentText(); tell('replaced' + (before.kind === 'yaml' ? ` (as JSON: jq writes JSON${/(?:^|[ \t])#/m.test(before.text) ? ', which has no comments' : ''})` : '') + (vals.length > 1 ? ` (its ${vals.length.toLocaleString('en-US')} outputs as one array)` : '') + ` — ${UNDO} puts the document back`, 8000); } }); // (numbers as jq wrote them)
     focusShownView(); // (the button goes with the results it replaced; the tree is hidden under Table and Graph)
   });
   // (the result out without replacing the document: a 20 MB result showed its

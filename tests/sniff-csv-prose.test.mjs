@@ -11,3 +11,5 @@ test('two lines of prose with a comma each, a .env of lists: no table; short tab
 test('a two-line table whose last header ends in a point is one', () => {
   for (const s of ['City, Avg. temp. max.\nOslo, 5\n', 'Name, Company Inc.\nAnn, Acme\n']) assert.equal(looksLikeCsv(s), true, s);
 });
+
+test('two lines of prose, a capital after the comma', () => { for (const s of ['Dear Ann, I hope you are well.\nBest wishes, Bo\n', 'Wir trafen uns am Montag, Anna war dabei.\nDann gingen wir, Bo blieb.\n']) assert.equal(looksLikeCsv(s), false, s); });

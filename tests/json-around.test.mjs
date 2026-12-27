@@ -1,7 +1,7 @@
 // JSON pasted with something around it (js/json-around.js)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { jsonAround, repairAround } from '../js/json-around.js';
+import { jsonAround, holdsJson, repairAround } from '../js/json-around.js';
 import { loadYaml, yamlDocument } from '../js/yaml.js';
 
 const P = '{\n  "id": 7,\n  "tags": ["a", "b"]\n}', L = '{"id": 7, "name": "Ann"}';
@@ -46,4 +46,11 @@ test('jsonAround: one of two values is never taken; a long run of spaces costs n
   for (const t of ['$ curl example.com/1\n{ "id": 1 }\n$ curl example.com/2\n{ "id": 2 }', 'POST /a HTTP/1.1\nHost: example.com\n\n{ "name": "Ann" }\n\nHTTP/1.1 201 Created\n\n{ "id": 7 }', 'Names:\n["Ann", "Bo"]\nFirst user:\n{"id": 1}']) assert.equal(jsonAround(t), null, t);
   assert.equal(jsonAround('$ curl -v example.com\n* Connected\n{ [5 bytes data]\n< HTTP/2 200\n<\n{"id": 1}').text, '{"id": 1}');
   const t0 = performance.now(); assert.equal(jsonAround('title:' + ' '.repeat(20000) + '\nb: 1'), null); assert.ok(performance.now() - t0 < 1000);
+});
+
+test('jsonAround: words or headers that hold JSON of their own are not left out', () => {
+  for (const t of ['INFO: [21605, 2, 3]\n{"id": 1}', 'Request: {"id": 1}\nContent-Type: application/json\n\n{"id": 2}\n', 'Server: x\nDate: y\nBody: ["a"]\n\n{"id": 2}', 'The list of the names that we have so far is:\nNames: ["Ann", "Bo"]\nFirst user:\n{"id": 1}', '2026-12-27 10:00:00 INFO [main] ["a", "b"]\n{"id": 1}']) assert.equal(jsonAround(t), null, t);
+  assert.equal(jsonAround('HTTP/2 200\ncontent-type: application/json\nnel: {"report_to":"x"}\nreport-to: {"group":"x"}\n\n{"id": 2}').text, '{"id": 2}');
+  assert.equal(jsonAround('Set `{"a": 1}` as here:\n{"id": 2}'), null); // (a brace: as before)
+  assert.equal(holdsJson('Use `{"a": 1}` and [1], see {name}:'), false); assert.equal(holdsJson('Request:\n{"id": 1}\n\nResponse:\n'), true); assert.equal(holdsJson('Request:\n{\n  "id": 1\n}\n'), true);
 });
