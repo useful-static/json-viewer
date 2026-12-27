@@ -2310,22 +2310,34 @@ addEventListener('beforeunload', (e) => { if (unsaved()) { e.preventDefault(); e
 // document without the edits, no word. A mark in this tab's sessionStorage while a document is open -- that one was, nothing of
 // it -- taken away as the page leaves in order; found by a reload, it did not. Not by another way in: a duplicated tab has a
 // copy of the storage, its first still open)
+// (WebKit -- Safari -- calls the reload after its page's process ended a first visit, "navigate": nothing was said there, the edits
+// gone. So a mark found by such a visit too, once no open tab answers for it: each page's mark is its own, and the one a
+// duplicated tab has a copy of is asked for by a storage event -- a lock or a channel held may keep a page out of Back)
+const ASK_KEY = 'jp.open.ask', HERE_KEY = 'jp.open.here', OPEN_ID = Math.random().toString(36).slice(2) + Date.now().toString(36);
 const OPEN_KEY = 'jp.open';
-function openMark(on) { try { if (on) sessionStorage.setItem(OPEN_KEY, '1'); else sessionStorage.removeItem(OPEN_KEY); } catch { /* (storage refused: no mark, nothing said) */ } }
+function openMark(on) { try { if (on) sessionStorage.setItem(OPEN_KEY, OPEN_ID); else sessionStorage.removeItem(OPEN_KEY); } catch { /* (storage refused: no mark, nothing said) */ } }
+addEventListener('storage', (e) => { if (e.key === ASK_KEY && e.newValue && e.newValue.startsWith(OPEN_ID + ' ')) try { localStorage.setItem(HERE_KEY, e.newValue); localStorage.removeItem(HERE_KEY); } catch { /* (as above) */ } });
 addEventListener('pagehide', () => openMark(false));
 addEventListener('pageshow', (e) => { if (e.persisted) openMark(docOpen()); }); // (Back, the page kept as it was)
 {
   let was = null; try { was = sessionStorage.getItem(OPEN_KEY); } catch { /* (as above) */ }
   openMark(false);
   const how = performance.getEntriesByType('navigation')[0];
-  if (was && ((how && how.type === 'reload') || document.wasDiscarded)) {
+  const ended = () => {
     const p = document.createElement('p'), x = document.createElement('button');
     p.id = 'endednote'; p.className = 'updatenote';
     p.textContent = 'the browser ended this page (a crash, or low memory) — edits not downloaded or saved to the shelf are gone';
     { const words = p.textContent; setTimeout(() => announce(words), 1000); } // (a live region that comes with its text is not heard: said by the page's own, once it is up)
     x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label', 'Dismiss'); x.addEventListener('click', () => { p.remove(); focusShownView(); });
     p.append(x); document.body.append(p);
-  }
+  };
+  if (was && ((how && how.type === 'reload') || document.wasDiscarded)) ended();
+  else if (was && how && how.type === 'navigate') try {
+    const q = `${was} ${OPEN_ID}`, heard = (e) => { if (e.key === HERE_KEY && e.newValue === q) { removeEventListener('storage', heard); clearTimeout(t); } };
+    const t = setTimeout(() => { removeEventListener('storage', heard); ended(); }, 1500);
+    addEventListener('storage', heard);
+    localStorage.setItem(ASK_KEY, q); localStorage.removeItem(ASK_KEY);
+  } catch { /* (storage refused: the time is up, and it is said) */ }
 }
 function saveAs(text, type, name, note, ms, json) {
   const t0 = tellCount, blob = new Blob([wellFormed(text, type, json)], { type }), told = tellCount !== t0;
