@@ -201,6 +201,7 @@ export async function createEditor(container, opts = {}) {
   // (readOnly only: editable false would take the focus from the editor, and
   // the typing after a Format would go elsewhere)
   const locked = [EditorState.readOnly.of(true)];
+  let spotAt = -1; // (valueSpot's caret, until it moves or the text changes)
   const lock = (on) => { held = on ? held || [] : null; view.dispatch({ effects: lockC.reconfigure(on ? locked : []) }); };
   // (what is typed, pasted or erased while it is locked -- a fifth of a second and more on a few MB -- put in once the
   // text is: up to 36 keys after a Format were lost, unsaid)
@@ -250,6 +251,8 @@ export async function createEditor(container, opts = {}) {
       // (CodeMirror's 70% and 80% sizes: 9 px buttons, an 8x20 px close)
       // (12px on a phone: at 13 its fields wrapped to nine rows, 159 of 278 px)
       '.cm-panel.cm-search': { fontSize: 'clamp(12px, 3.3vw, 13px)' }, '.cm-panel.cm-search .cm-button, .cm-panel.cm-search .cm-textfield, .cm-panel.cm-search label': { fontSize: 'clamp(12px, 3.3vw, 13px)', margin: '2px 3px' },
+      // (go to line, Ctrl+Alt+G: its box in 7 px text, 16 px high)
+      '.cm-dialog': { fontSize: 'clamp(12px, 3.3vw, 13px)' }, '.cm-dialog label, .cm-dialog .cm-button, .cm-dialog .cm-textfield': { fontSize: 'clamp(12px, 3.3vw, 13px)' }, '.cm-dialog .cm-button, .cm-dialog .cm-textfield': { minHeight: '24px' },
       '.cm-panel.cm-search [name=close]': { fontSize: '18px', minWidth: '28px', minHeight: '28px', lineHeight: '1' },
       // (matches by a light tint and an outline, the text its own colour on
       // it: orange on CodeMirror's green was 1.85:1, its other match 1.08:1
@@ -277,7 +280,20 @@ export async function createEditor(container, opts = {}) {
     lintGutter(),
     bidiIso,
     hidMarks,
+    // (the caret of a picked YAML value that is not there -- "key:", "-": see valueSpot. What is typed or pasted is the value,
+    // parted from the colon, and from a comment after it: "f:5" was a text; a cut takes nothing, it took the line and all beside it)
+    EditorState.transactionFilter.of((tr) => {
+      if (spotAt < 0 || !tr.docChanged || !tr.isUserEvent('input') || tr.isUserEvent('input.type.compose')) return tr;
+      let put = null, n = 0; tr.changes.iterChanges((from, to, a, b, ins) => { n++; if (from === spotAt && to === from) put = ins.toString(); });
+      if (n !== 1 || !put || /^\s/.test(put)) return tr;
+      const d = tr.startState.doc, parts = [tr];
+      if (d.sliceString(spotAt, spotAt + 1) === '#') parts.push({ changes: { from: spotAt + put.length, insert: ' ' }, sequential: true });
+      if (/\S/.test(d.sliceString(Math.max(0, spotAt - 1), spotAt))) parts.push({ changes: { from: spotAt, insert: ' ' }, sequential: true });
+      return parts.length > 1 ? parts : tr;
+    }),
+    EditorView.domEventHandlers({ cut: (e) => { if (spotAt < 0) return false; e.preventDefault(); return true; } }),
     EditorView.updateListener.of((u) => {
+      if (u.docChanged || u.selectionSet) spotAt = -1;
       // (plain, and edited: the long line may be gone -- an undo of a Minify --
       // asked again after a pause; it stayed plain until the next load)
       // (and highlighted, grown past the cap -- a paste, an undo of a delete --
@@ -288,8 +304,11 @@ export async function createEditor(container, opts = {}) {
       else if (u.docChanged && (plain || u.state.doc.length > LONG_LINE)) { clearTimeout(plainTimer); plainTimer = setTimeout(recheck, 500); }
       // (the caret moved by a click or a key: the page selects the node there)
       // (onMove: while a text goes in too -- a click then was undone by a Repair selecting its node after)
-      if (!u.docChanged && u.selectionSet && u.transactions.some((tr) => tr.isUserEvent('select'))) { if (opts.onMove) opts.onMove(); if (!suppress && opts.onCaret) opts.onCaret(); }
+      // (the editor's go to line has no user event: a selection with an effect beside it, which the page's own never has)
+      if (!u.docChanged && u.selectionSet && u.transactions.some((tr) => tr.selection && (tr.isUserEvent('select') || tr.effects.length))) { if (opts.onMove) opts.onMove(); if (!suppress && opts.onCaret) opts.onCaret(); }
       if (!u.docChanged || suppress) return;
+      // (its Undo, Redo and replace take the caret to another node: the bar and the tree stayed on the one clicked last)
+      if (opts.onStep && u.transactions.some((tr) => tr.selection && (tr.isUserEvent('undo') || tr.isUserEvent('redo') || tr.isUserEvent('input.replace')))) opts.onStep();
       // (an edit after an Undo: no Redo, as the editor's own -- but not the editor's
       // own undo or redo: undoing the typing in a state put back emptied it, the
       // Minify and the Format after it no longer redone)
@@ -379,6 +398,7 @@ export async function createEditor(container, opts = {}) {
     const was = fresh(slot.doc, slot);
     pending = pending ? pending.compose(cs) : cs;
     if (opts.onChange) opts.onChange();
+    if (opts.onStep) opts.onStep();
     return was;
   }
   // (the editor's own redo while it has steps of its own since the state was
@@ -422,7 +442,15 @@ export async function createEditor(container, opts = {}) {
   // (a YAML block text's node ends past its last line break: selected with it, the next key typed or a Ctrl+X joined
   // the line below to it -- "- |" replaced took the next item in, a map's last such value the key after the map)
   const selEnd = (start, end) => (language === 'yaml' && end - start > 1 && view.state.doc.sliceString(clamp(end - 1), clamp(end)) === '\n' ? end - 1 : end);
-  const applySel = ([start, end], still = false) => view.dispatch({ selection: { anchor: clamp(start), head: clamp(selEnd(start, end)) }, scrollIntoView: !still });
+  // (a caret at its start first: the editor opens a fold only for the selection's head strictly inside it, and a YAML map's
+  // last value ends where its fold does -- picked in the tree it stayed hidden, and the next key went in beside it)
+  const applySel = ([start, end], still = false) => {
+    const anchor = clamp(start), head = clamp(selEnd(start, end));
+    if (head !== anchor) view.dispatch({ selection: { anchor } });
+    view.dispatch({ selection: { anchor, head }, scrollIntoView: !still });
+  };
+  // (a fold marker or a line number clicked while typing: the focus went to the scroller around the text, the keys after it nowhere)
+  view.scrollDOM.addEventListener('focus', (e) => { if (e.relatedTarget === view.contentDOM) view.focus(); });
   // (the text did not go in: filling stays on -- the page's own copy is the document, Download gives it whole -- and
   // what the view holds takes no typing, which would be lost; the next setText that goes in clears both)
   let bad = false;
@@ -569,6 +597,8 @@ export async function createEditor(container, opts = {}) {
     scrollTopTo(off) { if (!filling) view.dispatch({ effects: EditorView.scrollIntoView(clamp(off), { y: 'start', yMargin: 0 }) }); }, // (a line at the top, as it was) (no margin: 5 px of the line above showed, taken for the top line at Done -- the view went up a line each round)
     cursorOffset() { return view.state.selection.main.head; },
     selectionFrom() { return view.state.selection.main.from; },
+    // (the caret just set stands where a value would be)
+    valueSpot() { const m = view.state.selection.main; if (!filling && m.empty) spotAt = m.from; },
     selectionTo() { return view.state.selection.main.to; }, // (a node's selection starts at it; its end is past it)
     undo() { return undo(view) || undoBig(); }, // (false: nothing to undo)
     redo() { return redoAll(view); },

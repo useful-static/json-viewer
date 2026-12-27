@@ -160,10 +160,10 @@ function isApp(url) {
 // which version it is, and says so when that is not its own (js/main.js) --
 // a new page ran the old main.js, its new button dead, nothing said.
 // (a worker's file: the page that started it told, a worker shows nothing. Not known -- this worker stopped since, or a
-// worker's own worker -- the only page open; not every page: one of an older version, its own files all there, said it)
+// worker's own worker -- every page, as unsure: one of an older version, its own files all there, says nothing)
 const ownerOf = new Map(); // (a worker: the page, or worker, that started it)
 async function tellKept(id) {
-  try { const page = await (await caches.open(CACHE)).match(PAGE), v = page && await pageVersion(page), all = v ? await self.clients.matchAll({ type: 'window' }) : []; let at = id; while (ownerOf.has(at)) at = ownerOf.get(at); const own = all.filter((w) => w.id === at); for (const w of own.length || all.length > 1 ? own : all) w.postMessage({ keptVersion: v }); } catch { /* (not told, as before) */ }
+  try { const page = await (await caches.open(CACHE)).match(PAGE), v = page && await pageVersion(page), all = v ? await self.clients.matchAll({ type: 'window' }) : []; let at = id; while (ownerOf.has(at)) at = ownerOf.get(at); const own = all.filter((w) => w.id === at); for (const w of own.length ? own : all) w.postMessage({ keptVersion: v, unsure: !own.length && all.length > 1 }); } catch { /* (not told, as before) */ }
 }
 const WAIT_MS = 4000;
 // (the update note's Reload, on a line whose page takes longer than WAIT_MS:

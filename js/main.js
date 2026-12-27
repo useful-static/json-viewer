@@ -367,7 +367,7 @@ async function toggleEdit(ev) {
     $('code').replaceChildren();
     let ed;
     let edErr = null;
-    try { ed = await createEditor($('code'), { language: state.kind, onLoadError: (err) => { edErr = err; }, onChange: scheduleEdit, onCaret, onMove: () => { caretMoves++; }, onBusy: (typed) => tell(typed ? 'the text is still going in — that was not taken; do it again once it is in' : editorBroke ? 'the editor could not take the text in — reload the page to edit again; Download and Copy still have all of it' : 'the text is still going in — Undo and Redo once it is in', 2500), onUndoPast: () => undoPast() || undoEnd(), onRedoPast: () => (doRedo(), true), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } catch (err) { edErr = err; $('code').replaceChildren(); /* (its file not what it was, or no memory: read-only, said -- the pane stood blank) */ } finally { entering = false; }
+    try { ed = await createEditor($('code'), { language: state.kind, onLoadError: (err) => { edErr = err; }, onChange: scheduleEdit, onCaret: () => onCaret(), onStep: () => onCaret(true), onMove: () => { caretMoves++; }, onBusy: (typed) => tell(typed ? 'the text is still going in — that was not taken; do it again once it is in' : editorBroke ? 'the editor could not take the text in — reload the page to edit again; Download and Copy still have all of it' : 'the text is still going in — Undo and Redo once it is in', 2500), onUndoPast: () => undoPast() || undoEnd(), onRedoPast: () => (doRedo(), true), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } catch (err) { edErr = err; $('code').replaceChildren(); /* (its file not what it was, or no memory: read-only, said -- the pane stood blank) */ } finally { entering = false; }
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); const keptEd = navigator.onLine === false && self.caches ? await caches.match(new URL('vendor/codemirror.mjs', location.href).href).catch(() => null) : null; /* (kept, and still failing: damaged -- "not kept" was untrue) */ tell(keptEd ? 'the editor\'s files kept for offline use did not run (damaged?) — online, a reload fetches them again; read-only here' : navigator.onLine === false ? 'the editor is not available offline — it was not kept from an online visit; read-only here' : edErr && /\(HTTP \d+|not a script/.test(edErr.message) ? `${edErr.message.replace(/ — try again$/, '')} — read-only here` : 'the editor could not be loaded — try Edit again'); editLoadFailed = true; return; } // (fetch-deps.sh: the developer's words, not a visitor's)
     editLoadFailed = false; mark('jp:edit-created');
     // (New while the editor loaded: Done and Undo stood over the start page, and Done there made the next file open read-only)
@@ -413,7 +413,7 @@ async function toggleEdit(ev) {
       // link): a caret, not the node's range, or the first key would replace it
       const d = state.selectedDesc, back = doneAt && !hadCR && doneAt.text === text0 && doneAt.roTop === roTop && doneAt.caret <= state.text.length ? doneAt : null; doneAt = null;
       if (back) { code.selectRange(back.caret, back.caret); code.scrollTopTo(back.top); }
-      else if (d && state.selectedParts.length && !hadCR) { code.selectRange(d.start, d.start); code.scrollToOffset(d.start); }
+      else if (d && state.selectedParts.length && !hadCR) { const [x, y] = codeSpot(d, d.start, d.end); code.selectRange(x, x); valueSpot(d, x, y); code.scrollToOffset(d.start); }
       else if (roTop > 0 && code.scrollToOffset) { const o = hadCR ? toLF(text0.slice(0, roTop)).length : roTop; code.selectRange(o, o); code.scrollTopTo(o); } // (the caret there too: the first arrow took it to line 1's next) (at the top, as it was: centred, it opened half a screen higher)
       // (not on a touch screen when a document opens: each raised its keyboard
       // over half of it; Edit pressed is asked for, and focused)
@@ -625,10 +625,13 @@ let marked = null;
 // after the colon -- the key was selected, and the next key typed renamed it, the bar saying the value)
 function codeSpot(d, start, end) {
   if (!d || d.type !== 'null' || state.kind !== 'yaml' || !code || !code.isEditor || start === end) return [start, end];
-  const t = currentText(), colon = /^[ \t]*:/.exec(t.slice(end, end + 200));
-  if (!colon && /^[&!*]|(?:^|\s)(?:~|null|Null|NULL)$/.test(t.slice(start, end))) return [start, end];
-  const at = end + (colon ? colon[0].length : 0); return [at, at];
+  // (after an anchor or a tag alone, and one space there already; a key without a colon -- {a, b} -- selected as before)
+  const colon = /^[ \t]*:(?:[ \t]+[&!][^\s,[\]{}]*)*[ \t]?/.exec(currentText().slice(end, end + 400));
+  if (!colon) return [start, end];
+  const at = end + colon[0].length; return [at, at];
 }
+// (set by a pick, that caret, or a "- " item's: what is typed there is the value)
+const valueSpot = (d, x, y) => { if (x === y && d && d.type === 'null' && state.kind === 'yaml' && code.isEditor) code.valueSpot(); };
 async function settleMark() {
   const m = marked;
   const mine = () => { if (marked !== m) return false; if (m.gen === loadGen && code.isEditor && !code.isFilling() && m.moves === caretMoves && code.selectionFrom() === m.from && code.selectionTo() === m.to) return true; marked = null; return false; };
@@ -653,7 +656,7 @@ async function settleMark() {
     // (not over text neither picked nor put in by the edit: a quote left open, a "/*" -- the node there is the rest of the
     // text, or the root, and the next key replaced it all. The bar says that node; the value picked stays selected)
     const { start, end } = loc.desc;
-    if ((start !== m.a || end !== m.b) && parts.length && (((m.how || start === m.a) && !state.hasError) || grownBy(m.edits, currentText(), m.a, m.b, start, end))) { const still = code.inSight(m.from); code.selectRange(...codeSpot(loc.desc, start, end), !still); if (m.how === 2 && still) code.scrollToOffset(start); } // (scrolled away since the pick: the view left there)
+    if ((start !== m.a || end !== m.b) && parts.length && (((m.how || start === m.a) && !state.hasError) || grownBy(m.edits, currentText(), m.a, m.b, start, end))) { const still = code.inSight(m.from); const [x, y] = codeSpot(loc.desc, start, end); code.selectRange(x, y, !still); valueSpot(loc.desc, x, y); if (m.how === 2 && still) code.scrollToOffset(start); } // (scrolled away since the pick: the view left there)
   } catch { /* (another document since) */ }
 }
 // (the node whose text is just there, as deep as the one asked for: a YAML map begins where its first key does, and
@@ -706,7 +709,7 @@ function selectNode(parts, desc, behind = -1, edits = []) {
     let at = [desc.start, desc.end], how = Math.max(0, behind), unread = behind >= 0;
     if (code.isEditor && !code.isFilling()) for (const c of [...(flushing && sentNow || []), code.changesNow()]) if (c) { unread = true; edits = [...edits, c]; at = placeAfter(c, at[0], at[1]); how = Math.max(how, at[2]); }
     const [x, y] = codeSpot(desc, at[0], at[1]);
-    mark({ start: x, end: page ? x : y }); // (a load's, the code in focus -- Back, a link: a caret, as Edit's; the whole node selected, the next key replaced it)
+    mark({ start: x, end: page ? x : y }); valueSpot(desc, x, y); // (a load's, the code in focus -- Back, a link: a caret, as Edit's; the whole node selected, the next key replaced it)
     if (how === 3 || (page && unread)) onCaret(); // (deleted by them: its path is another's then -- the caret's node, once they are read)
     else if (unread && code.isEditor) { // (whatever they touched: a list's first item typed is before its old start, a YAML map's last key after its end)
       marked = { gen: loadGen, moves: caretMoves, from: code.selectionFrom(), to: code.selectionTo(), a: at[0], b: at[1], how, edits, behind: behind >= 0 };
@@ -1270,13 +1273,14 @@ function caretNode(h, renamed = false) {
 // (as the editor selects it: a YAML block text without its last line break, a value not there as a caret)
 const nodeWhole = () => { const d = state.selectedDesc; if (!d || !code.selectionTo) return false; const a = code.selectionFrom(), b = code.selectionTo(), [x, y] = codeSpot(d, d.start, d.end); return state.selectedParts.length ? (a !== b || x === y) && a === x && (b === y || (state.kind === 'yaml' && b === y - 1)) : a === b && a === d.start; };
 let caretTimer = 0, caretAsk = 0;
-function onCaret() {
+function onCaret(step = false) {
   clearTimeout(caretTimer);
   caretTimer = setTimeout(() => {
     if (!code || !code.isEditor || !state.rootDesc) return;
     // (edits waiting: asked again once they are in -- a click then a key at once left the bar on the old node)
     // (a load under way: its document's caret then -- the old one's node was marked in the new tree)
-    if (code.hasChanges() || code.isFilling() || flushing || loading) { onCaret(); return; }
+    if (code.hasChanges() || code.isFilling() || flushing || loading || (step && (descAsked || followP))) { onCaret(step); return; }
+    if (step && nodeWhole()) return; // (an Undo that gave back a node picked whole: that one still, not its first key's)
     const gen = loadGen, my = ++caretAsk, off = code.selectionFrom ? code.selectionFrom() : code.cursorOffset();
     ask('atOffset', { offset: off }).then((h) => { if (gen !== loadGen || my !== caretAsk) return; if (code.isEditor && (code.hasChanges() || flushing)) onCaret(); else caretNode(h); }, () => {});
   }, 150);
@@ -3867,7 +3871,7 @@ window.addEventListener('paste', (e) => {
       if (g !== loadGen) return;
       const own = $('tell').hidden || tellCount === n ? '' : $('tell').textContent, back = entryDocs.has(entry) ? 'Back brings back the one before' : '';
       if (!own) tell('opened the pasted text as a new document' + (back ? ` — ${back}` : ', in place of the one before') + (code.isEditor ? ' (to paste into the text, click in it first)' : ''), 8000);
-      else if (back && (own === roNote() || own === yamlSlowText())) tell(`${own} — the pasted text is a new document: ${back}`, 10000, `the pasted text is a new document: ${back}`);
+      else if (back && (own === roNote() || own === yamlSlowText())) tell(`${own}; the pasted text is a new document: ${back}`, 10000, `the pasted text is a new document: ${back}`);
     }, 30); }, () => {});
     return;
   }
@@ -3993,7 +3997,7 @@ if ('serviceWorker' in navigator) {
   // device offline: the files this page loads later come from that version's
   // copy -- jq's from v2 under a v1 page, nothing said. Said now)
   // (a file did not load and the worker gave the copy it keeps, of another version than this page: said)
-  navigator.serviceWorker.addEventListener('message', (e) => { const v = e.data && e.data.keptVersion; if (v && myVersion !== 'dev' && v !== myVersion && versionDismissed !== myVersion) updateNote(myVersion, 'A file of json.place did not load, and one of another version kept on this device runs in its place: some things may not work. Reload this tab'); });
+  navigator.serviceWorker.addEventListener('message', (e) => { const v = e.data && e.data.keptVersion; if (v && myVersion !== 'dev' && v !== myVersion && versionDismissed !== myVersion) (e.data.unsure ? fetch('./version.txt', { cache: 'no-store' }).then((r) => (r.ok ? r.text() : '')).then((t) => t.trim() === myVersion, () => false) : Promise.resolve(true)).then((mine) => { /* (unsure: whose file is not known -- a page older than the live version has its own note) */ if (mine) updateNote(myVersion, 'A file of json.place did not load, and one of another version kept on this device runs in its place: some things may not work. Reload this tab'); }); });
   let hadController = !!navigator.serviceWorker.controller;
   // (the version it serves read from its page -- the cached one offline, the live one online: a v1 worker that served this
   // v2 page, then v2's took over, said "updated" over the version shown; noted by that version, so × keeps it dismissed)
