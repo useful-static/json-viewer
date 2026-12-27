@@ -1826,7 +1826,7 @@ async function onNav1() {
     else if (docOpen() && shownEntry && entryDocs.has(shownEntry)) history.replaceState({ ...hstate(), dup: true }, '', location.pathname + location.search);
   } else if (srcParam(params)) { const sp = srcParam(params); navLoad = true; const keptSel = hs0 && Array.isArray(hs0.sel) && hs0.sel.length ? hs0.sel : null; if (await openLink(sp, keptSel ? null : params.get('path'))) entryViewBack(hs0, keptSel); }
   else if (docOpen() || loading) {
-    newDoc(); shownEntry = 0;
+    newDoc(); shownEntry = 0; if (hs0) putState(false, hs0); // (this entry's own state: newDoc left its place alone -- Back pressed twice after a reload, a Forward to it was an empty page, no word, its shelf document unnamed)
     { const a = document.activeElement; if (!$('empty').hidden && (!a || a === document.body || !a.isConnected || a.closest('[hidden]'))) $('emptyopen').focus(); } /* (not offsetParent: a fixed dialog's -- Help open -- has none, and the focus left it) */ // (Forward to the start page: the focus was left on the page, as New puts it on Open)
     // (an entry that had a document no longer kept -- past the last 8: said,
     // not an empty page unexplained)
@@ -2672,7 +2672,7 @@ function stringText(v, parts) {
   pre.textContent = v.replace(/\r\n?/g, '\n').split(/([\n\t])/).map((s) => (s === '\n' || s === '\t' ? s : showHidden(s))).join('');
   const bar = document.createElement('p');
   // (read when asked, whole: the panel's copy of a long one is cut at 4,096 characters)
-  const whole = async () => { const gen = loadGen; await flushEdits(); const r = await ask('inspect', { parts, whole: true }); if (gen !== loadGen) return null; return typeof r.value === 'string' ? r.value : null; }; // (as the panel reads it: a broken text's string, cut off, is no JSON to parse)
+  const whole = async () => { if (loading) { tell(WAIT_LOAD); return null; } /* (the worker's next answer is of the document being opened: its string at this path was copied) */ const gen = loadGen; await flushEdits(); const r = await ask('inspect', { parts, whole: true }); if (gen !== loadGen) return null; return typeof r.value === 'string' ? r.value : null; }; // (as the panel reads it: a broken text's string, cut off, is no JSON to parse)
   const btn = (label, f) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'preview-load'; b.textContent = label; b.addEventListener('click', () => { whole().then((s) => { if (s != null) f(s); }).catch((err) => tell('could not read the string: ' + err.message)); }); bar.append(b, ' '); };
   btn('Copy text', (s) => copyText(s, 'text'));
   if (json) btn('Open its JSON', (s) => {
@@ -2867,7 +2867,7 @@ async function inferSchema(asked) {
   const p = $('schemapanel');
   // (a recovered tree's schema is a guess -- a key "]" made up, members lost)
   if (!p.hidden && state.rootDesc && state.hasError && !yamlValuesOnly()) { $('schematext').value = ''; $('schematext').placeholder = 'fix the syntax errors before inferring a schema'; if (asked) tell('fix the syntax errors before inferring a schema'); } /* (the box blank, nothing said, as the panel stood open) */
-  else if (!p.hidden && state.rootDesc) { $('schematext').placeholder = ''; const gen = loadGen, seq = schemaSeq; try { const r = await work('inferring the schema…', 'schema', { parts: [] }, { quiet: !asked }); if (asked && state.hasError && gen === loadGen) tell(YAML_GUESS.slice(1, -1)); /* (a .inf: described as the null it is read as) */ /* (after a pause in typing: not said -- the bar is off while typing) */ if (gen === loadGen && seq === schemaSeq) { $('schematext').value = r.text; $('schematext').placeholder = SCHEMA_PH; } } catch (err) { if (gen === loadGen && seq === schemaSeq) { $('schematext').value = ''; $('schematext').placeholder = err.message; } tell(err.message); } } // (said in the box too: the toast went) // (refused: the last document's schema stayed in the box; an edit since: its own is coming)
+  else if (!p.hidden && state.rootDesc) { $('schematext').placeholder = ''; const gen = loadGen, seq = schemaSeq; try { const r = await work('inferring the schema…', 'schema', { parts: [] }, { quiet: !asked }); if (gen === loadGen && state.hasError && !yamlValuesOnly()) { inferSchema(asked); return; } /* (asked while it loaded: a guess's schema, with YAML's words) */ if (asked && state.hasError && gen === loadGen) tell(YAML_GUESS.slice(1, -1)); /* (a .inf: described as the null it is read as) */ /* (after a pause in typing: not said -- the bar is off while typing) */ if (gen === loadGen && seq === schemaSeq) { $('schematext').value = r.text; $('schematext').placeholder = SCHEMA_PH; } } catch (err) { if (gen === loadGen && seq === schemaSeq) { $('schematext').value = ''; $('schematext').placeholder = err.message; } tell(err.message); } } // (said in the box too: the toast went) // (refused: the last document's schema stayed in the box; an edit since: its own is coming)
   else if (!p.hidden) $('schematext').value = '';
 }
 async function downloadSchema() {
@@ -2916,7 +2916,7 @@ async function validateRun() {
   const schemaText = $('validatetext').value.trim();
   if (!schemaText) { tell('paste a JSON Schema to validate against'); return; }
   if (!haveDoc()) return;
-  const gen = loadGen;
+  const gen = loadGen, doc0 = shownDoc(), over = () => { if (gen !== loadGen && seq === validateSeq) runDropped(box, doc0, () => seq === validateSeq, 'the check was dropped: a document was being opened while it ran — Validate again'); };
   await flushEdits(); // the worker validates its copy: give it the last keystrokes
   validateEs = editSeq; // (after it: the keystrokes it gave are in what is checked)
   // (a verdict on a document with syntax errors is on the tree recovered from
@@ -2939,9 +2939,11 @@ async function validateRun() {
   onStoppable = () => { canStop = true; offer(); shut(); };
   stop.addEventListener('click', halt);
   const stopT = setTimeout(() => { late = true; offer(); }, 400);
-  try { r = await work('validating…', 'validate', { schemaText, notifyStop: true }).finally(() => closed.disconnect()); if (gen !== loadGen || seq !== validateSeq) return; } // (New or another document since: not its answer)
-  catch (err) { if (gen !== loadGen || seq !== validateSeq) return; const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = err.message; box.append(li); markInvalid($('validatetext'), li); return; } /* (its alert says it: announced too, it was heard twice) */ // (announced: the live region still said the last run's "valid")
+  try { r = await work('validating…', 'validate', { schemaText, notifyStop: true }).finally(() => closed.disconnect()); if (gen !== loadGen || seq !== validateSeq) { over(); return; } } // (New or another document since: not its answer)
+  catch (err) { if (gen !== loadGen || seq !== validateSeq) { over(); return; } const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = err.message; box.append(li); markInvalid($('validatetext'), li); return; } /* (its alert says it: announced too, it was heard twice) */ // (announced: the live region still said the last run's "valid")
   finally { clearTimeout(stopT); onStoppable = null; const had = document.activeElement === stop; stopLi.remove(); if (had) $('validatebtn').focus(); } // (its focus not dropped to the page)
+  // (asked while a document loaded, and that one has syntax errors: refused as above -- "✓ valid" was said of a guess)
+  if (state.hasError && !yamlValuesOnly()) { const li = document.createElement('li'); li.className = 'lint-error'; li.setAttribute('role', 'alert'); li.textContent = 'fix the syntax errors before validating — the tree is a guess at what was meant'; box.append(li); return; }
   // (what the validator does not check, said beside its verdict)
   const notes = () => {
     if (r.capped) box.append(fineLi('past 100,000 errors, the others are counted, not kept — all of them would not fit in memory'));
@@ -3236,9 +3238,10 @@ async function runJsonPath() {
   if (!state.rootDesc || my !== transformSeq) return;
   // (a broken document's tree is a guess: "$.b = null" was invented, a comment read as a key -- refused, as Diff does)
   if (state.hasError && !yamlValuesOnly() && !keptLinesOnly()) { box.append(errLi(queryGuess())); return; } /* (the alert says it: announced too, twice) */ // (YAML's problems -- a repeated key, a .inf -- leave a document read as the library read it: queried, said)
-  const gen = loadGen, edit0 = searchEdit; // (another document since -- New, a paste -- its answer dropped)
-  let r; try { r = await work('querying…', 'jsonpath', { expr: typed }); } catch (err) { if (my === transformSeq && gen === loadGen) { const li = errLi(err.message); box.append(li); markInvalid($('jpathinput'), li); const h = queryHiddenLi(typed); if (h) box.append(h); } return; } /* (an error at an unseen character: named too) */
-  if (my !== transformSeq || gen !== loadGen) return;
+  const gen = loadGen, edit0 = searchEdit, doc0 = shownDoc(), over = () => { if (my === transformSeq) runDropped(box, doc0, () => my === transformSeq, 'the query was dropped: a document was being opened while it ran — run it again'); }; // (another document since -- New, a paste -- its answer dropped)
+  let r; try { r = await work('querying…', 'jsonpath', { expr: typed }); } catch (err) { if (my === transformSeq && gen === loadGen) { const li = errLi(err.message); box.append(li); markInvalid($('jpathinput'), li); const h = queryHiddenLi(typed); if (h) box.append(h); } else if (gen !== loadGen) over(); return; } /* (an error at an unseen character: named too) */
+  if (my !== transformSeq || gen !== loadGen) { over(); return; }
+  if (state.hasError && !yamlValuesOnly() && !keptLinesOnly()) { box.replaceChildren(errLi(queryGuess())); return; } // (asked while a document loaded: that one's tree, a guess)
   if (edit0 === searchEdit) delete box.dataset.stale;
   box.replaceChildren();
   box.append(fineLi(r.more ? `more than ${r.total.toLocaleString('en-US')} matches (the first ${Math.min(200, r.total)} shown)` : `${r.total.toLocaleString('en-US')} match${r.total === 1 ? '' : 'es'}${r.total > 200 ? ' (the first 200 shown)' : ''}`));
@@ -3561,6 +3564,11 @@ async function diffDropped(my) {
   diffBusy = 0;
   if (my === diffSeq) $('diffresults').replaceChildren(fineLi('the diff was dropped: a document was opened while it ran — Diff again')); // (the panel closed too: seen when it opens)
 }
+// (Validate's and JSONPath's, the same: the other file was refused, the document is shown still, its list empty and nothing said)
+async function runDropped(box, doc, mine, words) {
+  while (loading) await new Promise((r) => setTimeout(r, 100));
+  if (mine() && doc === shownDoc() && !box.children.length) box.append(fineLi(words));
+}
 let diffSeq = 0, diffBusy = 0; // (diffBusy: the run going, its list emptied by another document's load said so)
 // JSON (a map or list, or a value alone): all blanks at its ends off, a no-break space and a byte order mark copied with it too.
 // Anything else as it opens, but for the blanks before its first line's indent (YAML indented throughout, trimmed, was "a problem"),
@@ -3656,7 +3664,7 @@ async function runDiff() {
     // to the node (an added one is not in this document: to its parent)
     const at = c.kind === 'added' ? c.parts.slice(0, -1) : c.parts;
     li.title = c.kind === 'added' ? 'Show where it would be added' : 'Show in the document';
-    actionable(li, () => showFrom('diffpanel', at), 'option');
+    actionable(li, () => { if (box.querySelector('.stale')) { tell('the document changed since — compare it again'); return; } showFrom('diffpanel', at); }, 'option'); // (as Validate's: its path another value since -- an item put in before it, $[1] was the one before)
     box.append(li);
   }
   // (one Tab stop for the list, the arrows within it: 300 rows were 300 Tabs to the next control)
@@ -3760,10 +3768,11 @@ async function refreshShelf() {
 // a shelf entry opened; its id kept in this entry's state, so a reload or a
 // Back to it after one opens it again from the shelf -- an empty page said
 // "opened before the page was reloaded", the document a click away
+let shelfAsk = 0; // (two rows clicked at once: the last one's opens -- the first did, the second dropped unsaid)
 async function openShelfEntry(id, quiet = false, nav = false) {
-  const gen = loadGen; // (New while it is read: not wanted)
+  const gen = loadGen, mine = ++shelfAsk; // (New while it is read: not wanted)
   let rec; try { rec = await shelfLoad(id); } catch (err) { if (!quiet) tell('shelf: ' + err.message); return false; }
-  if (gen !== loadGen) return false;
+  if (gen !== loadGen || mine !== shelfAsk) return false;
   // (its row too, if one is left with no document -- a click said "no longer on the shelf" and the row stayed)
   if (!rec) { try { await shelfDropOrphan(id); } catch { /* (gone too) */ } if (!quiet) { tell('that document is no longer on the shelf'); refreshShelf(); } return null; } // (null: gone -- a reload of it said "open it again", nowhere to)
   if (typeof rec.text !== 'string') { if (!quiet) tell('that shelf entry holds no document — it may be from an older version; delete it'); return false; }
@@ -3829,7 +3838,8 @@ async function doShelfSave() {
     if ((!state.name ? !docName() : keptIn.named === state.name) && doc === keptIn && currentText() === kept) { keptIn.named = name; state.name = name; document.title = `json.place — ${docTitle()}`; }
     // (one opened from a link and edited: the link's address goes -- a reload opened the link again, the document
     // without the edits just saved, unsaid and unasked. Unedited, the address stays: it is the document's still)
-    if (currentText() === kept) putState(false, { ...history.state, shelf: id }, (location.hash || location.search) && state.orig != null && (origSeq !== cameSeq || (kept !== state.orig && !sameButCR(kept, state.orig))) ? location.pathname : undefined); // (the entry is on the shelf now: a reload reopens it -- it said "kept only until the page was reloaded")
+    // (Back pressed as it saved: the entry is another document's by now, its text still to come -- a reload there opened this one)
+    if (currentText() === kept && history.state && history.state.jp === shownEntry) putState(false, { ...history.state, shelf: id }, (location.hash || location.search) && state.orig != null && (origSeq !== cameSeq || (kept !== state.orig && !sameButCR(kept, state.orig))) ? location.pathname : undefined); // (the entry is on the shelf now: a reload reopens it -- it said "kept only until the page was reloaded")
     keepOnShelf(doc, kept, id); tell(replaced ? 'saved to shelf (in place of the same document)' : `saved to shelf as “${plainName(name).length > 60 ? cutText(plainName(name), 59) + '…' : plainName(name)}”`); /* (a new name: a new entry, said by its name -- read as a rename) */ refreshShelf();
   } catch (err) { tell('shelf: ' + shelfError(err)); }
 }
