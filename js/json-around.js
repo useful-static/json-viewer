@@ -7,7 +7,7 @@
 // than it, is no YAML -- a flow value stands deeper than its key -- but after
 // "---", comments, a tag or an anchor alone, which are left as they are.
 // Repair takes one also when the rest needs repair. What was left out is said.
-import { linePrefix, assigned, short } from './json-wraps.js';
+import { linePrefix, assigned, short, strays } from './json-wraps.js';
 import { csvShape } from './csv-import.js';
 
 const MAX = 32 << 20, LEAD = 8192, TAIL = 2048; // (what may stand before and after: a long article with an example in it is no JSON)
@@ -24,8 +24,8 @@ const HEADER = /^[A-Za-z][\w-]*:(?:\s|$)/, KNOWN_HEADER = /^(?:content-(?:type|l
 // (words, by their lines: no brace, no bracket or quote left open, no member or list of a document, no YAML that may stand before a { at the margin)
 function isWords(ls) {
   const s = ls.join('\n');
-  return /[\p{L}$%#>]/u.test(s) && !/[{}]/.test(s) && s.split('"').length % 2 === 1 && s.split('[').length === s.split(']').length && !ls.every((l) => /^\s*#/.test(l)) &&
-    !ls.some((l) => /^\s*(?:---(?:\s|$)|\.\.\.\s*$|\/[/*]|[!&]\S|%(?:YAML|TAG)\b|"[^"\n]*"\s*:)|[,([]\s*$/.test(l));
+  return /[\p{L}$%#>]/u.test(s) && !/[{}]/.test(s) && s.split('"').length % 2 === 1 && s.split('[').length === s.split(']').length && !ls.every((l) => /^\s*#/.test(l)) && !ls.some(parses) && // (a list on a line of its own, ["a", "b"], is a value too: which of two is meant is not known)
+    !ls.some((l) => /^\s*(?:---(?:\s|$)|\.\.\.\s*$|\/[/*]|[!&]\S|%(?:YAML|TAG)\b|,|"[^"\n]*"\s*:)|[,([]\s*$/.test(l));
 }
 // the lines before it (or after): what they are, for the message, or null
 function linesSaid(text, yamlToo) {
@@ -37,11 +37,11 @@ function linesSaid(text, yamlToo) {
     if (STATUS.test(h)) { http = inHead = true; continue; }
     if (inHead && HEADER.test(h)) continue;
     if (!h.trim()) { inHead = false; continue; }
-    if ((cmd || http) && /^[*{}] /.test(l)) continue; // (its notes)
+    if ((cmd || http) && /^(?:\* |[{}] \[\d+ bytes data\])/.test(l)) continue; // (curl -v's notes -- not { "id": 1 }, an answer of its own)
     rest.push(l);
   }
   // (headers without their status line, as a browser's tools copy them)
-  if (rest.length && rest.every((l) => HEADER.test(l.trim())) && rest.some((l) => KNOWN_HEADER.test(l.trim()))) { http = true; rest = []; }
+  if (rest.length && rest.every((l) => HEADER.test(l.trim())) && (rest.some((l) => /^(?:content-|etag|cache-control)/i.test(l.trim())) || rest.filter((l) => KNOWN_HEADER.test(l.trim())).length > 1)) { http = true; rest = []; } // ("server: web" alone is a config's key)
   if (rest.length && !isWords(rest)) return null;
   if (!yamlToo && rest.filter((l) => /^\s*[\w.-]+:\s+\S/.test(l)).length > 1) return null; // (keys and values: a YAML document with a problem, not words)
   return [cmd && `the command “${short(cmd)}”`, http && 'the HTTP headers', rest.length && `the words “${short(rest.join(' '))}”`].filter(Boolean);
@@ -101,7 +101,7 @@ export function repairAround(t, one) {
   const all = [...readings(t, false)];
   for (const r of all) if (parses(r.text)) return { text: r.text, note: {}, did: [r.did || `${r.what} left out`] };
   if (t.length <= 2e6) for (const r of all) if (!r.members) {
-    const q = one(r.text); if (q.error || !parses(q.text)) continue;
+    const q = one(r.text); if (q.error || !parses(q.text) || (/^\s*\[/.test(q.text) && !/^\s*\[/.test(r.text) && strays(q.text))) continue; // ("a = {…}\nb = {…}" was [{…}, "b =", {…}] here still)
     const did = [`${r.what} left out`, ...(q.did || [])]; if (q.emptyAt != null) { delete q.emptyAt; did.push('check the empty element (,,) it had'); }
     return { ...q, did };
   }

@@ -107,3 +107,8 @@ test('repairLines: a reason several broken lines share is said once', () => {
   const bad = '{"a":[1,,{]:', r = lines(`[{"a":2},\n${kept(bad)}\n,${kept(bad)}\n]`);
   assert.match(r.error, /lines 2, 3 \([^()]*(?:\([^()]*\)[^()]*)*\)$/);
 });
+
+test('Repair: two values after a word are both kept; a zero-width character beside a bare key goes', () => {
+  assert.deepEqual(JSON.parse(repairWrapped('Response: {"a": 1}\n{"b": 2}', one).text), [{ a: 1 }, { b: 2 }]);
+  assert.deepEqual(JSON.parse(repairWrapped('{\n  \u200bname: 1,\n  b: 2\n}', one).text), { name: 1, b: 2 });
+});

@@ -15,6 +15,8 @@ const ENTITY = { quot: '"', '#34': '"', '#x22': '"', '#39': "'", '#x27': "'", ap
 const firstQuote = (t, re) => { const i = t.search(/[[{]/), m = i < 0 ? null : /["'`\u201c\u2018\u00b4]|\\"|&(?:quot|#34|#x22|#39|#x27|apos);/i.exec(t.slice(i)); return !m || re.test(m[0]); };
 // characters not seen, outside strings: between two marks of JSON's own. (Next to a letter it may be a value's, in quotes
 // of another kind: 'می‌خواهم' and an emoji of a family lost theirs)
+// (but before or after a key without quotes: {​name: 1} was a key of that character and "name", unsaid)
+const bareKey = (a, b) => (/[{,\n]\s*$/.test(a) && /^[A-Za-z_$][\w$-]*\s*:/.test(b)) || (/[{,\n]\s*[A-Za-z_$][\w$-]*$/.test(a) && /^\s*:/.test(b));
 function unseen(t) {
   if (!/[\u200b-\u200d\u2060\u00ad]/.test(t)) return null;
   const isUnseen = (c) => (c >= 0x200b && c <= 0x200d) || c === 0x2060 || c === 0xad;
@@ -24,7 +26,7 @@ function unseen(t) {
     if (c === 34) { for (i++; i < t.length && t.charCodeAt(i) !== 34; i++) if (t.charCodeAt(i) === 92) i++; } else if (isUnseen(c)) {
       let j = i + 1; while (j < t.length && isUnseen(t.charCodeAt(j))) j++;
       const a = t.slice(Math.max(0, i - 6), i), b = t.slice(j, j + 6);
-      if (/(?:^|[\s[\]{},:"'`\u201d\u2019\d]|\b(?:true|false|null))$/.test(a) && /^(?:$|[\s[\]{},:"'`\u201c\u2018\d-]|(?:true|false|null)\b)/.test(b) && !(/\d$/.test(a) && /^\d/.test(b))) { out += t.slice(last, i); last = j; n += j - i; }
+      if (/(?:^|[\s[\]{},:"'`\u201d\u2019\d]|\b(?:true|false|null))$/.test(a) && /^(?:$|[\s[\]{},:"'`\u201c\u2018\d-]|(?:true|false|null)\b)/.test(b) && !(/\d$/.test(a) && /^\d/.test(b)) || bareKey(t.slice(Math.max(0, i - 64), i), t.slice(j, j + 64))) { out += t.slice(last, i); last = j; n += j - i; }
       i = j - 1;
     }
   }
@@ -54,7 +56,7 @@ function escaped(t) {
   if (!/^[[{]/.test(s) || !/\\["n]/.test(s) || /(?:^|[^\\])(?:\\\\)*"/.test(s) || !firstQuote(s, /^\\/)) return null;
   try { return { text: JSON.parse('"' + s.replace(/[\u0000-\u001f]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')) + '"'), did: 'its \\" read as " (JSON escaped inside a string)', sure: /\\"/.test(s) }; } catch { return null; }
 }
-const ASSIGN = /^\s*(?:json[5cl]?[ \t]*\n|(?:export\s+default|return|module\.exports\s*=|(?:(?:export\s+)?(?:const|let|var)\s+)?[A-Za-z_$][\w$.]*(?:\s*:\s*[\w<>[\], ]+)?\s*=))\s*(?=[[{])/i;
+const ASSIGN = /^\s*(?:json[5cl]?[ \t]*\n|(?:export\s+default|return|module\.exports\s*=|(?:(?:export\s+)?(?:const|let|var)\s+)?[A-Za-z_$][\w$.]*(?:\s*:\s*[\w<>[\],](?:[\w<>[\], ]*[\w<>[\],])?)?\s*=))\s*(?=[[{])/i;
 function assigned(t) {
   const m = ASSIGN.exec(t); if (!m) return null;
   return { text: t.slice(m[0].length).replace(/;\s*$/, ''), did: `“${short(m[0])}” before it left out`, sure: true, solo: /[=]\s*$/.test(m[0]) }; // (solo: "a = {…}\nb = {…}" was [{…}, "b =", {…}])
@@ -97,15 +99,17 @@ function hardWrap(t) {
   return { text: out, did: `lines broken at ${w} characters joined again` };
 }
 
-export { linePrefix, assigned, short }; // (js/json-around.js: the same, before a paste is read)
+export { linePrefix, assigned, short, strays }; // (js/json-around.js: the same, before a paste is read)
 // (how many brackets a text starts with: one more after its repair, and it was several values, "a = {…}\nb = {…}")
 const opens = (s) => /^[[{]*/.exec(s.slice(0, 1000).replace(/\s+/g, ''))[0].length;
+// (words between them became values -- not two documents alone, after "Response:": those are an array, as without the words)
+const strays = (s) => { try { const v = JSON.parse(s); return !Array.isArray(v) || v.some((x) => x === null || typeof x !== 'object'); } catch { return true; } };
 export function repairWrapped(t, one, deep = 0) {
   if (t.length > 32 << 20) return one(t);
   const all = [unseen(t), linePrefix(t), entities(t), escaped(t), assigned(t), ...around(t), foreign(t), hardWrap(t)].filter((w) => w && w.text !== t);
   for (const w of all) if (parses(w.text)) return { text: w.text, note: {}, did: [w.did] };
   // (one inside another: "> " before lines of &quot;. Cut off with words after it: those are inside it, not words)
-  const taken = (w) => { const r = deep < 2 ? repairWrapped(w.text, one, deep + 1) : one(w.text); if (r.error || (w.solo && (r.docs > 1 || opens(r.text) > opens(w.text))) || (w.tail && (r.cutOff || (r.note && r.note.cut)))) return null; const did = [w.did, ...(r.did || [])]; if (r.emptyAt != null) { delete r.emptyAt; did.push('check the empty element (,,) it had'); } return { ...r, did }; };
+  const taken = (w) => { const r = deep < 2 ? repairWrapped(w.text, one, deep + 1) : one(w.text); if (r.error || (w.solo && (r.docs > 1 || opens(r.text) > opens(w.text)) && strays(r.text)) || (w.tail && (r.cutOff || (r.note && r.note.cut)))) return null; const did = [w.did, ...(r.did || [])]; if (r.emptyAt != null) { delete r.emptyAt; did.push('check the empty element (,,) it had'); } return { ...r, did }; };
   for (const w of all) if (w.sure) { const r = taken(w); if (r) return r; }
   const r = one(t); if (!r.error || t.length > 2e6) return r;
   for (const w of all) if (w.again) { const q = taken(w); if (q && !q.docs) return q; }

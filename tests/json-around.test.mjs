@@ -41,3 +41,9 @@ test('repairAround: JSON with a problem and something around it; nothing around 
   for (const t of ['Here it is:\n{"a": 1,}\nBye', HEAD + '{"a": 1,}', '$ cat x\n{"a": 1,}\n', '> {\n>  "a": 1,\n> }']) { const r = repairAround(t, one); assert.deepEqual(JSON.parse(r.text), { a: 1 }, t); assert.match(r.did[0], / left out$/); }
   for (const t of ['a: 1\nb: 2\n{"a": 1,}', 'a: 1\n{{- if x }}\nb: 2\n{{- end }}', 'a: [1\nb: 2', 'data: {"a": 1,}\nb: : 2', '{"a": 1,}']) assert.ok(repairAround(t, one).error, t);
 });
+
+test('jsonAround: one of two values is never taken; a long run of spaces costs nothing', () => {
+  for (const t of ['$ curl example.com/1\n{ "id": 1 }\n$ curl example.com/2\n{ "id": 2 }', 'POST /a HTTP/1.1\nHost: example.com\n\n{ "name": "Ann" }\n\nHTTP/1.1 201 Created\n\n{ "id": 7 }', 'Names:\n["Ann", "Bo"]\nFirst user:\n{"id": 1}']) assert.equal(jsonAround(t), null, t);
+  assert.equal(jsonAround('$ curl -v example.com\n* Connected\n{ [5 bytes data]\n< HTTP/2 200\n<\n{"id": 1}').text, '{"id": 1}');
+  const t0 = performance.now(); assert.equal(jsonAround('title:' + ' '.repeat(20000) + '\nb: 1'), null); assert.ok(performance.now() - t0 < 1000);
+});

@@ -17,7 +17,7 @@ import { jsonPath, previewJSON } from './jsonpath.js';
 import { diff, diffPreview, diffPreviewPair } from './diff.js';
 import { MAX_TEXT, SHARE_HARD_CAP, SCHEMA_MAX, YAML_VALUE_ERR, YAML_FORMAT_MAX, tooLarge, firstProblems, cutText, inexactNumberIn } from './limits.js';
 import { parseCompact, parseLoose, editCompact, lineCol, settle, BAIL, INVALID, startC, endC } from './json-compact.js';
-import { view, descC, resolveC, childrenWindowC, locateC, locateAllC, heroWalkC, atOffsetC, tableWindowC, searchC, csvC, jsonToYamlC, plainC, lastPartsC, graphModelC, dropCaches } from './compact-query.js';
+import { view, descC, resolveC, childrenWindowC, locateC, locateAllC, heroWalkC, atOffsetC, tableWindowC, searchC, numberKeyNote, csvC, jsonToYamlC, plainC, lastPartsC, graphModelC, dropCaches } from './compact-query.js';
 import { commonEnds } from './common-ends.js';
 import { PieceText, flatText } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
@@ -499,7 +499,8 @@ async function yamlResult(src, converted, res) {
   // (its JSON's own errors -- nested past 1,000 levels -- the YAML's too: a
   // YAML 1,001 deep showed valid at depth 1000, its export then refused)
   const jsonErr = (res.errors || []).find((e) => e.severity === 'error');
-  const errors = jsonErr ? [{ message: `YAML: as JSON, ${jsonErr.message}`, line: 1, col: 1, offset: 0, severity: 'error' }, ...y.errors] : y.errors;
+  const errors = jsonErr ? [{ message: `YAML: as JSON, ${jsonErr.message}`, line: 1, col: 1, offset: 0, severity: 'error' }, ...y.errors] : y.errors.slice();
+  { const w = numberKeyNote(compact, src); if (w) { const i = errors.findIndex((e) => e.offset > w.offset); errors.splice(i < 0 ? errors.length : i, 0, w); } }
   return { ...res, kind: 'yaml', ok: !errors.some((e) => e.severity === 'error'), errors, errorsTotal: undefined, hasError: undefined, // (the YAML's problems: send counts them)
     stats: { ...res.stats, bytes: utf8Bytes(src) }, root: descC(compact, 0), documents: y.documents, yamlEditsInPlace: !!y.segs, ...(y.pieces ? { yamlPieces: y.pieces } : {}), yamlMs: { convert: Math.round(t1 - t0), tree: Math.round(t2 - t1), ...(y.ms || {}) } }; // (yamlMs: the perf probe)
 }

@@ -2975,7 +2975,7 @@ async function repairYaml(gen) {
   if (gen !== loadGen) return;
   if (currentText() !== t0) { tell('the text changed while repairing; repair again'); return; }
   const before = { ...docBefore(), ...(preRepair && preRepair.orig !== undefined ? { orig: preRepair.orig, origSeq: preRepair.origSeq } : { orig: state.orig, origSeq }) };
-  const ok = await loadText(rep.text, { name: state.name == null ? undefined : String(state.name).replace(/\.ya?ml$/i, '.json'), nameUrl: null });
+  const ok = await loadText(rep.text, { name: state.name == null ? undefined : state.nameUrl ? docBase() + '.json' /* (an address: its last part, as Download names it) */ : String(state.name).replace(/\.ya?ml$/i, '.json'), nameUrl: null });
   if (!ok) return;
   keptIn = new Kept(); setPre(before); preRepair.after = currentText();
   tell(`${state.hasError ? 'repaired in part — problems remain, listed in Problems' : 'repaired'}, as JSON, not YAML — ${UNDO} puts the original back; ${rep.did.join('; ')}`, 12000);

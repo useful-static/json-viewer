@@ -792,3 +792,24 @@ export function graphModelC(c, parts, maxNodes = 200, sel = null, walk = graphWa
     },
   }, maxNodes);
 }
+
+// A plain YAML key that is a number has that number's text for its name in JSON: 3.10 is "3.1", 01234 "1234", 0x1F
+// "31" -- in the tree, the paths, search and every export, unsaid (a value keeps its digits). One warning, at the
+// first in the text, with how many. c: the document's tree, its places in the YAML in c.src
+const NUM_KEY = /(?:[-+]?(?:0x[\da-f_]+|0o[0-7]+|0b[01_]+|\.inf|\d[\d_]*(?:\.[\d_]*)?(?:e[-+]?\d+)?|\.\d[\d_]*(?:e[-+]?\d+)?)|\.nan)(?=[ \t]*(?:$|[\r\n,}]|:(?:$|[\s,[\]{}])|[ \t]#))/iy, NUM_NAME = /^(?:-?(?:\d+(?:\.\d+)?(?:e[-+]?\d+)?|Infinity)|NaN)$/;
+export function numberKeyNote(c, src) {
+  const K = c.src && c.src.key; if (!K) return null;
+  let n = 0, first = null;
+  for (let id = 0; id < c.len; id++) {
+    const at = K[id]; if (!(at >= 0)) continue;
+    const f = src.charCodeAt(at); if (!((f >= 48 && f <= 57) || f === 43 || f === 45 || f === 46)) continue; // (a digit, + - .)
+    const ks = keyStartC(c, id); if (ks < 0) continue;
+    NUM_KEY.lastIndex = at; const m = NUM_KEY.exec(src); if (!m) continue;
+    const name = c.text.slice(ks + 1, strEnd(c.text, ks) - 1);
+    if (name === m[0] || !NUM_NAME.test(name)) continue;
+    n++; if (!first || at < first.offset) first = { offset: at, was: m[0], name };
+  }
+  if (!first) return null;
+  const { was, name, offset } = first, short = was.length > 40 ? was.slice(0, 39) + '…' : was;
+  return { message: `the key ${short} is a number in YAML, so its name is "${name.length > 40 ? name.slice(0, 39) + '…' : name}"${n > 1 ? `, and ${(n - 1).toLocaleString('en-US')} more like it` : ''} — in quotes ("${short}") it stays as written`, line: (src.slice(0, offset).match(/\r\n?|\n/g) || []).length + 1, col: offset === 0 ? 1 : offset - Math.max(src.lastIndexOf('\n', offset - 1), src.lastIndexOf('\r', offset - 1)), offset, severity: 'warning' };
+}
