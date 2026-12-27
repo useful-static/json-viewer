@@ -169,6 +169,7 @@ const table = createTable($('tablepane'), { query, onNotArray: async (note) => {
   // (a string as its text, any other value as its JSON -- as a spreadsheet takes a
   // cell. The text shown is already on the clipboard (table-view.js): written over
   // when the value is read, kept when it is not or the clipboard refuses)
+  if (loading) { copySeq++; tell('copied the cell as shown — another document is being opened'); return; } // (the worker's next answer is of that one: its cell went over this one's on the clipboard)
   const gen = loadGen, seq = ++copySeq, c = cellNode(cell, true);
   // (a scalar item is its row's one cell -- "value", or column 1 of rows: that member is none, the item is)
   const itself = cell.rowsMode ? cell.index === 0 : cell.col === 'value';
@@ -191,6 +192,7 @@ const table = createTable($('tablepane'), { query, onNotArray: async (note) => {
 }, onCopyBlock: (rows0, cut = null) => { // (cut: a drag that scrolled -- its rows, of how many, its columns, the rows on the clipboard already; rows0 may be a promise of them)
   // (several cells: the text shown is on the clipboard already, as onCopy's; written over by their
   // values. A string a spreadsheet would run as a formula has a ' first, as in Export CSV, and that is said)
+  if (loading) { copySeq++; tell('copied the cells as shown — another document is being opened', 8000); return; } // (as one cell's)
   const gen = loadGen; let seq = ++copySeq, quoted = 0;
   const json = (p) => ask('nodeJson', { parts: p }).then((r) => (r && r.text != null ? r.text : null));
   const safe = (s) => (/^[=+\-@\t\r]/.test(s) && !/^-\d[\d.,]*(?:[eE][+-]?\d+)?$/.test(s) ? (quoted++, "'" + s) : s);
@@ -318,6 +320,7 @@ async function flushOnce() {
 // typing on its next DOM flush); a load that fails leaves the old text in
 // the editor, which then goes over whole.
 let loading = 0, loadGen = 0, droppedEdits = false;
+let preHeld = null; // (a Repair's, Format's or Replace's Undo while a load runs: given back when nothing was opened -- a picture dropped by mistake took "Ctrl+Z puts the original back" with it, the original nowhere else)
 const WAIT_LOAD = 'wait for the document to load'; // (taken away when the load ends: it stood 10 s over the document loaded)
 // the worker's text the editor holds, by its version (worker.js send): an
 // edit is made against it
@@ -346,6 +349,7 @@ async function asLoad(fn) {
   // (a fetch still going for an earlier load is cancelled: the worker's queue
   // waits on it; and a jq run on the document being replaced is stopped)
   worker.postMessage({ cmd: 'abortFetch' }); worker.postMessage({ cmd: 'abortValidate' });
+  if (preRepair) preHeld = { p: preRepair, doc: shownDoc() };
   setPre(null);
   if (jqStop) jqStop();
   hideOldTell();
@@ -363,6 +367,10 @@ async function asLoad(fn) {
       if (!ok) dropEdits();
       // (or Done or Edit pressed meanwhile: read-only, or not in the editor yet)
       if (!ok) giveBack(droppedEdits);
+      if (preHeld) { if (!ok && !preRepair && docOpen() && preHeld.doc === shownDoc()) setPre(preHeld.p); preHeld = null; }
+      // (a ?src= link followed, given up for another load, and that one failed: the document before is shown still, under the
+      // link's address -- a reload opened the link in its place. The entry made its, as a failed share link's is: onNav1)
+      if (!ok && docOpen() && shownEntry && entryDocs.has(shownEntry) && history.state && history.state.jp !== shownEntry && !location.hash && srcParam(new URLSearchParams(location.search))) history.replaceState({ ...hstate(), dup: true }, '', location.pathname);
       droppedEdits = false;
     }
   }
@@ -954,6 +962,7 @@ function applyParsed(res, text, opts = {}) {
   // (a load that pushes an entry: titled once it is pushed -- set before, the entry
   // left took the new document's title, "json.place — hB.json" on A's)
   { const t = state.name ? docTitle() : '', title = 'json.place' + (t ? ` — ${t}` : ''); if (pushFor && pushFor === loadGen) titleAfter = title; else { titleAfter = null; document.title = title; } } // (a name of controls alone: no dangling dash)
+  if (!opts.fromEdit && !opts.keepTree && shelfNamed !== null && $('shelfname').value === shelfNamed) $('shelfname').value = shelfNamed = shelfDefaultName(); // (Save to shelf open as another document came in: it was saved under the last one's name. A name typed stays)
   if (!opts.fromEdit) {
     // (a ?path= that does not parse -- [-1] -- selects the root, said; it threw,
     // and the rest of the load was skipped)
@@ -2054,6 +2063,7 @@ function filledSame(log, a, b, len0) {
 function copyNode() {
   const d0 = state.selectedDesc;
   if (!d0) return false;
+  const doc0 = shownDoc();
   // (nothing on its way: at once)
   if (!loading && !flushing && !formatRun && !followP && !descAsked && !(code && code.isEditor && (code.hasChanges() || code.isFilling()))) { copyNodeAt(d0); return true; }
   let parts = state.selectedParts || []; const pick = picks, len0 = state.len; // (the node of this press: an arrow key at once after it copied the next one. While nothing else is chosen, an edit that moves it takes the selection with it)
@@ -2063,6 +2073,7 @@ function copyNode() {
   (async () => {
     for (let i = 0; loading && i < 100; i++) await new Promise((r) => { setTimeout(r, 50); }); // (an Undo of a Repair, read-only: a load)
     if (loading) { tell(WAIT_LOAD); return; }
+    if (doc0 !== shownDoc()) { tell('nothing copied — another document was opened; press it again'); return; } // (the same path in that one was copied. An Undo's load is this document still)
     const gen = loadGen;
     let loc;
     for (let i = 0; i < 5; i++) {
@@ -2400,6 +2411,7 @@ function doDownload() { if (!haveDoc()) return; keptIn.add(currentText()); /* (t
 // jsonToYaml; numbers as written, an exponent as YAML 1.1 reads it too), a YAML one as the JSON it converts to
 // (comments or white space only: an export did nothing, unsaid)
 function noValue() {
+  if (loading) { tell(WAIT_LOAD); return true; } // (another document on its way: the worker answers from that one -- it was saved under this one's name)
   if (state.rootDesc) return false;
   tell(loading ? WAIT_LOAD : `nothing to export — the document holds no value${state.errorsTotal ? ': see the problems listed' : ''}`);
   return true;
@@ -2441,6 +2453,7 @@ async function doShare() {
   if (!haveDoc()) return;
   const gen = loadGen;
   await flushEdits(); // the worker encodes its copy: give it the last keystrokes
+  if (loading) { tell(WAIT_LOAD); return; } // (the worker would make the link of the document being opened, the press being on this one -- copied even when that one was then stopped)
   let payload, kind;
   // (the file's own line ends when it is unedited: the worker holds the \n copy)
   const asCame = asLoaded(currentText(), { bom: true }), held = currentText(); // (its BOM too: a download from the link had none)
@@ -2861,6 +2874,7 @@ async function downloadSchema() {
   // (the box empty -- the schema too large to show: the whole of it, from the
   // worker, not an empty file)
   let text = $('schematext').value;
+  if (!text && loading) { tell(WAIT_LOAD); return; } // (the worker's next answer is of the document being opened)
   if (!text && state.rootDesc && (!state.hasError || yamlValuesOnly())) { const gen = loadGen; /* (a YAML .inf: a schema shown, "no schema to download") */ try { text = (await work('inferring the schema…', 'schema', { parts: [], whole: true })).text; } catch (err) { if (gen === loadGen) tell(err.message); return; } if (gen !== loadGen) return; } // (another document since: not its schema)
   if (!text) { tell(state.rootDesc && state.hasError && !yamlValuesOnly() ? 'fix the syntax errors before downloading a schema' : 'no schema to download'); return; } // (an edit that broke it: why said)
   saveAs(text, 'application/schema+json', docBase() + '.schema.json'); // (named for its document, as a CSV export is; said, as the others are -- it was silent)
@@ -3076,6 +3090,7 @@ async function doRepair() {
   if (repairStop) { if (performance.now() - repairFrom > 600) repairStop(); else tell(REPAIRING, 120000); return; }
   const gen = loadGen;
   await flushEdits(); // the worker repairs its copy: give it the last keystrokes
+  if (loading) { tell(WAIT_LOAD); return; } // (as Format: the text read here is the old document's, its repair parsed behind the new one -- and put over it, under its name)
   if (state.kind === 'yaml') { await repairYaml(gen); return; }
   // (valid JSON: nothing to repair -- "repaired" was said for a no-op)
   if (!state.hasError) { tell(state.errorsTotal ? 'nothing to repair — the JSON parses; the problems listed are warnings' : 'nothing to repair — the document is valid'); return; }
@@ -3187,6 +3202,7 @@ function repairText(text, gen, lines = false, around = false) {
 const isTextControl = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
 function undoRepair() {
   const p = preRepair; setPre(null);
+  if (p) preHeld = { p, doc: shownDoc() }; // (this Undo given up for a load that then fails: there to press again)
   // (the change undone is not kept for Back as unsaved -- it asked on leaving
   // after the Undo, and after New -- and the text back is as unsaved as it was)
   // (said: 30 MB put back in silence, the "formatted" message still up)
@@ -3772,11 +3788,13 @@ function notKeptOrShelf(id, hs = history.state, then = null) {
 }
 // (a converted table: named as its JSON, as Download names it -- "d.csv" held JSON)
 const shelfDefaultName = () => { const n = plainName(docName()).replace(/\.gz$/i, ''); return (state.kind !== 'yaml' ? n.replace(/\.(csv|tsv|tab|psv)$/i, '.json') : n) || 'document'; }; // (a pasted YAML's empty name: "/$^/" matched it -- ".json") // (the shelf holds it unzipped: d.json.gz was kept as "d.json.gz", as Download names it d.json)
+let shelfNamed = null; // (the name the page put in the box, not one typed)
 function doSaveShelf() {
   if (!state.len) { tell('no document open — open one to save it to the shelf'); return; }
   $('shelfpanel').hidden = false;
   // (a converted table: named as its JSON, as Download names it -- "d.csv" held JSON)
   $('shelfname').value = shelfDefaultName(); // (its own name: Download's file-safe one had "Report_ Q1")
+  shelfNamed = $('shelfname').value;
   refreshShelf();
   syncPressed();
   $('shelfname').focus();
