@@ -35,3 +35,20 @@ test('a draft-07 resource a $ref reaches under "definitions" is refused; a key w
   await assert.rejects(runValidate(JSON.stringify({ $ref: '#/definitions/x', definitions: { x: { $id: 'https://example.com/x', $schema: 'http://json-schema.org/draft-07/schema#', allOf: [{ $ref: '#/definitions/y' }], definitions: { y: { $ref: '#/definitions/z', minimum: 5 }, z: {} } } } }), 1), /is draft-07/);
   await assert.rejects(runValidate('{"properties":{"x, data":{"minimum":"a"}}}', 1), /at properties\/"x, data"\/minimum, must be number/);
 });
+
+test('unevaluatedProperties: what every branch evaluated counts, an if that holds and not one that fails', async () => {
+  const v = async (s, d) => (await runValidate(JSON.stringify(s), d)).valid;
+  const s = { $ref: '#/$defs/base', oneOf: [{ properties: { card: {} }, required: ['card'] }, { properties: { iban: {} }, required: ['iban'] }], unevaluatedProperties: false, $defs: { base: { properties: { id: {} } } } };
+  assert.deepEqual([await v(s, { id: 1, iban: 2 }), await v(s, { id: 1, card: 2 }), await v(s, { id: 1, iban: 2, x: 3 }), await v(s, { id: 1, constructor: 1, iban: 2 })], [true, true, false, false]);
+  const f = { if: { properties: { kind: { const: 'a' } }, required: ['kind'] }, else: { properties: { x: {} } }, unevaluatedProperties: false };
+  assert.deepEqual([await v(f, { kind: 'b', x: 1 }), await v(f, { kind: 'a' }), await v(f, { x: 1 })], [false, true, true]);
+});
+test('nullable is no keyword; members named as an object\'s own compare as any', async () => {
+  const r = await runValidate('{"properties":{"name":{"type":"string","nullable":true}}}', { name: null });
+  assert.equal(r.valid, false); assert.deepEqual(r.unknown, ['nullable']);
+  const v = async (s, d) => (await runValidate(s, d)).valid;
+  assert.equal(await v('{"uniqueItems":true}', [{ constructor: { a: 1 } }, { constructor: { a: 1 } }]), false);
+  assert.equal(await v('{"uniqueItems":true}', [{ toString: 1 }, { toString: 2 }]), true);
+  assert.equal(await v('{"const":{"constructor":{"a":1}}}', { constructor: { a: 1 } }), true);
+  assert.equal(await v('{"enum":[1,{"b":2,"a":1}]}', { a: 1, b: 2 }), true);
+});

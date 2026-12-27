@@ -613,6 +613,7 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
           if (was === undefined) names.set(kt, kv);
           else if (was !== kv && !(Y.isScalar(it.key) && was === it.key.value)) report(`key ${JSON.stringify(kt)} twice in JSON: an earlier key reads as the same name`, it.key && it.key.range ? it.key.range[0] : s, 'warning');
         }
+        if (Y.isAlias(it.key) && !resolve(doc, it.key)) report('an alias to no anchor (null here)', it.key.range ? it.key.range[0] : s); // (as a value's: the key was "null", the text "valid")
         if (!fixed && it.key && (it.key.anchor || Y.isAlias(it.key))) anchors.push(it.key.range ? it.key.range[0] : s);
         put(inner + JSON.stringify(kt) + ': ');
         if (it.via) {

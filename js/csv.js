@@ -92,7 +92,7 @@ const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/; // (csv-import's
 // spreadsheet reads -5 as a number, no formula; its ' came back in the name)
 // (and one "sep=..." quoted: first, unquoted, it is Excel's delimiter line --
 // read back so, a header and a row were lost)
-export function csvHeader(k) { return k === '' ? '""' : k.charCodeAt(0) === 0xfeff || /^sep=/i.test(k) ? '"' + k.replace(/"/g, '""') + '"' : csvCell(NUMBER.test(k) ? k : defused(k)); }
+export function csvHeader(k) { return k === '' ? '""' : k.charCodeAt(0) === 0xfeff || /^sep=/i.test(k) || /^ +$/.test(k) /* (spaces alone: a one-column table's header line read as blank, its first row then the header) */ ? '"' + k.replace(/"/g, '""') + '"' : csvCell(NUMBER.test(k) ? k : defused(k)); }
 // a string's cell: quoted when, unquoted, it would read back as another value
 export function csvString(s) {
   if (s === '' || s === 'true' || s === 'false' || s === 'null' || NUMBER.test(s)) return '"' + s + '"';

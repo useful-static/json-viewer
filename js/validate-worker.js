@@ -217,7 +217,7 @@ const KNOWN = new Set(('$schema $id $ref $anchor $dynamicRef $dynamicAnchor $voc
   'unevaluatedItems unevaluatedProperties type enum const multipleOf maximum exclusiveMaximum minimum exclusiveMinimum maxLength minLength pattern ' +
   'maxItems minItems uniqueItems maxContains minContains maxProperties minProperties required dependentRequired format ' +
   'contentEncoding contentMediaType contentSchema title description default deprecated readOnly writeOnly examples ' +
-  'nullable discriminator xml externalDocs example').split(' '));
+  'discriminator xml externalDocs example').split(' '));
 const SUBS = new Set(['not', 'if', 'then', 'else', 'items', 'contains', 'additionalProperties', 'propertyNames', 'unevaluatedItems', 'unevaluatedProperties', 'contentSchema']);
 const LISTS = new Set(['allOf', 'anyOf', 'oneOf', 'prefixItems', 'items']);
 function unknownKeywords(s, out = new Set(), depth = 0) {
@@ -254,7 +254,8 @@ export async function runValidate(schemaText, doc, ready) {
   // (the generated statements only -- outside its string literals: a key "errors++;" was rewritten with them, its verdict changed)
   // (each error past MAX_ERRORS pushed as HOLE: a contains over a million items, an anyOf whose first branch failed 100,001
   // times, kept their verdict -- a cap that stopped them said a valid document invalid)
-  const capErrors = (src) => outsideStrings(src, (code) => code.replace(/\bvErrors\.push\((err\d+)\);/g, `vErrors.push(errors < ${MAX_ERRORS} ? $1 : globalThis.jpPast($1));`).replace(/\bvErrors = vErrors === null \? ([\w$]+(?:\.validate)?)\.errors : vErrors\.concat\(\1\.errors\);/g, 'vErrors = globalThis.jpJoin(vErrors, $1.errors);').replace(/\berrors\+\+;/g, `errors++;if(errors>${HARD_ERRORS})throw {jpCap:vErrors};`).replace(/\berrors = vErrors\.length;/g, `errors = vErrors.length;if(errors>${HARD_ERRORS})throw {jpCap:vErrors};`));
+  // (the names evaluated, kept in an object with no prototype: "constructor" was one always)
+  const capErrors = (src) => outsideStrings(src, (code) => code.replace(/(\bprops\d+ = (?:props\d+ \|\| )?)\{\}/g, '$1Object.create(null)').replace(/\bvErrors\.push\((err\d+)\);/g, `vErrors.push(errors < ${MAX_ERRORS} ? $1 : globalThis.jpPast($1));`).replace(/\bvErrors = vErrors === null \? ([\w$]+(?:\.validate)?)\.errors : vErrors\.concat\(\1\.errors\);/g, 'vErrors = globalThis.jpJoin(vErrors, $1.errors);').replace(/\berrors\+\+;/g, `errors++;if(errors>${HARD_ERRORS})throw {jpCap:vErrors};`).replace(/\berrors = vErrors\.length;/g, `errors = vErrors.length;if(errors>${HARD_ERRORS})throw {jpCap:vErrors};`));
   const makeAjv = () => {
     const ajv = new Ajv({ allErrors: true, strict: false, ownProperties: true, validateFormats: false, code: { process: capErrors } });
     // (multipleOf exact, by the numbers' decimals: Ajv's multipleOfPrecision 12
@@ -269,6 +270,15 @@ export async function runValidate(schemaText, doc, ready) {
     ajv.addKeyword({ keyword: 'multipleOf', type: 'number', schemaType: 'number',
       error: { message: ({ schemaCode }) => str`must be multiple of ${schemaCode}`, params: ({ schemaCode }) => _`{multipleOf: ${schemaCode}}` },
       code(cxt) { const f = cxt.gen.scopeValue('func', { ref: multipleOfExact }); cxt.fail(_`!${f}(${cxt.data}, ${cxt.schemaCode})`); } });
+    // (const, enum and uniqueItems by jsonEqual)
+    for (const k of ['const', 'enum', 'uniqueItems']) ajv.removeKeyword(k);
+    ajv.addKeyword({ keyword: 'const', error: { message: 'must be equal to constant', params: ({ schemaCode }) => _`{allowedValue: ${schemaCode}}` },
+      code(cxt) { const f = cxt.gen.scopeValue('func', { ref: jsonEqual }); cxt.fail(_`!${f}(${cxt.data}, ${cxt.schemaCode})`); } });
+    ajv.addKeyword({ keyword: 'enum', schemaType: 'array', error: { message: 'must be equal to one of the allowed values', params: ({ schemaCode }) => _`{allowedValues: ${schemaCode}}` },
+      code(cxt) { if (!cxt.schema.length) throw new Error('enum must have non-empty array'); const f = cxt.gen.scopeValue('func', { ref: inEnum }); cxt.fail(_`!${f}(${cxt.data}, ${cxt.schemaCode})`); } });
+    ajv.addKeyword({ keyword: 'uniqueItems', type: 'array', schemaType: 'boolean',
+      error: { message: ({ params: { r } }) => str`must NOT have duplicate items (items ## ${_`${r}[0]`} and ${_`${r}[1]`} are identical)`, params: ({ params: { r } }) => _`{i: ${r}[1], j: ${r}[0]}` },
+      code(cxt) { if (!cxt.schema) return; const f = cxt.gen.scopeValue('func', { ref: sameItems }), r = cxt.gen.const('same', _`${f}(${cxt.data})`); cxt.setParams({ r }); cxt.fail(_`${r} !== null`); } });
     // (draft 2019-09's and draft-07's words, which 2020-12 has not: not read,
     // and said as not keywords -- "dependencies" made {"a":1} invalid while
     // 2020-12 calls it dependentRequired; "$recursiveRef" ran out of stack)
@@ -316,9 +326,38 @@ export async function runValidate(schemaText, doc, ready) {
   const readable = (s) => {
     if (s === null || typeof s !== 'object') return s;
     const idRef = (o, root) => o !== root && typeof o.$id === 'string' && typeof o.$ref === 'string' && (o.allOf === undefined || Array.isArray(o.allOf));
-    if (typeof s.$anchor !== 'string' && !subschemas(s, true, (o) => idRef(o, s))) return s;
+    // (and two it reads otherwise: "nullable", OpenAPI 3.0's word -- null was valid against {"type": "string",
+    // "nullable": true}, and one with no "type" refused the schema --, dropped; and, where unevaluatedProperties or
+    // unevaluatedItems is used, what a branch evaluated: the library makes its run-time record of it inside the first
+    // branch that holds, so with another branch what $ref or allOf had evaluated before was lost, and an "if"'s own
+    // names were counted when it failed and not when it held -- the record made first, EVAL, and "if" written again)
+    const EVAL = 'x-json-place-evaluated', branches = (o) => ['anyOf', 'oneOf', 'if', 'dependentSchemas'].some((k) => Object.hasOwn(o, k));
+    const uneval = JSON.stringify(s).includes('"unevaluated');
+    if (uneval) {
+      ajv.addKeyword({ keyword: EVAL, before: '$ref', code({ gen, it }) {
+        const Name = gen.name('n').constructor;
+        if (it.props !== true && !(it.props instanceof Name)) { const p = gen.var('props', _`{}`); for (const k of Object.keys(it.props || {})) gen.assign(_`${p}[${k}]`, true); it.props = p; }
+        if (it.items !== true && !(it.items instanceof Name)) it.items = gen.var('items', it.items || 0); // (0, not undefined: no length is over undefined, and every item passed)
+      } });
+      ajv.removeKeyword('if');
+      ajv.addKeyword({ keyword: 'if', schemaType: ['object', 'boolean'], trackErrors: true,
+        error: { message: ({ params }) => str`must match "${params.ifClause}" schema`, params: ({ params }) => _`{failingKeyword: ${params.ifClause}}` },
+        code(cxt) {
+          const { gen, parentSchema: p } = cxt, held = gen.name('_valid'), hasThen = p.then !== undefined, hasElse = p.else !== undefined;
+          cxt.mergeValidEvaluated(cxt.subschema({ keyword: 'if', compositeRule: true, createErrors: false, allErrors: false }, held), held);
+          cxt.reset();
+          if (!hasThen && !hasElse) return;
+          const valid = gen.let('valid', true), both = hasThen && hasElse ? gen.let('ifClause') : null;
+          const clause = (k) => () => { const sub = cxt.subschema({ keyword: k }, held); gen.assign(valid, held); cxt.mergeValidEvaluated(sub, valid); if (both) gen.assign(both, _`${k}`); else cxt.setParams({ ifClause: k }); };
+          if (both) { cxt.setParams({ ifClause: both }); gen.if(held, clause('then'), clause('else')); } else if (hasThen) gen.if(held, clause('then')); else gen.if(_`!${held}`, clause('else'));
+          cxt.pass(valid, () => cxt.error(true));
+        } });
+    }
+    if (typeof s.$anchor !== 'string' && !subschemas(s, true, (o) => idRef(o, s) || Object.hasOwn(o, 'nullable') || (uneval && branches(o)))) return s;
     const c = structuredClone(s);
     subschemas(c, true, (o, res) => {
+      delete o.nullable;
+      if (uneval && branches(o)) o[EVAL] = true;
       if (typeof o.$ref !== 'string') return false;
       const h = o.$ref.indexOf('#');
       if (h >= 0 && h + 1 < o.$ref.length && o.$ref[h + 1] !== '/') { const to = refAt(c, o.$ref, res); if (to && to[0] === c) o.$ref = o.$ref.slice(0, h + 1); }
@@ -511,6 +550,24 @@ function subschemas(schema, refs, visit, any = false) {
 function reachable(schema) { const out = []; subschemas(schema, true, (o, res) => { out.push([o, res]); return false; }); return out; }
 // x a multiple of m, exactly: each as the decimal its shortest form spells
 // (0.1 is 1e-1, not the double just above it), both scaled to whole numbers
+// (two JSON values alike: Ajv's own comparison reads a member "constructor", "valueOf" or "toString" as the object's
+// method -- {"constructor": {}} was no const {"constructor": {}}, {"toString": 1} a TypeError)
+const isObj = (v) => v !== null && typeof v === 'object';
+export function jsonEqual(a, b) {
+  if (a === b) return true;
+  if (!isObj(a) || !isObj(b) || Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === b.length && a.every((x, i) => jsonEqual(x, b[i]));
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every((k) => Object.hasOwn(b, k) && jsonEqual(a[k], b[k]));
+}
+const inEnum = (v, list) => list.some((x) => jsonEqual(v, x));
+// (the last item equal to one before it, and that one: [j, i], or null)
+const canon = (v) => (Array.isArray(v) ? '[' + v.map(canon).join(',') + ']' : isObj(v) ? '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}' : typeof v === 'number' ? String(v) : JSON.stringify(v));
+export function sameItems(list) {
+  const at = new Map(); let r = null;
+  for (let i = 0; i < list.length; i++) { const k = canon(list[i]), j = at.get(k); if (j !== undefined) r = [j, i]; at.set(k, i); }
+  return r;
+}
 function decOf(x) { const m = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(String(x)); if (!m) return null; const f = m[3] || ''; return { n: BigInt(m[1] + m[2] + f), e: (+m[4] || 0) - f.length }; }
 export function multipleOfExact(x, m) {
   // (a multiple past every double, 1e400: of the finite numbers, only 0 -- 7 was said valid)
