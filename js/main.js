@@ -134,11 +134,11 @@ function cellNode({ parts, row, col, index, text, rowsMode }, copy = false) {
 }
 const table = createTable($('tablepane'), { query, onNotArray: async (note) => {
   // (the arrays there are, to press: a document whose top is an object -- most are -- showed no table and named none)
-  const gen = loadGen, was = note.textContent; let r; try { r = await ask('graph', { parts: [], maxNodes: 200, sel: [] }); } catch { return; }
+  const gen = loadGen, was = note.textContent; let r; try { r = await ask('arrays'); } catch { return; }
   if (gen !== loadGen || note.hidden || note.textContent !== was) return;
-  const arrs = r.nodes.filter((n) => n.type === 'array' && n.size > 0).sort((a, b) => b.size - a.size).slice(0, 6);
+  const arrs = r.arrays;
   if (!arrs.length) return;
-  note.textContent = 'Not an array. Arrays in this document: ';
+  note.textContent = `Not an array. ${r.cut ? 'Some arrays' : r.of > arrs.length ? `The largest of ${r.of.toLocaleString('en-US')} arrays` : 'Arrays'} in this document: `;
   for (const n of arrs) { const b = document.createElement('button'); b.type = 'button'; b.className = 'preview-load'; b.textContent = `${cutLabel(jsonPath(n.parts), 80)} [${n.size.toLocaleString('en-US')}]`; b.addEventListener('click', () => { Promise.resolve(tree.select(n.parts)).then(() => $('tablepane').focus()); }); note.append(b, ' '); }
 }, onClose: () => { if (state.tableView) { toggleTable(); $('tree').focus(); } }, onCopyEmpty: () => tell('the cell is empty (no such member) — nothing copied'), onCopy: (cell) => {
   // (a string as its text, any other value as its JSON -- as a spreadsheet takes a
@@ -1242,7 +1242,9 @@ function unwrapPasted(text) {
 // (fetched, it was "the server sent a web page"; in the paste box, a broken document)
 function openOwnShare(text) {
   let u; try { u = new URL(String(text).trim()); } catch { return false; }
-  if (u.origin !== location.origin || u.pathname !== location.pathname || !readShareFragment(u.hash)) return false;
+  if (u.origin !== location.origin || u.pathname !== location.pathname) return false;
+  // (this page's ?src= link: followed as a link is -- a local address in it asked first -- not fetched: "the server sent a web page")
+  if (!readShareFragment(u.hash)) { if (!srcParam(u.searchParams)) return false; u.hash = ''; location.assign(u.href); return true; }
   // (the link open now: said -- its hash set to '' and back made two entries,
   // the second's cancelled run left the address bare, and a reload lost it)
   if (u.search === location.search && u.hash === location.hash) {
@@ -1259,7 +1261,10 @@ function openOwnShare(text) {
 }
 const loadPasted = (text) => {
   if (!text.replace(/^\uFEFF/, '').trim()) { tell('nothing to open — the box is empty'); return; } // (spaces only: "empty document" opened in the editor; pasted on the page it was "nothing to open")
-  if (/^\s*https?:\/\/\S+\s*$/i.test(text) && openOwnShare(text)) return;
+  if (/^\s*https?:\/\/\S+\s*$/i.test(text)) {
+    if (openOwnShare(text)) return;
+    if (text === $('paste').value) { pasteTyped = false; return loadUrl(text.trim()); } // (an address alone in the box, Open pressed: fetched, as Load URL does -- it opened as a document of 2 problems)
+  }
   const typed = pasteTyped && text === $('paste').value; if (text === $('paste').value) pasteTyped = false; // (another text pasted on the page: the box's typed text stays, kept as on a file open)
   if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1); // (a byte order mark, as an opened file's: pasted, it was "unexpected character")
   const un = unwrapPasted(text);
@@ -1552,7 +1557,8 @@ function loadUrl(url, selectPath = null, fromLink = false) {
     scrubPassword(abs); scrubMasked(); /* (and one the card masks that no URL holds as a password -- "user:pw d@[x", a user: link) */ // (refused, a password in it: kept in the address bar and history -- taken out)
     // (Back to this address, stopped: another entry's document was left under it -- the start page, as a failed one leaves)
     if (err.message === 'stopped') { hideTell(FETCHING); if (nav && docOpen()) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); $('empty').hidden = false; } tell('stopped — nothing was opened'); return ''; } // (Stop pressed: no failure card)
-    if (/^not a text file/.test(err.message) && !docOpen()) { $('empty').hidden = false; $('urlwarn').hidden = false; $('urlwarn').textContent = `could not open ${abs}: ${err.message}`; hideTell(FETCHING); return ''; } // (on the start page's card, as a 404 is: a 10 s toast over an empty page, then nothing)
+    // (YAML's and CSV's limits too; and Back's, to an address that no longer opens: another entry's document stayed under it)
+    if (/^(YAML|CSV|TSV|JSON Lines|not a text file)/.test(err.message) && (nav || !docOpen())) { if (docOpen()) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); } $('empty').hidden = false; $('urlwarn').hidden = false; $('urlwarn').textContent = `could not open ${shownUrl(abs)}: ${err.message}`; hideTell(FETCHING); return ''; } // (on the start page's card, as a 404 is: a 10 s toast over an empty page, then nothing)
     if (/^(YAML|CSV|TSV|JSON Lines|not a text file)/.test(err.message)) return err.message; // (TSV: its own word for its limit -- "could not read the file" said in its place)
     // A blocked read stays on the empty card. The status line hides after 4 s.
     // (a document open: asked for over it, it stays, and the failure is said;
@@ -1579,6 +1585,13 @@ function srcParam(params) {
   for (const name of ['src', 'url']) if (trimLink(params.get(name))) return { name, value: params.get(name) };
   for (const name of ['src', 'url']) if (params.has(name)) return { name, value: '' };
   return null;
+}
+// (a link's address written as it is, "?src=https://h/q?id=5&token=7": the address ends at its first & -- another document
+// opened as if it were the one meant, unsaid. Not joined again: an &path= may be either's)
+function cutAddress(search) {
+  const m = /[?&](?:src|url)=https?:\/\/([^&]*)&(.*)$/i.exec(search);
+  const more = m && m[1].includes('?') ? m[2].split('&').filter((p) => p && !/^(?:path|src|url)(?:=|$)/.test(p)) : [];
+  return more.length ? cutText(more[0].split('=')[0], 40) : null;
 }
 function openSrc(url, selectPath = null, pname = 'src') {
   if (!trimLink(url)) { const nav = navLoad; navLoad = false; if (nav && docOpen()) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); } /* (Back to it: the document shown was another entry's) */ shareFail(`the link’s address (?${pname}=) is empty — nothing was fetched`); return Promise.resolve(false); } // (?src=%20%20%20: the start page, nothing said)
@@ -1762,7 +1775,7 @@ async function boot() {
   if (frag) { const ok = await openShare(frag, kept ? null : frag.path ?? own.get('path')); if (ok) { shownEntry = nextEntry(); history.replaceState(hstate(), '', fragOnly(frag, own)); } viewBack(ok); return; }
   // src is the name, as on cad.place. url still opens a link already shared.
   const sp = srcParam(params); // (blank -- ?src=, spaces alone -- openSrc says the address is empty: trimmed here, the start page said nothing)
-  if (sp) { Promise.resolve(openSrc(sp.value, kept ? null : params.get('path'), sp.name)).then(viewBack, () => {}); return; }
+  if (sp) { const at = cutAddress(location.search); Promise.resolve(openSrc(sp.value, kept ? null : params.get('path'), sp.name)).then((ok) => { viewBack(ok); if (at !== null) tell(`the link’s address was read only up to “&${at}” — in a link, an address with & in it must be percent-encoded (& as %26)`, 12000); }, () => {}); return; }
   $('empty').hidden = false;
   if (history.state && history.state.jp) notKeptOrShelf(history.state.jp, history.state, viewBack); // (reloaded on a document's entry: said, as Back to one says -- an empty page, no word)
 }
@@ -2524,10 +2537,11 @@ function stringText(v, parts) {
   pre.textContent = v.replace(/\r\n?/g, '\n').split(/([\n\t])/).map((s) => (s === '\n' || s === '\t' ? s : showHidden(s))).join('');
   const bar = document.createElement('p');
   // (read when asked, whole: the panel's copy of a long one is cut at 4,096 characters)
-  const whole = async () => { const gen = loadGen; await flushEdits(); const r = await ask('nodeJson', { parts }); if (gen !== loadGen) return null; const s = JSON.parse(r.text); return typeof s === 'string' ? s : null; };
+  const whole = async () => { const gen = loadGen; await flushEdits(); const r = await ask('inspect', { parts, whole: true }); if (gen !== loadGen) return null; return typeof r.value === 'string' ? r.value : null; }; // (as the panel reads it: a broken text's string, cut off, is no JSON to parse)
   const btn = (label, f) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'preview-load'; b.textContent = label; b.addEventListener('click', () => { whole().then((s) => { if (s != null) f(s); }).catch((err) => tell('could not read the string: ' + err.message)); }); bar.append(b, ' '); };
   btn('Copy text', (s) => copyText(s, 'text'));
   if (json) btn('Open its JSON', (s) => {
+    s = s.replace(/^\ufeff/, '');
     try { JSON.parse(s); } catch { tell('not JSON as a whole — Copy text, then paste it on the page to see its problems'); return; }
     const k = parts.length ? parts[parts.length - 1] : null;
     loadText(s, { name: `${docBase()}.${k ? String(k.key ?? k.index).replace(/[^\p{L}\p{N}_-]+/gu, '_').slice(0, 60) : 'value'}.json`, nameUrl: null });
@@ -3802,7 +3816,13 @@ function isAddress(v0) {
   // (on this site: a file's name by its known ending, or a path -- not base64's /9j/…==)
   return !/[\s"'{}<>\\]/.test(v) && (/^[^?#=]*\.(?:json[c5l]?|geojson|ndjson|ya?ml|csv|tsv|txt|webmanifest|gz)(?:[?#]|$)/i.test(v) || (/^\.{0,2}\//.test(v) && !/^\/9j\/|=$/.test(v.split('?')[0])));
 }
-$('emptyurlgo').addEventListener('click', () => { const v0 = $('emptyurl').value.trim(); if (!v0) { tell('type the address of a JSON or YAML file first'); $('emptyurl').focus(); return; } if (!isAddress(v0)) { tell('not a web address, so nothing was sent — a document goes in the box above'); return; } /* ("hello world" was fetched as this site's /hello%20world: HTTP 404) */ loadUrl(withScheme(v0)); }); // (a bare file name -- robots.txt, data.json -- stays this site's file; example.com is a site)
+// (an address as copied: in quotes or <…>, an unseen character before it, a slash or the colon of its scheme lost -- "https:/host/x?token=…"
+// went to this site's server as a path, token and all)
+function typedAddress(s) {
+  const v = trimLink(s), m = /^(?:<([^<>]+)>|"([^"]+)"|'([^']+)'|“([^“”]+)”)$/.exec(v), w = m ? trimLink(m[1] ?? m[2] ?? m[3] ?? m[4]) : v;
+  return (m && !isAddress(w) ? v : w).replace(/^(https?)(?::\/(?!\/)|:(?![/\d])|\/\/)/i, '$1://');
+}
+$('emptyurlgo').addEventListener('click', () => { const v0 = typedAddress($('emptyurl').value); if (!v0) { tell('type the address of a JSON or YAML file first'); $('emptyurl').focus(); return; } if (openOwnShare(v0)) return; if (!isAddress(v0)) { tell('not a web address, so nothing was sent — a document goes in the box above'); return; } /* ("hello world" was fetched as this site's /hello%20world: HTTP 404) */ loadUrl(withScheme(v0)); }); // (a bare file name -- robots.txt, data.json -- stays this site's file; example.com is a site)
 $('paste').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); loadPasted($('paste').value); } });
 $('pastego').addEventListener('click', () => loadPasted($('paste').value));
 $('paste').addEventListener('input', (e) => { if (!$('paste').value) pasteTyped = false; else if (e.inputType && !/^insertFrom(?:Paste|Drop)/.test(e.inputType)) pasteTyped = true; });
@@ -3904,10 +3924,11 @@ window.addEventListener('drop', (e) => {
   if (!files.length) {
     const t = e.dataTransfer.getData('text/plain'), u = (e.dataTransfer.getData('text/uri-list') || '').split(/\r?\n/).find((l) => /^https?:/i.test(l));
     const link = u || (t && /^https?:\/\/\S+$/i.test(t.trim()) ? t.trim() : '');
+    if (link && openOwnShare(link)) return; // (this page's own link: opened, as a pasted one is)
     // (one on this device or its local network: not fetched -- a page's drag
     // carries any address, as a link does, and Load URL is the asking)
     const local = link && localTarget(link, location.href);
-    if (local) tell(`the dropped link is an address on this device or its local network (${local}) — nothing was fetched; to open it, press New and use Load URL there`, 8000);
+    if (local) tell(`the dropped link is an address on this device or its local network (${local}) — nothing was fetched; to open it, ${docOpen() ? 'press New and use Load URL there' : 'type it in the Load URL box'}`, 8000);
     else if (link) loadUrl(link);
     else if (t && t.trim()) loadPasted(t); else tell('nothing to open — drop a file');
     return;
@@ -3944,7 +3965,7 @@ window.addEventListener('paste', (e) => {
     e.preventDefault();
     const link = text.trim(), local = localTarget(link, location.href);
     if (openOwnShare(link)) return;
-    if (local) tell(`the pasted link is an address on this device or its local network (${local}) — nothing was fetched; to open it, press New and use Load URL there`, 8000); else loadUrl(link);
+    if (local) tell(`the pasted link is an address on this device or its local network (${local}) — nothing was fetched; to open it, ${docOpen() ? 'press New and use Load URL there' : 'type it in the Load URL box'}`, 8000); else loadUrl(link);
     return;
   }
   // (a path pasted over an open document -- "$.hex" copied from somewhere: it

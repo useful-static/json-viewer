@@ -318,10 +318,10 @@ function cellText(n) {
 // parts, capped at maxNodes so a large document stays renderable. Each node
 // carries its path (for selection), label, type and depth; a scalar its value's
 // preview (descOf's), which the node shows after its label.
-export function graphModel(root, parts, maxNodes = 200, sel = null) {
+export function graphModel(root, parts, maxNodes = 200, sel = null, walk = graphWalk) {
   const start = resolvePath(root, parts);
   if (!start) return { nodes: [], links: [], truncated: false };
-  return graphWalk({ sel,
+  return walk({ sel,
     root: start, parts,
     kids: (node) => (node.type === 'object' || node.type === 'array' ? node.children : null),
     child: (node, kids, i) => (node.type === 'object'
@@ -341,6 +341,23 @@ export function graphModel(root, parts, maxNodes = 200, sel = null) {
 // of 300 was never drawn, the path bar naming it). The walk stops at
 // maxNodes less the chain still to come; the chain is added after.
 const samePart = (a, b) => (a.index !== undefined ? a.index === b.index : a.key === b.key && (a.nth ?? 0) === (b.nth ?? 0));
+// the arrays under a node that is none, largest first (the table's list): objects walked breadth first, an array's items
+// not -- 12 features' coordinates came before "features" itself -- and 10,000 members of each, 200,000 in all, read at most
+export function arraysWalk(t) {
+  const found = [], queue = [[t.root, t.parts]];
+  let left = 200000, cut = false;
+  for (let q = 0; q < queue.length && left > 0; q++) {
+    const [node, parts] = queue[q], kids = t.kids(node);
+    for (let i = 0; i < kids.length; i++) {
+      if (left-- <= 0 || i >= 10000) { cut = true; break; }
+      const ch = t.child(node, kids, i); if (!t.kids(ch.node)) continue;
+      const { type, size } = t.info(ch.node), p = [...parts, ch.part];
+      if (type !== 'array') queue.push([ch.node, p]); else if (size) found.push({ parts: p, size });
+    }
+  }
+  found.sort((a, b) => b.size - a.size);
+  return { arrays: found.slice(0, 6), of: found.length, cut };
+}
 export function graphWalk(t, maxNodes) {
   const nodes = [], links = [];
   let truncated = false;

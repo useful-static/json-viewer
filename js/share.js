@@ -329,7 +329,7 @@ export function secretHints(t, max = 4) {
     // (decoded: "Contrase\u00f1a" had a letter and digits in its escape)
     if (m[2] && v.includes('\\')) { try { v = JSON.parse('"' + v + '"'); } catch { /* as written */ } }
     for (let d, n = 0; n < 3 && (d = WITH_DEFAULT.exec(v)); n++) v = d[1];
-    if (each === pair && (key.includes('.') || /^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?$/.test(v))) continue; // (a message's id, "password.help"; a host's name)
+    if (each === pair && /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?::\d+)?$/.test(v) && !v.split('.').some((p) => p.length > 9 && /\d.*[a-z].*\d/.test(p))) continue; // (a host's name -- not "9f8e7d6c5b4a.3f2e1d"; a dotted key, spring.datasource.password, warned of)
     if (PLACEHOLDER.test(v) || BARE_WORD.test(v) || REQUIRED.test(v) || isName(v)) continue;
     if (secretKey(key) && v.length >= (STRONG_KEY.test(key) ? 8 : 16) && /[A-Za-z]/.test(v) && /\d/.test(v) && !/:\\?\/\\?\//.test(v)) add(JSON.stringify(key.length > 40 ? key.slice(0, 40) + '…' : key));
   }

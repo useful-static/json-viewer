@@ -283,6 +283,7 @@ export function createTable(container, opts = {}) {
       columns = more > 0 ? res.columns.concat(`+${more.toLocaleString('en-US')} more columns — Export CSV has all`) : res.columns; total = res.rows.length < WINDOW ? Math.min(res.total, from + res.rows.length) : res.total;
       // (an empty array: said -- an empty grid of one "value" column was all)
       const empty = from === 0 && res.total === 0 && columns.length > 0;
+      if (note.firstElementChild && note.contains(document.activeElement)) container.focus(); // (on a button of the list drawn again: the focus fell to the page, Escape closing nothing)
       note.textContent = empty ? 'An empty array — no rows.' : NOT_ARRAY;
       note.hidden = columns.length > 0 && !empty; describe(); // (heard with the region's name: "Document table" alone was)
       if (!note.hidden && !empty && opts.onNotArray) opts.onNotArray(note);

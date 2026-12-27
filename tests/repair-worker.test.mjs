@@ -86,6 +86,8 @@ test('jsonishFixes: Python tuples as arrays; calls, strings and sums left; many 
   assert.deepEqual(fx("[(1,'x'),(2,'y')]"), [[1, 'x'], [2, 'y']]);
   for (const s of ["{'a': (5)}", '{a: (1 + 2)}', '{"a": f(1, 2)}', '{"a": "(1, 2)"}']) assert.equal(jsonishFixes(s, true, true).tuples, 0, s);
   assert.deepEqual(fx("((1, 'a'), (2, 'b'))"), [[1, 'a'], [2, 'b']]);
+  for (const s of ["{'n': 'O'Neil, (jr, sr)', 'p': (1, 2)}", '{"p": (1, 2), "n": "5" wide, (6, 7) cm", "c": 3}']) assert.equal(jsonishFixes(s, true, true).stray, true, s);
+  assert.equal(jsonishFixes("{'a': (1, 'x'), \"b\": 'c' # d\n}", true, true).stray, false);
   for (const s of ["{'a': 'x', 'b': 'O'Neil, (jr, sr)', 'c': 1}", '{"size": "5" wide, (6, 7) cm", "b": 1}']) assert.equal(jsonishFixes(s, true).tuples, 0, s); // (only when asked: a stray quote's string)
   const t0 = Date.now(); jsonishFixes('[' + '(1,'.repeat(24000), true, true); assert.ok(Date.now() - t0 < 3000);
 });

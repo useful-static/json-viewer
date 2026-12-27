@@ -7,7 +7,7 @@ import { searchTree, jsonShown } from './fuzzy.js';
 import { format, formatParsed } from './format.js';
 import { encodeShare, decodeShare } from './share.js';
 import { lateWorker } from './late-worker.js';
-import { descOf, childrenWindow, locate, locateAll, heroWalk, atOffset, toPlain, tableWindow, graphModel, lastParts } from './tree-query.js';
+import { descOf, childrenWindow, locate, locateAll, heroWalk, atOffset, toPlain, tableWindow, graphModel, arraysWalk, lastParts } from './tree-query.js';
 import { resolvePath, pointerParts, parsePath } from './path.js';
 import { inferSchema, inferDocumentSchema, refFanOut, REF_FANOUT, inferWithin } from './schema.js';
 import { relatedValues } from './census.js';
@@ -883,7 +883,7 @@ const handle = async (e) => {
       // (+yaml: application/vnd.foo+yaml, RFC 9512's suffix)
       const yaml = e.data.yaml || (!e.data.csv && (/^(application|text)\/((x-)?yaml|[\w.-]+\+yaml)$/.test(fetchType) || (e.data.sniff && sniffYaml(t))));  /* (a JSON text sequence's record mark first: JSON, not YAML) */
       if (yaml) t = t.replace(/^(\ufeff?)\u001e+\ufeff?/, '$1'); // (a record mark before YAML: dropped, as before JSON -- the reader kept it in the first key, "<U+001E>a")
-      if (yaml) { send({ id, text: t, encoding, badBytes, bom, ...(maybe ? { maybe } : null), ...(notNamed ? { notNamed } : null), ...(await yamlResult(t)), readMs: Math.round(performance.now() - t0) }); return; }
+      if (yaml) { send({ id, text: t, encoding, badBytes, bom, ...(maybe ? { maybe } : null), ...(notNamed ? { notNamed } : null), ...(fetchFinal ? { finalUrl: fetchFinal } : null) /* (as JSON's: a link redirected to a local address showed its YAML unasked, under the first host's name) */, ...(await yamlResult(t)), readMs: Math.round(performance.now() - t0) }); return; }
       // a CSV file: its JSON text is the document (no bytes of it to hand the parser)
       // (and a table, by its text, as a paste's)
       // (only for a path that says nothing of its kind: a .json served as text/csv is JSON)
@@ -1060,7 +1060,7 @@ const handle = async (e) => {
       const node = resolve(e.data.parts);
       const value = primitiveValue(node), preview = detectKind(value);
       // (a long string with no preview cut here: a 30 MB one was sent whole, the page stringified it to show 299 characters -- 284 ms still)
-      const cut = typeof value === 'string' && value.length > 4096 && (!preview || preview.kind === 'none');
+      const cut = !e.data.whole && typeof value === 'string' && value.length > 4096 && (!preview || preview.kind === 'none');
       send({ id, desc: descOf(node), value: cut ? cutText(value, 4095) + '…' : value, preview });
     } else if (cmd === 'schema') {
       const node = resolve(e.data.parts, { all: true });
@@ -1206,6 +1206,8 @@ const handle = async (e) => {
         ...('old' in c && 'new' in c ? (([o, n]) => ({ old: o, new: n }))(diffPreviewPair(c.old, c.new)) : 'old' in c ? { old: diffPreview(c.old) } : 'new' in c ? { new: diffPreview(c.new) } : {}),
       }));
       send({ id, changes, more: !!all.truncated, positional: !!all.positional, otherOk, otherWhy, otherDup, otherDupUnnamed, otherGuess, otherAs });
+    } else if (cmd === 'arrays') {
+      send({ id, ...(compact ? graphModelC(compact, [], 0, null, arraysWalk) : graphModel(R(), [], 0, null, arraysWalk)) });
     } else if (cmd === 'graph') {
       send({ id, ...(compact ? graphModelC(compact, e.data.parts, e.data.maxNodes ?? 200, e.data.sel || null) : graphModel(R(), e.data.parts, e.data.maxNodes ?? 200, e.data.sel || null)) });
     } else {

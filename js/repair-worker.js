@@ -169,7 +169,7 @@ export function jsonishFixes(text, hashes = false, withTuples = false) {
   const put = (from, to, s) => { out += text.slice(last, from) + s; last = to; };
   let start = true; // (at a value's start: after [ { , : ( or a line start)
   const lineOn = (j) => j + (text[j + 1] === '\r' && text[j + 2] === '\n' ? 3 : 2); // (past a backslash and its line end)
-  const tupleEnds = new Set(), left = { n: 4 * len + 100000 }; let tuples = 0;
+  let stray = false; const tupleEnds = new Set(), left = { n: 4 * len + 100000 }; let tuples = 0;
   const open = []; // (the brackets open outside strings: an object's or an array's)
   while (i < len) {
     const c = text[i];
@@ -190,6 +190,7 @@ export function jsonishFixes(text, hashes = false, withTuples = false) {
         }
         if (k < 32 && k !== 9 && k !== 10 && k !== 13) { put(j, j + 1, '\\u' + k.toString(16).padStart(4, '0')); other++; }
       }
+      if (/^[ \t]*[^\s,:\]})+;#'"\/]/.test(text.slice(j + 1, j + 60))) stray = true; // (a word right after a string: a quote inside a value)
       i = j + 1; start = false; continue;
     }
     if (CLOSE[c]) {
@@ -207,6 +208,7 @@ export function jsonishFixes(text, hashes = false, withTuples = false) {
       }
       // (closed, and as a value or a key is: an apostrophe's text is not one)
       if (five.length && j < len && /^(?:[ \t]*[\r\n]|\s*(?:[,:\]})+;#'"]|\/[/*]|$))/.test(text.slice(j + 1, j + 200))) for (const [a, b, s] of five) { put(a, b, s); other++; }
+      if (j < len && /^[ \t]*[^\s,:\]})+;#'"\/]/.test(text.slice(j + 1, j + 60))) stray = true;
       if (j < len || c === '`') { i = j + 1; start = false; continue; }
     }
     if (c === '/' && text[i + 1] === '/') { const e = text.indexOf('\n', i); i = e < 0 ? len : e; continue; }
@@ -238,7 +240,7 @@ export function jsonishFixes(text, hashes = false, withTuples = false) {
     i++;
   }
   const changed = !!(esc || hash || other || tuples); // (not last: a .5 at 0 is put at 0)
-  return { text: changed ? out + text.slice(last) : text, esc, hash, tuples, changed };
+  return { text: changed ? out + text.slice(last) : text, esc, hash, tuples, stray, changed };
 }
 export function hexToDecimal(text) {
   let out = '', i = 0, n = 0, last = 0, clean = true, tok = ''; const len = text.length;
@@ -286,7 +288,7 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     // (tried only when the text as it is will not repair: a BOM in a single-quoted string is a value's -- taken out first, it changed -- and the failure said is the text's own, at its own columns)
     let bom = 0, hex = 0;
     // (the fixes first, # comments with them where what is left starts as a JSON value -- "# Title\nSome text" is markdown's, kept; then the text as it was)
-    const run = (t0) => { try { return runPlain(t0); } catch (err) { if (!emptySeen) { const g = jsonishFixes(t0, true, true); if (g.tuples) { try { return [...run1(g.text), g]; } catch { /* the first failure said */ } } } throw err; } };
+    const run = (t0) => { try { return runPlain(t0); } catch (err) { if (!emptySeen) { const g = jsonishFixes(t0, true, true); if (g.tuples && !g.stray) { try { return [...run1(g.text), g]; } catch { /* the first failure said */ } } } throw err; } };
     const runPlain = (t0) => {
       let f = jsonishFixes(t0, true); if (f.hash && !/^(?:\s|\/\/[^\n]*|\/\*[^]*?\*\/)*(?:[[{"\d-]|true\b|false\b|null\b)/.test(f.text.replace(/^\ufeff/, ''))) f = jsonishFixes(t0);
       if (f.changed) { try { return [...run1(f.text), f]; } catch { /* the text as it was */ } }
