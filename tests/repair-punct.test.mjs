@@ -16,3 +16,5 @@ test('plainPunct: a text over lines, a stray quote or a comment keeps its marks'
   assert.equal(plainPunct("{'a': True， 'b'：None}").text, "{'a': True, 'b':None}");
   const t = performance.now(); plainPunct('{n: `' + 'ab، '.repeat(1e5) + '`}'); plainPunct('«,'.repeat(1e5)); assert.ok(performance.now() - t < 1500);
 });
+
+test('plainPunct: a template after a wide comma is one text', () => { assert.equal(plainPunct('[1， `［1，2］`]').text, '[1, `［1，2］`]'); });

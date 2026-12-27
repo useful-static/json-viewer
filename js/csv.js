@@ -79,7 +79,7 @@ function cellOut(item, col) {
 function scalarCell(n) {
   switch (n.type) {
     case 'string': return csvString(n.value);
-    case 'number': return n.raw;
+    case 'number': return csvNumber(n.raw);
     case 'boolean': return String(n.value);
     default: return ''; // (null; a container where a scalar goes)
   }
@@ -95,6 +95,7 @@ const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/; // (csv-import's
 export function csvHeader(k) { return k === '' ? '""' : k.charCodeAt(0) === 0xfeff || /^sep=/i.test(k) || /^ +$/.test(k) /* (spaces alone: a one-column table's header line read as blank, its first row then the header) */ ? '"' + k.replace(/"/g, '""') + '"' : csvCell(NUMBER.test(k) ? k : defused(k)); }
 // a string's cell: quoted when, unquoted, it would read back as another value
 export function csvString(s) {
+  if (SHEET.test(s)) sheetCount.n++;
   if (s === '' || s === 'true' || s === 'false' || s === 'null' || NUMBER.test(s)) return '"' + s + '"';
   { const c = s.charCodeAt(0); if ((c === 123 || c === 91) && MAYBE_JSON.test(s)) { try { JSON.parse(s); jsonTextCount.n++; } catch { /* text */ } } } // (csv-import's test)
   return csvCell(defused(s));
@@ -112,6 +113,10 @@ const COMMA_NUMBER = /^-(?:\d+|\d{1,3}(?:\.\d{3})+),\d+$/;
 // (and, said as it is saved -- each read back otherwise, unsaid: a string that is JSON text, read back as
 // that value; an object row missing a column's key, its empty cell read back as null)
 export const defusedCount = { n: 0 }, dupCount = { n: 0 }, jsonTextCount = { n: 0 }, missingCount = { n: 0 }, sharedCount = { n: 0 };
+// (and the cells a spreadsheet reads as another number, quoted or not: 007 as 7, an integer past 15 digits with zeros
+// for the rest -- the file has them as written; said, so they are not lost unseen)
+export const sheetCount = { n: 0 }, SHEET = /^-?(?:0\d+|\d{16,})$/;
+export const csvNumber = (raw) => { if (raw.length > 15 && SHEET.test(raw)) sheetCount.n++; return raw; };
 const defused = (s) => (FORMULA.test(s) && !COMMA_NUMBER.test(s) ? (defusedCount.n++, "'" + s) : s);
 
 function nestedJSON(n) {

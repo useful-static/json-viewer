@@ -5,6 +5,7 @@
 import { tallScroll } from './tall-scroll.js';
 import { cutText } from './limits.js'; // (a pair kept whole: slice(0, 200) left a lone surrogate)
 import { hiddenRe } from './hidden.js';
+import { modKey, keyLetter } from './keys.js';
 import { rtlOnly } from './tree-view.js'; // (an all right-to-left cell cut at its own end: a long Arabic name showed its middle, the first words cut off)
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 const ROW_H = COARSE ? 44 : 24;
@@ -115,21 +116,32 @@ export function createTable(container, opts = {}) {
   const cellAt = (x, y) => {
     const b = body.getBoundingClientRect(), px = body.scrollLeft + Math.max(0, Math.min(body.clientWidth - 1, x - b.left)), py = tall.top() + Math.max(0, Math.min(body.clientHeight - 1, y - b.top));
     let c = 0; while (colX && c < shownCols - 1 && colX[c + 1] <= px) c++;
-    return { r: Math.max(0, Math.min(total - 1, Math.floor(py / ROW_H))), c };
+    return { r: grab && grab.r < 0 && y < b.top ? -1 : Math.max(0, Math.min(total - 1, Math.floor(py / ROW_H))), c }; // (-1: the header, for a drag begun on it)
+  };
+  // (cells selected by the browser, the rows about to be drawn again: they were let go of, and Ctrl+C took one cell. Kept
+  // as a span of just those cells; drawn: the array's generation the rows drawn are of)
+  let drawn = -1, hold = true; // (hold: not for a key that moves the cursor)
+  const holdSelected = () => {
+    if (grab || !hold || drawn !== generation) return;
+    const sel = getSelection(), cells = selectedBlock(sel); if (!cells) return;
+    const all = cells.flat().filter(Boolean), at = (c) => (c.head ? -1 : c.row);
+    span = { r0: at(all[0]), r1: at(all[all.length - 1]), c0: 0, c1: shownCols - 1, gen: generation, cells, has: new Set(all.map((c) => at(c) + ',' + (c.head ? columns.indexOf(c.text) : c.index))) };
+    sel.removeAllRanges();
   };
   // (the cells drawn, marked in place: drawn again between press and release, a click never came)
-  const markSpan = () => { const s = kept(); for (const line of layer.children) { const r = Number(line.getAttribute('aria-rowindex')) - 2, on = !!s && r >= s.r0 && r <= s.r1; for (const el of line.children) { const j = Number(el.getAttribute('aria-colindex')) - 1; el.classList.toggle('picked', on && j >= s.c0 && j <= s.c1); } } };
+  const markSpan = () => { const s = kept(); for (const line of [head, ...layer.children]) { const r = Number(line.getAttribute('aria-rowindex')) - 2, on = !!s && r >= s.r0 && r <= s.r1; for (const el of line.children) { const j = Number(el.getAttribute('aria-colindex')) - 1; el.classList.toggle('picked', on && j >= s.c0 && j <= s.c1 && (!s.has || s.has.has(r + ',' + j))); } } };
   const track = () => {
     if (!grab) return;
     if (grab.gen !== generation) { grab = null; return; }
     if (tall.top() !== grab.top || body.scrollLeft !== grab.left) grab.redrawn = true;
-    if (!grab.redrawn) return;
+    if (Math.hypot(grab.x - grab.x0, grab.y - grab.y0) > 3) grab.moved = true;
+    if (!grab.redrawn || (!grab.moved && performance.now() - grab.at < 400)) return; // (a click while a wheel still scrolls: the rows went by under it -- 16 of them became a block)
     const e = cellAt(grab.x, grab.y);
     span = e.r === grab.r && e.c === grab.c ? null : { r0: Math.min(e.r, grab.r), r1: Math.max(e.r, grab.r), c0: Math.min(e.c, grab.c), c1: Math.max(e.c, grab.c), gen: generation };
     markSpan();
   };
-  const dropSpan = () => { grab = null; if (span) { span = null; markSpan(); } };
-  const letGo = (e) => { if (!grab) return; if (e) { grab.x = e.clientX; grab.y = e.clientY; } track(); grab = null; const s = kept(); if (s) { const off = () => { const sel = getSelection(); if (sel && kept() === s) sel.removeAllRanges(); }; off(); setTimeout(off, 0); } }; // (the browser's own, over other rows, let go of)
+  const dropSpan = () => { grab = null; hold = false; if (span) { span = null; markSpan(); } };
+  const letGo = (e) => { hold = true; if (!grab) return; if (e) { grab.x = e.clientX; grab.y = e.clientY; } track(); if (grab && grab.moved && !grab.redrawn && grab.r >= 0 && !selectedBlock(getSelection())) { grab.redrawn = true; track(); } /* (over other cells, the browser's selection a caret still) */ grab = null; const s = kept(); if (s) { const off = () => { const sel = getSelection(); if (sel && kept() === s) sel.removeAllRanges(); }; off(); setTimeout(off, 0); } }; // (the browser's own, over other rows, let go of)
   if (!container.getAttribute('aria-label')) container.setAttribute('aria-label', 'Table'); // (the pane's own name kept)
   head.setAttribute('role', 'row');
   head.setAttribute('aria-rowindex', '1');
@@ -152,6 +164,12 @@ export function createTable(container, opts = {}) {
     if (e.key === 'Escape' && opts.onClose && !e.defaultPrevented) { e.stopPropagation(); opts.onClose(); return; } // (as the graph's: the table closed, the focus to the tree -- it stayed open)
     if (!note.hidden || !total || e.altKey) return;
     if (cur.r < 0) cur = { r: Math.max(0, selRow), c: 0 };
+    // (Ctrl+A: the table's cells, as a drag over all of them selects -- the browser's took the page, and Ctrl+C then the
+    // whole document's JSON, unsaid)
+    if (modKey(e) && !e.shiftKey && keyLetter(e) === 'a') {
+      e.preventDefault(); grab = null; span = { r0: 0, r1: total - 1, c0: 0, c1: shownCols - 1, gen: generation };
+      const s = getSelection(); if (s) s.removeAllRanges(); markSpan(); return;
+    }
     const page = Math.max(1, Math.floor(body.clientHeight / ROW_H) - 1), ctrl = e.ctrlKey || e.metaKey;
     let { r, c } = cur;
     if (e.key === 'Enter' || e.key === ' ') {
@@ -210,11 +228,14 @@ export function createTable(container, opts = {}) {
     // (a drag that scrolled: its whole block, the rows no longer held read again; past BLOCK_MAX cells its first rows, said)
     { const s = kept(), sel = getSelection();
       if (s && parts && e.clipboardData && (!sel || sel.isCollapsed)) {
+        if (s.cells) { e.clipboardData.setData('text/plain', gridText(s.cells)); e.preventDefault(); if (opts.onCopyBlock) opts.onCopyBlock(s.cells); return; }
         const p = parts, cs = columns, mode = rowsMode, cols = s.c1 - s.c0 + 1, of = s.r1 - s.r0 + 1, n = Math.min(of, Math.max(1, Math.floor(BLOCK_MAX / cols))), have = [];
-        const rowOf = (r, row) => Array.from({ length: cols }, (_, i) => { const j = s.c0 + i; return { parts: p, row: r, col: cs[j], index: j, text: row[j] != null ? String(row[j]) : '', rowsMode: mode }; });
-        for (let r = s.r0; r < s.r0 + n; r++) if (cache.has(r)) have.push(rowOf(r, cache.get(r)));
+        // (row -1: the header, a drag begun on it)
+        const rowOf = (r, row) => Array.from({ length: cols }, (_, i) => { const j = s.c0 + i; return r < 0 ? { head: true, text: String(cs[j]) } : { parts: p, row: r, col: cs[j], index: j, text: row[j] != null ? String(row[j]) : '', rowsMode: mode }; });
+        const headed = s.r0 < 0 ? [rowOf(-1)] : [], from = s.r0 + headed.length; have.push(...headed);
+        for (let r = from; r < s.r0 + n; r++) if (cache.has(r)) have.push(rowOf(r, cache.get(r)));
         if (have.length) e.clipboardData.setData('text/plain', gridText(have)); e.preventDefault();
-        if (opts.onCopyBlock) opts.onCopyBlock(have.length === n ? have : query.table(p, s.r0, n).then((res) => res.rows.map((row, i) => rowOf(s.r0 + i, row))), { rows: n, of, cols, have: have.length });
+        if (opts.onCopyBlock) opts.onCopyBlock(have.length === n ? have : query.table(p, from, n - headed.length).then((res) => headed.concat(res.rows.map((row, i) => rowOf(from + i, row)))), { rows: n, of, cols, have: have.length });
         return;
       }
     }
@@ -241,8 +262,9 @@ export function createTable(container, opts = {}) {
   // in no click let go of soon after)
   container.addEventListener('pointerdown', (e) => {
     if (e.button) return; // (the other button's menu: the block kept)
-    dropSpan(); const el = e.pointerType === 'mouse' && !e.shiftKey && e.target.closest ? e.target.closest('.table-td') : null;
-    if (el && layer.contains(el)) grab = { r: Number(el.parentNode.getAttribute('aria-rowindex')) - 2, c: Number(el.getAttribute('aria-colindex')) - 1, x: e.clientX, y: e.clientY, top: tall.top(), left: body.scrollLeft, gen: generation, redrawn: false };
+    if (e.target === body) { const b = body.getBoundingClientRect(); if (e.clientX - b.left >= body.clientWidth || e.clientY - b.top >= body.clientHeight) return; } // (its scrollbar, as a wheel: the block kept)
+    dropSpan(); const el = e.pointerType === 'mouse' && !e.shiftKey && e.target.closest ? e.target.closest('.table-td, .table-th[aria-colindex]') : null;
+    if (el && (layer.contains(el) || head.contains(el))) grab = { r: Number(el.parentNode.getAttribute('aria-rowindex')) - 2, c: Number(el.getAttribute('aria-colindex')) - 1, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, at: performance.now(), moved: false, top: tall.top(), left: body.scrollLeft, gen: generation, redrawn: false };
   }, true);
   if (typeof addEventListener === 'function') {
     addEventListener('pointermove', (e) => { if (!grab) return; if (!(e.buttons & 1)) { letGo(null); return; } grab.x = e.clientX; grab.y = e.clientY; track(); }, true);
@@ -458,7 +480,7 @@ export function createTable(container, opts = {}) {
       }
       frag.append(el);
     }
-    layer.replaceChildren(frag);
+    holdSelected(); layer.replaceChildren(frag); drawn = generation;
     if (grab) { grab.redrawn = true; track(); } else if (span) markSpan();
     if (cur.r >= 0 && document.getElementById(idBase + cur.r + '-' + cur.c)) container.setAttribute('aria-activedescendant', idBase + cur.r + '-' + cur.c); else container.removeAttribute('aria-activedescendant');
     if (needFrom >= 0) fetchWindow(needFrom);

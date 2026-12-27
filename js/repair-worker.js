@@ -284,7 +284,8 @@ const WIDE_ANY = /[\uff0c\u3001\uff1a\uff1b\uff5b\uff5d\uff3b\uff3d\uff02\u060c\
 const WIDE_MARK = /[\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]/;
 // (Python's and JavaScript's words and numbers too, and a comment after the mark; a number after it whole: [1、2号楼] is one text)
 const VALUE_DONE = /^(?:"|\}|[-+]?(?:\d[\d_]*(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?n?|0[xX][\da-fA-F]+|[Tt]rue|[Ff]alse|TRUE|FALSE|null|NULL|None|nil|undefined|NaN|[-+]?Infinity)$/;
-const ITEM_NEXT = /^[\s\u200e\u200f\u061c]*(?:["'“‘„«＂{[｛［}\]｝］]|[-+]?\.?\d[\w.+-]*[\s\u200e\u200f\u061c]*(?:[,\]，、；،؛］/#]|$)|(?:[Tt]rue|[Ff]alse|TRUE|FALSE|null|NULL|None|nil|undefined|NaN|-?Infinity)\b|\/[/*]|#\s|\.\.\.|…)/;
+// (a template too: its own brackets were then read as the document's)
+const ITEM_NEXT = /^[\s\u200e\u200f\u061c]*(?:["'`“‘„«＂{[｛［}\]｝］]|[-+]?\.?\d[\w.+-]*[\s\u200e\u200f\u061c]*(?:[,\]，、；،؛］/#]|$)|(?:[Tt]rue|[Ff]alse|TRUE|FALSE|null|NULL|None|nil|undefined|NaN|-?Infinity)\b|\/[/*]|#\s|\.\.\.|…)/;
 const KEY_NEXT = /^[\s\u200e\u200f\u061c]*(?:["'“‘„«＂}｝]|\/[/*]|#\s|[\p{L}_$][^\s:：,"]*\s*[:：])/u;
 const TEXT_OVER = /^\s*(?:[,:\]}，、：；｝］،؛]|$)/;
 export function plainPunct(text) {
@@ -303,7 +304,7 @@ export function plainPunct(text) {
       let j = i + 1; while (j < len && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
       if (j >= len) break; // (cut off: the rest is in it)
       if (inText(j)) break;
-      tok = t + '"'; i = j; continue;
+      tok = t.length < 400 ? t + '"' : t; i = j; continue; // (texts one after another, no comma between: not grown by each)
     }
     // (a # comment, its quotes and brackets its own -- not a value after a ":", {"tag": #fff})
     if (c === '#' && /[\s#!]/.test(text[i + 1] || ' ') && (VALUE_DONE.test(t) || (!t && (key || top() !== '{')))) { const e = text.indexOf('\n', i); if (e < 0) break; i = e; continue; }

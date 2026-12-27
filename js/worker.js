@@ -11,7 +11,7 @@ import { descOf, childrenWindow, locate, locateAll, heroWalk, atOffset, toPlain,
 import { resolvePath, pointerParts, parsePath } from './path.js';
 import { inferSchema, inferDocumentSchema, refFanOut, REF_FANOUT, inferWithin } from './schema.js';
 import { relatedValues } from './census.js';
-import { toCSV, defusedCount, dupCount, jsonTextCount, missingCount, sharedCount } from './csv.js';
+import { toCSV, defusedCount, dupCount, jsonTextCount, missingCount, sharedCount, sheetCount } from './csv.js';
 import { detectKind } from './preview.js';
 import { jsonPath, previewJSON } from './jsonpath.js';
 import { diff, diffPreview, diffPreviewPair } from './diff.js';
@@ -1133,9 +1133,9 @@ const handle = async (e) => {
       if ((e.data.depth || 0) > 500) { try { yamlDocument(await loadYaml(), text, MAX_TEXT); } catch { reopens = false; } }
       send({ id, text, reopens });
     } else if (cmd === 'csv') {
-      defusedCount.n = 0; dupCount.n = 0; jsonTextCount.n = 0; missingCount.n = 0; sharedCount.n = 0;
+      defusedCount.n = 0; dupCount.n = 0; jsonTextCount.n = 0; missingCount.n = 0; sharedCount.n = 0; sheetCount.n = 0;
       const text = compact ? (flat(), csvC(compact, resolveC(compact, e.data.parts))) : toCSV(resolve(e.data.parts, { all: true }));
-      send({ id, text, defused: defusedCount.n, dups: dupCount.n, jsonText: jsonTextCount.n, missing: missingCount.n, shared: sharedCount.n });
+      send({ id, text, defused: defusedCount.n, dups: dupCount.n, jsonText: jsonTextCount.n, missing: missingCount.n, shared: sharedCount.n, sheet: sheetCount.n });
     } else if (cmd === 'table') {
       const { parts, from, count } = e.data;
       send({ id, ...(compact ? tableWindowC(compact, parts, from, count) : tableWindow(root, parts, from, count)) });

@@ -4,7 +4,7 @@
 // and lint in sync. Nothing is uploaded; inputs are capped.
 import { parsePath, formatPath, jsonPath, partsKey } from './path.js';
 import { placeAfter, grownBy } from './caret-map.js';
-import { shownText, jsonShown } from './fuzzy.js';
+import { shownText, jsonShown, noMatchHint } from './fuzzy.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP, secretHints } from './share.js';
 import { afterComments, MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_VALUE_ERR, tooLarge, firstProblems, cutText, repairNote, usesEnv } from './limits.js';
 import { createTree, showHidden } from './tree-view.js';
@@ -1302,11 +1302,12 @@ function openOwnShare(text) {
 }
 // (typed by hand in the box, View pressed: it has no other copy until it is open. A load that failed -- the worker's file
 // did not come, "reload the page" -- left it as if kept: the reload dropped it unasked)
-let boxOpening = false;
+// (View pressed twice: the second load is the typed text's too, and the first, given up for it, puts nothing back)
+let boxOpening = false, boxSeq = 0;
 const loadPasted = (text) => {
-  const box = $('paste').value, typed = pasteTyped && text === box && !/^\s*https?:\/\/\S+\s*$/i.test(text);
-  const settled = (r) => { if (typed) { boxOpening = false; if (!r && $('paste').value === box) pasteTyped = true; } return r; };
-  if (typed) boxOpening = true;
+  const box = $('paste').value, typed = (pasteTyped || boxOpening) && text === box && !/^\s*https?:\/\/\S+\s*$/i.test(text), my = typed ? ++boxSeq : 0;
+  const settled = (r) => { if (typed && my === boxSeq) { boxOpening = false; if (!r && $('paste').value === box) pasteTyped = true; } return r; };
+  if (typed) boxOpening = pasteTyped = true;
   return Promise.resolve(loadPasted1(text)).then(settled, (err) => { settled(false); throw err; });
 };
 const loadPasted1 = (text) => {
@@ -2520,6 +2521,7 @@ async function runSearch(q) {
     const last = m.parts.length - 1, reps = m.parts.flatMap((p, i) => (p && p.nth ? [`#${p.nth + 1} of ${i === last ? 'this key' : jsonShown(JSON.stringify(String(p.key).length > 40 ? cutText(String(p.key), 39) + '…' : String(p.key)))}`] : []));
     { const fp = jsonPath(m.parts); li.querySelector('.sr-path').textContent = (fp.length > 200 ? '…' + tail(fp, 199) : fp) + (reps.length ? /* (a 3000-character key: a 419 px row) */ ` (${reps.join(', ')})` : ''); if (fp.length > 200) li.title = fp; } /* (cut from the start, as the path bar is: a 1000-deep path hid its leaf) */ // (1 MiB keys: 1.2 s laying the list out)
     li.querySelector('.sr-kind').textContent = m.kind;
+    li.jpParts = m.parts;
     li.querySelector('.sr-prev').textContent = m.kind === 'key' && /^[\s⇥⏎]|[\s⇥⏎]$/.test(m.preview) ? `"${m.preview}"` : m.preview; // (" lead" quoted, as the tree's and graph's keys) // (shown as the tree shows it, by matchPreview: a U+202E turned it around)
     li.addEventListener('click', () => { if (box.dataset.stale) { tell('the document changed — searching again'); return; } showFrom('search', m.parts); }); /* (as Diff's and Validate's: at 320 px the node stayed under the panel) */ // (a row of the text before an edit selected another node)
     return li;
@@ -2527,7 +2529,7 @@ async function runSearch(q) {
   if (!res.matches.length) {
     box.innerHTML = '<li class="sr-none" role="none">no match</li>'; // (no option of the listbox)
     // (a path pasted -- "server.port", "$.server" -- found nothing, unsaid: Search reads one key or value at a time)
-    if (/^\$|[^\s.]\.[^\s.]|\[\d+\]/.test(q)) box.append(fineLi('Search matches one key or value at a time — for a path, use Transform (JSONPath)'));
+    { const hint = noMatchHint(q); if (hint) box.append(fineLi(hint)); }
   }
   // (a document with syntax errors: its results are of the tree recovered -- said, as Insight says it)
   // (cut, said -- as JSONPath's list says it)
@@ -2946,7 +2948,9 @@ async function doCSV() {
   if (r.shared) back.push(`${r.shared.toLocaleString('en-US')} item${r.shared === 1 ? '' : 's'} that ${r.shared === 1 ? 'is' : 'are'} no object written in the "value" column the objects have of their own — read back, ${r.shared === 1 ? 'it is' : 'they are'} objects with that key`);
   if (r.missing) back.push(`${r.missing.toLocaleString('en-US')} empty cell${r.missing === 1 ? '' : 's'} where a row has no value for the column, read back as null`);
   if (r.jsonText) back.push(`${r.jsonText.toLocaleString('en-US')} string${r.jsonText === 1 ? '' : 's'} holding JSON text, read back as that value`);
-  const csvNote2 = back.length ? `${csvNote || `saved as ${csvName}`} — opened again: ${back.join('; ')}` : csvNote;
+  const csvNote1 = back.length ? `${csvNote || `saved as ${csvName}`} — opened again: ${back.join('; ')}` : csvNote;
+  // (007, 9007199254740993: as written in the file, another number once a spreadsheet opened it, unsaid)
+  const csvNote2 = r.sheet ? `${csvNote1 || `saved as ${csvName}`} — a spreadsheet may change ${r.sheet.toLocaleString('en-US')} cell${r.sheet === 1 ? '' : 's'} (007 to 7, or digits past the 15th to 0): import ${r.sheet === 1 ? 'its column' : 'their columns'} as text to keep ${r.sheet === 1 ? 'it' : 'them'}` : csvNote1;
   saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', csvName, csvNote2, 8000); /* (data.csv.json: data.csv, not data.csv.csv) */ // (one message: two tells at once were said joined, "saved as x.csv — saved as x.csv — 6 cells…")
 }
 
@@ -3194,9 +3198,36 @@ async function runJsonPath() {
     const li = document.createElement('li');
     { const s = cutLabel(m.path, 1000) + ' = ' + jsonShown(m.preview); if (RTL.test(s)) isoTokens(li, s); else li.textContent = s; } li.dir = 'ltr'; /* (isolated only with right-to-left letters in it: 1000 <bdi> doubled a list's time) */ /* (each string and word isolated: Hebrew keys and an Arabic value ran together, drawn right to left over the JSON's punctuation) */ // (worker: jsonpath.js previewJSON, a big integer as its digits; a path of 1 MiB keys froze the list)
     actionable(li, () => { if (box.dataset.stale || box.querySelector('.stale')) { tell('the document changed since — run it again'); return; } tree.select(m.parts || parsePath(m.path)); }); // (its path another value since: [{..},{..}] with one put in front)
+    li.jpParts = m.parts || parsePath(m.path);
     box.append(li);
   }
+  if (r.matches.length) jpathCopy(box, r);
 }
+// (what matched, out: jq's result had a Copy, JSONPath's none. One match as its value; several as a JSON array, each as
+// written. Above the list, not in it -- a listbox holds options only -- and gone with its rows)
+function jpathCopy(box, r) {
+  const bar = document.createElement('div'), b = document.createElement('button'), gen = loadGen;
+  bar.id = 'jpathcopy'; bar.className = 'transformrow'; b.textContent = 'Copy result'; bar.append(b);
+  if ($('jpathcopy')) $('jpathcopy').remove();
+  box.before(bar);
+  b.addEventListener('click', async () => {
+    if (box.dataset.stale || gen !== loadGen) { tell('the document changed since — run it again'); return; }
+    const texts = [], seq = ++copySeq; let size = 0;
+    try {
+      for (const m of r.matches) {
+        const j = await ask('nodeJson', { parts: m.parts || parsePath(m.path) });
+        if (gen !== loadGen || seq !== copySeq) return; // (another document, or another copy, since)
+        if (box.dataset.stale) { tell('the document changed since — run it again'); return; }
+        texts.push(j.text); size += j.text.length;
+        if (size > 1 << 26) { tell('too large to copy — jq, below JSONPath, saves a result as a file'); return; }
+      }
+    } catch { tell('nothing copied — the document could not be read'); return; }
+    if (texts.length === 1) { copyText(texts[0], 'value'); return; }
+    const n = texts.length.toLocaleString('en-US');
+    copyText(wellFormed('[\n' + texts.join(',\n') + '\n]\n', 'application/json'), r.more ? `the first ${n} values as a JSON array — the query matches more` : `${n} values as a JSON array`);
+  });
+}
+new MutationObserver(() => { const bar = $('jpathcopy'); if (bar && ![...$('transformresults').children].some((li) => li.jpParts)) bar.remove(); }).observe($('transformresults'), { childList: true });
 // jq runs in its own worker (js/jq-worker.js): seconds on a large document
 // without freezing the page; while it runs the jq button reads Stop, and
 // stopping ends the worker (a new one starts with the next run). jqStop ends
@@ -3920,6 +3951,21 @@ $('tree').addEventListener('keydown', (e) => {
   // it -- copies as the node: under a YAML alias that is its value, not "*b")
   if (modKey(e) && !e.shiftKey && keyLetter(e) === 'c' && isNodeSelection(String(getSelection())) && copyNode()) e.preventDefault();
 });
+// (a result of Search or JSONPath, marked by the arrows or clicked: Ctrl+C copies its value, selected first, as the
+// graph's node -- it copied nothing, unsaid. Text selected, in the box or the list, stays the browser's own copy)
+for (const [panel, inp, list, old] of [['search', 'searchinput', 'searchresults', 'the document changed — searching again'], ['transformpanel', 'jpathinput', 'transformresults', 'the document changed since — run it again']]) {
+  $(panel).addEventListener('keydown', (e) => {
+    if (!(modKey(e) && !e.shiftKey && keyLetter(e) === 'c')) return;
+    const box = $(list), s = getSelection();
+    if (e.target === $(inp) ? e.target.selectionStart !== e.target.selectionEnd : !box.contains(e.target)) return;
+    if (s && !s.isCollapsed && box.contains(s.anchorNode)) return;
+    const li = e.target === $(inp) ? box.querySelector('li.active') : e.target.closest('li');
+    if (!li || !li.jpParts) return;
+    e.preventDefault();
+    if (box.dataset.stale || box.querySelector('.stale')) { tell(old); return; }
+    Promise.resolve(tree.select(li.jpParts)).then((d) => { if (d) copyNode(); else tell('not in the document now — it was edited since this list was made'); }, () => {});
+  });
+}
 // ('search' too: Esc in a type=search box empties it with no input event -- its old rows stood under the empty box)
 // (Escape closes the panel, the query kept, as × does: the box's own Escape emptied it first, and its list with it)
 $('searchinput').addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing) e.preventDefault(); });
@@ -3985,7 +4031,7 @@ $('pastego').addEventListener('click', () => loadPasted($('paste').value));
 $('paste').addEventListener('input', (e) => { if (!$('paste').value) pasteTyped = false; else if (e.inputType && !/^insertFrom(?:Paste|Drop)/.test(e.inputType)) pasteTyped = true; });
 // (a large paste: opened, not put in the box -- 60 MB set in it and read back
 // took 22 s, the page frozen 16 s; the Diff box does the same)
-$('paste').addEventListener('paste', (e) => { const t = e.clipboardData.getData('text'); if (t.length <= ($('paste').value ? BIG_PASTE : 1 << 16)) return; e.preventDefault(); e.stopPropagation(); loadPasted(t); }); // (into the empty box: the browser lays a text box out whole -- 900 KB stood a slow computer's page still 9 s, 100 KB 1 s; opened at once instead, as a paste on the page is)
+$('paste').addEventListener('paste', (e) => { const t = e.clipboardData.getData('text'); if (t.length <= ($('paste').value ? BIG_PASTE : 1 << 16)) return; e.preventDefault(); e.stopPropagation(); Promise.resolve(loadPasted(t)).then((ok) => { if (!ok && t.length <= BIG_PASTE && !$('paste').value && $('paste').getClientRects().length) $('paste').value = t; }, () => {}); /* (it did not load: in the box, as it was before -- the box stood empty) */ }); // (into the empty box: the browser lays a text box out whole -- 900 KB stood a slow computer's page still 9 s, 100 KB 1 s; opened at once instead, as a paste on the page is)
 
 // (a drag that started in this page -- text moved within the editor, a
 // tree label -- is the editor's or nothing: the overlay took it, and the

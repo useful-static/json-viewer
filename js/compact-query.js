@@ -8,7 +8,7 @@
 import { OBJ, ARR, STR, NUM, TRUE, FALSE, NUL, ERR, lineCol, settle, startC, endC, keyStartC } from './json-compact.js';
 import { partsKey, placeIn } from './path.js';
 import { fuzzyScorer, topMatches, fold, isMark, matchPreview } from './fuzzy.js';
-import { csvCell, csvString, csvHeader, dupCount, missingCount, sharedCount } from './csv.js';
+import { csvCell, csvString, csvNumber, csvHeader, dupCount, missingCount, sharedCount } from './csv.js';
 import { yamlString, yamlNumber, LONG_KEY } from './yaml.js';
 import { setMember, numberOf, graphWalk, descOf } from './tree-query.js';
 import { pickHint, HINT_SCAN } from './hint.js';
@@ -159,7 +159,7 @@ export function csvC(c, id) {
     return j;
   };
   // (csv.js: a cell is written to read back as its value)
-  const scalarCell = (id) => { const t = c.type[id]; return t === NUM ? rawOf(c, id) : t === TRUE ? 'true' : t === FALSE ? 'false' : t === STR ? csvString(valueOf(c, id)) : ''; };
+  const scalarCell = (id) => { const t = c.type[id]; return t === NUM ? csvNumber(rawOf(c, id)) : t === TRUE ? 'true' : t === FALSE ? 'false' : t === STR ? csvString(valueOf(c, id)) : ''; };
   for (const el of items) {
     cell.fill('');
     if (c.type[el] === OBJ) {
@@ -188,7 +188,7 @@ function arrayRowsC(c, items) {
   let n = 1;
   for (const x of items) if (c.type[x] === ARR && c.count[x] > n) n = c.count[x];
   const out = [Array.from({ length: n }, (_, i) => csvHeader(`column ${i + 1}`)).join(',')];
-  const cellOf = (x) => { const t = c.type[x]; return t === OBJ || t === ARR ? csvCell(nestedJSONC(c, x)) : t === NUM ? rawOf(c, x) : t === TRUE ? 'true' : t === FALSE ? 'false' : t === STR ? csvString(valueOf(c, x)) : ''; };
+  const cellOf = (x) => { const t = c.type[x]; return t === OBJ || t === ARR ? csvCell(nestedJSONC(c, x)) : t === NUM ? csvNumber(rawOf(c, x)) : t === TRUE ? 'true' : t === FALSE ? 'false' : t === STR ? csvString(valueOf(c, x)) : ''; };
   const cell = new Array(n);
   for (const x of items) {
     cell.fill('');
