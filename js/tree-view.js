@@ -204,7 +204,8 @@ export function createTree(container, opts = {}) {
       // (shown as keys and values are: a U+202E drew "gnp.exe" as "exe.png")
       if (desc && desc.hint && !isOpen) { const h = document.createElement('span'); h.className = 'tree-hint'; h.textContent = showHidden(String(desc.hint).replace(/\r\n|[\n\r\u2028\u2029]/g, '⏎')); rtlOnly(h); el.append(h); }
       if (hasChildren) toggle.addEventListener('click', (ev) => { ev.stopPropagation(); toggleRow(parts, desc, childIndex, seg); });
-      el.addEventListener('click', () => { if (parts && desc) { moves++; pendingRow = null; cursorRow = row; selectedPath = partsKey(parts); const r = rowInfo(row); selAt = r ? placeOf(r) : null; onSelect(parts, desc); render(); } });
+      const drawn = generation; // (an edit read since, these rows not yet: the place is the old text's -- said to onSelect)
+      el.addEventListener('click', () => { if (parts && desc) { moves++; pendingRow = null; cursorRow = row; selectedPath = partsKey(parts); const r = rowInfo(row); selAt = r ? placeOf(r) : null; onSelect(parts, desc, drawn !== generation); render(); } });
       // (not on the toggle -- its two clicks toggled it already: two quick taps
       // of ▾ ended folded; the row itself is always re-rendered by then -- each
       // click renders -- so its target is checked, not whether it is in the page)

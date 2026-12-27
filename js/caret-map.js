@@ -134,19 +134,24 @@ function openerOf(s, from, to, comments = false) {
   return -1;
 }
 
-// Where a value's range is after changes ([from, to, inserted], in order, by the text before them). Text put in right
-// beside it is its own when it runs on from it ("12" before 3 is 123), not when a comma, a colon, a bracket or a space
-// parts them. Deleted with what is round it: a caret where it was.
+// Where a value's range is after changes ([from, to, inserted], in order, by the text before them), and how sure that is:
+// 0 none touched it, 1 one did (text put in beside it is its own up to a comma, a colon, a bracket or a space: "12" before
+// 3 is 123 -- a guess, YAML's rules are others), 2 written over with what is round it (a caret where it was: its path may
+// still name it), 3 deleted.
 const PARTS = /[\s,:[\]{}]/;
 export function placeAfter(changes, start, end) {
-  let ds = 0, de = 0;
+  let ds = 0, de = 0, how = 0;
   for (const [from, to, ins] of changes) {
     const d = ins.length - (to - from);
-    if (to <= start) { de += d; ds += to === start && ins && !PARTS.test(ins[ins.length - 1]) ? d - ins.length : d; }
-    else if (from < start) { ds += from - start; de += to >= end ? from - end : d; if (to >= end) return [start + ds, start + ds]; }
+    if (to < start) { ds += d; de += d; continue; }
+    if (from > end) break;
+    if ((from < start && to >= end && to > start) || (from === start && to >= end && to > start && (to > end || !ins))) { const at = start + ds + Math.min(0, from - start); return [at, at, ins ? 2 : 3]; }
+    how = 1;
+    if (to === start) { let n = 0; while (n < ins.length && !PARTS.test(ins[ins.length - 1 - n])) n++; de += d; ds += d - n; }
+    else if (from < start) { ds += from - start; de += d; }
     else if (to <= end && from < end) de += d;
     else if (from < end) de += from - end;
-    else { if (from === end && ins && !PARTS.test(ins[0])) de += ins.length; break; }
+    else { let n = 0; while (n < ins.length && !PARTS.test(ins[n])) n++; de += n; break; }
   }
-  return [start + ds, Math.max(start + ds, end + de)];
+  return [start + ds, Math.max(start + ds, end + de), how];
 }

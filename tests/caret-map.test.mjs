@@ -95,4 +95,9 @@ test('a value\'s place after changes typed since it was read', () => {
   assert.equal(after([s, e, '']), '');
   assert.equal(after([s - 5, e + 2, '']), '');
   assert.equal(after([e, e + 8, '']), '345');
+  assert.equal(after([e, e, '6, "n": 1']), '3456');
+  assert.equal(after([s, s, '7, 1']), '1345');
+  // how sure: untouched, touched, written over, deleted
+  const how = (...ch) => placeAfter(ch, s, e)[2];
+  assert.deepEqual([how([1, 1, 'x']), how([e + 1, e + 2, '']), how([s, s, '1']), how([s + 1, s + 1, ',']), how([s, e, '9']), how([0, T.length, T]), how([s, e + 2, '9']), how([s, e, '']), how([s - 5, e + 2, ''])], [0, 0, 1, 1, 1, 2, 2, 3, 3]);
 });

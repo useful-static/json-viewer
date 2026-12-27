@@ -119,7 +119,7 @@ let tellAt = 0; // (when the toast was last set: one older than a load or New is
 const hideOldTell = () => { const t = document.getElementById('tell'); if (t && !t.hidden && Date.now() - tellAt > 50) t.hidden = true; /* (50: what the action said in its own task; a failure 200 ms before stood over the next document) */ };
 // (as the messages say it: on touch the button's name, there being no Ctrl+Z to press)
 const UNDO = matchMedia('(pointer: coarse)').matches ? 'Undo' : MOD + '+Z';
-const tree = createTree($('tree'), { query, onSelect: (parts, desc) => { clearTimeout(taTimer); selectNode(parts, desc); }, onNoMatch: (w, unseen) => { clearTimeout(taTimer); if (w == null) return; taTimer = setTimeout(() => announce(`no key starting with “${w}”${unseen ? ' among the rows looked at — Search (' + MOD + '+F) finds any' : ''}`), 750); } });
+const tree = createTree($('tree'), { query, onSelect: (parts, desc, behind) => { clearTimeout(taTimer); if (behind) pickBehind(parts, desc); else selectNode(parts, desc); }, onNoMatch: (w, unseen) => { clearTimeout(taTimer); if (w == null) return; taTimer = setTimeout(() => announce(`no key starting with “${w}”${unseen ? ' among the rows looked at — Search (' + MOD + '+F) finds any' : ''}`), 750); } });
 // (a cell picked: the member, or its row when it holds a container or is none
 // -- the table kept on this array while the tree selects it)
 let tablePick = null;
@@ -197,6 +197,7 @@ async function sendEdits() {
 }
 async function flushOnce() {
   if (!code || !code.isEditor) return;
+  sentNow = null; // (the last edit's is in: a node picked while the next one waits here was moved by it twice)
   if (followP) { await followP; if (!code || !code.isEditor) return; } // (first: a load, a Format or a composition begun while it was asked is checked after it)
   if (loading) { dropEdits(); return; }
   if (formatHold) return; // (held in the editor while the worker formats: doFormat sends them)
@@ -205,7 +206,7 @@ async function flushOnce() {
   let wholeLen = null;
   const delta = code.takeChanges();
   if (!delta) { if ($('insightbody').classList.contains('insight-stale')) insightFollows(); return; } // (nothing changed after all: the mark put at the key taken off -- only then: every JSONPath run re-read the panel)
-  editsSent++; sentNow = delta.changes; for (const l of copyLogs) l.push(delta.changes);
+  editsSent++; const sent = sentNow = [delta.changes]; for (const l of copyLogs) l.push(delta.changes);
   const gen = newGen;
   mark('jp:reparse-start');
   let res;
@@ -226,7 +227,7 @@ async function flushOnce() {
       // sent again after it, they were applied twice)
       // (Done pressed since, or Edit again: the text held has this edit in it -- let go here, the worker never had it,
       // and the Format waiting on it wrote the text from before it over the typing)
-      if (code.isEditor) { const more = code.takeChanges(); if (more) for (const l of copyLogs) l.push(more.changes); }
+      if (code.isEditor) { const more = code.takeChanges(); if (more) { sent.push(more.changes); for (const l of copyLogs) l.push(more.changes); } }
       const held = currentText(), whole = code.isEditor ? toLF(held) : held;
       count('reparseFull'); wholeLen = whole.length; res = await reparse(whole);
     }
@@ -236,13 +237,13 @@ async function flushOnce() {
   if (gen !== newGen) return; // (New since: the empty page stays empty -- the old document came back on it)
   if (res.editMs) { const d = document.documentElement.dataset; d.editMs = (d.editMs ? d.editMs.split(';').slice(-19).join(';') + ';' : '') + JSON.stringify({ ...res.editMs, ...(res.yamlMs ? { yaml: res.yamlMs, spliced: res.yamlSpliced } : null) }); } // (the perf probe)
   const selD = state.selectedDesc, selP = state.selectedParts;
-  applyParsed(res, null, { fromEdit: true, keepTree: true, len: wholeLen ?? delta.len });
+  applyParsed(res, null, { fromEdit: true, keepTree: true, len: wholeLen ?? delta.len, sent });
   mark('jp:reparse-applied');
   // (the selected node followed by its text: "new" put in before $[2] "c" left $[2] selected, now "b" -- its start
   // moved by the changes before it; one inside it or around it leaves the path as it is)
   if (selD && typeof selD.start === 'number' && typeof selD.end === 'number' && selP && selP.length) {
     let shift = 0, touched = false;
-    for (const [from, to, ins] of delta.changes) { if (to <= selD.start) shift += ins.length - (to - from); else if (from < selD.end) touched = true; }
+    for (const changes of sent) { const s = selD.start + shift, e = selD.end + shift; for (const [from, to, ins] of changes) { if (to <= s) shift += ins.length - (to - from); else if (from < e) touched = true; } }
     if (!touched && shift) {
       const want = selD.start + shift, at = selP;
       // (asked before any later edit, so of this edit's text: typing queued meanwhile goes after it, waiting on it)
@@ -252,6 +253,7 @@ async function flushOnce() {
       }, () => {}).finally(() => { followP = null; });
     }
   }
+  if (marked) settleMark();
 }
 // A new document is going to the worker: the edits not yet sent are to the
 // one it replaces -- sent after its parse they would land on the new text
@@ -614,7 +616,40 @@ async function pickWhole() {
     else if (a !== b) code.selectRange(a, a); // (no node there: a caret -- the next key replaced a part of one)
   } catch { /* (another document since) */ }
 }
+// (a node picked while edits were not read yet: its place was a guess from their text. Settled by its path once they are
+// in, unless the caret, the text or the choice is another since)
+let marked = null;
+async function settleMark() {
+  const m = marked, sc = () => { const s = $('code').querySelector('.cm-scroller'); return s ? s.scrollTop : 0; };
+  const mine = () => { if (marked !== m) return false; if (m.gen === loadGen && code.isEditor && !code.isFilling() && m.moves === caretMoves && code.selectionFrom() === m.from && code.selectionTo() === m.to) return true; marked = null; return false; };
+  try {
+    if (followP) await followP;
+    if (!mine()) return;
+    const parts = state.selectedParts, loc = await query.locate(parts);
+    if (!mine() || code.hasChanges() || flushing) return; // (another edit: settled after it)
+    marked = null;
+    if (!loc) { onCaret(); return; }
+    if (partsKey(parts) !== partsKey(state.selectedParts)) return;
+    state.selectedDesc = loc.desc;
+    if (loc.desc.start !== m.from || loc.desc.end !== m.to) { const still = sc() === m.top; code.selectRange(loc.desc.start, loc.desc.end); if (m.over && still) code.scrollToOffset(loc.desc.start); }
+  } catch { /* (another document since) */ }
+}
+// (a row clicked after an edit was read and before the rows were: its place and its path are the text's before it. The node
+// asked for where the edits put it -- by its path when they touched it)
+let rowsBehind = [], rowsAsked = 0;
+async function pickBehind(parts, desc) {
+  const my = ++picks, gen = loadGen, e0 = editsSent; let at = rowsBehind && !(code.isEditor && code.hasChanges()) && !flushing ? [desc.start, desc.end, 0] : null, p = parts;
+  if (at) for (const c of rowsBehind) { const r = placeAfter(c, at[0], at[1]); at = [r[0], r[1], Math.max(at[2], r[2])]; }
+  try {
+    const loc = await query.locate(parts);
+    if (my !== picks || gen !== loadGen) return;
+    if (at && !at[2] && e0 === editsSent && (!loc || loc.desc.start !== at[0])) { const h = await ask('atOffset', { offset: at[0] }); if (my !== picks || gen !== loadGen) return; if (h && h.hit) p = h.hit.parts; }
+    else if (!loc) { onCaret(); return; }
+    await tree.select(p);
+  } catch { /* (another document since) */ }
+}
 function selectNode(parts, desc) {
+  clearTimeout(caretTimer); caretAsk++; marked = null; // (the caret's node, being asked for from before: this one is chosen since)
   const key = partsKey(parts), tap = tapPick === key; if (!asked.includes(key)) picks++;
   state.selectedPath = formatPath(parts);
   state.selectedParts = parts; state.selectedDesc = desc;
@@ -627,10 +662,11 @@ function selectNode(parts, desc) {
   // text, for the next key to replace. Its place after them, at once: marked when the edit was in, 0.3 s later, the caret's
   // node had taken the bar and the tree back, and a scroll made since was undone. selectedDesc stays the old text's, as copyNode and the edit's own follow read it)
   if (desc && parts.length) {
-    let at = [desc.start, desc.end];
-    if (code.isEditor && !code.isFilling()) for (const c of [flushing && sentNow, code.changesNow()]) if (c) at = placeAfter(c, at[0], at[1]);
+    let at = [desc.start, desc.end], how = 0;
+    if (code.isEditor && !code.isFilling()) for (const c of [...(flushing && sentNow || []), code.changesNow()]) if (c) { at = placeAfter(c, at[0], at[1]); how = Math.max(how, at[2]); }
     mark({ start: at[0], end: at[1] });
-    if (at[0] === at[1] && desc.start !== desc.end) onCaret(); // (deleted by them: its path is another's then -- the caret's node, once they are read)
+    if (how === 3) onCaret(); // (deleted by them: its path is another's then -- the caret's node, once they are read)
+    else if (how) { const s = $('code').querySelector('.cm-scroller'); marked = { gen: loadGen, moves: caretMoves, from: code.selectionFrom(), to: code.selectionTo(), over: how === 2, top: s ? s.scrollTop : 0 }; }
   }
   else if (desc) { if (code.clearSelection) code.clearSelection(); else code.selectRange(desc.start, desc.start); }
   // (past the part of a long line shown: said where -- line 1 was marked, the node 19 MB along it, unsaid)
@@ -759,7 +795,8 @@ function applyParsed(res, text, opts = {}) {
   if (!opts.fromEdit) { if (code.isEditor) { editorBroke = false; filled = code.setText(text, { undoable: !!opts.undoable, caret: opts.caret }).catch(editorFailed); } else code.setSource(text, res.errors); }
   else if (!code.isEditor && state.text != null) code.setSource(state.text, res.errors, { keep: true }); // (after Done: its problems, the read-only view's -- its scroll kept)
   if (code.setDiagnostics) code.setDiagnostics(res.errors);
-  if (opts.keepTree) tree.updateRoot(res.root); else tree.setRoot(res.root);
+  // (the rows drawn are of the text before it until they are read again: rowsBehind, the edits between -- null, not known: a Format's)
+  if (opts.keepTree) { const mine = ++rowsAsked; rowsBehind = opts.sent && rowsBehind ? [...rowsBehind, ...opts.sent] : null; tree.updateRoot(res.root).then(() => { if (mine === rowsAsked) rowsBehind = []; }, () => {}); } else { rowsAsked++; rowsBehind = []; tree.setRoot(res.root); }
   if (opts.fromEdit || !opts.keepTree) repairUndone = false; // (typed, or another document: the undone Repair is no Redo's to speak of -- a Format leaves it)
   if (!opts.fromEdit && !opts.keepTree) { lintSaid = -1; clearTimeout(taTimer); const t = $('tell'); if (!t.hidden && (ENC_NOTE.test(t.textContent) || t.textContent === FETCHING || t.textContent === YAML_HINT)) t.hidden = true; } // (a fetch this replaced: its toast stayed 4 s over the file) (another document: the last one's encoding note -- also after "YAML: 2 documents —" -- does not stand over it; a paste, New's next, a file) // (a document opened, not typed: its count is the status's to say -- "4 problems" was announced on a load)
   if ((opts.fromEdit || !opts.keepTree) && state.kind === 'json' && state.hasError && yamlHinted !== loadGen && (opts.len ?? (text || '').length) < (1 << 20) && ((tx) => !/^[{["]/.test(tx.charAt(afterComments(tx))) && /^(?:["']?[\w$][^:{}[\]\n]*:(?:[ \t]+(?![{[]\s*")(?!.*,\s*$)|[ \t]*$)|- |---|%YAML)/m.test(tx.replace(/^(?:\s*#[^\n]*\n)*\s*/, '').split('\n', 1)[0]) && looksLikeYaml(tx))(typeof text === 'string' ? text : currentText())) { /* (edits pass no text: the editor's, under 1 MiB; a file named .json that is YAML too) */ const g = loadGen, tx = typeof text === 'string' ? text : currentText(); if (yamlChecking !== g) { yamlChecking = g; work(null, 'yamlClean', { text: tx }, { quiet: true }).then((r) => { if (yamlChecking === g) yamlChecking = -1; if (r && r.ok && g === loadGen && yamlHinted !== g && state.hasError && (typeof text === 'string' || currentText() === tx)) { yamlHinted = g; tell(YAML_HINT, 10000); } }, () => { if (yamlChecking === g) yamlChecking = -1; }); } } /* (used up only when told: a text not yet YAML, fixed after, was hinted no more; one check at a time) */ /* (told only if it parses as YAML with no error -- and still this text) */
@@ -1184,7 +1221,7 @@ function caretNode(h, renamed = false) {
 // (a node picked in the tree, all of it still selected -- the root, its caret at the start: a Format keeps it. Asked of
 // its offset, a YAML map's is its first key's too: $.b went to $.b.x)
 const nodeWhole = () => { const d = state.selectedDesc; if (!d || !code.selectionTo) return false; const a = code.selectionFrom(), b = code.selectionTo(); return state.selectedParts.length ? a !== b && a === d.start && b === d.end : a === b && a === d.start; };
-let caretTimer = 0;
+let caretTimer = 0, caretAsk = 0;
 function onCaret() {
   clearTimeout(caretTimer);
   caretTimer = setTimeout(() => {
@@ -1192,8 +1229,8 @@ function onCaret() {
     // (edits waiting: asked again once they are in -- a click then a key at once left the bar on the old node)
     // (a load under way: its document's caret then -- the old one's node was marked in the new tree)
     if (code.hasChanges() || code.isFilling() || flushing || loading) { onCaret(); return; }
-    const gen = loadGen, off = code.selectionFrom ? code.selectionFrom() : code.cursorOffset();
-    ask('atOffset', { offset: off }).then((h) => { if (gen !== loadGen) return; if (code.isEditor && (code.hasChanges() || flushing)) onCaret(); else caretNode(h); }, () => {});
+    const gen = loadGen, my = ++caretAsk, off = code.selectionFrom ? code.selectionFrom() : code.cursorOffset();
+    ask('atOffset', { offset: off }).then((h) => { if (gen !== loadGen || my !== caretAsk) return; if (code.isEditor && (code.hasChanges() || flushing)) onCaret(); else caretNode(h); }, () => {});
   }, 150);
 }
 let lintSaid = -1;
@@ -1790,7 +1827,7 @@ function copyNode() {
   if (!loading && !flushing && !formatRun && !followP && !descAsked && !(code && code.isEditor && (code.hasChanges() || code.isFilling()))) { copyNodeAt(d0); return true; }
   let parts = state.selectedParts || []; const pick = picks, len0 = state.len; // (the node of this press: an arrow key at once after it copied the next one. While nothing else is chosen, an edit that moves it takes the selection with it)
   const seq = copySeq; // (another copy asked meanwhile -- the path's button: that one stays on the clipboard)
-  const log = loading || formatRun || followP || descAsked ? null : flushing && sentNow ? [sentNow] : []; // (null: d0's place is of a text already gone)
+  const log = loading || formatRun || followP || descAsked ? null : flushing && sentNow ? sentNow.slice() : []; // (null: d0's place is of a text already gone)
   if (log) copyLogs.add(log);
   (async () => {
     for (let i = 0; loading && i < 100; i++) await new Promise((r) => { setTimeout(r, 50); }); // (an Undo of a Repair, read-only: a load)
