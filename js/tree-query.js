@@ -345,8 +345,8 @@ const samePart = (a, b) => (a.index !== undefined ? a.index === b.index : a.key 
 // not -- 12 features' coordinates came before "features" itself -- and 10,000 members of each, 200,000 in all, read at most
 export function arraysWalk(t) {
   const found = [], queue = [[t.root, t.parts]];
-  let left = 200000, cut = false;
-  for (let q = 0; q < queue.length && left > 0; q++) {
+  let left = 200000, cut = false, q = 0;
+  for (; q < queue.length && left > 0; q++) {
     const [node, parts] = queue[q], kids = t.kids(node);
     for (let i = 0; i < kids.length; i++) {
       if (left-- <= 0 || i >= 10000) { cut = true; break; }
@@ -355,6 +355,7 @@ export function arraysWalk(t) {
       if (type !== 'array') queue.push([ch.node, p]); else if (size) found.push({ parts: p, size });
     }
   }
+  if (q < queue.length) cut = true;
   found.sort((a, b) => b.size - a.size);
   return { arrays: found.slice(0, 6), of: found.length, cut };
 }

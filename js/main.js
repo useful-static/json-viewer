@@ -137,7 +137,7 @@ const table = createTable($('tablepane'), { query, onNotArray: async (note) => {
   const gen = loadGen, was = note.textContent; let r; try { r = await ask('arrays'); } catch { return; }
   if (gen !== loadGen || note.hidden || note.textContent !== was) return;
   const arrs = r.arrays;
-  if (!arrs.length) return;
+  if (!arrs.length) { if (r.cut) note.textContent = 'Not an array, and the document is too large to look for its arrays here. Select one in the tree or the code.'; return; }
   note.textContent = `Not an array. ${r.cut ? 'Some arrays' : r.of > arrs.length ? `The largest of ${r.of.toLocaleString('en-US')} arrays` : 'Arrays'} in this document: `;
   for (const n of arrs) { const b = document.createElement('button'); b.type = 'button'; b.className = 'preview-load'; b.textContent = `${cutLabel(jsonPath(n.parts), 80)} [${n.size.toLocaleString('en-US')}]`; b.addEventListener('click', () => { Promise.resolve(tree.select(n.parts)).then(() => $('tablepane').focus()); }); note.append(b, ' '); }
 }, onClose: () => { if (state.tableView) { toggleTable(); $('tree').focus(); } }, onCopyEmpty: () => tell('the cell is empty (no such member) — nothing copied'), onCopy: (cell) => {
@@ -1244,7 +1244,7 @@ function openOwnShare(text) {
   let u; try { u = new URL(String(text).trim()); } catch { return false; }
   if (u.origin !== location.origin || u.pathname !== location.pathname) return false;
   // (this page's ?src= link: followed as a link is -- a local address in it asked first -- not fetched: "the server sent a web page")
-  if (!readShareFragment(u.hash)) { if (!srcParam(u.searchParams)) return false; u.hash = ''; location.assign(u.href); return true; }
+  if (!readShareFragment(u.hash)) { if (!srcParam(u.searchParams)) return false; u.hash = ''; history.pushState(null, '', u.href); onNav(); return true; } // (in the page, an entry of its own: loaded anew, the document before and its edits were lost past the browser's own cache -- the same link again put the file over them, no Back to them)
   // (the link open now: said -- its hash set to '' and back made two entries,
   // the second's cancelled run left the address bare, and a reload lost it)
   if (u.search === location.search && u.hash === location.hash) {
@@ -1255,7 +1255,7 @@ function openOwnShare(text) {
   }
   // (another query -- an old ?path=, or this page on a ?src= -- the link in
   // full: its hash alone kept this page's query, two documents in one address)
-  if (u.search !== location.search) { location.assign(u.href); return true; }
+  if (u.search !== location.search) { history.pushState(null, '', u.href); onNav(); return true; } // (in the page, as above)
   location.hash = u.hash; // (a navigation: its own entry, opened by hashchange as a link is)
   return true;
 }
@@ -1588,10 +1588,20 @@ function srcParam(params) {
 }
 // (a link's address written as it is, "?src=https://h/q?id=5&token=7": the address ends at its first & -- another document
 // opened as if it were the one meant, unsaid. Not joined again: an &path= may be either's)
-function cutAddress(search) {
-  const m = /[?&](?:src|url)=https?:\/\/([^&]*)&(.*)$/i.exec(search);
-  const more = m && m[1].includes('?') ? m[2].split('&').filter((p) => p && !/^(?:path|src|url)(?:=|$)/.test(p)) : [];
+function cutAddress(search, name) {
+  const m = new RegExp(`[?&]${name}=https?://([^&]*)&(.*)$`, 'i').exec(search);
+  const more = m && m[1].includes('?') ? m[2].split('&').filter((p) => p && !/^(?:path|src|url|utm_\w+|fbclid|gclid)(?:=|$)/.test(p)) : [];
   return more.length ? cutText(more[0].split('=')[0], 40) : null;
+}
+// (a link's document, and the cut said: with the load's own notice, which it wiped -- "read as windows-1252" -- and not over
+// another document opened meanwhile, or "stopped")
+async function openLink(sp, path) {
+  const at = cutAddress(location.search, sp.name), ok = await openSrc(sp.value, path, sp.name);
+  if (at !== null && (ok === true || (!docOpen() && !$('urlwarn').hidden))) {
+    const t = $('tell'), had = ok === true && !t.hidden ? t.textContent.trim() : '';
+    tell(`${had ? had + '; ' : ''}the link’s address was read only up to “&${at}” — in a link, an address with & in it must be percent-encoded (& as %26)`, 12000);
+  }
+  return ok;
 }
 function openSrc(url, selectPath = null, pname = 'src') {
   if (!trimLink(url)) { const nav = navLoad; navLoad = false; if (nav && docOpen()) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); } /* (Back to it: the document shown was another entry's) */ shareFail(`the link’s address (?${pname}=) is empty — nothing was fetched`); return Promise.resolve(false); } // (?src=%20%20%20: the start page, nothing said)
@@ -1713,7 +1723,7 @@ async function onNav1() {
     // made its -- left as "#data=", the Back from the next document landed on
     // it, that document still shown and the link refused again; A a Back later)
     else if (docOpen() && shownEntry && entryDocs.has(shownEntry)) history.replaceState({ ...hstate(), dup: true }, '', location.pathname + location.search);
-  } else if (srcParam(params)) { const sp = srcParam(params); navLoad = true; const keptSel = hs0 && Array.isArray(hs0.sel) && hs0.sel.length ? hs0.sel : null; if (await openSrc(sp.value, keptSel ? null : params.get('path'), sp.name)) entryViewBack(hs0, keptSel); }
+  } else if (srcParam(params)) { const sp = srcParam(params); navLoad = true; const keptSel = hs0 && Array.isArray(hs0.sel) && hs0.sel.length ? hs0.sel : null; if (await openLink(sp, keptSel ? null : params.get('path'))) entryViewBack(hs0, keptSel); }
   else if (docOpen() || loading) {
     newDoc(); shownEntry = 0;
     { const a = document.activeElement; if (!$('empty').hidden && (!a || a === document.body || !a.isConnected || a.closest('[hidden]'))) $('emptyopen').focus(); } /* (not offsetParent: a fixed dialog's -- Help open -- has none, and the focus left it) */ // (Forward to the start page: the focus was left on the page, as New puts it on Open)
@@ -1775,7 +1785,7 @@ async function boot() {
   if (frag) { const ok = await openShare(frag, kept ? null : frag.path ?? own.get('path')); if (ok) { shownEntry = nextEntry(); history.replaceState(hstate(), '', fragOnly(frag, own)); } viewBack(ok); return; }
   // src is the name, as on cad.place. url still opens a link already shared.
   const sp = srcParam(params); // (blank -- ?src=, spaces alone -- openSrc says the address is empty: trimmed here, the start page said nothing)
-  if (sp) { const at = cutAddress(location.search); Promise.resolve(openSrc(sp.value, kept ? null : params.get('path'), sp.name)).then((ok) => { viewBack(ok); if (at !== null) tell(`the link’s address was read only up to “&${at}” — in a link, an address with & in it must be percent-encoded (& as %26)`, 12000); }, () => {}); return; }
+  if (sp) { openLink(sp, kept ? null : params.get('path')).then(viewBack, () => {}); return; }
   $('empty').hidden = false;
   if (history.state && history.state.jp) notKeptOrShelf(history.state.jp, history.state, viewBack); // (reloaded on a document's entry: said, as Back to one says -- an empty page, no word)
 }

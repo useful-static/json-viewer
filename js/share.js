@@ -275,6 +275,8 @@ const NAMES_SECRET = new RegExp(`(?:(?:^|[_.-])(?:${NAME_WORDS})|(?:^|[_.-]|(?<=
 // (a placeholder, whole or in parts -- ${DB_PASSWORD}, {{ .pw }}, <password>, %(pw)s, $DB_PASS_2 -- is no secret; a default
 // written in it is one: ${DB_PASSWORD:-Xk29dk3kd93k} is read as its default; nor is the bare word, a fixture's "password123")
 // (each character read one way only: a "_" the name's or the separator's hung on "$A_$A_…!")
+// (a host's last part, its others whatever a cloud made them: dev-8x2k3j4a5.us.auth0.com)
+const HOST_END = /\.(?:com|net|org|io|dev|app|cloud|co|ai|eu|uk|de|local|localhost|internal|svc|lan|test|example)(?::\d+)?$/;
 const PLACEHOLDER = /^(?:(?:\$\{[^{}]*\}|\$?\{\{[^{}]*\}\}|<[^<>]*>|%\([^()]*\)s|\$\([A-Za-z0-9_.-]+\))[-_.:\/@]*|\$[A-Z_][A-Z0-9_]*[-.:\/@]*)+$/;
 const WITH_DEFAULT = /^\$\{(?:\w+:-|[A-Z_][A-Z0-9_]*(?:-|:(?![?+=-])))(.*)\}$/;
 // (${NAME:?a message} too, its value here cut at the message's first space)
@@ -329,7 +331,7 @@ export function secretHints(t, max = 4) {
     // (decoded: "Contrase\u00f1a" had a letter and digits in its escape)
     if (m[2] && v.includes('\\')) { try { v = JSON.parse('"' + v + '"'); } catch { /* as written */ } }
     for (let d, n = 0; n < 3 && (d = WITH_DEFAULT.exec(v)); n++) v = d[1];
-    if (each === pair && /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?::\d+)?$/.test(v) && !v.split('.').some((p) => p.length > 9 && /\d.*[a-z].*\d/.test(p))) continue; // (a host's name -- not "9f8e7d6c5b4a.3f2e1d"; a dotted key, spring.datasource.password, warned of)
+    if (each === pair && !/pass(?:word|wd|phrase)|pwd/i.test(key) && /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?::\d+)?$/.test(v) && (HOST_END.test(v) || !v.split('.').some((p) => p.length > 9 && /\d.*[a-z].*\d/.test(p)))) continue; // (a host's name -- not "9f8e7d6c5b4a.3f2e1d"; a dotted key, spring.datasource.password, warned of)
     if (PLACEHOLDER.test(v) || BARE_WORD.test(v) || REQUIRED.test(v) || isName(v)) continue;
     if (secretKey(key) && v.length >= (STRONG_KEY.test(key) ? 8 : 16) && /[A-Za-z]/.test(v) && /\d/.test(v) && !/:\\?\/\\?\//.test(v)) add(JSON.stringify(key.length > 40 ? key.slice(0, 40) + '…' : key));
   }

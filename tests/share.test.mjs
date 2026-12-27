@@ -139,6 +139,8 @@ test('secretHints: shapes and token-like values named; names alone, labels and s
   assert.deepEqual(secretHints('{"k":"AKIAIOSFODNN7EXAMPLE"}'), ['an AWS access key']);
   assert.deepEqual(secretHints('env:\n  - name: DB_PASSWORD\n    value: S3cret!pw9xk\n'), ['"DB_PASSWORD"']);
   for (const [k, v] of [['spring.datasource.password', 'S3cret!pw9xk2Lq8'], ['Mail.ApiKey', '9f8e7d6c5b4a3f2e1d0c'], ['AUTH_TOKEN', '9f8e7d6c5b4a.3f2e1d0c9b8a']]) assert.deepEqual(secretHints(`- name: ${k}\n  value: ${v}\n`), [JSON.stringify(k)]);
+  assert.deepEqual(secretHints('- name: AUTH_DOMAIN\n  value: dev-8x2k3j4a5.us.auth0.com\n'), []);
+  assert.deepEqual(secretHints('- name: DB_PASSWORD\n  value: correct1.horse\n'), ['"DB_PASSWORD"']);
   assert.deepEqual(secretHints('- name: DB_PASSWORD\n  value: $(DB_PASSWORD_1)\n- name: AUTH_TOKEN\n  value: auth-service.prod1.svc.cluster.local\n'), []);
   assert.deepEqual(secretHints('{"name":"color","value":"a1b2c3d4e5f6a7b8c9"}'), []);
   assert.deepEqual(secretHints('{"db":"postgres://admin:hunter2@192.0.2.5/db"}'), ['a password in a URL']);
