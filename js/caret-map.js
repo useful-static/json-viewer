@@ -146,9 +146,10 @@ export function placeAfter(changes, start, end) {
     if (to < start) { ds += d; de += d; continue; }
     if (from > end) break;
     if ((from < start && to >= end && to > start) || (from === start && to >= end && to > start && (to > end || !ins))) { const at = start + ds + Math.min(0, from - start); return [at, at, ins ? 2 : 3]; }
+    // (put in just before it and parted from it, "5, " before 11: it is moved, no more)
+    if (to === start) { let n = 0; while (n < ins.length && !PARTS.test(ins[ins.length - 1 - n])) n++; de += d; ds += d - n; if (n || from < to) how = 1; continue; }
     how = 1;
-    if (to === start) { let n = 0; while (n < ins.length && !PARTS.test(ins[ins.length - 1 - n])) n++; de += d; ds += d - n; }
-    else if (from < start) { ds += from - start; de += d; }
+    if (from < start) { ds += from - start; de += d; }
     else if (to <= end && from < end) de += d;
     else if (from < end) de += from - end;
     else { let n = 0; while (n < ins.length && !PARTS.test(ins[n])) n++; de += n; break; }

@@ -626,7 +626,7 @@ async function settleMark() {
     if (followP) await followP;
     if (!mine()) return;
     let parts = state.selectedParts;
-    if (m.place) { // (its place is sure, its path the one before the edits)
+    if (!m.over) { // (its place first: its path is the one before the edits)
       const n = await nodeAt(m.from, m.to, parts.length);
       if (!mine() || code.hasChanges() || flushing) return;
       if (n) { caretNode({ hit: n }); parts = state.selectedParts; }
@@ -646,8 +646,8 @@ async function settleMark() {
 async function nodeAt(start, end, depth) {
   const h = await ask('atOffset', { offset: start }), loc = h && h.hit ? await query.locate(h.hit.parts) : null;
   if (!loc) return null;
-  const all = [{ parts: h.hit.parts, desc: loc.desc }, ...loc.ancestors.slice().reverse()].filter((n) => n.desc && n.desc.start === start);
-  return all.find((n) => n.desc.end === end && n.parts.length === depth) || all.find((n) => n.desc.end === end) || all.find((n) => n.parts.length === depth) || null;
+  const up = [{ parts: h.hit.parts, desc: loc.desc }, ...loc.ancestors.slice().reverse()].filter((n) => n.desc), all = up.filter((n) => n.desc.start === start);
+  return all.find((n) => n.desc.end === end && n.parts.length === depth) || all.find((n) => n.desc.end === end) || up.find((n) => n.parts.length === depth && n.desc.start <= start && n.desc.end >= end) || all.find((n) => n.parts.length === depth) || null; // (as deep, and around it: grown at its start, or joined to the one before)
 }
 // (a row picked after an edit was read and before the rows were: its place and its path are the text's from so many reads
 // before -- its place moved by the edits between, at once, and settled as any other. Not known, a Format's: asked for by its
@@ -684,12 +684,12 @@ function selectNode(parts, desc, behind = -1) {
   // text, for the next key to replace. Its place after them, at once: marked when the edit was in, 0.3 s later, the caret's
   // node had taken the bar and the tree back, and a scroll made since was undone. selectedDesc stays the old text's, as copyNode and the edit's own follow read it)
   if (desc && parts.length) {
-    let at = [desc.start, desc.end], how = Math.max(0, behind);
-    if (code.isEditor && !code.isFilling()) for (const c of [...(flushing && sentNow || []), code.changesNow()]) if (c) { at = placeAfter(c, at[0], at[1]); how = Math.max(how, at[2]); }
+    let at = [desc.start, desc.end], how = Math.max(0, behind), unread = behind >= 0;
+    if (code.isEditor && !code.isFilling()) for (const c of [...(flushing && sentNow || []), code.changesNow()]) if (c) { unread = true; at = placeAfter(c, at[0], at[1]); how = Math.max(how, at[2]); }
     mark({ start: at[0], end: at[1] });
     if (how === 3) onCaret(); // (deleted by them: its path is another's then -- the caret's node, once they are read)
-    else if ((how || behind >= 0) && code.isEditor) {
-      marked = { gen: loadGen, moves: caretMoves, from: code.selectionFrom(), to: code.selectionTo(), over: how === 2, place: !how, behind: behind >= 0 };
+    else if (unread && code.isEditor) { // (whatever they touched: a list's first item typed is before its old start, a YAML map's last key after its end)
+      marked = { gen: loadGen, moves: caretMoves, from: code.selectionFrom(), to: code.selectionTo(), over: how === 2, behind: behind >= 0 };
       if (!flushing && !code.hasChanges()) settleMark(); // (else as the edit is in)
     }
   }
@@ -1100,10 +1100,10 @@ function keepShown(keep = null) { // keep: the entry a Back or Forward goes to -
   const at = keptIn.where(currentText() ?? ''), dirty = !isKept(at), orig = dirty ? state.orig ?? '' : undefined;
   let where = keptIn; if (!dirty) { where = new Kept(); for (const p of at) where.add(text, p); }
   where.rest();
-  const asShelf = shelfOrigSeq === origSeq; // (asShelf: the text the shelf entry opened -- Back to it then read as another)
+  const now = currentText() ?? '', asCame = origSeq === cameSeq && state.orig != null && (now === state.orig || sameButCR(now, state.orig)), asShelf = shelfOrigSeq === origSeq; // (asShelf: the text the shelf entry opened -- Back to it then read as another)
   // (an edited one kept whatever its size, and dropped last: a 9 MB edit, or
   // one under 8 pastes after it, went unasked)
-  if (dirty || text.length <= ENTRY_MAX) entryDocs.set(shownEntry, { text, bom: state.bom, kind: state.kind, name: state.name, nameUrl: state.nameUrl, parts: state.selectedParts ? [...state.selectedParts] : [], get dirty() { return !!text && !isKept(at); }, keptIn: where, orig, asShelf, pos: posOf.get(shownEntry) ?? shownPos, jsonlAs: state.jsonlAs, jsonlFrom: state.jsonlFrom }); // (and the node selected; a JSON Lines file's lines, for Download)
+  if (dirty || text.length <= ENTRY_MAX) entryDocs.set(shownEntry, { text, bom: state.bom, kind: state.kind, name: state.name, nameUrl: state.nameUrl, parts: state.selectedParts ? [...state.selectedParts] : [], get dirty() { return !!text && !isKept(at); }, keptIn: where, orig, asShelf, asCame, pos: posOf.get(shownEntry) ?? shownPos, jsonlAs: state.jsonlAs, jsonlFrom: state.jsonlFrom }); // (and the node selected; a JSON Lines file's lines, for Download)
   while (entryDocs.size > ENTRY_KEEP) {
     let drop = null;
     for (const [id, e] of entryDocs) if (!e.dirty && id !== keep) { drop = id; break; }
@@ -1604,6 +1604,7 @@ async function onNav1() {
       if (hs0 && 'view' in hs0) { const v = hs0.view; if (v === 'table' && !state.tableView) toggleTable(); else if (v === 'graph' && !state.graphView) toggleGraph(); else if (!v && state.tableView) toggleTable(); else if (!v && state.graphView) toggleGraph(); }
       keptIn = kept.keptIn; if (kept.orig !== undefined) state.orig = kept.orig; // (still edited: leaving asks)
       if (kept.asShelf) shelfOrigSeq = origSeq;
+      if (!kept.asCame) cameSeq = -1; // (its Format was not the link's text)
       if (kept.jsonlFrom) { state.jsonlAs = kept.jsonlAs; state.jsonlFrom = kept.jsonlFrom; } // (Back to a JSON Lines file: it downloaded as a .json array)
     }
   } else if (frag) {
@@ -1718,7 +1719,7 @@ async function formatOnce(minify, st = {}) {
   if (!state.rootDesc) { if (state.hasError) tell(fixFirst()); return; } // (comments or white space only: no value, its problems listed -- said, not silence)
   if (state.hasError && !(!minify && yamlInfOnly())) { tell(fixFirst()); return; } // (a YAML .inf is valid YAML: formatted as YAML, kept -- it was refused, fixable only by changing the data)
   // (its parts, not its path: which of a repeated key is selected)
-  const keepParts = state.selectedPath !== null ? state.selectedParts : null;
+  const keepParts = () => (state.selectedPath !== null ? state.selectedParts : null); // (when the text is put in: a row clicked while it formatted was undone)
   const what = minify ? 'minifying…' : 'formatting…';
   const gen = loadGen; // (a load since: the document is another -- not this Format's)
   // Typing while the worker formats is held in the editor (flushOnce): sent
@@ -1751,7 +1752,7 @@ async function formatOnce(minify, st = {}) {
       if (code.isFilling()) state.text = old.slice(0, res.from) + res.mid + old.slice(res.to); // (a large span goes in by parts: Download and Copy read this meanwhile)
       // (quietly: the editor put the caret with the text -- selected again here, after a trip to the worker, it took the
       // caret from the keys typed since, or back from where a click had put it. The tree then follows the caret)
-      keepNode(keepParts || []); if (!whole) onCaret();
+      keepNode(keepParts() || []); if (!whole) onCaret();
       st.clean = clean;
       // (nothing changed, said -- after the version step: returned before it, the next key was reparsed whole)
       tell(sameText ? (minify ? 'already minified — nothing changed' : 'already formatted — nothing changed') : (minify ? 'minified' : 'formatted') + linesNote() + mixed);
@@ -1786,7 +1787,7 @@ async function formatOnce(minify, st = {}) {
   // (its line ends the file's: a CRLF file formatted read-only went out LF, the editor's CRLF)
   const mixed = mixedNote(minify);
   const whole = code.isEditor && nodeWhole();
-  applyParsed(res, res.text, { keepTree: true, stay: true, parts: keepParts, undoable: true, keepCrlf: true, caret: code.isEditor });
+  applyParsed(res, res.text, { keepTree: true, stay: true, parts: keepParts(), undoable: true, keepCrlf: true, caret: code.isEditor });
   if (code.isEditor && !whole) onCaret();
   st.clean = clean;
   // (a Repair's or a Format's before it kept: the oldest -- Repair then Format, Ctrl+Z gave the repaired text)
@@ -2769,7 +2770,7 @@ function doRedo() { if (code && code.isFilling && code.isFilling()) { code.redo(
 // can guess wrong, and the read-only view has no undo of its own)
 let preRepair = null;
 // (jsonlAs, jsonlFrom: the JSON Lines file it was read from -- its Undo downloaded an array)
-const docBefore = () => ({ text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind, keptIn, jsonlAs: state.jsonlAs, jsonlFrom: state.jsonlFrom });
+const docBefore = () => ({ text: asLoaded(currentText()), bom: state.bom, name: state.name, nameUrl: state.nameUrl, kind: state.kind, keptIn, jsonlAs: state.jsonlAs, jsonlFrom: state.jsonlFrom, seq: state.orig != null && (currentText() === state.orig || sameButCR(currentText(), state.orig)) ? origSeq : undefined }); // (seq: the text as it came, its number -- given back by the Undo)
 // (and the Undo button with it: read-only, a phone had "Ctrl+Z puts the original back" and no Undo to tap)
 function setPre(v) { preRepair = v; syncEditButtons(); }
 // (a JSON Lines document's lines kept as their text, given to Repair as they
@@ -2908,7 +2909,7 @@ function undoRepair() {
   // (the text as opened as it was before the Replace -- its Undo made the typed text it: "nothing to undo", the opened text past reach;
   // the one after the Replace kept instead said "past it" with the opened text back)
   const keep = p && p.orig !== undefined ? { orig: p.orig, seq: p.origSeq } : null;
-  if (p) Promise.resolve(loadText(p.text, { inPlace: true, name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml', bom: p.bom, parts: state.selectedPath !== null ? state.selectedParts : undefined })).then((ok) => { if (ok && keep) { state.orig = keep.orig; origSeq = keep.seq; } if (ok && p.jsonlFrom) { state.jsonlAs = p.jsonlAs; state.jsonlFrom = p.jsonlFrom; } if (ok) { repairUndone = true; keptIn = p.keptIn; tell('undone — the document as it was before'); } }); // (a YAML document back as YAML)
+  if (p) Promise.resolve(loadText(p.text, { inPlace: true, name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml', bom: p.bom, parts: state.selectedPath !== null ? state.selectedParts : undefined })).then((ok) => { if (ok && keep) { state.orig = keep.orig; origSeq = keep.seq; } else if (ok && p.seq !== undefined) origSeq = p.seq; if (ok && p.jsonlFrom) { state.jsonlAs = p.jsonlAs; state.jsonlFrom = p.jsonlFrom; } if (ok) { repairUndone = true; keptIn = p.keptIn; tell('undone — the document as it was before'); } }); // (a YAML document back as YAML)
   return !!p;
 }
 function toggleTransform() { const p = $('transformpanel'); p.hidden = !p.hidden; if (!p.hidden) focusPanel('transformpanel'); else if (jqStop) jqStop(); syncPressed(); } // (closed: its jq run stopped, as Escape stops it -- its Stop was in the closed panel) // (as every panel: on touch the keyboard raised as it opened)
