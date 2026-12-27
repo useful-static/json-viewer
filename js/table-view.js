@@ -110,8 +110,11 @@ export function createTable(container, opts = {}) {
   body.setAttribute('role', 'rowgroup'); layer.setAttribute('role', 'presentation'); spacer.setAttribute('role', 'presentation');
   // a cell clicked: its item (and member) selected in the tree and code --
   // the table only followed them
+  // (a press on cells selected before lets go of them only after its click: a click, not a drag's end, picks the cell under
+  // it -- nothing was picked, and Ctrl+C then took the cell picked before, as "copied cell")
+  let downAt = null; const dragged = (e) => !!downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 3;
   layer.addEventListener('click', (e) => {
-    const rowEl = e.target.closest && e.target.closest('.table-row'); if (!rowEl || !opts.onPick || !parts || selectedBlock(getSelection())) return; /* (the end of a drag over a row's cells: no pick -- its rows drawn again, the selection was gone, and Ctrl+C took one cell) */
+    const rowEl = e.target.closest && e.target.closest('.table-row'); if (!rowEl || !opts.onPick || !parts || ((e.shiftKey || dragged(e)) && selectedBlock(getSelection()))) return; /* (the end of a drag over a row's cells: no pick -- its rows drawn again, the selection was gone, and Ctrl+C took one cell) */
     const row = Number(rowEl.getAttribute('aria-rowindex')) - 2, cellEl = e.target.closest('.table-td');
     const j = cellEl ? Number(cellEl.getAttribute('aria-colindex')) - 1 : -1;
     if (j >= 0) cur = { r: row, c: j };
@@ -193,7 +196,7 @@ export function createTable(container, opts = {}) {
   // here, its rows replaced between press and release, the click never came)
   let pressed = false;
   // (a press on a cell only -- the header's took the cursor away; a cancelled touch kept it set)
-  container.addEventListener('pointerdown', (e) => { pressed = !!(e.target.closest && e.target.closest('.table-row')); }, true);
+  container.addEventListener('pointerdown', (e) => { downAt = { x: e.clientX, y: e.clientY }; pressed = !!(e.target.closest && e.target.closest('.table-row')); }, true);
   // (until its click, not the release: a touch focuses after the finger is up -- the
   // first tap on a cell drew the rows again, its click lost; a press that ends
   // in no click let go of soon after)

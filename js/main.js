@@ -172,15 +172,16 @@ const table = createTable($('tablepane'), { query, onNotArray: async (note) => {
   // values. A string a spreadsheet would run as a formula has a ' first, as in Export CSV, and that is said)
   const gen = loadGen, seq = ++copySeq; let quoted = 0;
   const json = (p) => ask('nodeJson', { parts: p }).then((r) => (r && r.text != null ? r.text : null));
+  const safe = (s) => (/^[=+\-@\t\r]/.test(s) && !/^-\d[\d.,]*(?:[eE][+-]?\d+)?$/.test(s) ? (quoted++, "'" + s) : s);
   const value = async (cell) => {
-    if (!cell || cell.head || cell.text === '') return cell;
+    if (!cell || cell.text === '') return cell;
+    if (cell.head) return { text: safe(cell.text) }; // (a key is the document's as a value is: "@id", "=HYPERLINK(…)")
     const c = cellNode(cell, true); let j = await c.want.then(json);
     if (j == null && (cell.rowsMode ? cell.index === 0 : cell.col === 'value')) j = await json(c.item);
     if (j == null) return cell;
     if (j[0] !== '"') return { text: j };
     let s; try { s = JSON.parse(j); } catch { return { text: j }; }
-    if (/^[=+\-@\t\r]/.test(s) && !/^-\d[\d.,]*(?:[eE][+-]?\d+)?$/.test(s)) { quoted++; s = "'" + s; }
-    return { text: s };
+    return { text: safe(s) };
   };
   const n = (k, w) => `${k.toLocaleString('en-US')} ${w}${k === 1 ? '' : 's'}`, size = `${n(rows.length, 'row')} × ${n(rows[0].length, 'column')}`;
   Promise.all(rows.map((r) => Promise.all(r.map(value)))).then(async (vals) => {
@@ -1958,6 +1959,8 @@ const COPY_WAIT = 'waiting for the browser to allow the copy…';
 let tellAt0 = 0; // (tellCount as the copy began)
 const waitedFor = (t0) => tellCount === t0 + 1 && $('tell').textContent === COPY_WAIT;
 let copySeq = 0;
+// (the browser's own copy too -- a text selected elsewhere, the editor's: the table's cells, read meanwhile, were written over it)
+window.addEventListener('copy', () => { copySeq++; }, true);
 const shownDoc = () => `${docSeq}.${newGen}`; // (the document shown, not its text: a copy refused is said after a Format -- loadGen counts a load begun: "copied" pressed during one stood over what it opened)
 async function toClipboard(s) {
   copySeq++;

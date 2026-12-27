@@ -309,7 +309,9 @@ function pairsLost(before, after) {
   const n = (s, re) => (s.match(re) || []).length;
   // (or a ['a' => of the text no longer there: ["a\" => \"x"])
   const KEYED = /\[\s*(\\?['"])(?:[^'"\\\n]|\\[^'"\n]){0,200}\1\s*=>/g;
-  if (n(after, /[[,]\s*"=>/g) > n(before, /["'`\u201c\u2018]=>/g) || n(before, KEYED) > n(after, KEYED)) return '=>';
+  if (n(after, /[[,]\s*"=>/g) > n(before, /["'`\u201c\u2018]=>/g)) return '=>';
+  // (not one in a comment, taken out with it: {a: 1, // e.g. ['x' => 1]⏎ b: 2} was refused)
+  { const k = n(after, KEYED); if (n(before, KEYED) > k) { let s = before; try { s = uncommented(before); } catch { /* (many MB, past the pattern's stack: as it is) */ } if (n(s, KEYED) > k) return '=>'; } }
   // (each looked for within 200 characters: a line of 'a = 1', 'b = 2', … read to its end from every one took minutes for 1 MB)
   const k = n(after, /[{,]\s*"[A-Za-z_][\w.-]* = [^"\n]{0,200}"\s*:/g); return k && k > n(before, /["'`\u201c\u2018][A-Za-z_][\w.-]* = [^\n]{0,200}?["'`\u201d\u2019]\s*[:=]/g) ? '=' : '';
 }

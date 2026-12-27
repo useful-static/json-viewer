@@ -113,7 +113,8 @@ function read(t, mode, two) {
         // (its own quote inside it: not after a , : [ { -- "Dev,"followers": 12 is a string whose end is missing, all after it taken in)
         if (d === '"' && (/[,:[{]\s*$/.test(t.slice(Math.max(q + 1, j - 20), j)) || /^\s*[:=]/.test(t.slice(j + 1, j + 20)))) return false;
         if (/^\s*\+\s*["'`\u201c\u2018\u00b4]/.test(t.slice(j + 1, j + 50))) return false; // ("a" + "b": the repairer joins them)
-        if (!/\p{L}/u.test(t[j - 1]) || !/\p{L}/u.test(t[j + 1] || '')) c.loose = 1; // (no apostrophe within a word: it may as well be another string's)
+        // (no apostrophe within a word, and where a string begins or ends: it may as well be another string's -- the dogs' bowl, rock 'n' roll are neither)
+        if ((!/\p{L}/u.test(t[j - 1]) || !/\p{L}/u.test(t[j + 1] || '')) && (/[,:[{(=>]\s*$/.test(t.slice(Math.max(q + 1, j - 20), j)) || /^\s*[,:=\]}]/.test(t.slice(j + 1, j + 20)))) c.loose = 1;
         inner++; if (d === '"') { put(j, j + 1, '\\"'); changed = true; }
       } else if (d === '"') { put(j, j + 1, '\\"'); changed = true; }
     }
