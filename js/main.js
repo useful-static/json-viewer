@@ -589,7 +589,8 @@ function showPath(parts) {
 function tail(s, n) { let i = s.length - n; if (i > 0 && s.charCodeAt(i) >= 0xdc00 && s.charCodeAt(i) < 0xe000) i++; return s.slice(Math.max(0, i)); }
 // (the node selected, still so after the editor's text was written again: its new place read, the caret left alone; gone, the caret's node)
 let descAsked = 0; // (the selected node's place in a new text, being asked for)
-function keepNode(p, stay = false) { descAsked++; tree.select(p, { quiet: true, stay }).finally(() => { descAsked--; }).then((d) => { if (!d && p.length) onCaret(); else if (d && partsKey(p) === partsKey(state.selectedParts || [])) state.selectedDesc = d; }, () => {}); }
+// (another node the selection's by then -- Back's own came as a Format began: that one marked, not this under its path)
+function keepNode(p, stay = false) { descAsked++; tree.select(p, { quiet: true, stay }).finally(() => { descAsked--; }).then((d) => { const now = state.selectedParts || []; if (state.rootDesc && partsKey(p) !== partsKey(now)) { tree.select(now, { quiet: true, stay }).catch(() => {}); return; } if (!d && p.length) onCaret(); else if (d && partsKey(p) === partsKey(state.selectedParts || [])) state.selectedDesc = d; }, () => {}); }
 // (a node picked whole, then repaired: the node now where it starts, all of it selected -- a broken text's node is less than its
 // value, plain's its p, and the next key replaced only that. By its place, not its path: several documents made one array, $[1] was
 // another's, and the key replaced it. Unless a key or a click came since: the caret's node then)
@@ -3383,7 +3384,9 @@ async function doShelfSave() {
     // (saved again unchanged, under its name: the row dated now, not a second
     // one -- two identical rows; another text under the name is another row)
     const { id, replaced } = await shelfSaveReplacing(name, text, kind, { bom, same: (a, b) => plainName(a) === plainName(b) });
-    if (currentText() === kept) putState(false, { ...history.state, shelf: id }, undefined); // (the entry is on the shelf now: a reload reopens it -- it said "kept only until the page was reloaded")
+    // (one opened from a link and edited: the link's address goes -- a reload opened the link again, the document
+    // without the edits just saved, unsaid and unasked. Unedited, the address stays: it is the document's still)
+    if (currentText() === kept) putState(false, { ...history.state, shelf: id }, (location.hash || location.search) && state.orig != null && kept !== state.orig && !sameButCR(kept, state.orig) ? location.pathname : undefined); // (the entry is on the shelf now: a reload reopens it -- it said "kept only until the page was reloaded")
     keepOnShelf(doc, kept, id); tell(replaced ? 'saved to shelf (in place of the same document)' : `saved to shelf as “${plainName(name).length > 60 ? cutText(plainName(name), 59) + '…' : plainName(name)}”`); /* (a new name: a new entry, said by its name -- read as a rename) */ refreshShelf();
   } catch (err) { tell('shelf: ' + shelfError(err)); }
 }
