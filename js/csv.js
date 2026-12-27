@@ -106,11 +106,13 @@ export function csvString(s) {
 // values that came back with it, and our import cannot tell it from one
 // written)
 const FORMULA = /^[=+\-@\t\r]/;
+// (-12,00 and -1.234,56, a comma for the point: a number there, no formula -- a German export's came back '-12,00)
+const COMMA_NUMBER = /^-(?:\d+|\d{1,3}(?:\.\d{3})+),\d+$/;
 // (counted: the export says how many -- they came back with the ', unsaid)
 // (and, said as it is saved -- each read back otherwise, unsaid: a string that is JSON text, read back as
 // that value; an object row missing a column's key, its empty cell read back as null)
 export const defusedCount = { n: 0 }, dupCount = { n: 0 }, jsonTextCount = { n: 0 }, missingCount = { n: 0 }, sharedCount = { n: 0 };
-const defused = (s) => (FORMULA.test(s) ? (defusedCount.n++, "'" + s) : s);
+const defused = (s) => (FORMULA.test(s) && !COMMA_NUMBER.test(s) ? (defusedCount.n++, "'" + s) : s);
 
 function nestedJSON(n) {
   switch (n.type) {

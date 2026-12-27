@@ -133,6 +133,11 @@ test('csvToJson: a made-up header name never takes one already used', () => {
   for (const t of ['"","column 3",""\n1,2,3\n', '"a (3)",a,a\n1,2,3\n', 'a,a,a\n1,2,3\n']) assert.equal(new Set(keys(t)).size, 3, t);
 });
 
+test('CSV export: a negative number with a decimal comma is no formula', async () => {
+  const { csvString } = await import('../js/csv.js');
+  assert.deepEqual(['-12,00', '-1.234,56', '-1+1,5', '-12.34,5', '=1'].map(csvString), ['"-12,00"', '"-1.234,56"', '"\'-1+1,5"', '"\'-12.34,5"', "'=1"]);
+});
+
 test('CSV export: arrays of arrays as rows; every column; formulas defused; ; quoted; the BOM key kept', async () => {
   const { parseCompact } = await import('../js/json-compact.js');
   const { csvC } = await import('../js/compact-query.js');

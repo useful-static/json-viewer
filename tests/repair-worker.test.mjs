@@ -80,6 +80,14 @@ test('stripStrayBom: outside strings only', () => {
   assert.deepEqual(stripStrayBom('/* say " */ \ufeff"b"'), { text: '/* say " */ "b"', n: 1, at: [12] });
 });
 
+test('jsonishFixes: Python tuples as arrays; calls, strings and sums left; many never closed stay quick', () => {
+  const fx = (s) => JSON.parse(jsonrepair(jsonishFixes(s, true).text));
+  assert.deepEqual(fx("{'a': (1, 2), 'e': (), 'o': (1,), 'n': ((1, 2), (3, 'a)b'))}"), { a: [1, 2], e: [], o: [1], n: [[1, 2], [3, 'a)b']] });
+  assert.deepEqual(fx("[(1,'x'),(2,'y')]"), [[1, 'x'], [2, 'y']]);
+  for (const s of ["{'a': (5)}", '{a: (1 + 2)}', '{"a": f(1, 2)}', '{"a": "(1, 2)"}']) assert.equal(jsonishFixes(s, true).tuples, 0, s);
+  const t0 = Date.now(); jsonishFixes('[' + '(1,'.repeat(24000), true); assert.ok(Date.now() - t0 < 3000);
+});
+
 test('jsonishFixes: unknown escapes kept, # comments out, JSON5 numbers, raw control characters', () => {
   const fx = (s) => jsonishFixes(s).text;
   assert.equal(fx('{"a":"x\\qy"}'), '{"a":"x\\\\qy"}');

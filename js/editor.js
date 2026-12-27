@@ -369,6 +369,14 @@ export async function createEditor(container, opts = {}) {
     if (s === undefined) { if (opts.onBusy) opts.onBusy(true); return; } // (one it cannot keep: said)
     e.preventDefault(); e.stopPropagation(); held.push(s);
   }, true);
+  // (a text of several lines put in at once, no paste -- a phone keyboard's clipboard, dictation, a text expander: put in here.
+  // Left to the browser, CodeMirror read it back from the lines drawn and lost the line break before the first of them,
+  // two lines far above the caret run together, unseen)
+  view.dom.addEventListener('beforeinput', (e) => {
+    if (held || e.inputType !== 'insertText' || !e.cancelable || !/[\r\n]/.test(e.data || '') || view.state.readOnly || !view.contentDOM.contains(e.target)) return;
+    e.preventDefault(); e.stopPropagation();
+    view.dispatch(view.state.replaceSelection(e.data), { userEvent: 'input.type', scrollIntoView: true });
+  }, true);
   view.dom.addEventListener('paste', (e) => { const s = held && view.contentDOM.contains(e.target) && e.clipboardData ? e.clipboardData.getData('text/plain') : ''; if (s) { e.preventDefault(); e.stopPropagation(); held.push(s.replace(/\r\n?/g, '\n')); } }, true);
   view.contentDOM.addEventListener('compositionend', () => { const at = composeAt; composeAt = -1; if (at > 0) setTimeout(() => { if (view.state.doc.length > composeLen /* (not a cancelled one) */ && /^\S\S$/.test(view.state.sliceDoc(at - 1, at + 1))) view.dispatch({ changes: { from: at, insert: ' ' }, userEvent: 'input.type.compose' }); /* (as the composition's: one step with it) */ else if (view.state.doc.length === composeLen && view.state.selection.main.empty && view.state.selection.main.from === at) spotAt = at; }, 0); if (composeWaiting) { composeWaiting = false; setTimeout(() => { if (opts.onChange) opts.onChange(); }, 0); } });
   // a whole-text step kept out of the history (BIG_STEP): a fresh state, the

@@ -344,9 +344,10 @@ let entering = false; // an editor is being created: a second enter must not mak
 let yamlChecking = -1; // (the loadGen a YAML check is out for)
 // (Search, Insight, Transform and the shelf share one place: the one the focus comes into drawn over the others, under
 // the toolbar (z 20) -- by their order in the page, Ctrl+F with Transform open put the caret in a box under it, unseen)
-const panelStack = [];
+const panelStack = [], lastField = new WeakMap(); // (each one's field last typed in: brought up again, the caret back there -- jq's went to the JSONPath box)
 document.addEventListener('focusin', (e) => {
   const p = e.target.closest && e.target.closest('.panel:not(.dialog)');
+  if (p && e.target.matches('input, textarea')) lastField.set(p, e.target);
   if (!p || panelStack[0] === p) return;
   const i = panelStack.indexOf(p); if (i > 0) panelStack.splice(i, 1);
   panelStack.unshift(p); panelStack.forEach((x, n) => { x.style.zIndex = 19 - n; });
@@ -543,7 +544,7 @@ if (matchMedia('(pointer: coarse)').matches) {
   const tl = document.querySelector('.tagline'); if (tl) tl.textContent = tl.textContent.replace('Paste, drop or open', 'Paste or open');
   $('paste').placeholder = 'Paste JSON or YAML here, then press View…';
 }
-function focusPanel(id) {
+function focusPanel(id, again = false) {
   showSeq++;
   const p = $(id);
   // (one dialog at a time: Schema opened behind Diff, its field focused under it, Escape closing the one not seen)
@@ -553,7 +554,7 @@ function focusPanel(id) {
   // (on touch the panel itself: a field focused raised the keyboard over it as it
   // opened, and its first button is x -- Enter from a keyboard closed it)
   if (matchMedia('(pointer: coarse)').matches) { p.tabIndex = -1; p.focus(); return; }
-  const f = p.querySelector('input:not([readonly]), textarea:not([readonly])'); // (the schema shown read-only is no field to type in) // (a field first: × came first in the document, and Enter there closed the shelf)
+  const was = again && lastField.get(p), f = was && p.contains(was) && was.getClientRects().length ? was : p.querySelector('input:not([readonly]), textarea:not([readonly])'); // (the schema shown read-only is no field to type in) // (a field first: × came first in the document, and Enter there closed the shelf)
   // (no field: the panel itself, as on touch -- its first button was ×, and the next Enter closed Insight)
   if (f) f.focus(); else { p.tabIndex = -1; p.focus(); }
 }
@@ -1301,6 +1302,8 @@ function caretNode(h, renamed = false) {
 const nodeWhole = () => { const d = state.selectedDesc; if (!d || !code.selectionTo) return false; const a = code.selectionFrom(), b = code.selectionTo(), [x, y] = codeSpot(d, d.start, d.end); return state.selectedParts.length ? (a !== b || x === y) && a === x && (b === y || (state.kind === 'yaml' && b === y - 1)) : a === b && a === d.start; };
 // (typing past a value's end, a comma, a line break: the node around it is no better a name than the one there)
 const isAbove = (h) => { const np = h && h.hit ? h.hit.parts : [], sp = state.selectedParts || []; return np.length <= sp.length && partsKey(np) === partsKey(sp.slice(0, np.length)); };
+// (a log's lines, a YAML file's documents are one array here: "Cannot index array" and "0 matches" said no more)
+function itemsHint(box, q) { if (state.rootDesc && state.rootDesc.type === 'array' && !state.hasError) box.append(fineLi(`${state.jsonlAs != null ? 'the lines are one array here' : 'the document is an array'} — for each of its items: ${cutText(q, 200)}`)); }
 let caretTimer = 0, caretAsk = 0, caretStep = null;
 function onCaret(step = false) {
   clearTimeout(caretTimer);
@@ -2076,6 +2079,8 @@ function docTitle() {
   try { host = new URL(state.name, location.href).host; } catch { /* (not one) */ }
   return n && host && n !== host ? `${n} (${host})` : n || host; // ("example.com": its name is its host, said once)
 }
+// (files that are JSON under a name of their own: site.har came back as site.har.json, to be renamed before its program took it)
+const JSON_NAMES = /[^.]\.(?:ipynb|har|tfstate|jsonld|topojson|webmanifest|sarif|avsc|code-workspace|gltf|map|lock)$/i;
 function docBase() {
   let n = docName();
   // (a bare .gz too: "data.gz" downloaded as data.gz.json)
@@ -2245,7 +2250,7 @@ function asLines(t) {
   }
   return jsonlBack(state.crlf && !t.includes('\r') ? t.replace(/\n/g, '\r\n') : t, state.jsonlFrom.endNl);
 }
-function doDownload() { if (!haveDoc()) return; keptIn.add(currentText()); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs))) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + jsonlBack(state.jsonlAs, state.jsonlFrom.endNl, state.jsonlFrom.marks), 'application/x-ndjson', `${docBase()}.${ext}`); return; } { const l = state.jsonlAs != null && state.kind !== 'yaml' ? editedLines(currentText()) : null; if (l != null) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + l, 'application/x-ndjson', `${docBase()}.${ext}`); return; } } if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + (/\.yml(?:\.gz)?$/i.test(docName() || '') ? '.yml' : '.yaml')); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else { const ext = (/\.(jsonc|json5|jsonl|ndjson)(\.gz)?$/i.exec(docName() || '') || [])[1]; /* (a .jsonl not read as lines -- too many broken -- its own text: as .json it was misnamed; one read as lines is an array here, .json) */ if (ext && /^(jsonl|ndjson)$/i.test(ext) && state.jsonlAs != null) { saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.json'); return; } { const keep = ext && state.hasError, name = docBase() + '.' + (keep ? ext.toLowerCase() : 'json'), seq = state.jsonlFrom && state.jsonlFrom.kind === 'JSON text sequence' && /^\s*\[/.test(currentText()); /* (still the array: edited into an object, said of it all the same) */ /* (a JSON text sequence read as an array: written as the array, said -- "saved as s1.json-seq.json" alone, its records' marks gone unsaid) */ saveAs(asLoaded(currentText(), { bom: true }), keep && /^json[c5]$/i.test(ext) ? 'text/plain' : 'application/json', name, seq ? `saved as ${name} — the JSON text sequence as the JSON array it was read as (its record marks left out)` : undefined, seq ? 8000 : undefined, true); } /* (a .jsonc kept with its comments is no JSON: not typed as it) */ } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
+function doDownload() { if (!haveDoc()) return; keptIn.add(currentText()); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs))) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + jsonlBack(state.jsonlAs, state.jsonlFrom.endNl, state.jsonlFrom.marks), 'application/x-ndjson', `${docBase()}.${ext}`); return; } { const l = state.jsonlAs != null && state.kind !== 'yaml' ? editedLines(currentText()) : null; if (l != null) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveAs((state.jsonlFrom.bom ? '\ufeff' : '') + l, 'application/x-ndjson', `${docBase()}.${ext}`); return; } } if (state.kind === 'yaml') saveAs(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + (/\.yml(?:\.gz)?$/i.test(docName() || '') ? '.yml' : '.yaml')); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveAs(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else if (state.jsonlAs == null && JSON_NAMES.test(docBase())) saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase()); else { const ext = (/\.(jsonc|json5|jsonl|ndjson)(\.gz)?$/i.exec(docName() || '') || [])[1]; /* (a .jsonl not read as lines -- too many broken -- its own text: as .json it was misnamed; one read as lines is an array here, .json) */ if (ext && /^(jsonl|ndjson)$/i.test(ext) && state.jsonlAs != null) { saveAs(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.json'); return; } { const keep = ext && state.hasError, name = docBase() + '.' + (keep ? ext.toLowerCase() : 'json'), seq = state.jsonlFrom && state.jsonlFrom.kind === 'JSON text sequence' && /^\s*\[/.test(currentText()); /* (still the array: edited into an object, said of it all the same) */ /* (a JSON text sequence read as an array: written as the array, said -- "saved as s1.json-seq.json" alone, its records' marks gone unsaid) */ saveAs(asLoaded(currentText(), { bom: true }), keep && /^json[c5]$/i.test(ext) ? 'text/plain' : 'application/json', name, seq ? `saved as ${name} — the JSON text sequence as the JSON array it was read as (its record marks left out)` : undefined, seq ? 8000 : undefined, true); } /* (a .jsonc kept with its comments is no JSON: not typed as it) */ } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
 // the document in the other language: a JSON one as YAML (worker: yaml.js
 // jsonToYaml; numbers as written, an exponent as YAML 1.1 reads it too), a YAML one as the JSON it converts to
 // (comments or white space only: an export did nothing, unsaid)
@@ -2656,7 +2661,7 @@ function renderPreview(p, value) {
   else { const t = document.createElement('span'); t.textContent = String(value ?? ''); wrap.append(t); }
   return wrap;
 }
-function toggleInsight() { const p = $('insightpanel'); if (isCovered(p)) { focusPanel(p.id); return; } p.hidden = !p.hidden; if (!p.hidden) { updateInsight(state.selectedParts); focusPanel('insightpanel'); } syncPressed(); }
+function toggleInsight() { const p = $('insightpanel'); if (isCovered(p)) { focusPanel(p.id, true); return; } p.hidden = !p.hidden; if (!p.hidden) { updateInsight(state.selectedParts); focusPanel('insightpanel'); } syncPressed(); }
 // (the inferred schema follows the document: inferred again while its panel
 // is open -- an edit's after a pause -- else emptied, so Download schema asks
 // the worker for this document's)
@@ -2849,6 +2854,9 @@ function linesForRepair(t) {
   for (let i = 0; i < ls.length; i++) {
     if (!ls[i].trim()) continue;
     let line = ls[i], lead = '';
+    // (the last line cut off, a log still being written: the text ends where it does, without the "]" the page put after
+    // it -- a line cut in a key took it in, "Colon expected at line 401", and nothing was repaired)
+    if (prevOpen && line.trim() === ']' && !ls.slice(i + 1).some((l) => l.trim())) return ls.slice(0, i).join('\n');
     // (the separator back at the end of the line before, before its CR -- not
     // after a backslash there, which made it a character of the string: "x,"
     // saved as "repaired"; and not a second one after its own comma: ",,"
@@ -2917,7 +2925,7 @@ async function doRepair() {
   // (an empty element: said where, after -- the repairer may have read it as a new array, [1,2,3,,4] as [[1,2,3],4])
   let emptyNote = '';
   if (rep.emptyAt != null) { const b0 = orig0.slice(0, rep.emptyAt); emptyNote = `; check the empty element (,,) that was at line ${b0.split('\n').length}, column ${rep.emptyAt - b0.lastIndexOf('\n')}: the repairer may read it as a new array`; }
-  const made = [bare.cut && 'the text ended early: what was open is closed — check the end', (bare.comments || rep.hashes) && 'comments taken out', rep.escapes && `${rep.escapes === 1 ? 'a backslash' : `${rep.escapes.toLocaleString('en-US')} backslashes`} before a character JSON does not escape kept as text, \\q as \\\\q`, rep.docs > 1 && `${rep.docs.toLocaleString('en-US')} documents side by side became one array`, rep.hex && `${rep.hex === 1 ? 'a hex number' : `${rep.hex.toLocaleString('en-US')} hex numbers`} (0x…) written in decimal`, bare.mongo && 'MongoDB types (ObjectId(…), ISODate(…), NumberLong(…)) became plain strings and numbers', bare.nan && 'NaN and Infinity became strings', bare.badNums && `${bare.badNums === 1 ? 'a number' : `${bare.badNums.toLocaleString('en-US')} numbers`} JSON does not allow written as the repairer read ${bare.badNums === 1 ? 'it' : 'them'} (01234 as the text "01234", a lone - as -0, 2e as 2e0) — check ${bare.badNums === 1 ? 'it' : 'them'}`, rep.fence && 'the Markdown code fence (```) taken off', bare.jsonp && 'the function call around it (JSONP) taken off', bare.python && 'Python\'s True, False and None became true, false and null', bare.ellipsis && 'a "..." placeholder taken out', bare.undef && 'undefined became null', rep.bom && `${rep.bom === 1 ? 'a byte order mark' : `${rep.bom.toLocaleString('en-US')} byte order marks`} (U+FEFF) inside the text taken out`].filter(Boolean).join(', ');
+  const made = [bare.cut && 'the text ended early: what was open is closed — check the end', (bare.comments || rep.hashes) && 'comments taken out', rep.escapes && `${rep.escapes === 1 ? 'a backslash' : `${rep.escapes.toLocaleString('en-US')} backslashes`} before a character JSON does not escape kept as text, \\q as \\\\q`, rep.docs > 1 && `${rep.docs.toLocaleString('en-US')} documents side by side became one array`, rep.hex && `${rep.hex === 1 ? 'a hex number' : `${rep.hex.toLocaleString('en-US')} hex numbers`} (0x…) written in decimal`, bare.mongo && 'MongoDB types (ObjectId(…), ISODate(…), NumberLong(…)) became plain strings and numbers', bare.nan && 'NaN and Infinity became strings', bare.badNums && `${bare.badNums === 1 ? 'a number' : `${bare.badNums.toLocaleString('en-US')} numbers`} JSON does not allow written as the repairer read ${bare.badNums === 1 ? 'it' : 'them'} (01234 as the text "01234", a lone - as -0, 2e as 2e0) — check ${bare.badNums === 1 ? 'it' : 'them'}`, rep.tuples && `${rep.tuples === 1 ? 'a Python tuple' : `${rep.tuples.toLocaleString('en-US')} Python tuples`} (…) became ${rep.tuples === 1 ? 'an array' : 'arrays'}`, rep.fence && 'the Markdown code fence (```) taken off', bare.jsonp && 'the function call around it (JSONP) taken off', bare.python && 'Python\'s True, False and None became true, false and null', bare.ellipsis && 'a "..." placeholder taken out', bare.undef && 'undefined became null', rep.bom && `${rep.bom === 1 ? 'a byte order mark' : `${rep.bom.toLocaleString('en-US')} byte order marks`} (U+FEFF) inside the text taken out`].filter(Boolean).join(', ');
   // (a result that still has problems -- a JSON5 line continuation became a raw line break -- is no "repaired")
   const left = state.hasError && !yamlValuesOnly();
   tell((left ? 'repaired in part — problems remain, listed in Problems' : 'repaired') + (second ? ` — ${UNDO} puts back the document as it was before the first change` : before ? ` — ${UNDO} puts the original back` : '') + (made ? ` (${made})` : '') + emptyNote, emptyNote || left ? 12000 : undefined);
@@ -2979,7 +2987,7 @@ function undoRepair() {
   if (p) Promise.resolve(loadText(p.text, { inPlace: true, name: p.name ?? undefined, nameUrl: p.nameUrl, yaml: p.kind === 'yaml', bom: p.bom, parts: state.selectedPath !== null ? state.selectedParts : undefined })).then((ok) => { if (ok && keep) { state.orig = keep.orig; origSeq = keep.seq; } else if (ok && p.seq !== undefined) origSeq = p.seq; if (ok && p.jsonlFrom) { state.jsonlAs = p.jsonlAs; state.jsonlFrom = p.jsonlFrom; } if (ok) { repairUndone = true; keptIn = p.keptIn; tell('undone — the document as it was before'); } }); // (a YAML document back as YAML)
   return !!p;
 }
-function toggleTransform() { const p = $('transformpanel'); if (isCovered(p)) { focusPanel(p.id); return; } p.hidden = !p.hidden; if (!p.hidden) focusPanel('transformpanel'); else if (jqStop) jqStop(); syncPressed(); } // (closed: its jq run stopped, as Escape stops it -- its Stop was in the closed panel) // (as every panel: on touch the keyboard raised as it opened)
+function toggleTransform() { const p = $('transformpanel'); if (isCovered(p)) { focusPanel(p.id, true); return; } p.hidden = !p.hidden; if (!p.hidden) focusPanel('transformpanel'); else if (jqStop) jqStop(); syncPressed(); } // (closed: its jq run stopped, as Escape stops it -- its Stop was in the closed panel) // (as every panel: on touch the keyboard raised as it opened)
 // (a query with a character not seen -- "$.s" and a U+200B: "0 matches", unsaid; a U+202E drew it
 // reordered): named by code point and place, as a key's are
 const QUERY_HIDDEN = hiddenRe('g');
@@ -3011,6 +3019,7 @@ async function runJsonPath() {
   if (state.hasError) box.append(fineLi(YAML_GUESS));
   // (as jq's result says it: {"a":1,"a":2} $.a gave the 2 alone, unsaid)
   if ((state.errors || []).some((e) => /^duplicate key/.test(e.message))) box.append(fineLi('the document repeats keys — a name selects the last member of its key'));
+  if (!r.total && /^\s*\$(?:\.[A-Za-z_]|\[\s*['"])/.test(typed)) itemsHint(box, typed.trim().replace('$', '$[*]'));
   if (r.badRegex != null) box.append(fineLi(`match() or search() was given ${jsonShown(JSON.stringify(r.badRegex).length > 40 ? cutText(JSON.stringify(r.badRegex), 39) + '…' : JSON.stringify(r.badRegex))}, not a regular expression JSONPath reads (I-Regexp, RFC 9485): it matches nothing`)); // ("0 matches" alone for match(@.a, '('))
   // (nothing matched '^abc$': no anchors in I-Regexp, and unsaid)
   else if (!r.total && anchored(typed)) box.append(fineLi('^ and $ are ordinary characters in JSONPath\'s regular expressions (I-Regexp, RFC 9485): match() already asks for the whole string, search() for a part of it'));
@@ -3128,6 +3137,7 @@ async function runJq(retried = null) {
     if (r.out != null) { const pre = jqPre(), n = jqFill(pre, r.out, raw); box.append(pre.parentNode); if (n < r.out.length) box.append(fineLi(`the first ${n.toLocaleString('en-US')} of ${r.out.length.toLocaleString('en-US')} characters before the error shown`)); } // (escaped and cut as a full result is: 100,000 lines were laid out)
     jqStderr(box, r); // (the run's debug output up to its error too)
     { const li = errLi('jq: ' + r.error); box.append(li); markInvalid($('jqinput'), li); const h = queryHiddenLi(typed); if (h) box.append(h); }
+    if (/annot index array with/.test(r.error) && /^\s*(?:select\s*\(\s*)?\.[A-Za-z_"]/.test(typed)) itemsHint(box, `.[] | ${typed.trim()}`);
     if (ranOn == null || (currentText() !== ranOn && !sameButCR(currentText(), ranOn))) { const li = fineLi('the document changed since — run it again'); li.classList.add('stale'); box.append(li); } // (an error of the text before too)
     // (said: the last run's "jq result" stood for a screen reader)
     announce(''); // (the alert says it -- said twice, with this; the last result's words cleared)
@@ -3401,7 +3411,7 @@ function shelfHas(items) {
   shelfIds = new Set(items.map((it) => it.id));
 }
 onShelfChange(() => { if (!$('shelfpanel').hidden) refreshShelf(); else if ([keptIn, ...[...entryDocs.values()].map((e) => e.keptIn)].some((k) => k.ids().length)) shelfList().then(shelfHas, () => {}); }); // (a save or delete in another tab: this list shown again)
-function toggleShelf() { const p = $('shelfpanel'); if (isCovered(p)) { focusPanel(p.id); return; } p.hidden = !p.hidden; if (!p.hidden) { if (matchMedia('(max-width: 700px)').matches && !$('search').hidden) closePanel('search'); /* (a phone: one panel -- the shelf stacked on the search's results) */ refreshShelf(); focusPanel('shelfpanel'); } syncPressed(); }
+function toggleShelf() { const p = $('shelfpanel'); if (isCovered(p)) { focusPanel(p.id, true); return; } p.hidden = !p.hidden; if (!p.hidden) { if (matchMedia('(max-width: 700px)').matches && !$('search').hidden) closePanel('search'); /* (a phone: one panel -- the shelf stacked on the search's results) */ refreshShelf(); focusPanel('shelfpanel'); } syncPressed(); }
 // (one list at a time, built after it is read: three saves in another tab
 // at once listed 18 rows for 6; the row focused kept focused)
 let shelfGen = 0;
@@ -3658,7 +3668,7 @@ $('help').addEventListener('click', () => { if ($('helpbox').hidden) { $('helpbo
 $('helpclose').addEventListener('click', () => closePanel('helpbox'));
 // (open again over the list it had: expanded again -- closing said it collapsed, nothing said it was back)
 const searchShown = () => $('searchinput').setAttribute('aria-expanded', String($('searchresults').dataset.q === $('searchinput').value.trim() && [...$('searchresults').children].some((li) => li.tagName === 'LI' && !li.classList.contains('sr-none'))));
-$('searchtoggle').addEventListener('click', () => { const p = $('search'); if (isCovered(p)) { focusPanel(p.id); return; } if (p.hidden && !state.rootDesc && !state.len && !loading) { tell('open a document first — Search looks through it'); return; } /* (an empty panel opened, as Ctrl+F does not) */ p.hidden = !p.hidden; if (!p.hidden) { if (matchMedia('(max-width: 700px)').matches && !$('shelfpanel').hidden) closePanel('shelfpanel'); /* (a phone: one panel, either way) */ searchShown(); $('searchinput').focus(); const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q); } syncPressed(); });
+$('searchtoggle').addEventListener('click', () => { const p = $('search'); if (isCovered(p)) { focusPanel(p.id, true); return; } if (p.hidden && !state.rootDesc && !state.len && !loading) { tell('open a document first — Search looks through it'); return; } /* (an empty panel opened, as Ctrl+F does not) */ p.hidden = !p.hidden; if (!p.hidden) { if (matchMedia('(max-width: 700px)').matches && !$('shelfpanel').hidden) closePanel('shelfpanel'); /* (a phone: one panel, either way) */ searchShown(); $('searchinput').focus(); const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q); } syncPressed(); });
 $('searchclose').addEventListener('click', () => closePanel('search'));
 // (a repeated key's path reads its last member -- as JSON readers keep it --
 // said when the key is one the document repeats: the earlier one selected,

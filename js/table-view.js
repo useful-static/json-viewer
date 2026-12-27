@@ -179,8 +179,9 @@ export function createTable(container, opts = {}) {
     let lastW = -1, lastH = 0;
     new ResizeObserver(() => {
       const w = body.clientWidth, h = body.clientHeight;
-      // (the pane made lower -- the window, a phone turned: the cursor's or the picked row, in view before, kept in view, as the tree's)
-      if (h && h < lastH) { const r = cur.r >= 0 ? cur.r : selRow, y = r * ROW_H, t = tall.top(); if (r >= 0 && r < total && y >= t - ROW_H && y < t + lastH) { showRow(r); requestAnimationFrame(render); } }
+      // (the pane made lower -- the window, a phone turned: the cursor's or the picked row, whole in view before, kept in view by the least scroll -- one cut by the top edge, its reader scrolled past it, jumped 10 rows)
+      if (h && h < lastH) { const r = cur.r >= 0 ? cur.r : selRow, y = r * ROW_H, t = tall.top(); if (r >= 0 && r < total && y >= t - 1 && y + ROW_H <= t + lastH + 1 && y + ROW_H > t + h) { tall.scrollTo(Math.max(0, Math.min(y, y + ROW_H - h))); requestAnimationFrame(render); } }
+      if (h > lastH) requestAnimationFrame(render); // (made higher: the rows it shows more of -- blank below until a scroll)
       if (h) lastH = h; // (0: hidden)
       if (w !== lastW) { lastW = w; requestAnimationFrame(render); }
     }).observe(body);

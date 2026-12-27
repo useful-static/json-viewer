@@ -137,6 +137,8 @@ test('secretHints: shapes and token-like values named; names alone, labels and s
   assert.deepEqual(secretHints('{"accessToken":"ya29a0AfH6SMBxyz1234567"}'), ['"accessToken"']);
   assert.deepEqual(secretHints('auth:\n  client_secret: 9f8e7d6c5b4a3f2e1d0c\n'), ['"client_secret"']);
   assert.deepEqual(secretHints('{"k":"AKIAIOSFODNN7EXAMPLE"}'), ['an AWS access key']);
+  assert.deepEqual(secretHints('env:\n  - name: DB_PASSWORD\n    value: S3cret!pw9xk\n'), ['"DB_PASSWORD"']);
+  assert.deepEqual(secretHints('{"name":"color","value":"a1b2c3d4e5f6a7b8c9"}'), []);
   assert.deepEqual(secretHints('{"db":"postgres://admin:hunter2@192.0.2.5/db"}'), ['a password in a URL']);
   for (const t of ['{"dependencies":{"cookie":"^0.5.0"}}', '{"properties":{"password":{"type":"string"}}}', '{"password":"Password"}', 'a: |\n  password: must be 8 chars\n', '{"token_url":"https://example.com/oauth2/token1234"}']) assert.deepEqual(secretHints(t), [], t);
   for (const t of ['"jwt_eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc"', '"%3DeyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc"', 'x eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0.']) assert.deepEqual(secretHints(t), ['a JWT'], t);

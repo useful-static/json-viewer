@@ -319,10 +319,13 @@ export function secretHints(t, max = 4) {
   // (a value with its JSON escapes -- "Xk29dk3kd93kd\/k3k" was passed over; 8 characters where the key is a password's or a
   // secret's, as people's passwords are -- "S3cret!pw9" was; 16 where it is a token's or auth's)
   // (and KEY=value, an environment's: compose's "- POSTGRES_PASSWORD=…", docker inspect's "Env")
-  const re = /"([A-Za-z0-9_.-]{1,64})"[ \t]*:[ \t]*"((?:[^"\\\s]|\\[^\s]){8,512})"|^[ \t]*(?:-[ \t]+)?([A-Za-z0-9_.-]{1,64})[ \t]*:[ \t]+["']?([^"'\s]{8,512})|(?:"|^[ \t]*-[ \t]+["']?)([A-Za-z0-9_.-]{1,64})=([^"'\\\s]{8,512})/gm;
-  for (const m of t.matchAll(re)) {
+  // (a header's scheme before it -- "Authorization": "Bearer …" -- taken off: its space ended the value, unsaid)
+  const re = /"([A-Za-z0-9_.-]{1,64})"[ \t]*:[ \t]*"((?:(?:Bearer|Basic|Token) )?(?:[^"\\\s]|\\[^\s]){8,512})"|^[ \t]*(?:-[ \t]+)?([A-Za-z0-9_.-]{1,64})[ \t]*:[ \t]+["']?((?:(?:Bearer|Basic|Token) )?[^"'\s]{8,512})|(?:"|^[ \t]*-[ \t]+["']?)([A-Za-z0-9_.-]{1,64})=([^"'\\\s]{8,512})/gm;
+  // (named beside its value: a HAR's {"name": "Authorization", "value": "Bearer …"}, a Kubernetes env's "- name: DB_PASSWORD" over "value: …")
+  const pair = /"(?:name|key)"[ \t]*:[ \t]*"([A-Za-z0-9_.-]{1,64})"\s{0,200},\s{0,200}"value"[ \t]*:[ \t]*"((?:(?:Bearer|Basic|Token) )?(?:[^"\\\s]|\\[^\s]){8,512})"|\bname:[ \t]+["']?([A-Za-z0-9_.-]{1,64})["']?[ \t]*\r?\n[ \t]*value:[ \t]+["']?((?:(?:Bearer|Basic|Token) )?[^"'\s]{8,512})/gi;
+  for (const each of [re, pair]) for (const m of t.matchAll(each)) {
     if (found.length >= max) break;
-    const key = m[1] || m[3] || m[5]; let v = m[2] || m[4] || m[6];
+    const key = m[1] || m[3] || m[5]; let v = (m[2] || m[4] || m[6]).replace(/^(?:Bearer|Basic|Token) /i, '');
     // (decoded: "Contrase\u00f1a" had a letter and digits in its escape)
     if (m[2] && v.includes('\\')) { try { v = JSON.parse('"' + v + '"'); } catch { /* as written */ } }
     for (let d, n = 0; n < 3 && (d = WITH_DEFAULT.exec(v)); n++) v = d[1];

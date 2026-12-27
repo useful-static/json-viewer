@@ -148,14 +148,31 @@ function strayBefore(text, i, inObject) {
 // - JSON5's numbers -- +1, .5, -.5, +Infinity -- as JSON's: each failed, or
 //   ".5" was kept as it is, still a problem -- a whole token only, its end a
 //   , ] } or space ("-.5\"" is a string's, cut by a stray quote).
+// (Python's tuple at a value's place, (640, 480): the place of its ")", or -1 -- one bracket pair, a comma of its own in it or
+// nothing; a call's, ObjectId(…), has its name before it and is the repairer's; (1 + 2) is no list. To 10,000 characters, and left.n in all: 24,000 never closed took 14 s)
+function tupleEnd(text, i, left) {
+  let depth = 0, comma = false, any = false;
+  for (let j = i, end = Math.min(text.length, i + 10000, i + left.n); j < end; j++) {
+    left.n--; const c = text[j];
+    if (c === '"' || c === "'") { any = true; for (j++; j < end && text[j] !== c; j++) if (text[j] === '\\') j++; continue; }
+    if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c)) { if (!--depth) return c === ')' && (comma || !any) ? j : -1; }
+    else if (c === ',' && depth === 1) { if (!any) return -1; comma = true; }
+    if (j > i && !/\s/.test(c)) any = true;
+  }
+  return -1;
+}
 export function jsonishFixes(text, hashes = false) {
   let out = '', i = 0, last = 0, esc = 0, hash = 0, other = 0; const len = text.length;
   const put = (from, to, s) => { out += text.slice(last, from) + s; last = to; };
   let start = true; // (at a value's start: after [ { , : ( or a line start)
   const lineOn = (j) => j + (text[j + 1] === '\r' && text[j + 2] === '\n' ? 3 : 2); // (past a backslash and its line end)
+  const tupleEnds = new Set(), left = { n: 4 * len + 100000 }; let tuples = 0;
   const open = []; // (the brackets open outside strings: an object's or an array's)
   while (i < len) {
     const c = text[i];
+    if (c === '(' && start && open.length && tuples < 100000) { const e = tupleEnd(text, i, left); if (e > 0) { put(i, i + 1, '['); tupleEnds.add(e); tuples++; i++; continue; } }
+    if (c === ')' && tupleEnds.has(i)) { put(i, i + 1, ']'); start = false; i++; continue; }
     if (c === '[' || c === '{') open.push(c); else if ((c === ']' || c === '}') && open.length) open.pop();
     if (c === '"') {
       let j = i + 1, goesOn = null;
@@ -218,8 +235,8 @@ export function jsonishFixes(text, hashes = false) {
     else if (!/\s/.test(c)) start = false;
     i++;
   }
-  const changed = !!(esc || hash || other); // (not last: a .5 at 0 is put at 0)
-  return { text: changed ? out + text.slice(last) : text, esc, hash, changed };
+  const changed = !!(esc || hash || other || tuples); // (not last: a .5 at 0 is put at 0)
+  return { text: changed ? out + text.slice(last) : text, esc, hash, tuples, changed };
 }
 export function hexToDecimal(text) {
   let out = '', i = 0, n = 0, last = 0, clean = true, tok = ''; const len = text.length;
@@ -348,7 +365,7 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
       // (nested past the stack: said as Format says it -- "Maximum call stack size exceeded" was the repairer's)
       if (err instanceof RangeError || (err && err.name === 'InternalError')) throw new Error('the document nests too deeply to repair here'); const msg0 = String(err && err.message || err), m = /position (\d+)/.exec(msg0), b = text.slice(0, at); const msg = m ? msg0.replace(/at position \d+/, () => { const p = back(+m[1]), q = text.slice(0, p); return `at ${lineCol(q)}`; }) : msg0; /* (a character count said as the Problems list says places) */ throw new Error(msg + (at >= 0 && (!m || back(+m[1]) >= at) ? ` — perhaps the empty element (,,) at ${lineCol(b)}: remove it, then Repair` : '')); }
     // (what it did, read here: on the page's thread, a 95 MB text's scan held it 3 s)
-    self.postMessage({ id, text: out, note: repairNote(fence ? src : text, out), /* (fenced: the text inside -- the fence's ``` read as cut off) */ ...(at >= 0 ? { emptyAt: at } : null), ...(fence ? { fence } : null), ...(docs > 1 ? { docs } : null), ...(hex ? { hex } : null), ...(bom ? { bom } : null), ...(fix && fix.esc ? { escapes: fix.esc } : null), ...(fix && fix.hash ? { hashes: fix.hash } : null) });
+    self.postMessage({ id, text: out, note: repairNote(fix && fix.tuples ? fix.text : fence ? src : text, out), /* (fenced: the text inside -- the fence's ``` read as cut off) */ ...(at >= 0 ? { emptyAt: at } : null), ...(fence ? { fence } : null), ...(docs > 1 ? { docs } : null), ...(hex ? { hex } : null), ...(bom ? { bom } : null), ...(fix && fix.esc ? { escapes: fix.esc } : null), ...(fix && fix.hash ? { hashes: fix.hash } : null), ...(fix && fix.tuples ? { tuples: fix.tuples } : null) });
   } catch (err) {
     self.postMessage({ id, error: String(err && err.message || err) });
   }
