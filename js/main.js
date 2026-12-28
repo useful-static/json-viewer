@@ -125,7 +125,7 @@ function ask(cmd, data = {}, endless = false) {
   if (warned && ($('tell').hidden || $('tell').textContent !== WORKER_SLOW)) tell(WORKER_SLOW, 0);
   return new Promise((resolve, reject) => {
     // (a load includes a download, which takes as long as the network does)
-    const timer = cmd === 'load' || endless ? null : awakeLimit(() => { pending.delete(id); warned = false; reject(new Error('worker timeout on ' + cmd)); }, REQ_TIMEOUT); // (warned again: its message replaced the warning)
+    const timer = cmd === 'load' || endless ? null : awakeLimit(() => { pending.delete(id); warned = false; reject(new Error(`not done in ${REQ_TIMEOUT / 60000} minutes, so given up — the document may be too large for this here`)); }, REQ_TIMEOUT); // (warned again: its message replaced the warning) // ("worker timeout on csv" named a thing of the page's own)
     pending.set(id, { resolve, reject, timer });
     watchWorker();
     maybeStartYamlHelpers(worker, cmd, data);
@@ -1397,9 +1397,11 @@ const loadPasted1 = (text) => {
   const csvish = !yaml && text.length < (1 << 20) && looksLikeCsvLoosely(text);
   return Promise.resolve(p).then((r) => { if (csvish && r && loadGen === g && state.kind === 'json' && state.hasError) tell('this reads like a table (CSV) with uneven rows or quotes — save it as a .csv file and open that to read it as one, its problems said', 10000); if (typed && r && loadGen === g) keptIn = new Kept(); if (un && r && loadGen === g && unwrapNote) tell(`opened what was inside — ${unwrapNote}`, 8000); unwrapNote = null; return r; });
 };
+// ("opens read-only", said as the load ended, was replaced 3 ms later by what the file was converted from: said with it)
+const roSaid = () => { const s = $('tell').hidden ? '' : $('tell').textContent; return s && (s === roNote() || s === yamlSlowText()) ? ` — ${s}` : ''; };
 // (a table converted to JSON says so)
 function toldFrom(f, enc = '') {
-  const also = (unwrapNote ? ` — ${unwrapNote}` : '') + (enc ? ` — ${enc}` : ''); unwrapNote = null; // (enc: its bytes' note -- not UTF-8, bad bytes -- said with it: the conversion's alone hid them)
+  const ro = roSaid(), also = (unwrapNote ? ` — ${unwrapNote}` : '') + (enc ? ` — ${enc}` : '') + ro; unwrapNote = null; enc ||= ro; // (enc: its bytes' note -- not UTF-8, bad bytes -- said with it: the conversion's alone hid them)
   if (f.kind === 'JSON Lines') { tell(`JSON Lines: ${f.rows.toLocaleString('en-US')} line${f.rows === 1 ? '' : 's'} read as an array${f.broken ? ` — ${f.broken.toLocaleString('en-US')} not a whole JSON value, kept as ${f.broken === 1 ? 'its' : 'their'} text` : ''}${also}`, also ? 8000 : undefined); return; } // (longer with a note joined: the encoding's went at 4 s)
   if (f.kind === 'JSON text sequence') { tell(`JSON text sequence: ${f.rows.toLocaleString('en-US')} record${f.rows === 1 ? '' : 's'} read as an array${also}`, also ? 8000 : undefined); return; }
   const made = [f.numHeader ? 'its first row, all numbers or dates, read as the header — a data row?' : '', f.blankRows ? `${f.blankRows.toLocaleString('en-US')} blank line${f.blankRows === 1 ? '' : 's'} read as an empty cell` : '', f.blankSkipped ? `${f.blankSkipped.toLocaleString('en-US')} blank line${f.blankSkipped === 1 ? '' : 's'} between rows skipped` : '', f.shortRows ? `${f.shortRows.toLocaleString('en-US')} row${f.shortRows === 1 ? '' : 's'} shorter than the header — ${f.shortRows === 1 ? 'its' : 'their'} last keys left out` : '', f.renamed ? `${f.renamed.toLocaleString('en-US')} header${f.renamed === 1 ? '' : 's'} renamed (empty or repeated)` : '', f.extraCols ? `${f.extraCols.toLocaleString('en-US')} column${f.extraCols === 1 ? '' : 's'} past the header named "column N"` : '', f.jsonCells ? `${f.jsonCells.toLocaleString('en-US')} cell${f.jsonCells === 1 ? '' : 's'} of JSON text read as ${f.jsonCells === 1 ? 'its value' : 'their values'}` : ''].filter(Boolean).join('; ');
@@ -1574,7 +1576,7 @@ async function loadBytes1(src, opts, failed) {
   if (!(await applyParsed(res, res.text, { ...opts, load: true }))) return;
   focusLoaded(); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ const encNote = res.encoding === 'utf-8' ? `not valid UTF-8: ${res.badBytes.toLocaleString('en-US')} bad byte${res.badBytes === 1 ? '' : 's'} shown as � (Download writes � in their place)` : res.encoding ? `not UTF-8: read as ${res.encoding}${res.maybe ? ` (if its letters look wrong: it reads as ${res.maybe.join(' or ')} too — open it from an address whose server names that charset)` : ''}${res.badBytes ? `, ${res.badBytes.toLocaleString('en-US')} place${res.badBytes === 1 ? '' : 's'} no character in it, shown as �` : ''} — Download saves it as UTF-8` : res.notNamed ? `read as UTF-8, though the server named ${res.notNamed}: its bytes are valid UTF-8` : '';
   if (webPageSaid(res.text, res)) { /* said */ } else if (res.from) toldFrom(res.from, encNote);
-  else if (res.documents > 1) tell(`YAML: ${res.documents.toLocaleString('en-US')} documents read as an array${encNote ? ` — ${encNote}` : ''}`, encNote ? 8000 : undefined); // (as JSON Lines says it: three documents became an array, unsaid)
+  else if (res.documents > 1) tell(`YAML: ${res.documents.toLocaleString('en-US')} documents read as an array${encNote ? ` — ${encNote}` : ''}${roSaid()}`, encNote || roSaid() ? 8000 : undefined); // (as JSON Lines says it: three documents became an array, unsaid)
   else if (encNote) tell(encNote, 8000);
   loadNote = tellCount !== applyTells ? $('tell').textContent : '';
   mark('jp:load-applied');
@@ -1605,7 +1607,7 @@ const docOpen = () => !!state.rootDesc || !$('viewer').hidden;
 function openFile(file, { rest = [], said = null, first = null, lost = '' } = {}) {
   if (!file) return;
   const refused = (failed) => {
-    const why = `${said || !docOpen() ? `could not open ${saidName(file.name)}: ` : ''}${failed}`;
+    const why = `could not open ${saidName(file.name)}: ${failed}`; // (over an open document too: "CSV: the quoted field opened on line 2 is never closed" named no file, and read as of the one shown)
     if (rest.length) openFile(rest[0], { rest: rest.slice(1), said, first: first || why, lost: lost || (/^not a text file/.test(failed) ? '' : ` — ${why}`) });
     else shareFail(first || why);
   };
@@ -1671,7 +1673,7 @@ function loadUrl(url, selectPath = null, fromLink = false) {
     { const raw = maskUrl(url), w0 = raw.split(/[\s\p{Cf}\u2800\u3164\u115F\u1160\uFFA0]/u)[0], w = shownUrl(w0, 80); /* (cut before shown: at a space, or a blank that is none -- braille, Hangul fillers, zero-width; "http://[x\u200Byour\u200Bsession" read as one run) */ shareFail(`could not fetch ${w}${w0.length < raw.length && !w.endsWith('…') ? '…' : ''}: that is not a web address — nothing was fetched`); } /* (to its first space: the words after it a sentence of the link's, read as the page's) */ /* (its password masked, cut to 80: a link's words, a whole sentence, read as the page's) */ return; // (the start page's card, as every other failed link: a toast at boot went unseen -- ?src=example.com:99999 said nothing)
   }
   // (a data: link is the document itself, in the address: ?src=data:... sent it to the page's server on every open -- refused, as a share link keeps it in the fragment)
-  if (/^data:/i.test(abs)) { navLoad = false; if (nav && docOpen()) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); } shareFail('a data: link is not opened here — it puts the document in the address, which goes to the server; Share makes a link that keeps it in the #fragment'); return; }
+  if (/^data:/i.test(abs)) { navLoad = false; if (nav && docOpen()) { const st = history.state, href = location.href; newDoc(); history.replaceState(st, '', href); } shareFail('a data: link is not opened here — it puts the document in the address, which goes to the server; Share link makes one that keeps it in the #fragment'); return; }
   if ($('empty').hidden) tell(FETCHING); // (the start page says it beside Stop) (after the data: refusal: said, then left in the status region)
   const path = new URL(abs).pathname.replace(/\.gz$/i, ''), yaml = isYamlName(path), csv = !yaml && csvDelimiterOfName(path);
   // (a path that says nothing of its kind: the server's type, else the text)
@@ -1935,6 +1937,7 @@ function deepOnly() { const errs = (state.errors || []).filter((e) => e.severity
 // (Repair named for JSON, as Transform's refusal names it: a comment or a trailing comma was to be mended by hand)
 const fixBefore = (what) => `fix the problems listed before ${what}` + (state.kind === 'yaml' ? '' : ' (Repair mends many of them: comments, trailing commas, quotes)');
 function fixFirst() {
+  if (!state.rootDesc && afterComments(currentText()) >= currentText().length) return 'nothing to format — the document holds no value: see the problems listed'; // (comments alone: sent to Repair, which failed)
   const n = deepOnly() ? [String(deepOnly())] : null;
   return n ? `cannot format: the document nests deeper than ${n[0]} levels, the most this page reads` : fixBefore('formatting');
 }
@@ -2177,6 +2180,7 @@ function copyNodeAt(d, parts = state.selectedParts) {
 // an action on the open document: none, and it says so (it downloaded an
 // empty file, "copied" nothing, shared an empty link)
 function haveDoc() { if (state.rootDesc || state.len || (code && code.isEditor && code.getText().trim())) return true; // (the editor's text: typing not yet parsed counts)
+  if (loading && $('viewer').hidden) { tell(WAIT_LOAD); return false; } // (one on its way: "open, paste or drop one first" was said, Format beside it saying to wait)
   tell($('viewer').hidden ? 'no document open — open, paste or drop one first' : 'the document is empty — nothing in it to use'); return false; } // (an empty file open: "no document open" under its status)
 // the downloads' name: the opened file's, its extension replaced
 // (a URL's last path part, decoded -- never its query, a token in it; a
@@ -2706,6 +2710,7 @@ async function updateInsight(parts) {
   const body = $('insightbody'), my = ++insightSeq;
   if (body.contains(document.activeElement)) { $('insightpanel').tabIndex = -1; $('insightpanel').focus(); } // (its schema box in focus, drawn again: the panel, not the page)
   body.replaceChildren(); body.classList.remove('insight-stale');
+  if (!state.rootDesc && !$('viewer').hidden && !loading) { body.append(fineText(state.len ? 'nothing to show — the document holds no value: see the problems listed' : 'the document is empty — nothing in it to show')); body.removeAttribute('aria-busy'); return; } // ("no document open" was said over an open one)
   if (!state.rootDesc) { body.append(fineText('no document open')); body.removeAttribute('aria-busy'); return; } // (a wait cut short by New: busy, said so, until the next update)
   body.append(fineText('reading…')); body.setAttribute('aria-busy', 'true'); // (a blank panel while it worked)
   // (a moment's pause: arrows held through a 1M-item array asked for each row passed -- 7 moves, 5.8 s before the last one's)
@@ -2955,7 +2960,7 @@ async function inferSchema(asked) {
   // (a recovered tree's schema is a guess -- a key "]" made up, members lost)
   if (!p.hidden && state.rootDesc && state.hasError && !yamlValuesOnly()) { $('schematext').value = ''; $('schematext').placeholder = 'fix the syntax errors before inferring a schema'; if (asked) tell('fix the syntax errors before inferring a schema'); } /* (the box blank, nothing said, as the panel stood open) */
   else if (!p.hidden && state.rootDesc) { $('schematext').placeholder = ''; const gen = loadGen, seq = schemaSeq; try { const r = await work('inferring the schema…', 'schema', { parts: [] }, { quiet: !asked }); if (gen === loadGen && state.hasError && !yamlValuesOnly()) { inferSchema(asked); return; } /* (asked while it loaded: a guess's schema, with YAML's words) */ if (asked && state.hasError && gen === loadGen) tell(YAML_GUESS.slice(1, -1)); /* (a .inf: described as the null it is read as) */ /* (after a pause in typing: not said -- the bar is off while typing) */ if (gen === loadGen && seq === schemaSeq) { $('schematext').value = r.text; $('schematext').placeholder = SCHEMA_PH; } } catch (err) { if (gen === loadGen && seq === schemaSeq) { $('schematext').value = ''; $('schematext').placeholder = err.message; } tell(err.message); } } // (said in the box too: the toast went) // (refused: the last document's schema stayed in the box; an edit since: its own is coming)
-  else if (!p.hidden) $('schematext').value = '';
+  else if (!p.hidden) { $('schematext').value = ''; $('schematext').placeholder = $('viewer').hidden || loading ? '' : state.len ? 'no schema — the document holds no value: see the problems listed' : 'no schema — the document is empty'; } // (blank, nothing said)
 }
 async function downloadSchema() {
   await flushEdits(); // (an edit typed just before: its schema, not the one before it)
@@ -3089,7 +3094,7 @@ async function doCSV() {
   const csvNote = state.hasError ? `${defusedNote || `saved as ${csvName}`} (a value JSON cannot hold — .inf, .nan, an alias to no anchor — is an empty cell, a repeated key its last value)` : dupNote || defusedNote; // ("null" said; the cell is empty)
   // (what reads back otherwise, opened again: said with the rest)
   const back = [];
-  if (r.shared) back.push(`${r.shared.toLocaleString('en-US')} item${r.shared === 1 ? '' : 's'} that ${r.shared === 1 ? 'is' : 'are'} no object written in the "value" column the objects have of their own — read back, ${r.shared === 1 ? 'it is' : 'they are'} objects with that key`);
+  if (r.shared) back.push(`${r.shared.toLocaleString('en-US')} item${r.shared === 1 ? '' : 's'} that ${r.shared === 1 ? 'is' : 'are'} no object written in the "value" column the objects have of their own — read back, ${r.shared === 1 ? 'it is an object' : 'they are objects'} with that key`);
   if (r.missing) back.push(`${r.missing.toLocaleString('en-US')} empty cell${r.missing === 1 ? '' : 's'} where a row has no value for the column, read back as null`);
   if (r.jsonText) back.push(`${r.jsonText.toLocaleString('en-US')} string${r.jsonText === 1 ? '' : 's'} holding JSON text, read back as that value`);
   const csvNote1 = back.length ? `${csvNote || `saved as ${csvName}`} — opened again: ${back.join('; ')}` : csvNote;
@@ -3204,6 +3209,8 @@ async function doRepair() {
     if (gen === loadGen && /^Unexpected end of json string/.test(err.message) && !state.rootDesc) { tell('repair failed: no value was found in the document — see the problems listed'); return; }
     // (the repairer slows with size squared: "worker timeout" said nothing of why)
     if (gen !== loadGen) return;
+    // (the library's own words, "Object key expected": what to do unsaid, and its place often past the fault, which Problems names)
+    { const m = /^[^—]* at (line \d+, column \d+)$/.exec(err.message); if (m) { tell(`repair failed: it could not read on at ${m[1]} — see the problems listed`); return; } }
     tell(err.message === 'timeout' ? 'repair did not finish in 2 minutes — it slows sharply with size (about 10 s for 1 MB with many problems): repair a smaller part' : err.message === 'stopped' ? 'repair stopped — the document is as it was' : /^the repairer/.test(err.message) ? err.message : 'repair failed: ' + err.message);
     return;
   }
@@ -3247,6 +3254,8 @@ async function doRepair() {
   // (prose, XML: put in quotes and said "repaired" alone -- no JSON was in it)
   if (state.rootDesc && /^(?:string|array)$/.test(state.rootDesc.type) && !/[[{]/.test(orig0) && /^\s*[^\s"'`“‘\d/#-]/.test(orig0)) emptyNote = `; no object or array was in the text — it became ${state.rootDesc.type === 'string' ? 'one JSON string' : 'an array of its parts'}${emptyNote}`;
   const left = state.hasError && !yamlValuesOnly();
+  // (nothing changed -- a nesting past the limit: "repaired in part" was said, and an Undo offered, of the same text)
+  if (left && !made && !emptyNote && (currentText() === orig0 || sameButCR(currentText(), orig0))) { if (before && !second) setPre(null); tell('not repaired — Repair cannot mend the problems listed; the document is as it was', 10000); return; }
   tell((left ? 'repaired in part — problems remain, listed in Problems' : 'repaired') + (second ? ` — ${UNDO} puts back the document as it was before the first change` : before ? ` — ${UNDO} puts the original back` : '') + (made ? ` (${made})` : '') + emptyNote, emptyNote || left ? 12000 : undefined);
 }
 // Repair runs in its own worker (js/repair-worker.js), ended on Esc, after
@@ -3317,6 +3326,8 @@ function queryHiddenLi(q) {
   const at = []; for (const m of q.matchAll(QUERY_HIDDEN)) { if (at.length < 3) at.push(`U+${m[0].codePointAt(0).toString(16).toUpperCase().padStart(4, '0')} at ${[...q.slice(0, m.index)].length + 1}`); else { at.push('…'); break; } }
   return at.length ? fineLi(`the query holds a character not seen: ${at.join(', ')}`) : null;
 }
+// (an empty file open: "open a document first" was said over it)
+const emptyOpen = () => !state.rootDesc && !state.len && !loading && !$('viewer').hidden;
 async function runJsonPath() {
   const box = $('transformresults'); box.replaceChildren();
   box.setAttribute('role', 'listbox'); box.setAttribute('aria-label', 'JSONPath results'); // (matches are options)
@@ -3324,6 +3335,7 @@ async function runJsonPath() {
   const my = ++transformSeq; // (a later run's results only: two quick runs appended both lists)
   if (jqStop) jqStop();
   if (!expr) return;
+  if (emptyOpen()) { box.append(fineLi('the document is empty — nothing in it to query')); announce(box.lastChild.textContent); return; }
   if (!state.rootDesc && !loading) { box.append(fineLi(state.len ? 'nothing to query — the document open holds no value: see the problems listed' : 'open a document first — JSONPath queries the document shown')); announce(box.lastChild.textContent); return; } // (Enter did nothing, unsaid) // (comments only: "open a document first" was said of one open)
   await flushEdits(); // (the worker queries its copy)
   if (!state.rootDesc || my !== transformSeq) return;
@@ -3437,6 +3449,7 @@ async function runJq(retried = null) {
   const box = $('transformresults'); box.replaceChildren();
   const typed = retried ?? $('jqinput').value, filter = typed.trim(); // (a retry: the filter that failed, not what the box holds since; typed: the note's places in the box)
   if (!filter) return;
+  if (emptyOpen()) { box.append(fineLi('the document is empty — nothing in it to query')); announce(box.lastChild.textContent); return; }
   if (!state.rootDesc && !loading) { box.append(fineLi(state.len ? 'nothing to query — the document open holds no value: see the problems listed' : 'open a document first — jq reads the document shown')); announce(box.lastChild.textContent); return; } // (Enter did nothing, unsaid)
   // (a document still opening: run once it is open, as JSONPath waits -- "run it again" was cleared by the load 250 ms later, unheard)
   if (loading) { const g = loadGen; box.append(fineLi('jq: runs once the document is open…')); announce('jq: runs once the document is open'); while (loading && g === loadGen) await new Promise((r) => setTimeout(r, 100)); if (!$('transformpanel') || $('transformpanel').hidden) return; if (g !== loadGen) { tell('jq: not run — the document changed while it waited (opened, failed or cleared); run it again'); return; } /* (a toast: a line in the list was cleared by the next load 200 ms later) */ return runJq(retried); } // (dropped unsaid: "runs once open" was the last word heard) // (it read the document being replaced)
@@ -3572,7 +3585,7 @@ async function runJq(retried = null) {
   const pre = jqPre(), shownLen = jqFill(pre, text, raw); box.append(pre.parentNode); // (its hidden characters as JSON escapes, as JSONPath's results: keys of U+202E drawn raw turned them around)
   // (said, as JSONPath's count is: a short result itself, a long one by its size)
   // (outputs counted, not lines: .arr[] and one pretty object both read "3 lines")
-  { const one = text.trim(); announce(!one ? (text ? 'jq result: white space only' : 'jq result: an empty string') : one.length <= 120 && !one.includes('\n') ? `jq result: ${jsonShown(one)}` : (() => { const k = !raw && text.length <= 1 << 20 ? collectTexts(text).length : 0; if (k > 1) return `jq result: ${k.toLocaleString('en-US')} outputs`; if (k === 1) return `jq result: one value, ${fmtBytes(text.length)}`; if (text.length > 1 << 20) return `jq result: ${fmtBytes(text.length)}`; /* (not counted past 1 MB: "120,002 lines" for one value) */ const n = (text.replace(/\n+$/, '').match(/\n/g) || []).length + 1; return `jq result: ${n.toLocaleString('en-US')} line${n === 1 ? '' : 's'}`; })()); }
+  { const one = text.trim(), size = () => fmtBytes(new Blob([text]).size); /* (in bytes, as the status line and the file: Chinese read a third of it) */ announce(!one ? (text ? 'jq result: white space only' : 'jq result: an empty string') : one.length <= 120 && !one.includes('\n') ? `jq result: ${jsonShown(one)}` : (() => { const k = !raw && text.length <= 1 << 20 ? collectTexts(text).length : 0; if (k > 1) return `jq result: ${k.toLocaleString('en-US')} outputs`; if (k === 1) return `jq result: one value, ${size()}`; if (text.length > 1 << 20) return `jq result: ${size()}`; /* (not counted past 1 MB: "120,002 lines" for one value) */ const n = (text.replace(/\n+$/, '').match(/\n/g) || []).length + 1; return `jq result: ${n.toLocaleString('en-US')} line${n === 1 ? '' : 's'}`; })()); }
   if (shownLen < text.length) box.append(fineLi(`the first ${shownLen.toLocaleString('en-US')} of ${text.length.toLocaleString('en-US')} characters shown — ${raw ? 'Copy or Download result has all of it' : 'Replace document opens all of it'}`)); // (raw: Replace refuses it)
   const apply = document.createElement('button'); apply.textContent = 'Replace document with result';
   apply.addEventListener('click', () => {
@@ -3904,6 +3917,8 @@ function notKeptOrShelf(id, hs = history.state, then = null) {
 const shelfDefaultName = () => { const n = plainName(docName()).replace(/\.gz$/i, ''); return (state.kind !== 'yaml' ? n.replace(/\.(csv|tsv|tab|psv)$/i, '.json') : n) || 'document'; }; // (a pasted YAML's empty name: "/$^/" matched it -- ".json") // (the shelf holds it unzipped: d.json.gz was kept as "d.json.gz", as Download names it d.json)
 let shelfNamed = null; // (the name the page put in the box, not one typed)
 function doSaveShelf() {
+  if (!state.len && !$('viewer').hidden) { tell('the document is empty — nothing in it to save'); return; }
+  if (!state.len && loading) { tell(WAIT_LOAD); return; }
   if (!state.len) { tell('no document open — open one to save it to the shelf'); return; }
   $('shelfpanel').hidden = false;
   // (a converted table: named as its JSON, as Download names it -- "d.csv" held JSON)
@@ -3960,7 +3975,7 @@ function tell(msg, ms0 = /^(could not|fix |bad |no |the |not |wait |repair faile
   // (the worker failed: that stays said -- a later message, timed, gave way to
   // nothing, the page then silent)
   tellCount++;
-  const ms = workerDead && msg === WORKER_DEAD ? 0 : ms0 === 4000 && msg.length > 90 ? 12000 : ms0; // (a long one -- all a Repair changed, 200 characters -- was gone in 4 s, half read)
+  const ms = workerDead && msg === WORKER_DEAD ? 0 : ms0 && msg.length > 90 ? Math.max(ms0, 12000, msg.length * 60) : ms0; // (a long one -- all a Repair changed, 200 characters -- was gone in 4 s, half read; an export's 340, given 8 s, in less than a short one's 12)
   const el = $('tell'); el.textContent = msg; el.hidden = false; clearTimeout(tellTimer); tellMs = ms; tellAt = Date.now(); announce(heard);
   if (ms && !tellHeld) tellTimer = setTimeout(() => { if (workerDead && msg !== WORKER_DEAD) tell(WORKER_DEAD, 0); else el.hidden = true; }, ms); // (one coming while the pointer is over it: held too)
 }
@@ -4050,7 +4065,7 @@ $('difftext').addEventListener('paste', (e) => {
   const t = e.clipboardData.getData('text');
   if (t.length <= BIG_PASTE) return;
   e.preventDefault(); e.stopPropagation(); // (not into the box, nor the page's paste-to-open)
-  setDiffOther({ text: t }, `the pasted ${fmtBytes(t.length)}`);
+  setDiffOther({ text: t }, `the pasted ${fmtBytes(new Blob([t]).size)}`); // (bytes, as the status line counts)
 });
 $('difftext').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) { e.preventDefault(); $('diffgo').click(); } }); // (as the paste box's: nothing ran)
 $('difftext').addEventListener('input', () => {
@@ -4088,7 +4103,7 @@ $('help').addEventListener('click', () => { if ($('helpbox').hidden) { $('helpbo
 $('helpclose').addEventListener('click', () => closePanel('helpbox'));
 // (open again over the list it had: expanded again -- closing said it collapsed, nothing said it was back)
 const searchShown = () => $('searchinput').setAttribute('aria-expanded', String($('searchresults').dataset.q === $('searchinput').value.trim() && [...$('searchresults').children].some((li) => li.tagName === 'LI' && !li.classList.contains('sr-none'))));
-$('searchtoggle').addEventListener('click', () => { const p = $('search'); if (isCovered(p)) { focusPanel(p.id, true); return; } if (p.hidden && !state.rootDesc && !state.len && !loading) { tell('open a document first — Search looks through it'); return; } /* (an empty panel opened, as Ctrl+F does not) */ p.hidden = !p.hidden; if (!p.hidden) { if (matchMedia('(max-width: 700px)').matches && !$('shelfpanel').hidden) closePanel('shelfpanel'); /* (a phone: one panel, either way) */ searchShown(); $('searchinput').focus(); const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q); } syncPressed(); });
+$('searchtoggle').addEventListener('click', () => { const p = $('search'); if (isCovered(p)) { focusPanel(p.id, true); return; } if (p.hidden && !state.rootDesc && !state.len && !loading) { tell(emptyOpen() ? 'the document is empty — nothing in it to search' : 'open a document first — Search looks through it'); return; } /* (an empty panel opened, as Ctrl+F does not) */ p.hidden = !p.hidden; if (!p.hidden) { if (matchMedia('(max-width: 700px)').matches && !$('shelfpanel').hidden) closePanel('shelfpanel'); /* (a phone: one panel, either way) */ searchShown(); $('searchinput').focus(); const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q); } syncPressed(); });
 $('searchclose').addEventListener('click', () => closePanel('search'));
 // (a repeated key's path reads its last member -- as JSON readers keep it --
 // said when the key is one the document repeats: the earlier one selected,

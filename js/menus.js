@@ -28,7 +28,8 @@ export function createMenus(root) {
       // (a finger's second tap comes down some 5 to 20 px from its first: at 5 it went through)
       // (the same button there again, only drawn anew by its click: pressed twice on purpose)
       const now = e.target.closest ? e.target.closest('button') : null;
-      eat = !!tapped && !tapped.el.getClientRects().length && !(now && now.className === tapped.el.className && now.textContent === tapped.text) && !e.button && e.timeStamp - tapped.t < 500 /* (when it was pressed: the page busy with the first, it came here late) */ && Math.hypot(e.clientX - tapped.x, e.clientY - tapped.y) <= (e.pointerType === 'touch' ? 30 : 5);
+      // (or the next one like it, its words another document's: of three quick Undos on the shelf the second did nothing, unsaid)
+      eat = !!tapped && !tapped.el.getClientRects().length && !(now && now.className === tapped.el.className && (now.textContent === tapped.text || (now.dataset.id && now.dataset.id === tapped.el.dataset.id))) && !e.button && e.timeStamp - tapped.t < 500 /* (when it was pressed: the page busy with the first, it came here late) */ && Math.hypot(e.clientX - tapped.x, e.clientY - tapped.y) <= (e.pointerType === 'touch' ? 30 : 5);
       tapped = null;
     }
     if (eat && !(t === 'click' && !e.detail)) { e.preventDefault(); e.stopImmediatePropagation(); return; } // (a click by a key or a script: its own)

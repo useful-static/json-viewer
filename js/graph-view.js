@@ -130,6 +130,13 @@ export function createGraph(container, opts = {}) {
   let noteBase = '';
   head.append(note, ctrls);
   container.append(head, svg);
+  // (marked text copied without the isolates drawn around an object's or array's key: "big" went out as U+2068 and "big", unseen.
+  // The document's own are drawn as <U+2068>: none of them is one)
+  document.addEventListener('copy', (e) => {
+    const s = getSelection(); if (e.defaultPrevented || !e.clipboardData || !s || s.isCollapsed || !(container.contains(s.anchorNode) || container.contains(s.focusNode))) return;
+    const a = document.activeElement; if (a && /^(INPUT|TEXTAREA)$/.test(a.tagName)) return; // (a box's own copy)
+    const t = String(s); if (/[\u2068\u2069]/.test(t)) { e.clipboardData.setData('text/plain', t.replace(/[\u2068\u2069]/g, '')); e.preventDefault(); }
+  });
   const byParts = new Map(); let selKey = null;
   // (the window resized: the selected node shown again -- it was left outside the pane)
   // (only when it was in view: a graph scrolled away from it by hand was taken back on every resize)
@@ -240,7 +247,8 @@ export function createGraph(container, opts = {}) {
       // or Space selects one)
       g.setAttribute('tabindex', svg.querySelector('[tabindex="0"]') ? '-1' : '0'); g.setAttribute('role', 'treeitem'); /* (its size in words, as the tree's rows say it: "nums [4]" was read as brackets) */ g.setAttribute('aria-label', (n.preview !== undefined ? tip.textContent : `${tipCut(label)}, ${n.type}, ${n.size.toLocaleString('en-US')} ${n.type === 'object' ? (n.size === 1 ? 'key' : 'keys') : (n.size === 1 ? 'item' : 'items')}${hidden > 0 ? ` — ${hidden.toLocaleString('en-US')} not drawn` : ''}`));
       g.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(n.parts); return; }
+        // (chosen by key: what was marked in another node goes, as at a click -- Chromium and Firefox kept it, and Ctrl+C took that)
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(n.parts); const s = getSelection(); if (s && !s.isCollapsed && container.contains(s.anchorNode)) s.removeAllRanges(); return; }
         // (Left: its parent; Right: its first child -- as a tree's; Up/Down in order)
         const par = links.find((l) => l.target === n.id), kid = (children.get(n.id) || [])[0];
         const rel = e.key === 'ArrowLeft' ? (par ? par.source : null) : e.key === 'ArrowRight' ? (kid ?? null) : undefined;

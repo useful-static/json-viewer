@@ -109,6 +109,7 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; position: relative
 /* (the start card's own line and Stop left as they are: what is looked for while it loads, at 2.3:1) */
 .loadbar:not([hidden]) ~ section:not(.empty), .loadbar:not([hidden]) ~ .empty > :not(.emptybusy) { opacity: .55; transition: opacity .2s; }
 .empty { margin: auto; min-width: 0; max-width: 640px; padding: 24px; text-align: center; } /* (min-width: with a phone's text at 200% the URL box's own width made the card 439 px of 360, every line cut) */
+.empty h1, .empty .tagline { overflow-wrap: anywhere; } /* (at 200% "Privately" ran past 320 px, the page sideways with it) */
 .empty h1 { font-size: 28px; margin: 0 0 8px; }
 .urlwarn { text-align: left; color: var(--err-on-tint, var(--err)); border: 1px solid currentColor; border-radius: 8px;
   padding: 10px 12px; margin: 0 auto 12px; max-width: 640px; overflow-wrap: anywhere;

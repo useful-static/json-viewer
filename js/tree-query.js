@@ -347,7 +347,7 @@ export function arraysWalk(t) {
   const found = [], queue = [[t.root, t.parts]];
   let left = 200000, cut = false, q = 0;
   for (; q < queue.length && left > 0; q++) {
-    const [node, parts] = queue[q], kids = t.kids(node);
+    const [node, parts] = queue[q], kids = t.kids(node) || []; // (the document one text or number: it threw, and the table said to select an array in it)
     for (let i = 0; i < kids.length; i++) {
       if (left-- <= 0 || i >= 10000) { cut = true; break; }
       const ch = t.child(node, kids, i); if (!t.kids(ch.node)) continue;

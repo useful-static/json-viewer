@@ -21,6 +21,19 @@ const HL_CAP = 1500;
 const TOKEN = /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|\b(true|false|null)\b|([{}\[\],:])|(\/\/.*|\/\*.*?(?:\*\/|$))/g; // (6: a JSONC comment on its line -- its words were keys and numbers)
 // (the colouring's end not inside a string: a string cut there went plain, the numbers in it coloured)
 function capAt(line) { let q = -1; for (let i = 0; i < HL_CAP; i++) { const c = line.charCodeAt(i); if (q >= 0) { if (c === 92) i++; else if (c === 34) q = -1; } else if (c === 34) q = i; } return q >= 0 ? q : HL_CAP; } /* (a string from col 0 too) */
+// (where a line's text ends before the comment that ends it -- "//", "/*", YAML's " #" -- none inside a string)
+function valueEnd(line, yaml) {
+  let q = '';
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (q) { if (c === '\\' && !(yaml && q === "'")) i++; else if (c === q) q = ''; }
+    else if ((c === '"' || c === "'") && (!yaml || !i || /[\s,[{:]/.test(line[i - 1]))) q = c; // (YAML: "it's" opens none)
+    else if (yaml) { if (c === '#' && (!i || /\s/.test(line[i - 1]))) return i; }
+    else if (c === '/' && line[i + 1] === '/') return i;
+    else if (c === '/' && line[i + 1] === '*') { const e = line.indexOf('*/', i + 2); if (e < 0 || !line.slice(e + 2).trim()) return i; i = e + 1; }
+  }
+  return line.length;
+}
 // (past the colouring: plain, its strings each isolated where the line has right-to-left text -- an Hebrew key drawn after its value)
 const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
 function plainTail(s) { if (!RTL.test(s)) return esc(s); let out = '', last = 0, left = 64; for (const m of s.matchAll(/"(?:[^"\\]|\\.)*"/g)) { if (!RTL.test(m[0])) continue; out += esc(s.slice(last, m.index)) + `<span>${esc(m[0])}</span>`; last = m.index + m[0].length; if (--left === 0) break; } return out + esc(s.slice(last)); } /* (only the strings with RTL text, the first 64: 778 a row drew a frame in 2.7 s) */
@@ -518,7 +531,8 @@ export function createCode(container, opts = {}) {
         idx = Math.max(0, Math.min(line.length, LINE_CAP, idx));
         // (right of the text: the line's own value -- past its comma was the object around it, and Copy value then took all of
         // that, the whole document from a top line)
-        if (idx === line.length) idx = line.replace(/,?\s*$/, '').length;
+        // (a comment after it too: "a": 1, // note -- it was the whole document still)
+        if (idx === line.length) idx = line.slice(0, valueEnd(line, highlight === highlightYamlLine)).replace(/,?\s*$/, '').length || line.length;
         cursorLine = i; // (the keyboard goes on from the line clicked)
         // (clicked inside what was marked, the browser leaves no caret: Shift+click after it marked and copied nothing)
         // (it takes the mark away after this event: looked at then)
