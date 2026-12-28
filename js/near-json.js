@@ -176,6 +176,8 @@ function read(t, mode, two) {
       return null;
     }
     if (d === '}' || d === ']') {
+      // (a ] between a colon and its value closes nothing: {"a":]1} was refused, "could not read on")
+      if (want === 'value' && top === '{' && d === ']') { const k = blank(i + 1); if (k < n && starts(k) && !dots(k)) { put(i, i + 1, ''); c.extra++; changed = true; i++; continue; } }
       if (want === 'colon' || (want === 'value' && top === '{')) { if (d !== '}') return null; if (want === 'colon') return null; put(i, i, 'null'); c.keyNull++; changed = true; want = 'after'; continue; }
       const mine = own[stack.length] && d === (top === '{' ? ']' : '}'), open = mine ? top : d === '}' ? '{' : '[';
       if (top !== open) {

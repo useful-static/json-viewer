@@ -12,7 +12,7 @@ const PREVIEW = 60;
 // (past cap: the first cap, and out.truncated -- there are more)
 export function diff(a, b, cap = CAP) {
   const out = [];
-  costAligned = new Map(); eqKnown = new Map(); eqSteps = 0;
+  costAligned = new Map(); eqKnown = new Map(); eqSteps = 0; gapLeft = GAP_WORK;
   try { walk(a, b, [], out, cap + 1); } finally { costAligned = null; eqKnown = null; }
   if (out.length > cap) { const pos = out.positional; out.length = cap; out.truncated = true; if (pos) out.positional = true; }
   return out;
@@ -202,17 +202,52 @@ function align(a, b, out) {
     if (!script) out.positional = true;
   }
   if (!script) { // (by position)
-    for (let k = 0; k < Math.max(n, m); k++) pairs.push(k < n && k < m ? [s + k, s + k] : k < n ? [s + k, -1] : [-1, s + k]);
+    for (const [i, j] of gapPairs(a, s, n, b, s, m)) pairs.push([i < 0 ? -1 : s + i, j < 0 ? -1 : s + j]);
     return pairs;
   }
-  // (script: the matched [x, y] pairs, in order; between two, the gap's items paired by position)
+  // (script: the matched [x, y] pairs, in order; between two, the gap's items paired by position, or by likeness where that says less)
   let x0 = 0, y0 = 0;
   for (const [x1, y1] of [...script, [n, m]]) {
-    const gx = x1 - x0, gy = y1 - y0;
-    for (let k = 0; k < Math.max(gx, gy); k++) pairs.push(k < gx && k < gy ? [s + x0 + k, s + y0 + k] : k < gx ? [s + x0 + k, -1] : [-1, s + y0 + k]);
+    for (const [i, j] of gapPairs(a, s + x0, x1 - x0, b, s + y0, y1 - y0)) pairs.push([i < 0 ? -1 : s + x0 + i, j < 0 ? -1 : s + y0 + j]);
     x0 = x1 + 1; y0 = y1 + 1;
   }
   return pairs;
+}
+// (a gap's items, none equal: by position, one taken out of three changed ones paired each with its neighbour --
+// 241 changes where the edits made 10. The cheapest pairing in order, a pair at the changes the list would say
+// for it, an item left alone at 1 and a quarter of its values -- an item of many values changed in a few is a
+// change, not one out and one in; taken only where the list is then shorter. Bounded: GAP_CELLS pairs a gap,
+// GAP_WORK values walked in a diff -- the lists inside are aligned for each pair, up to their lengths multiplied: 64 lists of
+// 200 numbers each, 7 s, so that is counted too; past them, and in a pair's cost, by position)
+const GAP_CELLS = 4096, GAP_WORK = 2e6;
+let gapLeft = 0, squares = 0; // (squares: the lengths of the lists seen by leaves(), each by itself)
+const leaves = (v) => { let n = 0; const st = [v]; while (st.length) { const x = st.pop(), k = kind(x); if (k === 'array' || k === 'object') { n++; if (k === 'array') squares += x.length * x.length; for (const y of k === 'array' ? x : Object.values(x)) st.push(y); } else n++; if (n > GAP_WORK) break; } return n; };
+function gapPairs(a, x0, gx, b, y0, gy) {
+  const plain = byPosition(gx, gy);
+  if (flat || !gx || !gy || gx * gy < 2 || gx * gy > GAP_CELLS) return plain;
+  const la = [], lb = []; let sa = 0, sb = 0; squares = 0;
+  for (let i = 0; i < gx; i++) { la.push(leaves(a[x0 + i])); sa += la[i]; }
+  const qa = squares; squares = 0;
+  for (let j = 0; j < gy; j++) { lb.push(leaves(b[y0 + j])); sb += lb[j]; }
+  const work = gx * sb + gy * sa + (gx * squares + gy * qa) / 20;
+  if ((sa === gx && sb === gy) || work > gapLeft) return plain; // (scalars alone: by position is the fewest)
+  gapLeft -= work;
+  const w = gy + 1, C = new Float64Array(gx * gy), D = new Float64Array((gx + 1) * w), skip = (n) => 1 + n / 4;
+  flat++;
+  try { for (let i = 0; i < gx; i++) for (let j = 0; j < gy; j++) { const o = []; walk(a[x0 + i], b[y0 + j], [], o, 1e5); C[i * gy + j] = o.length; } } finally { flat--; }
+  for (let i = gx; i >= 0; i--) for (let j = gy; j >= 0; j--) {
+    if (i === gx && j === gy) continue;
+    D[i * w + j] = Math.min(i < gx && j < gy ? C[i * gy + j] + D[(i + 1) * w + j + 1] : Infinity, i < gx ? skip(la[i]) + D[(i + 1) * w + j] : Infinity, j < gy ? skip(lb[j]) + D[i * w + j + 1] : Infinity);
+  }
+  const like = []; let i = 0, j = 0;
+  while (i < gx || j < gy) {
+    const d = D[i * w + j];
+    if (i < gx && j < gy && d === C[i * gy + j] + D[(i + 1) * w + j + 1]) like.push([i++, j++]);
+    else if (i < gx && d === skip(la[i]) + D[(i + 1) * w + j]) like.push([i++, -1]);
+    else like.push([-1, j++]);
+  }
+  const said = (l) => l.reduce((n, [p, q]) => n + (p < 0 || q < 0 ? 1 : C[p * gy + q]), 0);
+  return said(like) < said(plain) ? like : plain;
 }
 // (a value's form as deepEqual sees it: an object's keys sorted, a number by its value)
 // (x from i equals y from j for 8 items: a shift goes on; a coincidence among
