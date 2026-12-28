@@ -162,7 +162,7 @@ export function createTree(container, opts = {}) {
   }
 
   function summary(desc) {
-    if (!desc) return '…';
+    if (!desc) return rootDesc ? '…' : 'no value'; // (an empty document, or comments alone: "$ …" stood for good, as a row still being read)
     if (desc.type === 'object') return `{${desc.size}}`;
     if (desc.type === 'array') return `[${desc.size}]`;
     // (a row is one line: a string's line breaks show as ⏎)

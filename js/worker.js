@@ -1186,7 +1186,7 @@ const handle = async (e) => {
         // (jsonlHint, csvPipe: a .jsonl of one line, a .csv of a|b, as opening them)
         const conv = await convertIn({ jsonl: !jsonName, jsonlHint: /\.(jsonl|ndjson)$/i.test(oname) || /ndjson|jsonl|json-seq/.test((e.data.otherFile && e.data.otherFile.type) || ''), csvPipe: csvName, csv: jsonName ? false : csvName ? csvDelimiterOfName(oname) : csvDelimiterOfName(oname) === null && !startsAsJson(otherText) && looksLikeCsv(otherText) }, otherText);
         const ot = conv ? conv.text : otherText; if (conv && conv.from) otherAs = conv.from.kind;
-        if (otherAs === 'JSON Lines' && ot.length < (1 << 20)) otherLines = ot; // (one a line, as Repair of a JSON Lines document takes them)
+        if (otherAs === 'JSON Lines' && otherText.length < (1 << 20)) otherLines = ot; // (by the text's own size, as the button is offered: with a comma a line, 990 KB of short lines was past it and repaired as one text -- 32 s for 1, the line after a cut one gone; one a line, as Repair of a JSON Lines document takes them)
         try { const oc = parseFast(ot); otherPlain = plainC(oc, 0, true); if (oc.dups && oc.dups.length) otherDup = oc.dups[0][1]; }
         catch (err) {
           if (err !== BAIL) throw err;

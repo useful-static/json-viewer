@@ -3743,13 +3743,15 @@ async function repairSecond() {
     // (JSON Lines: each line on its own, as Repair of the document does -- as one text, a line cut off took in the lines after it, and they were gone from the diff)
     if (diffLines) try { rep = await mend(spareCommas(diffLines), gen, true); } catch (err) { if (/^(?:stopped|timeout|the repairer .*)$/.test(err.message)) throw err; }
     if (!rep || rep.notLines) rep = await mend(text, gen);
+    // (a line of plain words among them is left as it is: with it "a problem still", and no comparison -- one of "Killed" and one cut off, a log's. The rest now read as the text whole, the lines mended first)
+    else if (rep.lines && rep.lines.leftN) rep = { ...(await mend(linesForRepair(rep.text), gen)), lines: rep.lines };
   } catch (err) {
     if (gen === loadGen && diffBroken === text) tell(secondSaid = err.message === 'stopped' ? 'repair stopped — the second document is as it was' : err.message === 'timeout' ? 'repair of the second document did not finish in 2 minutes' : /^the repairer/.test(err.message) ? err.message : 'could not repair the second document: ' + err.message);
     return;
   }
   if (gen !== loadGen || diffBroken !== text || typeof rep.text !== 'string') return; // (another text, or another run, since)
   const note = { ...(rep.note || repairNote(text, rep.text)) }; if (rep.cutOff) note.cut = true; if (rep.hashes) note.comments = true;
-  const did = rep.lines ? [linesSaid(rep.lines).replace(/^repaired(?:, | — )/, '')] : [rep.guard && "the )]}' before it left out", note.cut && 'the text ended early: what was open is closed — check the end', ...Object.keys(REPAIR_SAID).map((k) => note[k] && REPAIR_SAID[k]), rep.docs > 1 && `${rep.docs.toLocaleString('en-US')} documents side by side became one array`, rep.escapes && 'backslashes before characters JSON does not escape kept as text', rep.hex && 'hex numbers (0x…) written in decimal', rep.tuples && 'Python tuples (…) became arrays', ...(rep.did || []), rep.emptyAt != null && 'an empty element (,,) may be read as a new array — check it'].filter(Boolean);
+  const did = rep.lines ? [linesSaid(rep.lines).replace(/^repaired(?:, | — )/, '') + (rep.lines.leftN ? '; what was left is compared as a text' : '')] : [rep.guard && "the )]}' before it left out", note.cut && 'the text ended early: what was open is closed — check the end', ...Object.keys(REPAIR_SAID).map((k) => note[k] && REPAIR_SAID[k]), rep.docs > 1 && `${rep.docs.toLocaleString('en-US')} documents side by side became one array`, rep.escapes && 'backslashes before characters JSON does not escape kept as text', rep.hex && 'hex numbers (0x…) written in decimal', rep.tuples && 'Python tuples (…) became arrays', ...(rep.did || []), rep.emptyAt != null && 'an empty element (,,) may be read as a new array — check it'].filter(Boolean);
   diffMended = { from: text, text: rep.text, said: did.join('; ') };
   runDiff();
 }
@@ -4732,9 +4734,11 @@ function updateNote(live, why = 'json.place was updated. Reload this tab to use 
   // (sw.js: this reload waits for the network -- told first, and answered: the page load could reach it before the word. Still
   // here -- refused, to save first -- the next one does not wait so: said once the question is closed)
   b.addEventListener('click', () => {
-    const w = navigator.serviceWorker && navigator.serviceWorker.controller; if (!w) { location.reload(); return; }
-    let went = false; const go = () => { if (!went) { went = true; location.reload(); } }, ch = new MessageChannel();
-    addEventListener('beforeunload', () => setTimeout(() => setTimeout(() => w.postMessage('stay'), 300), 0), { once: true });
+    // (Firefox: once "leave the page?" was answered with stay, location.reload() does nothing more in that tab -- the edits saved, as the note asks, and Reload pressed again: nothing, unsaid. The browser's own reload works)
+    const load = () => { location.reload(); if (p.dataset.stayed) tell('if this tab does not load again now, reload it with the browser: F5, or Ctrl/Cmd+R', 12000); };
+    const w = navigator.serviceWorker && navigator.serviceWorker.controller; addEventListener('beforeunload', () => setTimeout(() => setTimeout(() => { p.dataset.stayed = '1'; if (w) w.postMessage('stay'); }, 300), 0), { once: true });
+    if (!w) { load(); return; }
+    let went = false; const go = () => { if (!went) { went = true; load(); } }, ch = new MessageChannel();
     ch.port1.onmessage = go; setTimeout(go, 1000); w.postMessage('reload', [ch.port2]);
   });
   const x = document.createElement('button'); x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label', 'Dismiss');
