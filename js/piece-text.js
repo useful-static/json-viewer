@@ -60,7 +60,11 @@ export class PieceText {
       lo = k ? this.ends[k - 1] : 0;
       if (this.ends[k] > to) put(lo >= to ? this.parts[k] : this.parts[k].slice(to - lo));
     }
-    return new PieceText(parts, ends);
+    const out = new PieceText(parts, ends);
+    // (its UTF-8 bytes from this one's, by what changed and a character each side -- a pair may be split or joined there:
+    // the whole text counted again at each key was 1.2 ms a MB, 5.5 of one not ASCII)
+    if (this.bytes !== undefined) { const a = Math.max(0, from - 1), b = Math.min(this.length, to + 1); out.bytes = this.bytes - utf8Bytes(this.slice(a, b)) + utf8Bytes(out.slice(a, b + out.length - this.length)); }
+    return out;
   }
   // many edits at once: [[from, to, s], ...] in this text's offsets, in order and not
   // overlapping -- one pass, its pieces the text between them and each s (an edit() per
@@ -84,6 +88,23 @@ export class PieceText {
     while (a < b) { const lo = k ? this.ends[k - 1] : 0, e = Math.min(this.ends[k], b); put(lo === a && e === this.ends[k] ? this.parts[k] : this.parts[k].slice(a - lo, e - lo)); a = e; k++; }
   }
   toString() { return this.parts.length === 1 ? this.parts[0] : this.parts.join(''); }
+}
+
+// the status's "B": UTF-8 bytes, as a file of the text has -- its UTF-16
+// length was said ("日本語😀" 13 B, a 21-byte file). ASCII alone: its length
+// (one native scan). A PieceText's is kept with it (bytes), and follows its edits
+export function utf8Bytes(t) {
+  if (typeof t !== 'string') return t && t.parts ? (t.bytes ??= utf8Bytes(t.toString())) : String(t ?? '').length;
+  if (!/[^\x00-\x7f]/.test(t)) return t.length;
+  let n = t.length;
+  for (let i = 0; i < t.length; i++) {
+    const c = t.charCodeAt(i);
+    if (c < 0x80) continue;
+    if (c < 0x800) n += 1;
+    else if (c >= 0xd800 && c < 0xdc00 && i + 1 < t.length && (t.charCodeAt(i + 1) & 0xfc00) === 0xdc00) { n += 2; i++; } // (a pair: 4 bytes, 2 units)
+    else n += 2;
+  }
+  return n;
 }
 
 // the text as one flat string (a PieceText's one copy)

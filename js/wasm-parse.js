@@ -46,9 +46,11 @@ export const wasmLoaded = () => !!mod;
 
 // bytes: the text's own UTF-8 when the caller has it (a file or response
 // read as bytes; see utf8Text): copied in, not encoded again
+let written = 0; // (the UTF-8 bytes the last run was given)
 export function parseFast(text, bytes = null) {
   if (!mod || text.length < wasmParse.min || !(text.isWellFormed ? text.isWellFormed() : false)) return parseCompact(text);
   const got = run(text, bytes);
+  if (got) Object.defineProperty(got, 'written', { value: written, writable: true }); // (the text's length in bytes, not counted again; no part of the tree: not listed)
   return got || parseCompact(text); // (no instance, or out of memory)
 }
 
@@ -318,6 +320,7 @@ function run(text, bytes) {
     wrote = new TextEncoder().encodeInto(text, new Uint8Array(x.memory.buffer, new Uint32Array(x.memory.buffer, optr, 1)[0], room));
   }
   t.push(performance.now());
+  written = wrote.written;
   const rc = x.parse(wrote.written);
   t.push(performance.now());
   if (rc === 1) throw BAIL;

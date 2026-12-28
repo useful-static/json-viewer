@@ -65,9 +65,13 @@ function callEnd(t, o) {
 }
 // (a curly quote's text ends at a quote before , } ] or the line's end: at any quote, “the "big" one” ended within, and a “x with none took the next key's)
 const CURLY_END = /[^\n]{0,2000}?[“”„‟«»`"](?=[ \t]*(?:[,}\]\r\n]|\/[/*]|$))/y;
+// (a whole number, a decimal, true, false or null, and its end: no slip. Most values of a text with a fault elsewhere, each
+// was put to two patterns or three -- a third of the time a number list with an error took at each key)
+const PLAIN_VALUE = /(?:-?\d+(?:\.\d+)?|true|false|null)(?=[,}\] \t\r\n]|$)/y;
 // a value that is none, read whole: { message, end, wide: it ends by what is past the next , or bracket }, or null (a value, or nothing this names)
 export function slipValue(t, p) {
   const c = t[p];
+  PLAIN_VALUE.lastIndex = p; if (PLAIN_VALUE.test(t)) return null;
   if (c === '#') { const e = hashText(t, p); return e < 0 ? null : { message: `a text without quotes: write "${shown(t.slice(p, e))}"`, end: e, wide: hashWide, look: hashWide ? hashLook : 0 }; }
   if (c >= '0' && c <= '9' || c === '-') {
     TIME.lastIndex = p; const tm = TIME.exec(t); if (tm) return { message: `${shown(tm[0])} is no number: a text stands in double quotes — write ${quoted(tm[0])}`, end: p + tm[0].length };

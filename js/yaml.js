@@ -1437,7 +1437,14 @@ function notesBeforeNext(Y, d, next, text) {
   else d.comment = d.comment ? d.comment + '\n' + words : words;
 }
 // (how many comments a text has: after the scalar mark, a "#" is a text's)
-function countNotes(Y, text) { if (!/(?:^|[ \t])#/m.test(text)) return 0; let k = 0, prev = ''; for (const t of new Y.Lexer().lex(text)) { if (t[0] === '#' && prev !== '\x1f') k++; prev = t; } return k; }
+const MAY_NOTE = /(?:^|[ \t])#/m;
+function countNotes(Y, text) { if (!MAY_NOTE.test(text)) return 0; let k = 0, prev = ''; for (const t of new Y.Lexer().lex(text)) { if (t[0] === '#' && prev !== '\x1f') k++; prev = t; } return k; }
+// (Y.parseAllDocuments, its comments counted as it reads them: the text's own were counted by reading it once more)
+function parseCounting(Y, text, opts) {
+  const p = new Y.Parser(); let k = 0, prev = '';
+  const tokens = function* () { for (const t of new Y.Lexer().lex(text)) { if (t[0] === '#' && prev !== '\x1f') k++; prev = t; yield* p.next(t); } yield* p.end(); };
+  const docs = [...new Y.Composer(opts).compose(tokens())]; return { docs, notes: MAY_NOTE.test(text) ? k : 0 };
+}
 export function formatYaml(Y, text, indent = 2) { return formatYamlConverted(Y, text, indent).text; }
 // (a comment beside a bare "-", an anchor or a tag, or on the line under one: the library writes it at a place where it reads
 // it as another node's, and a second Format moved it again. Written until it stays: once more, mostly, and only where one is left so)
@@ -1455,7 +1462,7 @@ export function formatYamlConverted(Y, text, indent = 2, before = null, maxLen =
 // where that does not read back the same, "|-" and a line break)
 function formatYamlOnce(Y, text, indent, before, maxLen, folded = true, openEnd = true) {
   text = lfForCR(text); // (as it is read)
-  const docs = quiet(() => [...Y.parseAllDocuments(text, { intAsBigInt: true, uniqueKeys: false, keepSourceTokens: true, customTags: [RAW_NUMBER, RAW_FOLDED], prettyErrors: false })]);
+  const { docs, notes } = quiet(() => parseCounting(Y, text, { intAsBigInt: true, uniqueKeys: false, keepSourceTokens: true, customTags: [RAW_NUMBER, RAW_FOLDED], prettyErrors: false }));
   // (comments alone: no document to write -- an empty text came back, "formatted")
   if (!docs.length) return { text, converted: before ?? yamlDocument(Y, text, maxLen) };
   // (the library's own first error named: one the page's reading does not list -- 700 levels of maps -- left "fix the problems" over "no problems")
@@ -1492,7 +1499,7 @@ function formatYamlOnce(Y, text, indent, before, maxLen, folded = true, openEnd 
   if ((before.text !== after.text || said(before) !== said(after)) && folded && docs.some((d) => { let f = false; Y.visit(d, { Scalar: (_, n) => { if (n.value instanceof RawFolded) { f = true; return Y.visit.BREAK; } } }); return f; })) return formatYamlOnce(Y, text, indent, before, maxLen, false, openEnd);
   if (open && (before.text !== after.text || said(before) !== said(after))) return formatYamlOnce(Y, text, indent, before, maxLen, true, false);
   if (before.text !== after.text || said(before) !== said(after)) throw new Error('YAML: formatting would change this document (a construct the YAML library writes back wrong) — left as written');
-  if (countNotes(Y, out) !== countNotes(Y, text)) throw new Error('YAML: formatting would drop or repeat a comment of this document (one the YAML library does not read right) — left as written');
+  if (countNotes(Y, out) !== notes) throw new Error('YAML: formatting would drop or repeat a comment of this document (one the YAML library does not read right) — left as written');
   return { text: out, converted: after };
 }
 

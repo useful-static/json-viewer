@@ -19,7 +19,7 @@ import { MAX_TEXT, SHARE_HARD_CAP, SCHEMA_MAX, YAML_VALUE_ERR, YAML_FORMAT_MAX, 
 import { parseCompact, parseLoose, editCompact, lineCol, settle, BAIL, INVALID, startC, endC } from './json-compact.js';
 import { view, descC, resolveC, childrenWindowC, locateC, locateAllC, heroWalkC, atOffsetC, tableWindowC, searchC, numberKeyNote, csvC, jsonToYamlC, plainC, lastPartsC, graphModelC, dropCaches } from './compact-query.js';
 import { commonEnds } from './common-ends.js';
-import { PieceText, flatText } from './piece-text.js';
+import { PieceText, flatText, utf8Bytes } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
 import { loadYaml, yamlDocument, yamlEdit, yamlSplit, yamlLocate, pieceJob, runPieceJob, yamlJoin, formatYamlConverted, jsonToYaml, isYamlName, looksLikeYaml, sniffYaml } from './yaml.js';
 import { csvToJson, looksLikeCsv, startsAsJson, csvDelimiterOfName } from './csv-import.js';
@@ -131,34 +131,20 @@ function sayBroken(t, errors) {
 // (a tree from parseLoose carries its own errors and ok)
 function takeCompact(c) {
   compact = c; root = null; text = c.text;
+  // (written: the bytes the WebAssembly parse was given, this once -- an edit may change the tree in place)
+  const bytes = c.bytes = c.written ?? utf8Bytes(text); c.written = undefined;
   // (a valid tree's problems are its repeated keys, warnings: the first
   // ERR_CAP made, not all -- send)
   if (!c.errors) {
     const errors = c.dups.slice(0, ERR_CAP).map(([ks, key]) => ({ message: `duplicate key "${key}"`, ...lineCol(c, ks), offset: ks, severity: 'warning' }));
-    return { kind: 'json', ok: c.ok ?? true, errors, errorsTotal: c.dups.length, hasError: false, stats: { nodes: c.nodes, bytes: utf8Bytes(c.text), depth: c.depth }, root: descC(c, 0) };
+    return { kind: 'json', ok: c.ok ?? true, errors, errorsTotal: c.dups.length, hasError: false, stats: { nodes: c.nodes, bytes, depth: c.depth }, root: descC(c, 0) };
   }
   const errors = c.errors;
   sayBroken(c.text, errors);
-  if (c.errorsCut) return { kind: 'json', ok: c.ok ?? true, errors, errorsTotal: errors.length + c.errorsCut, hasError: !c.ok || errors.some((e) => e.severity === 'error'), stats: { nodes: c.nodes, bytes: utf8Bytes(c.text), depth: c.depth }, root: descC(c, 0) };
-  return { kind: 'json', ok: c.ok ?? true, errors, stats: { nodes: c.nodes, bytes: utf8Bytes(c.text), depth: c.depth }, root: descC(c, 0) };
+  if (c.errorsCut) return { kind: 'json', ok: c.ok ?? true, errors, errorsTotal: errors.length + c.errorsCut, hasError: !c.ok || errors.some((e) => e.severity === 'error'), stats: { nodes: c.nodes, bytes, depth: c.depth }, root: descC(c, 0) };
+  return { kind: 'json', ok: c.ok ?? true, errors, stats: { nodes: c.nodes, bytes, depth: c.depth }, root: descC(c, 0) };
 }
 
-// the status's "B": UTF-8 bytes, as a file of the text has -- its UTF-16
-// length was said ("日本語😀" 13 B, a 21-byte file). ASCII alone: its length
-// (one native scan)
-function utf8Bytes(t) {
-  if (typeof t !== 'string') return t && t.parts ? t.parts.reduce((n, p) => n + utf8Bytes(p), 0) : String(t ?? '').length;
-  if (!/[^\x00-\x7f]/.test(t)) return t.length;
-  let n = t.length;
-  for (let i = 0; i < t.length; i++) {
-    const c = t.charCodeAt(i);
-    if (c < 0x80) continue;
-    if (c < 0x800) n += 1;
-    else if (c >= 0xd800 && c < 0xdc00 && i + 1 < t.length && (t.charCodeAt(i + 1) & 0xfc00) === 0xdc00) { n += 2; i++; } // (a pair: 4 bytes, 2 units)
-    else n += 2;
-  }
-  return n;
-}
 // a URL's bytes, at most MAX_TEXT of them: a known length is checked before
 // the read, an unknown one bounds a streamed read
 // A server that stops answering -- before its headers or mid-body, for
@@ -949,6 +935,7 @@ const handle = async (e) => {
       if (text.length !== base) { send({ id, stale: true }); return; }
       // as pieces: no copy of the whole text (a parse reads a window of it)
       let t = typeof text === 'string' ? PieceText.of(text) : text;
+      if (t.bytes === undefined && compact && compact.text === text) t.bytes = compact.bytes; // (counted when it was read)
       // (in one pass: a change at a time copied the piece list per change, Replace all on 100k matches 118 s)
       const many = changes.length > 1 ? t.editMany(changes) : null;
       if (many) t = many;

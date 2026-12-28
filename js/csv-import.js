@@ -363,8 +363,16 @@ function afterQuoted(s) {
 // (a line of spaces: a table copied from a terminal or a page ends in one -- "no table", or a row {"id": "  "})
 const blankRow = (r) => r.length === 1 && !r[0].q && !/[^ ]/.test(r[0].v);
 export const looksLikeCsv = (text, pipe = false) => !!csvShape(text, pipe);
-// (its delimiter and first 20 rows; true for one that says sep= itself; false)
+// (asked twice of one text, by sniffYaml and then by who asked that: the answer kept until this turn ends, the text with it)
+let lastShape = null;
 export function csvShape(text, pipe = false) {
+  if (lastShape && lastShape.pipe === pipe && lastShape.text === text) return lastShape.shape;
+  const shape = shapeOf(text, pipe);
+  if (text.length > 4096) { if (!lastShape) queueMicrotask(() => { lastShape = null; }); lastShape = { text, pipe, shape }; }
+  return shape;
+}
+// (its delimiter and first 20 rows; true for one that says sep= itself; false)
+function shapeOf(text, pipe) {
   // (an Excel sep= line: a table, read past it -- a 3-column one was not one)
   if (SEP_LINE.test(text)) return true;
   const s = fromFirstRow(text);

@@ -2702,7 +2702,7 @@ function toggleTable() {
   else if (inView) focusShownView();
   syncPressed(); saveView();
 }
-let insightSeq = 0, insightTimer = 0;
+let insightSeq = 0, insightTimer = 0, insightAt = -1e4;
 function insightFollows() {
   clearTimeout(insightTimer);
   if ($('insightpanel').hidden) return;
@@ -2717,7 +2717,9 @@ async function updateInsight(parts) {
   if (!state.rootDesc) { body.append(fineText('no document open')); body.removeAttribute('aria-busy'); return; } // (a wait cut short by New: busy, said so, until the next update)
   body.append(fineText('reading…')); body.setAttribute('aria-busy', 'true'); // (a blank panel while it worked)
   // (a moment's pause: arrows held through a 1M-item array asked for each row passed -- 7 moves, 5.8 s before the last one's)
-  await new Promise((r) => setTimeout(r, 120)); if (my !== insightSeq) return;
+  // (not for one asked alone: the panel opened 0.12 s late. 700 ms: a held key's first repeat comes within)
+  const now = performance.now(), alone = now - insightAt > 700; insightAt = now;
+  if (!alone) { await new Promise((r) => setTimeout(r, 120)); if (my !== insightSeq) return; }
   let ins, cen, sch;
   // (a recovered tree's schema is a guess, as the Schema panel says)
   const schemaAsk = state.hasError && !yamlValuesOnly() ? Promise.resolve({ text: '(fix the syntax errors first — the tree is a guess)' }) : ask('schema', { parts }).catch((err) => ({ text: `(${err.message})` }));
