@@ -1160,7 +1160,7 @@ const handle = async (e) => {
       // the second document: YAML (a .yaml/.yml file, or a text that reads as
       // YAML) through its JSON; a valid JSON one through the fast parser and
       // straight to a plain value (plainC); one with errors through parse()'s recovery
-      let otherPlain, otherOk = true, otherWhy = '', otherDup = null, otherDupUnnamed = false, otherGuess = false, otherAs = ''; // (otherAs: the second document read as other than JSON -- said: a CSV or JSON Lines paste was compared as its array, unsaid) // (otherDup: a key it repeats -- its last value compared, said)
+      let otherLines, otherPlain, otherOk = true, otherWhy = '', otherDup = null, otherDupUnnamed = false, otherGuess = false, otherAs = ''; // (otherAs: the second document read as other than JSON -- said: a CSV or JSON Lines paste was compared as its array, unsaid) // (otherDup: a key it repeats -- its last value compared, said)
       // (a picked file: read here, as a load reads one)
       // (a .gz unpacked, as opening it does: its bytes were compared, "1 change")
       let otherBytes = e.data.otherFile ? await fileBytes(e.data.otherFile) : null;
@@ -1186,6 +1186,7 @@ const handle = async (e) => {
         // (jsonlHint, csvPipe: a .jsonl of one line, a .csv of a|b, as opening them)
         const conv = await convertIn({ jsonl: !jsonName, jsonlHint: /\.(jsonl|ndjson)$/i.test(oname) || /ndjson|jsonl|json-seq/.test((e.data.otherFile && e.data.otherFile.type) || ''), csvPipe: csvName, csv: jsonName ? false : csvName ? csvDelimiterOfName(oname) : csvDelimiterOfName(oname) === null && !startsAsJson(otherText) && looksLikeCsv(otherText) }, otherText);
         const ot = conv ? conv.text : otherText; if (conv && conv.from) otherAs = conv.from.kind;
+        if (otherAs === 'JSON Lines' && ot.length < (1 << 20)) otherLines = ot; // (one a line, as Repair of a JSON Lines document takes them)
         try { const oc = parseFast(ot); otherPlain = plainC(oc, 0, true); if (oc.dups && oc.dups.length) otherDup = oc.dups[0][1]; }
         catch (err) {
           if (err !== BAIL) throw err;
@@ -1211,6 +1212,7 @@ const handle = async (e) => {
         ...('old' in c && 'new' in c ? (([o, n]) => ({ old: o, new: n }))(diffPreviewPair(c.old, c.new)) : 'old' in c ? { old: diffPreview(c.old) } : 'new' in c ? { new: diffPreview(c.new) } : {}),
       }));
       send({ id, changes, more: !!all.truncated, positional: !!all.positional, otherOk, otherWhy, otherDup, otherDupUnnamed, otherGuess, otherAs, otherEnc,
+        otherLines: otherOk ? undefined : otherLines,
         otherText: !otherOk && e.data.otherFile && !isYamlName(otherName) && otherText.length < (1 << 20) ? otherText : undefined }); // (a file refused: its text, for the page to take off what is around it, as it does of a paste)
     } else if (cmd === 'arrays') {
       send({ id, ...(compact ? graphModelC(compact, [], 0, null, arraysWalk) : graphModel(R(), [], 0, null, arraysWalk)) });

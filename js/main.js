@@ -3236,6 +3236,7 @@ async function repairYaml(gen) {
 async function doRepair() {
   if (!haveDoc()) return;
   // (pressed again: stopped, as Esc does -- a phone has no Esc. Not by a double press)
+  if (repairStop && repairStop === secondStop) repairStop(); // (Diff's, of the second document: this one is asked for now -- the press only stopped that)
   if (repairStop) { if (performance.now() - repairFrom > 600) repairStop(); else tell(REPAIRING, 120000); return; }
   const gen = loadGen;
   await flushEdits(); // the worker repairs its copy: give it the last keystrokes
@@ -3724,21 +3725,31 @@ function setDiffOther(o, label, now = false) {
 // The second document refused for its problems: "Repair it and diff", beside Diff, compares with it as Repair puts it right.
 // The text in the box, or the file, stays as it is; what Repair did is said with the changes.
 let diffBroken = null, diffMended = null; // (diffBroken: the text refused, while the button shows; diffMended: { from, text, said })
+let diffLines = null; // (diffBroken's, read as JSON Lines: the array of its lines)
+let secondSaid = ''; // (why it could not be repaired: taken down with the next comparison, it stood over a good one)
+let secondStop = null; // (this Repair's own stop, repairStop while it runs: the document's Repair is not this button's to stop)
 function noDiffRepair(forget = false) {
-  diffBroken = null; if (forget) diffMended = null;
+  diffBroken = null; if (forget) diffMended = null; if (secondSaid) { hideTell(secondSaid); secondSaid = ''; }
+  if (forget && repairStop && repairStop === secondStop) repairStop(); // (its text is gone: it ran on for nobody, up to 2 minutes, and the next text's press only stopped it)
   if (document.activeElement === $('diffrepair')) $('diffgo').focus(); // (hidden with the focus on it, it fell to the page)
   $('diffrepair').hidden = true;
 }
 async function repairSecond() {
+  if (repairStop && repairStop !== secondStop) { tell('wait for Repair of the document to finish (Esc stops it), then press “Repair it and diff” again'); return; }
   if (repairStop) { if (performance.now() - repairFrom > 600) repairStop(); return; } // (pressed again: stopped, as Repair's)
   const text = diffBroken, gen = loadGen; if (text === null) return;
-  let rep; try { rep = await repairText(text, gen); } catch (err) {
-    if (gen === loadGen && diffBroken === text) tell(err.message === 'stopped' ? 'repair stopped — the second document is as it was' : err.message === 'timeout' ? 'repair of the second document did not finish in 2 minutes' : /^the repairer/.test(err.message) ? err.message : 'could not repair the second document: ' + err.message);
+  const mend = (...a) => { const run = repairText(...a); secondStop = repairStop; return run; };
+  let rep; try {
+    // (JSON Lines: each line on its own, as Repair of the document does -- as one text, a line cut off took in the lines after it, and they were gone from the diff)
+    if (diffLines) try { rep = await mend(spareCommas(diffLines), gen, true); } catch (err) { if (/^(?:stopped|timeout|the repairer .*)$/.test(err.message)) throw err; }
+    if (!rep || rep.notLines) rep = await mend(text, gen);
+  } catch (err) {
+    if (gen === loadGen && diffBroken === text) tell(secondSaid = err.message === 'stopped' ? 'repair stopped — the second document is as it was' : err.message === 'timeout' ? 'repair of the second document did not finish in 2 minutes' : /^the repairer/.test(err.message) ? err.message : 'could not repair the second document: ' + err.message);
     return;
   }
   if (gen !== loadGen || diffBroken !== text || typeof rep.text !== 'string') return; // (another text, or another run, since)
   const note = { ...(rep.note || repairNote(text, rep.text)) }; if (rep.cutOff) note.cut = true; if (rep.hashes) note.comments = true;
-  const did = [rep.guard && "the )]}' before it left out", note.cut && 'the text ended early: what was open is closed — check the end', ...Object.keys(REPAIR_SAID).map((k) => note[k] && REPAIR_SAID[k]), rep.docs > 1 && `${rep.docs.toLocaleString('en-US')} documents side by side became one array`, rep.escapes && 'backslashes before characters JSON does not escape kept as text', rep.hex && 'hex numbers (0x…) written in decimal', rep.tuples && 'Python tuples (…) became arrays', ...(rep.did || []), rep.emptyAt != null && 'an empty element (,,) may be read as a new array — check it'].filter(Boolean);
+  const did = rep.lines ? [linesSaid(rep.lines).replace(/^repaired(?:, | — )/, '')] : [rep.guard && "the )]}' before it left out", note.cut && 'the text ended early: what was open is closed — check the end', ...Object.keys(REPAIR_SAID).map((k) => note[k] && REPAIR_SAID[k]), rep.docs > 1 && `${rep.docs.toLocaleString('en-US')} documents side by side became one array`, rep.escapes && 'backslashes before characters JSON does not escape kept as text', rep.hex && 'hex numbers (0x…) written in decimal', rep.tuples && 'Python tuples (…) became arrays', ...(rep.did || []), rep.emptyAt != null && 'an empty element (,,) may be read as a new array — check it'].filter(Boolean);
   diffMended = { from: text, text: rep.text, said: did.join('; ') };
   runDiff();
 }
@@ -3809,10 +3820,10 @@ async function runDiff() {
   box.replaceChildren();
   // (its tree a guess, as this document's is refused: "~ $.b: 2 → null" was in neither)
   if (!r.otherOk) {
-    // (YAML has no Repair; words with no { or [ in them, a nesting too deep: nothing for it to mend)
+    // (YAML has no Repair; words with no { or [ in them, nor a "key": first, a nesting too deep: nothing for it to mend)
     if (broken && WEB_PAGE.test(broken.slice(0, 1024))) { box.append(errLi('the second document is a web page (HTML), not JSON — an error or sign-in page saved in its place?')); return; }
-    const can = !mended && broken && broken.length < BIG_PASTE && !/^YAML/.test(r.otherAs || '') && /[[{]/.test(broken) && !/^nesting deeper/.test(r.otherWhy || '');
-    if (can) { diffBroken = broken; $('diffrepair').hidden = false; }
+    const can = !mended && broken && broken.length < BIG_PASTE && !/^YAML/.test(r.otherAs || '') && /[[{]|^\s*"[^"\n]*"\s*:/.test(broken) && !/^nesting deeper/.test(r.otherWhy || '');
+    if (can) { diffBroken = broken; diffLines = r.otherLines || null; $('diffrepair').hidden = false; }
     box.append(errLi(`the second document has a problem${mended ? ' still, after Repair' : ''}${r.otherWhy ? ' — ' + cutText(r.otherWhy, 200) : ''}; ${can ? 'fix it, or press “Repair it and diff”' : 'fix it before diffing'} (its tree is a guess at what was meant)`)); return;
   }
   box.append(fineLi(r.more ? `more than ${r.changes.length.toLocaleString('en-US')} changes (the first ${r.changes.length.toLocaleString('en-US')} found)` : `${r.changes.length.toLocaleString('en-US')} change${r.changes.length === 1 ? '' : 's'}`));
