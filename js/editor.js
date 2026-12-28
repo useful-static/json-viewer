@@ -377,6 +377,21 @@ export async function createEditor(container, opts = {}) {
     e.preventDefault(); e.stopPropagation();
     view.dispatch(view.state.replaceSelection(e.data), { userEvent: 'input.type', scrollIntoView: true });
   }, true);
+  // (a NUL cut or copied here goes out as U+FFFD -- main.js: WebKit's clipboard ends at one, Firefox's leaves it out. Pasted back
+  // here, the text is as it was; a line copied with nothing marked goes in above the caret's, as CodeMirror puts it)
+  let nulOut = null, bareOut = false;
+  for (const type of ['copy', 'cut']) {
+    view.contentDOM.addEventListener(type, () => { bareOut = view.state.selection.ranges.every((r) => r.empty); }, true);
+    view.contentDOM.addEventListener(type, (e) => { const s = e.clipboardData ? e.clipboardData.getData('text/plain') : ''; nulOut = s.includes('\0') ? { s, sent: s.replaceAll('\0', '\ufffd'), bare: bareOut } : null; });
+  }
+  view.contentDOM.addEventListener('paste', (e) => {
+    const sel = view.state.selection;
+    if (!nulOut || view.state.readOnly || sel.ranges.length > 1 || !e.clipboardData || e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n') !== nulOut.sent) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    const { s, bare } = nulOut, at = sel.main.head, o = { userEvent: 'input.paste', scrollIntoView: true };
+    if (bare && sel.main.empty) view.dispatch({ ...o, changes: { from: view.state.doc.lineAt(at).from, insert: s + '\n' }, selection: { anchor: at + s.length + 1 } });
+    else view.dispatch(view.state.replaceSelection(s), o);
+  }, true);
   view.dom.addEventListener('paste', (e) => { const s = held && view.contentDOM.contains(e.target) && e.clipboardData ? e.clipboardData.getData('text/plain') : ''; if (s) { e.preventDefault(); e.stopPropagation(); held.push(s.replace(/\r\n?/g, '\n')); } }, true);
   view.contentDOM.addEventListener('compositionend', () => { const at = composeAt; composeAt = -1; if (at > 0) setTimeout(() => { if (view.state.doc.length > composeLen /* (not a cancelled one) */ && /^\S\S$/.test(view.state.sliceDoc(at - 1, at + 1))) view.dispatch({ changes: { from: at, insert: ' ' }, userEvent: 'input.type.compose' }); /* (as the composition's: one step with it) */ else if (view.state.doc.length === composeLen && view.state.selection.main.empty && view.state.selection.main.from === at) spotAt = at; }, 0); if (composeWaiting) { composeWaiting = false; setTimeout(() => { if (opts.onChange) opts.onChange(); }, 0); } });
   // a whole-text step kept out of the history (BIG_STEP): a fresh state, the

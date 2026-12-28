@@ -1572,7 +1572,7 @@ async function loadBytes1(src, opts, failed) {
     if (host) { hideTell(FETCHING); askLocal(host, res.finalUrl, opts.path, true); return false; }
   }
   if (!(await applyParsed(res, res.text, { ...opts, load: true }))) return;
-  focusLoaded(); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ const encNote = res.encoding === 'utf-8' ? `not valid UTF-8: ${res.badBytes.toLocaleString('en-US')} bad byte${res.badBytes === 1 ? '' : 's'} shown as � (Download writes � in their place)` : res.encoding ? `not UTF-8: read as ${res.encoding}${res.maybe ? ` (if its letters look wrong: it reads as ${res.maybe.join(' or ')} too — open it from an address whose server names that charset)` : ''} — Download saves it as UTF-8` : res.notNamed ? `read as UTF-8, though the server named ${res.notNamed}: its bytes are valid UTF-8` : '';
+  focusLoaded(); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ const encNote = res.encoding === 'utf-8' ? `not valid UTF-8: ${res.badBytes.toLocaleString('en-US')} bad byte${res.badBytes === 1 ? '' : 's'} shown as � (Download writes � in their place)` : res.encoding ? `not UTF-8: read as ${res.encoding}${res.maybe ? ` (if its letters look wrong: it reads as ${res.maybe.join(' or ')} too — open it from an address whose server names that charset)` : ''}${res.badBytes ? `, ${res.badBytes.toLocaleString('en-US')} place${res.badBytes === 1 ? '' : 's'} no character in it, shown as �` : ''} — Download saves it as UTF-8` : res.notNamed ? `read as UTF-8, though the server named ${res.notNamed}: its bytes are valid UTF-8` : '';
   if (webPageSaid(res.text, res)) { /* said */ } else if (res.from) toldFrom(res.from, encNote);
   else if (res.documents > 1) tell(`YAML: ${res.documents.toLocaleString('en-US')} documents read as an array${encNote ? ` — ${encNote}` : ''}`, encNote ? 8000 : undefined); // (as JSON Lines says it: three documents became an array, unsaid)
   else if (encNote) tell(encNote, 8000);
@@ -2063,11 +2063,14 @@ async function toClipboard(s) {
   }, 0);
 }
 // (text marked and copied, in the source or the editor: the same, once its own part has written it)
-window.addEventListener('copy', (e) => {
-  if (!e.defaultPrevented || !e.clipboardData) return;
-  const s = e.clipboardData.getData('text/plain'); if (!s.includes('\0')) return;
-  const n = s.split('\0').length - 1; e.clipboardData.setData('text/plain', s.replaceAll('\0', '\ufffd'));
-  tell(`copied — ${n.toLocaleString('en-US')} NUL character${n === 1 ? '' : 's'} (U+0000) in it ${n === 1 ? 'is' : 'are'} U+FFFD on the clipboard`, 10000);
+// (cut, or dragged out of the source, too: WebKit lost the text from the NUL on, unsaid. Pasted back into the editor it is itself
+// again -- editor.js; a drag within the editor is CodeMirror's)
+for (const type of ['copy', 'cut', 'dragstart']) window.addEventListener(type, (e) => {
+  const drag = type === 'dragstart', d = drag ? e.dataTransfer : e.clipboardData;
+  if (!d || (drag ? code && code.isEditor : !e.defaultPrevented)) return;
+  const s = d.getData('text/plain'); if (!s.includes('\0')) return;
+  const n = s.split('\0').length - 1; d.setData('text/plain', s.replaceAll('\0', '\ufffd'));
+  tell(`${drag ? 'dragged' : type === 'cut' ? 'cut' : 'copied'} — ${n.toLocaleString('en-US')} NUL character${n === 1 ? '' : 's'} (U+0000) in it ${n === 1 ? 'is' : 'are'} U+FFFD ${drag ? 'where it is dropped' : 'on the clipboard'}`, 10000);
 });
 // (a slow clipboard, another document opened meanwhile: "copied" stood over that one)
 async function copyText(text, what) {
@@ -3183,6 +3186,10 @@ async function doRepair() {
   if (!state.hasError) { tell(state.errorsTotal ? 'nothing to repair — the JSON parses; the problems listed are warnings' : 'nothing to repair — the document is valid'); return; }
   // (values JSON has not, turned into others by the repair: said)
   const orig0 = currentText();
+  // (a large table under a .json name: the repairer copies all it has written at each row -- 400 KB 6 s, 10 MB given up after
+  // 2 minutes -- and what it makes is one flat list of the cells, no rows. The page's own CSV reader takes 10 MB in seconds)
+  // (not with a ":", a "{" or a "[" in its first line: "a: 1, b: 2," is an object's inside)
+  if (state.jsonlAs == null && orig0.length > BIG_PASTE && !/^\s*[^\r\n]*[:{[]/.test(orig0.slice(0, 4096)) && (looksLikeCsv(orig0) || looksLikeCsvLoosely(orig0))) { tell('not repaired: this reads like a table (CSV), and one this large does not get through Repair — save it as a .csv file and open that to read it as rows', 12000); return; }
   const sent0 = editsSent, done0 = doneTyped, inEditor = code.isEditor;
   let res, rep;
   if (repairStop) return; // (two presses at once: the first's runs)
@@ -4017,7 +4024,9 @@ function schemaFromFile(f, more = 0) {
   // (said at the drop: Validate then said "not JSON" of what the drop had taken)
   if (isYamlName(f.name)) { tell(`${saidName(f.name)} is YAML: the validator reads a JSON schema — open it as the document and use File → Export JSON first`); return; }
   // (by its text too: a .json or a .txt of YAML, a type of application/yaml)
-  f.text().then((t) => { if (/yaml/i.test(f.type) || (!/^[{[]/.test(t.charAt(afterComments(t))) && looksLikeYaml(t))) { tell(`${saidName(f.name)} is YAML: the validator reads a JSON schema — open it as the document and use File → Export JSON first`); return; } sb.value = t; sb.dispatchEvent(new Event('input')); sb.focus(); tell('schema from ' + saidName(f.name) + (more ? ` (the first of ${more + 1} files dropped)` : '')); }, () => tell('could not read ' + saidName(f.name)));
+  // (read as a document's bytes are, and what they were read as said: by f.text() a Windows-1252 schema's "Orléans" was
+  // "Orl\ufffdans", and a valid document had errors; a UTF-16 one, as PowerShell writes, was "not JSON" in Firefox)
+  Promise.all([f.arrayBuffer(), import('./wasm-parse.js').catch(() => null)]).then(([b, m]) => { const r = m ? m.utf8Text(new Uint8Array(b)) : { text: new TextDecoder().decode(b) }, t = r.text, enc = r.encoding === 'utf-8' ? ` — not valid UTF-8: ${r.badBytes.toLocaleString('en-US')} bad byte${r.badBytes === 1 ? '' : 's'} read as �` : r.encoding ? ` — not UTF-8: read as ${r.encoding}` : ''; if (/yaml/i.test(f.type) || (!/^[{[]/.test(t.charAt(afterComments(t))) && looksLikeYaml(t))) { tell(`${saidName(f.name)} is YAML: the validator reads a JSON schema — open it as the document and use File → Export JSON first`); return; } sb.value = t; sb.dispatchEvent(new Event('input')); sb.focus(); tell('schema from ' + saidName(f.name) + (more ? ` (the first of ${more + 1} files dropped)` : '') + enc, enc ? 8000 : undefined); }, () => tell('could not read ' + saidName(f.name)));
 }
 $('schemafile').addEventListener('click', () => $('schemafilein').click());
 // (the schema edited since its result: marked as a document edit marks it -- "$.a must be string" stood under another schema, unmarked)
@@ -4319,7 +4328,7 @@ window.addEventListener('paste', (e) => {
   if (!/^(INPUT|TEXTAREA)$/.test(el.tagName) || el.id === 'paste' || el.id === 'difftext') return;
   if (el.tagName === 'INPUT' && el.value.length - ((el.selectionEnd || 0) - (el.selectionStart || 0)) + n > INPUT_MAX) {
     // (stopped first: its own words, if it has any, are the ones to stand)
-    if (el.id === 'emptyurl' && n <= URL_MAX + 1024) { const own = typedAddress(t); if (own.startsWith(location.origin) && openOwnShare(own)) { e.preventDefault(); e.stopPropagation(); return; } }
+    if (el.id === 'emptyurl' && n <= URL_MAX + 1024 && !/\s/.test(t.trim())) { const own = typedAddress(t); if (own.startsWith(location.origin) && openOwnShare(own)) { e.preventDefault(); e.stopPropagation(); return; } }
     no(`not pasted: ${fmtBytes(n)} is too much for this box${$('empty').hidden ? '' : ' — a document goes in the box above'}`);
     return;
   }

@@ -299,14 +299,18 @@ export function createCode(container, opts = {}) {
   }, live);
   // (the right button, or a Mac's Ctrl+click, opens the menu and leaves the selection: its Copy, after Ctrl+A, took the
   // rows drawn -- 1,165 characters of 177,782, unsaid)
-  const plainPress = (e) => e.button === 0 && !(e.ctrlKey && e.pointerType === 'mouse');
-  container.addEventListener('pointerdown', (e) => {
+  const plainPress = (e) => e.button === 0 && !(e.ctrlKey && (e.pointerType ?? 'mouse') === 'mouse');
+  // (WebKit: marked text dragged, no pointerup nor pointercancel comes for it, and the next press has a mousedown alone -- let go
+  // of past the pane, the rows drawn were copied and the tree's words, not from the line pressed: told, its pointerdown came)
+  let told = false;
+  const press = (e) => {
     if (!plainPress(e)) return;
     { const s = document.getSelection(); before = !e.shiftKey && extendFrom != null && s && s.rangeCount && !s.isCollapsed ? { at: [s.anchorNode, s.anchorOffset, s.focusNode, s.focusOffset], extendFrom, extAt } : null; }
     extendFrom = e.shiftKey && anchorOff != null ? anchorOff : null; extAt = null;
     dragging = !e.shiftKey && e.pointerType !== 'touch' && e.target !== container ? {} : null;
-  }, { capture: true, signal: ac.signal });
-  container.addEventListener('mousedown', (e) => { if (dragging) dragging.clicks = e.detail; }, { capture: true, signal: ac.signal });
+  };
+  container.addEventListener('pointerdown', (e) => { told = true; press(e); }, { capture: true, signal: ac.signal });
+  container.addEventListener('mousedown', (e) => { if (!told) press(e); told = false; if (dragging) dragging.clicks = e.detail; }, { capture: true, signal: ac.signal });
   // (its last selectionchange comes after it)
   for (const type of ['pointerup', 'pointercancel', 'dragend']) window.addEventListener(type, () => { const d = dragging; if (d) setTimeout(() => { if (dragging !== d) return; const s = document.getSelection(), n = s && s.focusNode; outAt = n && extendFrom != null && !inLines(n, s.focusOffset) ? { node: n, at: s.focusOffset, off: paneEnd(n, s.focusOffset) } : null; dragging = null; }, 60); }, { capture: true, signal: ac.signal });
   const offsetAt = (node, off) => {

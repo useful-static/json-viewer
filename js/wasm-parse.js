@@ -62,9 +62,22 @@ export function parseFast(text, bytes = null) {
 // tells them apart); bytes that are no UTF-8 by the charset the server named,
 // or else as Windows-1252 (Latin-1's superset) -- read as UTF-8 they were
 // U+FFFD, and the download lost every accented letter, said nowhere.
+// (EUC-JP or EUC-KR by its bytes: each past ASCII at A1 or over -- EUC-JP's 8E and 8F beside -- and read strictly as one. Their pairs
+// have UTF-8's shape two times in four: such files were "not valid UTF-8", most letters lost. A damaged UTF-8 text does not pass)
+function isEuc(bytes) {
+  const head = bytes.subarray(0, 262144), strict = (l) => { try { new TextDecoder(l, { fatal: true }).decode(head, { stream: head.length < bytes.length }); return true; } catch { return false; } };
+  let jp = false; for (let i = 0; i < head.length; i++) { const b = head[i]; if (b >= 0x80 && b < 0xa1) { if (b !== 0x8e && b !== 0x8f) return false; jp = true; } }
+  return strict('euc-jp') || (!jp && strict('euc-kr'));
+}
 export function utf8Text(bytes, charset = null) {
   const n = bytes.length;
-  const enc = (label) => ({ text: new TextDecoder(label).decode(bytes), utf8: null, encoding: label === 'utf-16le' ? 'UTF-16LE' : label === 'utf-16be' ? 'UTF-16BE' : label });
+  // (bytes that are no character in it -- a file cut in the middle of one -- come out as U+FFFD: counted, for the page to
+  // say so, as it does of UTF-8's; a U+FFFD the file itself holds is none)
+  const enc = (label) => {
+    const text = new TextDecoder(label).decode(bytes); let bad = 0, i = text.indexOf('\ufffd');
+    if (i >= 0) { try { new TextDecoder(label, { fatal: true }).decode(bytes); } catch { for (; i >= 0; i = text.indexOf('\ufffd', i + 1)) bad++; } }
+    return { text, utf8: null, encoding: label === 'utf-16le' ? 'UTF-16LE' : label === 'utf-16be' ? 'UTF-16BE' : label, ...(bad ? { badBytes: bad } : null) };
+  };
   // (UTF-32 by its BOM -- FF FE 00 00 read as UTF-16LE, NULs throughout; the
   // browser has no UTF-32 decoder: decoded here, a bad unit as U+FFFD)
   // (or with none, by its first character -- an ASCII one, as JSON's and
@@ -78,15 +91,15 @@ export function utf8Text(bytes, charset = null) {
   const be32 = nb32be || (n >= 4 && bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 0xfe && bytes[3] === 0xff);
   if (be32 || nb32le || (n >= 4 && bytes[0] === 0xff && bytes[1] === 0xfe && bytes[2] === 0 && bytes[3] === 0)) {
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), parts = [];
-    let cps = [];
+    let cps = [], bad = 0;
     for (let i = nb32be || nb32le ? 0 : 4; i + 3 < n; i += 4) {
       const c = dv.getUint32(i, !be32);
-      cps.push(c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff) ? 0xfffd : c);
+      if (c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff)) { bad++; cps.push(0xfffd); } else cps.push(c);
       if (cps.length === 8192) { parts.push(String.fromCodePoint(...cps)); cps = []; }
     }
     if (cps.length) parts.push(String.fromCodePoint(...cps));
-    if (n % 4) parts.push('\ufffd');
-    return { text: parts.join(''), utf8: null, encoding: be32 ? 'UTF-32BE' : 'UTF-32LE' };
+    if (n % 4) { bad++; parts.push('\ufffd'); }
+    return { text: parts.join(''), utf8: null, encoding: be32 ? 'UTF-32BE' : 'UTF-32LE', ...(bad ? { badBytes: bad } : null) };
   }
   if (n >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) return enc('utf-16le');
   if (n >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) return enc('utf-16be');
@@ -97,6 +110,9 @@ export function utf8Text(bytes, charset = null) {
   // UTF-16LE is ASCII and NULs, valid UTF-8 too: read so, "TMR:\0 \0$P", unsaid. Checked as UTF-16 strictly)
   let named16 = null;
   if (charset && !bom) { try { const l = new TextDecoder(charset).encoding; if (l === 'utf-16le' || l === 'utf-16be') named16 = l; } catch { /* (unknown label) */ } }
+  // (ISO-2022-JP the server named: ASCII bytes and escapes, valid UTF-8 too -- "名前" was read as "\u001b$BL>A0\u001b(B",
+  // nothing said. By its escape: a text with none reads the same in both)
+  if (charset && !bom && bytes.includes(0x1b)) { let l = ''; try { l = new TextDecoder(charset).encoding; } catch { /* (unknown label) */ } if (l === 'iso-2022-jp') return enc(l); }
   if (!bom) {
     let ev = 0, od = 0; const m = Math.min(n, 1024) & ~1;
     for (let i = 0; i < m; i++) if (bytes[i] === 0) { if (i & 1) od++; else ev++; }
@@ -162,7 +178,7 @@ export function utf8Text(bytes, charset = null) {
       if (odd) w1252++;
       i = j;
     }
-    if (bom || named === 'utf-8' || u8 > w1252) {
+    if (bom || named === 'utf-8' || (u8 > w1252 && !(w1252 && isEuc(bytes)))) {
       // (decoded once, as the answer says: both, for a 100 MB file, were seconds)
       const lossy = new TextDecoder('utf-8').decode(bytes);
       let bad = 0;
@@ -202,8 +218,8 @@ export function utf8Text(bytes, charset = null) {
     // {"名前":"山田","住所":"東京"} lost the note)
     if (pairN >= 3) { hiAll += pairK - pairH; hiLong += pairK; }
     if (!named && !lone && w1252 && hiAll >= 4 && hiLong * 2 >= hiAll) {
-      const maybe = ['shift_jis', 'gbk', 'big5', 'euc-kr'].filter((l) => { try { new TextDecoder(l, { fatal: true }).decode(head, { stream: head.length < n }); return true; } catch { return false; } });
-      if (maybe.length) r.maybe = maybe.map((l) => (l === 'gbk' ? 'GBK' : l === 'big5' ? 'Big5' : l === 'euc-kr' ? 'EUC-KR' : 'Shift_JIS'));
+      const maybe = ['shift_jis', 'euc-jp', 'gbk', 'big5', 'euc-kr'].filter((l) => { try { new TextDecoder(l, { fatal: true }).decode(head, { stream: head.length < n }); return true; } catch { return false; } });
+      if (maybe.length) r.maybe = maybe.map((l) => (l === 'gbk' ? 'GBK' : l === 'big5' ? 'Big5' : l === 'euc-kr' ? 'EUC-KR' : l === 'euc-jp' ? 'EUC-JP' : 'Shift_JIS'));
     }
     return r;
   }

@@ -70,6 +70,28 @@ function badPattern(s, want = null, at = '#', seen = new Set(), names = false) {
 }
 // (the stack run out, in each engine's words -- V8 and JavaScriptCore: a RangeError; Firefox: InternalError, "too much recursion", which was all it said)
 const outOfStack = (err) => (err instanceof RangeError && /call stack/i.test(err.message)) || (!!err && err.name === 'InternalError' && /recursion/i.test(err.message));
+// (a pattern the engine gives up on, on a long text. WebKit's stops after about a million steps and answers "no match",
+// nothing said: a valid 4 MB text under "^(?:a|b|[A-Z])*$" was "must match pattern", and under "not" an invalid one was
+// valid. Asked once more with an empty choice after it, which every text matches: no match then is the engine giving up.
+// V8 and Firefox throw, as their stack does: said with the pattern -- it read "the schema is too large")
+const GIVES_UP = typeof navigator !== 'undefined' && /AppleWebKit\//.test(navigator.userAgent) && !/Chrome\//.test(navigator.userAgent);
+export function patternOf(src, flags, givesUp = GIVES_UP) {
+  const re = new RegExp(src, flags), test = RegExp.prototype.test; let any = null;
+  const unfinished = (s) => new Error(`this browser could not finish the pattern ${JSON.stringify(src.length > 80 ? src.slice(0, 79) + '…' : src)} on a text of ${s.length.toLocaleString('en-US')} characters: the document was not checked`);
+  // (its own test: Ajv calls this alone)
+  re.test = (s) => {
+    let yes;
+    try { yes = test.call(re, s); } catch (err) { if (typeof s === 'string' && s.length > 100000 && outOfStack(err)) throw unfinished(s); throw err; } // (a short text: the stack was run out by the document's depth)
+    if (!yes && givesUp) {
+      if (!any) any = new RegExp(`(?:${src})|`, flags);
+      if (!test.call(any, s)) throw unfinished(s);
+    }
+    return yes;
+  };
+  return re;
+}
+patternOf.code = 'new RegExp'; // (what Ajv writes for it in code of its own)
+
 // (2019-09's recursion words anywhere in it: named with any error they bring -- a stack overflow from $recursiveRef too)
 // (as keywords, not in data -- const, enum, examples, default -- as badPattern walks)
 function usesRecursive(s, seen = new Set(), names = false) {
@@ -284,7 +306,7 @@ export async function runValidate(schemaText, doc, ready) {
   // (the names evaluated, kept in an object with no prototype: "constructor" was one always)
   const capErrors = (src) => outsideStrings(src, (code) => code.replace(/(\bprops\d+ = (?:props\d+ \|\| )?)\{\}/g, '$1Object.create(null)').replace(/\bvErrors\.push\((err\d+)\);/g, `vErrors.push(errors < ${MAX_ERRORS} ? $1 : globalThis.jpPast($1));`).replace(/\bvErrors = vErrors === null \? ([\w$]+(?:\.validate)?)\.errors : vErrors\.concat\(\1\.errors\);/g, 'vErrors = globalThis.jpJoin(vErrors, $1.errors);').replace(/\berrors\+\+;/g, `errors++;if(errors>${HARD_ERRORS})throw {jpCap:vErrors};`).replace(/\berrors = vErrors\.length;/g, `errors = vErrors.length;if(errors>${HARD_ERRORS})throw {jpCap:vErrors};`));
   const makeAjv = () => {
-    const ajv = new Ajv({ allErrors: true, strict: false, ownProperties: true, validateFormats: false, code: { process: capErrors } });
+    const ajv = new Ajv({ allErrors: true, strict: false, ownProperties: true, validateFormats: false, code: { process: capErrors, regExp: patternOf } });
     // (multipleOf exact, by the numbers' decimals: Ajv's multipleOfPrecision 12
     // let 3.0000000000001 be a multiple of 1, and 1e308 of 0.123456789; its own
     // remainder said 0.3 was no multiple of 0.1)
