@@ -661,6 +661,8 @@ const repairDoc = (jsonrepair, text, x, post) => {
     // read as one became [{"a":1},"","\n\n","","json",{"b":2}])
     let fence = false;
     { const fm = /^(\s*)(```[\w+-]*[ \t]*)(\r?\n)([^]*?)(\r?\n)([ \t]*```)(\s*)$/.exec(src); if (fm && !/^[ \t]*```/m.test(fm[4])) { src = fm[1] + ' '.repeat(fm[2].length) + fm[3] + fm[4] + fm[5] + ' '.repeat(fm[6].length) + fm[7]; fence = true; at = firstEmptyElement(src); } } // (the same places: the fence's ` read as a string's quote, to the end)
+    // (the )]}' guard some servers put before JSON, in a saved file: a paste takes it off, here "could not read on". Blanked, the same places)
+    { const xm = /^\s*\)\]\}'?,?(?=\s*[[{])/.exec(src); if (xm) { src = xm[0].replace(/\S/g, ' ') + src.slice(xm[0].length); const post2 = post; post = (m) => post2(typeof m.text === 'string' ? { ...m, guard: true, text: m.text.replace(/^\s+/, '') } : m); } }
     // (a failure's place, in the text shown: one past each mark taken out before it)
     // (lines as the Problems list counts them: a lone \r, \r\n, \n -- a lone-CR text said line 1 where it said line 3)
     const lineCol = (q) => { const ls = q.split(/\r\n|\r|\n/); return `line ${ls.length}, column ${ls[ls.length - 1].length + 1}`; };

@@ -19,7 +19,7 @@ import { Kept } from './kept.js';
 import { shelfSave, shelfSaveReplacing, shelfList, shelfLoad, shelfDelete, shelfDropOrphan, onShelfChange, textBytes } from './shelf.js';
 import { createFold } from './fold.js';
 import { createMenus } from './menus.js';
-import { looksLikeYaml, sniffYaml, isYamlName, readsLike } from './yaml.js';
+import { looksLikeYaml, sniffYaml, isYamlName, readsLike, mostlyJsonLines } from './yaml.js';
 import { jsonAround, holdsJson, jsonIn } from './json-around.js';
 import { maybeStartYamlHelpers } from './yaml-helpers.js';
 import { looksLikeCsv, looksLikeCsvLoosely, csvDelimiterOfName, startsAsJson, valuesByLine } from './csv-import.js';
@@ -900,6 +900,9 @@ const ENC_NOTE = /(?:^|— )not (?:UTF-8: read as \S+ — Download saves it as U
 // character" only: its kind is the document's. Said once a document, with the way to open it as YAML)
 let yamlHinted = -1;
 const YAML_HINT = 'this text reads as YAML — the document is JSON: copy it, New, then paste it to open it as YAML';
+// (a table, or lines of JSON, the same way, or in a file named .json: "unexpected trailing content" was all that was said)
+let linesHinted = -1;
+const linesHint = (as) => `this text reads as ${as} — the document is JSON: copy it, New, then paste it to open it as ${as}`;
 let doneAt = null; // (Done's caret and top, for the Edit after it)
 let repairUndone = false; // (a Repair or Replace undone: its text is not in the editor's history -- Redo said so, not "undone" left standing)
 // (true once it is applied; for a text with \r going into the editor a
@@ -965,7 +968,11 @@ function applyParsed(res, text, opts = {}) {
   // (the rows drawn are of the text before it until they are read again: rowsBehind)
   if (opts.keepTree) { const mine = ++rowsAsked; rowsBehind = [...rowsBehind, opts.sent || null]; tree.updateRoot(res.root).then(() => { if (mine === rowsAsked) rowsBehind = []; }, () => {}); } else { rowsAsked++; rowsBehind = []; tree.setRoot(res.root); }
   if (opts.fromEdit || !opts.keepTree) repairUndone = false; // (typed, or another document: the undone Repair is no Redo's to speak of -- a Format leaves it)
-  if (!opts.fromEdit && !opts.keepTree) { lintSaid = -1; clearTimeout(taTimer); const t = $('tell'); if (!t.hidden && (ENC_NOTE.test(t.textContent) || t.textContent === FETCHING || t.textContent === YAML_HINT)) t.hidden = true; } // (a fetch this replaced: its toast stayed 4 s over the file) (another document: the last one's encoding note -- also after "YAML: 2 documents —" -- does not stand over it; a paste, New's next, a file) // (a document opened, not typed: its count is the status's to say -- "4 problems" was announced on a load)
+  if (!opts.fromEdit && !opts.keepTree) { lintSaid = -1; clearTimeout(taTimer); const t = $('tell'); if (!t.hidden && (ENC_NOTE.test(t.textContent) || t.textContent === FETCHING || t.textContent === YAML_HINT || t.textContent.startsWith('this text reads as '))) t.hidden = true; } // (a fetch this replaced: its toast stayed 4 s over the file) (another document: the last one's encoding note -- also after "YAML: 2 documents —" -- does not stand over it; a paste, New's next, a file) // (a document opened, not typed: its count is the status's to say -- "4 problems" was announced on a load)
+  if ((opts.fromEdit || !opts.keepTree) && state.kind === 'json' && state.hasError && linesHinted !== loadGen && (opts.len ?? (text || '').length) < (1 << 20)) {
+    const tx = typeof text === 'string' ? text : currentText(), as = /^\s*[[{]/.test(tx) ? (/^\s*[[{][^\n]*[\]}]\s*\n/.test(tx) && mostlyJsonLines(tx) ? 'JSON Lines' : '') : !readsLike(tx) && looksLikeCsv(tx) && !sniffYaml(tx) ? 'a table (CSV)' : ''; // ("[" alone on the first line: an array whose commas are missing)
+    if (as) { linesHinted = loadGen; tell(linesHint(as), 10000); }
+  }
   if ((opts.fromEdit || !opts.keepTree) && state.kind === 'json' && state.hasError && yamlHinted !== loadGen && (opts.len ?? (text || '').length) < (1 << 20) && ((tx) => !/^[{["]/.test(tx.charAt(afterComments(tx))) && /^(?:["']?[\w$][^:{}[\]\n]*:(?:[ \t]+(?![{[]\s*")(?!.*,\s*$)|[ \t]*$)|- |---|%YAML)/m.test(tx.replace(/^(?:\s*#[^\n]*\n)*\s*/, '').split(/[\r\n]/, 1)[0] /* (a line end of CR alone too: the whole text was its first line, read on from each of its lines, 7 s for 576 KB) */) && looksLikeYaml(tx))(typeof text === 'string' ? text : currentText())) { /* (edits pass no text: the editor's, under 1 MiB; a file named .json that is YAML too) */ const g = loadGen, tx = typeof text === 'string' ? text : currentText(); if (yamlChecking !== g) { yamlChecking = g; work(null, 'yamlClean', { text: tx }, { quiet: true }).then((r) => { if (yamlChecking === g) yamlChecking = -1; if (r && r.ok && g === loadGen && yamlHinted !== g && state.hasError && (typeof text === 'string' || currentText() === tx)) { yamlHinted = g; tell(YAML_HINT, 10000); } }, () => { if (yamlChecking === g) yamlChecking = -1; }); } } /* (used up only when told: a text not yet YAML, fixed after, was hinted no more; one check at a time) */ /* (told only if it parses as YAML with no error -- and still this text) */
   renderLint();
   // (written only when it changes: a live region says each write -- ten edits
@@ -1646,7 +1653,8 @@ function openFile(file, { rest = [], said = null, first = null, lost = '' } = {}
       if (ok) {
         pageUrl(null);
         // (after what the load itself said, if it did: a CSV's note, an encoding's)
-        if (said) tell((loadNote ? loadNote + ' — ' : '') + said(saidName(file.name)) + lost, loadNote || lost ? 10000 : 8000);
+        // (heard: its own part -- the load's note, said a moment ago, was read out twice)
+        if (said) { const own = said(saidName(file.name)) + lost; tell((loadNote ? loadNote + ' — ' : '') + own, loadNote || lost ? 10000 : 8000, own); }
         return;
       }
       if (failed) refused(failed); // (else another load since)
@@ -3291,7 +3299,7 @@ async function doRepair() {
   if (rep.cutOff) bare.cut = true;
   let emptyNote = '';
   if (rep.emptyAt != null) { const b0 = orig0.slice(0, rep.emptyAt); emptyNote = `; check the empty element (,,) that was at line ${b0.split('\n').length}, column ${rep.emptyAt - b0.lastIndexOf('\n')}: the repairer may read it as a new array`; }
-  const made = [bare.cut && 'the text ended early: what was open is closed — check the end', (bare.comments || rep.hashes) && 'comments taken out', rep.escapes && `${rep.escapes === 1 ? 'a backslash' : `${rep.escapes.toLocaleString('en-US')} backslashes`} before a character JSON does not escape kept as text, \\q as \\\\q`, rep.docs > 1 && `${rep.docs.toLocaleString('en-US')} documents side by side became one array`, rep.hex && `${rep.hex === 1 ? 'a hex number' : `${rep.hex.toLocaleString('en-US')} hex numbers`} (0x…) written in decimal`, bare.mongo && 'MongoDB types (ObjectId(…), ISODate(…), NumberLong(…)) became plain strings and numbers', bare.nan && 'NaN and Infinity became strings', bare.badNums && `${bare.badNums === 1 ? 'a number' : `${bare.badNums.toLocaleString('en-US')} numbers`} JSON does not allow written as the repairer read ${bare.badNums === 1 ? 'it' : 'them'} (01234 as the text "01234", a lone - as -0, 2e as 2e0) — check ${bare.badNums === 1 ? 'it' : 'them'}`, rep.tuples && `${rep.tuples === 1 ? 'a Python tuple' : `${rep.tuples.toLocaleString('en-US')} Python tuples`} (…) became ${rep.tuples === 1 ? 'an array' : 'arrays'}`, rep.fence && 'the Markdown code fence (```) taken off', bare.jsonp && 'the function call around it (JSONP) taken off', bare.python && 'Python\'s True, False and None became true, false and null', bare.ellipsis && 'a "..." placeholder taken out', bare.undef && 'undefined became null', rep.bom && `${rep.bom === 1 ? 'a byte order mark' : `${rep.bom.toLocaleString('en-US')} byte order marks`} (U+FEFF) inside the text taken out`].filter(Boolean).join(', ');
+  const made = [rep.guard && "the )]}' before it left out", bare.cut && 'the text ended early: what was open is closed — check the end', (bare.comments || rep.hashes) && 'comments taken out', rep.escapes && `${rep.escapes === 1 ? 'a backslash' : `${rep.escapes.toLocaleString('en-US')} backslashes`} before a character JSON does not escape kept as text, \\q as \\\\q`, rep.docs > 1 && `${rep.docs.toLocaleString('en-US')} documents side by side became one array`, rep.hex && `${rep.hex === 1 ? 'a hex number' : `${rep.hex.toLocaleString('en-US')} hex numbers`} (0x…) written in decimal`, bare.mongo && 'MongoDB types (ObjectId(…), ISODate(…), NumberLong(…)) became plain strings and numbers', bare.nan && 'NaN and Infinity became strings', bare.badNums && `${bare.badNums === 1 ? 'a number' : `${bare.badNums.toLocaleString('en-US')} numbers`} JSON does not allow written as the repairer read ${bare.badNums === 1 ? 'it' : 'them'} (01234 as the text "01234", a lone - as -0, 2e as 2e0) — check ${bare.badNums === 1 ? 'it' : 'them'}`, rep.tuples && `${rep.tuples === 1 ? 'a Python tuple' : `${rep.tuples.toLocaleString('en-US')} Python tuples`} (…) became ${rep.tuples === 1 ? 'an array' : 'arrays'}`, rep.fence && 'the Markdown code fence (```) taken off', bare.jsonp && 'the function call around it (JSONP) taken off', bare.python && 'Python\'s True, False and None became true, false and null', bare.ellipsis && 'a "..." placeholder taken out', bare.undef && 'undefined became null', rep.bom && `${rep.bom === 1 ? 'a byte order mark' : `${rep.bom.toLocaleString('en-US')} byte order marks`} (U+FEFF) inside the text taken out`].filter(Boolean).join(', ');
   // (a result that still has problems -- a JSON5 line continuation became a raw line break -- is no "repaired")
   if (rep.did) emptyNote = `; ${rep.did.join('; ')}${emptyNote}`; // (what near-json.js and json-wraps.js put right or left out)
   // (prose, XML: put in quotes and said "repaired" alone -- no JSON was in it)
