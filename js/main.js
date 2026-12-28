@@ -140,7 +140,8 @@ const query = {
   children: (parts, from, count) => ask('children', { parts, from, count }),
   locate: (parts) => ask('locate', { parts }).then((r) => r.loc),
   locateAll: (items) => ask('locateAll', { items }).then((r) => r.locs),
-  table: (parts, from, count) => ask('table', { parts, from, count }),
+  // (said when it takes a while: the table of a 100 MB text stood empty for a second)
+  table: (parts, from, count) => { const done = busyAfter($('status'), 'reading the table…', 250, $('loadbar')); return ask('table', { parts, from, count }).finally(done); },
 };
 let code = null;
 // (a timing mark kept once by name, the last: each load added its own, and
@@ -1313,7 +1314,7 @@ async function loadText1(text, opts) {
 function tellPastCap(offset) {
   if (code.isEditor || !code.lineCol) return;
   const lc = code.lineCol(offset);
-  if (lc.col > CODE_LINE_CAP && capTold !== lc.line) { capTold = lc.line; tell(`it is at line ${lc.line.toLocaleString('en-US')}, column ${lc.col.toLocaleString('en-US')} — past the ${CODE_LINE_CAP.toLocaleString('en-US')} characters of the line shown` + (state.kind === 'yaml' ? '' : state.hasError ? ': Repair, then Format, splits the line' : ': Format splits the line'), 8000); }
+  if (lc.col > CODE_LINE_CAP && capTold !== lc.line) { capTold = lc.line; const el = $('tell'), was = !el.hidden && el.textContent.startsWith('undone — ') ? `${el.textContent}; ` : ''; /* (an Undo's word stood 80 ms, then this over it) */ tell(`${was}it is at line ${lc.line.toLocaleString('en-US')}, column ${lc.col.toLocaleString('en-US')} — past the ${CODE_LINE_CAP.toLocaleString('en-US')} characters of the line shown` + (state.kind === 'yaml' ? '' : state.hasError ? ': Repair, then Format, splits the line' : ': Format splits the line'), 8000); }
   else if (lc.col <= CODE_LINE_CAP) capTold = -1;
 }
 let lintClick = 0;
@@ -2475,6 +2476,8 @@ function editedLines(t) {
 }
 function asLines(t) {
   if (!/^\s*\[[^\r\n]/.test(t) || !t.trimEnd().endsWith(']')) return null;
+  // (its first line read before the rest is split: a 20 MB one formatted was split into its 2.5 million lines, twice, only to fail at "[")
+  { const at = t.search(/\S/), nl = t.indexOf('\n', at), l = (nl < 0 ? t.trimEnd().slice(at + 1, -1) : t.slice(at + 1, nl)).replace(/\r$/, ''), u = l.trimEnd(); if (!isOpenLine(l)) try { JSON.parse(u.endsWith(',') ? u.slice(0, -1) : u); } catch { return null; } }
   const ls = t.trimEnd().slice(0, -1).split(/\r?\n/).filter((l) => l.trim());
   let open = false;
   for (let i = 0; i < ls.length; i++) {

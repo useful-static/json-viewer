@@ -176,6 +176,30 @@ export async function createEditor(container, opts = {}) {
   const HIGHLIGHT_MAX = 2 * 1048576;
   const isPlain = (t) => t.length > HIGHLIGHT_MAX || (t.length > LONG_LINE && hasLongLine(t));
   let plain = false, plainTimer = 0;
+  // (CodeMirror's own bracket matcher counts its 10,000 characters by whole lines: the caret beside a bracket of a one-line
+  // text -- where a document opens -- it read all of it, up to three times, 100 ms a key at 5 MB and 1.9 s at 100 MB. In a
+  // plain text it is given no bracket to look for, and this one, the same but for its reach by characters, marks them)
+  const BRACKETS = '()[]{}', BRACKET_SCAN = 10000;
+  const bracketFacet = (() => { try { const s = EditorState.create({ extensions: basicSetup }); for (const e of basicSetup) { const f = Array.isArray(e) && e[0] && e[0].facet, v = f && s.facet(f); if (v && v.maxScanDistance && v.brackets === BRACKETS) return f; } } catch { /* (another build of it: as it was) */ } return null; })();
+  const bracketAt = (s, pos, dir) => { // (the bracket before pos, dir -1, or after it, 1, and its other one)
+    const n = s.doc.length; if (dir < 0 ? pos < 1 : pos >= n) return null;
+    const own = BRACKETS.indexOf(dir < 0 ? s.sliceDoc(pos - 1, pos) : s.sliceDoc(pos, pos + 1)); if (own < 0 || (own % 2 === 0) !== (dir > 0)) return null;
+    const from = dir < 0 ? Math.max(0, pos - BRACKET_SCAN) : pos, text = s.sliceDoc(from, dir < 0 ? pos : Math.min(n, pos + BRACKET_SCAN)), at = dir < 0 ? text.length - 1 : 0;
+    for (let i = at, depth = 0; i >= 0 && i < text.length; i += dir) {
+      const b = BRACKETS.indexOf(text[i]); if (b < 0) continue;
+      if ((b % 2 === 0) === (dir > 0)) depth++; else if (--depth === 0) return { ok: b >> 1 === own >> 1, at: [from + at, from + i].sort((x, y) => x - y) };
+    }
+    return (dir < 0 ? from === 0 : from + text.length === n) ? { ok: false, at: [from + at] } : null; // (none to the text's end: marked so; past the reach: not known)
+  };
+  const bracketMarks = (s) => {
+    const out = [];
+    for (const r of s.selection.ranges) { if (!r.empty) continue; const p = r.head, m = bracketAt(s, p, -1) || (p > 0 && bracketAt(s, p - 1, 1)) || bracketAt(s, p, 1) || bracketAt(s, p + 1, -1); if (m) for (const a of m.at) out.push(Decoration.mark({ class: m.ok ? 'cm-matchingBracket' : 'cm-nonmatchingBracket' }).range(a, a + 1)); }
+    return Decoration.set(out, true);
+  };
+  const plainBrackets = !bracketFacet ? [] : [bracketFacet.of({ brackets: '\uffff\uffff' }), ViewPlugin.fromClass(class {
+    constructor(v) { this.decorations = bracketMarks(v.state); this.late = false; }
+    update(u) { if (!u.docChanged && !u.selectionSet && !this.late) return; this.late = u.view.composing; this.decorations = this.late ? this.decorations.map(u.changes) : bracketMarks(u.state); }
+  }, { decorations: (p) => p.decorations })];
   // (a Format or Minify of a document past BIG_STEP: not an undo step of the
   // editor's -- each held the whole text twice, 9.5 MB formatted 100 times
   // grew the heap to 2.9 GB -- but this one slot: the text before the last,
@@ -192,7 +216,7 @@ export async function createEditor(container, opts = {}) {
   // big redo after them would drop Z)
   let redoN = 0, redoFloor = 0;
   const hasLongLine = (t) => { for (let i = 0; i < t.length;) { const j = t.indexOf('\n', i); const e = j < 0 ? t.length : j; if (e - i > LONG_LINE) return true; i = e + 1; } return false; };
-  const langExt = () => (plain ? [] : language === 'yaml' ? [yaml(), yamlScalars] : json());
+  const langExt = () => (plain ? plainBrackets : language === 'yaml' ? [yaml(), yamlScalars] : json());
   const label = () => EditorView.contentAttributes.of({ 'aria-label': (language === 'yaml' ? 'YAML' : 'JSON') + ' source editor', spellcheck: 'false' });
   const labelC = new Compartment();
   // read-only while a text goes in over the current one (Format's undoable
@@ -287,6 +311,15 @@ export async function createEditor(container, opts = {}) {
     lockC.of([]),
     EditorView.clipboardInputFilter.of((text) => { const s = putBack; putBack = null; return s ?? text; }), // (putBack: see nulOut)
     lintGutter(),
+    // (Replace all as one change, from the first match to the last, where that is less work: each change copies the line it is
+    // in, so 95,888 in the one line of a 5 MB text froze the page for minutes. Not a few on short lines, far apart: the text between is copied)
+    EditorState.transactionFilter.of((tr) => {
+      if (!tr.docChanged || !tr.isUserEvent('input.replace.all')) return tr;
+      const doc = tr.startState.doc, out = []; let n = 0, from = -1, to = -1, copied = 0;
+      tr.changes.iterChanges((a) => { n++; if (copied < 2e7) copied += doc.lineAt(a).length; }); if (n < 2 || (copied < 2e7 && n < 20000)) return tr;
+      tr.changes.iterChanges((a, b, c, d, ins) => { if (from < 0) from = a; else out.push(doc.sliceString(to, a)); out.push(ins.toString()); to = b; });
+      return { changes: { from, to, insert: out.join('') }, selection: tr.newSelection, effects: tr.effects, userEvent: 'input.replace.all' };
+    }),
     bidiIso,
     hidMarks,
     // (the caret of a picked YAML value that is not there -- "key:", "-": see valueSpot. What is typed or pasted is the value,
