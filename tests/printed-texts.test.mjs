@@ -7,6 +7,7 @@ import { plainC } from '../js/compact-query.js';
 import { toPlain } from '../js/tree-query.js';
 import { nearJson } from '../js/near-json.js';
 import { jsonishFixes } from '../js/repair-worker.js';
+import { sniffYaml } from '../js/yaml.js';
 import { repairAround } from '../js/json-around.js';
 
 const raw = String.raw, tree = (t) => { const v = toPlain(parse(t).root); assert.deepEqual(plainC(parseLoose(t), 0), v, t); return v; };
@@ -19,11 +20,22 @@ test("a '…' text's escapes are the characters meant, in the tree as in Repair"
   ]) { assert.deepEqual(tree(t), v, t); assert.deepEqual(near(t), v, t); }
   assert.equal(unquoteValue(raw`a\\nb\x4`), raw`a\nb\x4`);
 });
+test('names left out are named, three of them; an empty Set; a letter, a colon and a tab are no path', () => {
+  assert.match(nearJson('[A {a: 1}, B {a: 1}, A {a: 1}, C {a: 1}, D {a: 1}]').did.join(), /5 names \(A, B, C, … before a bracket\) left out/);
+  assert.deepEqual(near('{ a: Set(0) {}, b: Map(0) {} }'), { a: [], b: {} });
+  assert.deepEqual(tree(raw`['Q:\tx', 'T:\t12', 'C:\temp']`), ['Q:\tx', 'T:\t12', 'C:\\temp']);
+  assert.deepEqual(near("['it''s', 'a''b']") ?? null, null);
+  assert.deepEqual(near("['it''s', 'b']"), ["it's", 'b']);
+});
+test('a log line is no YAML, a key with a space after its colon is', () => {
+  assert.equal(sniffYaml("INFO:root:{'a': 1}"), false);
+  assert.equal(sniffYaml('WARN:x: [1, 2]\nb: 2\n'), true);
+});
 test('dates and class names as console.log prints them', () => {
   assert.deepEqual(near('{ at: 2026-12-27T10:30:00.000Z, b: [ 2026-12-27 ] }'), { at: '2026-12-27T10:30:00.000Z', b: ['2026-12-27'] });
   assert.deepEqual(near("[ User { id: 1 }, User { id: 2 } ]"), [{ id: 1 }, { id: 2 }]);
   assert.deepEqual(near("{ q: [Object: null prototype] { a: '1' }, m: Map(2) { 'a' => 1, 'b' => 2 }, s: Set(2) { 1, 'x' }, u: Uint8Array(2) [ 1, 2 ] }"), { q: { a: '1' }, m: { a: 1, b: 2 }, s: [1, 'x'], u: [1, 2] });
-  assert.match(nearJson('[ User { id: 1 } ]').did.join(), /class’s name \(User before a bracket\) left out/);
+  assert.match(nearJson('[ User { id: 1 } ]').did.join(), /a name \(User before a bracket\) left out/);
   assert.deepEqual(near('[True {a: 1}]'), [true, { a: 1 }]);
   for (const t of ['["Hello", World]', '[Hello {name}]']) assert.equal(nearJson(t), null, t);
 });

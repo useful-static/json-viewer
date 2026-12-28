@@ -215,7 +215,8 @@ export function jsonishFixes(text, hashes = false, withTuples = false) {
           else if (e === '0' && !/\d/.test(text[j + 2] || '')) five.push([j, j + 2, '\\u0000']);
           else if (e === '\n' || e === '\r') { five.push([j, lineOn(j), '']); j = lineOn(j) - 1; continue; }
           // (one JSON does not know, as in a "…" string: '\d+' was "d+", unsaid. JavaScript drops the backslash, Python keeps it: kept, and said)
-          else if (e && !/[\d"'\\/bfnrtux`]/.test(e) && !(c === '`' && /[${]/.test(e))) five.push([j, j + 1, '\\\\', true]);
+          // (\1, \033, \x4 and \u{1F600} too, as the tree reads them: '(\w)\1' was "(\w)1")
+          else if (e && !(e === 'u' ? /^[\da-fA-F]{4}$/.test(text.slice(j + 2, j + 6)) : /["'\\/bfnrt`]/.test(e)) && !(c === '`' && /[${]/.test(e))) five.push([j, j + 1, '\\\\', true]);
         }
         j++;
       }
@@ -507,6 +508,8 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     // (around: a document read as YAML -- repaired only as JSON with something around it)
     let r = around ? repairAround(text, one) : lines ? repairLines(text, one, topValues) : repairWrapped(text, one);
     if (r.error && !lines && !around) { const q = repairAround(text, one); if (!q.error) r = q; }
+    // (what cannot be read, named: of PHP's print_r it said "Unexpected character "(" at line 2, column 1")
+    if (r.error && !around) { const by = printedBy(text); if (by) r = { error: by }; }
     self.postMessage({ ...r, id });
   } catch (err) {
     self.postMessage({ id, error: String(err && err.message || err) });
@@ -523,13 +526,28 @@ function pairsLost(before, after) {
   { const k = n(after, KEYED); if (n(before, KEYED) > k) { let s = before; try { s = uncommented(before); } catch { /* (many MB, past the pattern's stack: as it is) */ } if (n(s, KEYED) > k) return '=>'; } }
   // (each looked for within 200 characters: a line of 'a = 1', 'b = 2', … read to its end from every one took minutes for 1 MB)
   // ({tags=[a, b]}, Java's and C#'s way: "tags=" was the key, and of {u=http://x/y} "u=http", the rest a comment -- unsaid)
-  { const name = '[A-Za-z_][\\w.-]* ?=(?:https?|ftp|file)?'; if (n(after, new RegExp(`[{,]\\s*"${name}"\\s*:`, 'g')) > n(before, new RegExp(`["'\`\\u201c\\u2018]${name}["'\`\\u201d\\u2019]\\s*[:=]`, 'g'))) return '='; }
+  {
+    const name = '[A-Za-z_][\\w.-]* ?=(?:https?|ftp|file)?', Q = '["\'`\\u201c\\u2018]', Z = '["\'`\\u201d\\u2019]', made = n(after, new RegExp(`[{,]\\s*"${name}"\\s*:`, 'g'));
+    // (a key that ends in "=" with its colon or one of its quotes missing is the text's own: {"sig=" "x"} was refused as {sig="x"} is)
+    if (made && made > n(before, new RegExp(`${Q}${name}${Z}\\s*[:=]`, 'g')) + n(before, new RegExp(`[{,]\\s*(?:${Q}${name}(?:${Z}(?!\\s*[:=,\\]}])|\\s*:(?!//))|${name}${Z}\\s*:)`, 'g'))) return '=';
+  }
   const k = n(after, /[{,]\s*"[A-Za-z_][\w.-]* = [^"\n]{0,200}"\s*:/g); return k && k > n(before, /["'`\u201c\u2018][A-Za-z_][\w.-]* = [^\n]{0,200}?["'`\u201d\u2019]\s*[:=]/g) ? '=' : '';
 }
 // Values one after another that the repairer put in one array: more brackets at its start than the text had
 const opening = (s) => /^[[{]*/.exec(s.slice(0, 20000).replace(/^(?:\s|\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)+/, '').slice(0, 1000).replace(/\s+/g, ''))[0].length;
 // (the classes' names near-json.js left out and said, blank to the check: of User { id: 1 } it said "“id” had words before it that are gone" too)
-const noNames = (t, did) => { if (!did || !did.some((d) => d.endsWith('before a bracket) left out'))) return t; try { return t.replace(new RegExp(`"(?:[^"\\\\\\n]|\\\\.)*"|'(?:[^'\\\\\\n]|\\\\.)*'|(?<![\\w$.])(?:${NAMED.source})`, 'g'), (m) => (m[0] === '"' || m[0] === "'" ? m : ' '.repeat(m.length))); } catch { return t; /* (a text of many MB in it: past the pattern's stack) */ } };
+// (a quote written twice, read as one and said: \' to the check. A comment as it is: the ' of "don't" in one began a text)
+const noNames = (t, did) => { if (did && did.some((d) => d.includes('written twice in'))) t = t.replace(/(\p{L})''(?=(?:s|t|d|m|ll|re|ve)(?![\p{L}\d_]))/giu, "$1\\'"); if (!did || !did.some((d) => d.endsWith('before a bracket) left out'))) return t; try { return t.replace(new RegExp(`//[^\\n]*|/\\*[^]*?\\*/|"(?:[^"\\\\\\n]|\\\\.)*"|'(?:[^'\\\\\\n]|\\\\.)*'|(?<![\\w$.])(?:${NAMED.source})`, 'g'), (m) => (/^["'/]/.test(m) ? m : ' '.repeat(m.length))); } catch { return t; /* (a text of many MB in it: past the pattern's stack) */ } };
+// (a text another program prints that no reader here takes: its name and the way to JSON, or '')
+const printedBy = (t) => {
+  const s = t.slice(0, 4000), ls = s.split('\n');
+  if (/^\s*(?:Array|[\w\\]+ Object)\s*\(\s*(?:\[[^\]\n]*\] =>|\))/.test(s)) return 'this is what PHP’s print_r writes, not JSON: echo json_encode($x) in PHP writes JSON';
+  if (/^\s*(?:array|object)\([^)\n]{1,200}\)(?:#\d+ \(\d+\))? \{\s*\[[^\]\n]*\]=>/.test(s)) return 'this is what PHP’s var_dump writes, not JSON: echo json_encode($x) in PHP writes JSON';
+  if (/^\s*&?map\[[^\]\s:]+:/.test(s)) return 'this is how Go prints a map (%v), not JSON: json.Marshal(x) in Go writes JSON';
+  if (/^\s*[[{]/.test(s) && /[{,]\s*:[A-Za-z_]\w*[?!]?\s*=>/.test(s)) return 'this is how Ruby prints a hash (:a=>1), not JSON: puts x.to_json in Ruby writes JSON';
+  if (ls.some((l) => /^-(?!--)\s*["\]}[{]/.test(l)) && ls.some((l) => /^\+(?!\+\+)\s*["\]}[{]/.test(l)) && ls.slice(0, -1).every((l) => !l.trim() || /^(?:[ +\-\\]|@@|diff |index )/.test(l))) return 'this is a diff, not JSON: delete the lines that begin with - and the + of the others, then Repair';
+  return '';
+};
 const severalIn = (before, after) => /^\s*\[\n/.test(after) && opening(after) > opening(before);
 // (the names of calls left out, their values kept: Decimal('1.10'), t('hello'), fn(1) were "1.10", "hello" and 1, unsaid)
 // (in texts too, before and after alike; not in comments: "// optional (see docs)" was said as a call's name left out)

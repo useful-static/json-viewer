@@ -119,6 +119,12 @@ function* readings(t, valid) {
   if (/^(?:[>|\u2502+]|\d+\s*[.:|)\u2502]?)\s*[[{]/.test(first)) { const p = linePrefix(t), w = p ? /^[ \t]*/.exec(p.text)[0] : ''; if (p) yield { text: w && p.text.split('\n').every((l) => !l.trim() || l.startsWith(w)) ? p.text.replace(/^[ \t]+/gm, (s) => s.slice(w.length)) : p.text /* (the space after each number too) */, what: p.did.replace(/ taken off$/, '') }; }
   { const a = assigned(t); if (a) yield { text: a.text.trimEnd(), what: a.did.replace(/ left out$/, '') }; }
   { const s = stamped(t); if (s) yield s; }
+  // (Python's logging, a value on every line: "Unexpected character ":" at line 1, column 5" was all Repair said)
+  // (to 200 KB: values one a line, no commas between, are read with size squared: 1 MB took 11 s)
+  if (!valid && t.length < 200000) {
+    const LOG = /^(?:DEBUG|INFO|WARN|WARNING|ERROR|CRITICAL):[\w.]+:\s*(?=[[{])/, m = LOG.exec(first), ls = m ? t.trim().split('\n') : [];
+    if (ls.length > 1 && ls.every((l) => !l.trim() || LOG.test(l))) yield { text: ls.map((l) => l.replace(LOG, '')).join('\n'), what: `the log’s start (“${short(m[0])}”) before each line` };
+  }
   // (Python's prompt and its logging's start, console.log's mark of an object that holds itself, a class's name, a defaultdict's call:
   // INFO:root:{'a': 1} and defaultdict(<class 'int'>, {'a': 1}) are a YAML key and a text with no problem, and Repair refused them)
   {

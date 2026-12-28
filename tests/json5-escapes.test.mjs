@@ -14,8 +14,11 @@ test('a line continued is one line, in either kind of string', () => {
   assert.deepEqual(fix("{a: 'x\\\ny'}"), { a: 'xy' });
   assert.deepEqual(fix('{"a": "x\\\r\ny\\\nz", "b": 1}'), { a: 'xyz', b: 1 });
 });
-test('left as they are: a \\x with no hex, a digit after \\0, an apostrophe in text', () => {
-  for (const t of ["['\\x4g']", "['\\01']", "{a: don't \\x41 won't}", '{"a": "C:\\\n "b": 1}']) assert.equal(jsonishFixes(t, true).text, t);
+test('left as they are: an apostrophe in text', () => {
+  for (const t of ["{a: don't \\x41 won't}", '{"a": "C:\\\n "b": 1}']) assert.equal(jsonishFixes(t, true).text, t);
+});
+test('left as written, the backslash too: a \\x with no hex, a digit after \\0, \\1', () => {
+  for (const [t, w] of [["['\\x4g']", "['\\\\x4g']"], ["['\\01']", "['\\\\01']"], ["['(a)\\1']", "['(a)\\\\1']"]]) assert.equal(jsonishFixes(t, true).text, w);
 });
 test('"…" keeps a \\x as it is written, doubled', () => {
   assert.equal(jsonishFixes('["\\x41"]').text, '["\\\\x41"]');

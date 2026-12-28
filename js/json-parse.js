@@ -129,8 +129,8 @@ export function quotedValueEnd(t, p) {
   }
 }
 // a Windows path's start, its backslashes single: C:\temp, C:\new -- not "Q:\nWhat now?", a letter, a colon and a line
-// break: \n before anything but a small letter, or after A, B or Q
-export const DRIVE = /^(?![A-Za-z]:\\n(?![a-z"])|[ABQabq]:\\n)[A-Za-z]:\\(?!\\)/;
+// break: \n or \t before anything but a small letter, or after A, B or Q
+export const DRIVE = /^(?![A-Za-z]:\\[nt](?![a-z"])|[ABQabq]:\\[nt])[A-Za-z]:\\(?!\\)/;
 // (its escapes as Python, JavaScript and JSON5 read them, and as Repair writes them: of {'msg': 'one\ntwo'} the tree, a
 // search and Copy value had a backslash and an n, unsaid. One they do not all know -- \d, \a -- stays as written; a path's all do)
 const SQ_ESC = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v', 0: '\0' };

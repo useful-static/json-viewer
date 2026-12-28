@@ -50,7 +50,7 @@ function read(t, mode, two) {
   c.pairs = c.set = 0; const own = []; let numKeys = false; // (own: by depth, a bracket written as the other kind, its closer too)
   c.shown = c.joined = 0; const words = new Set();
   c.bare = 0;
-  c.named = 0; let name = '';
+  c.named = 0; const names = new Set();
   let cutKey = null, cut = false, undone = false, changed = false, rootAt = -1, comma = -1;
   // (white space -- a non-breaking one too, written as a space -- and comments)
   const blank = (j) => {
@@ -111,6 +111,8 @@ function read(t, mode, two) {
         const both = m && d === '"' && m[1] === '"' && t.slice(Math.max(q + 1, j - 400), j).includes("'") && /^[^"\n]*'[^"\n]*"/.test(t.slice(j + m[0].length, j + m[0].length + 400));
         if (m && (d === "'" || m[1] === "'" || both) && /(?:[ \t]|(?:^|[^\\])(?:\\\\)*\\n)$/.test(t.slice(Math.max(q + 1, j - 40), j)) && !(where === '{' && at(KEY, t, j + m[0].length - 1))) { put(j, j + m[0].length, ''); c.joined++; changed = true; close = QUOTES[m[1]]; plain = m[1] === '"'; j += m[0].length - 1; continue; }
       }
+      // (a quote doubled, as YAML and SQL write one in '…', where a word goes on as English does: ['it''s', 'b'] was ["it", "s", "b"], unsaid)
+      if (d === "'" && t[q] === "'" && t[j + 1] === "'" && (/\p{L}/u.test(t[j - 1]) && /^(?:s|t|d|m|ll|re|ve)(?![\p{L}\d_])/iu.test(t.slice(j + 2, j + 6)))) { put(j, j + 2, "'"); c.doubled = (c.doubled || 0) + 1; changed = true; j++; continue; }
       if (close.includes(d)) {
         const e = ends(j, where);
         if (e < 0) return false;
@@ -138,7 +140,8 @@ function read(t, mode, two) {
     const where = stack[stack.length - 1] || '', d = t[i];
     if (d === '[' && stack.length) { const m = at(SHOWN, t, i); if (m) { put(i, i + m[0].length, JSON.stringify(m[0])); c.shown++; changed = true; i += m[0].length; return 'done'; } }
     if (d === '{' || d === '[') {
-      const k = d === '[' && at(PAIRS, t, i) ? '{' : d === '{' && at(SET, t, i) ? '[' : d;
+      // (an empty one by its name: Set(0) {} was {}, where Set(1) { 1 } is [1])
+      const k = d === '[' && at(PAIRS, t, i) ? '{' : d === '{' && (at(SET, t, i) || (/\bSet(?:\(0\))? ?$/.test(t.slice(Math.max(0, i - 8), i)) && /^\{\s*\}/.test(t.slice(i, i + 20)))) ? '[' : d;
       if (!stack.length) rootAt = i; stack.push(k); own[stack.length] = k !== d;
       if (k !== d) { put(i, i + 1, k); changed = true; if (k === '{') c.pairs++; else c.set++; }
       i++; return 'open';
@@ -214,7 +217,7 @@ function read(t, mode, two) {
       if (QUOTES[d]) { const from = i, z = out.length, l = last; if (!string('key')) return null; if (cutKey !== null) { out.length = z; last = l; i = from; break; } } else { const m = at(WORD, t, i); if (!m) return null; const e = i + m[0].length; if (e >= n) { cut = true; cutKey = m[0]; break; } if (!/^\s*[:=]/.test(t.slice(e, e + 50))) return null; put(i, e, `"${m[0]}"`); changed = true; i = e; }
       want = 'colon'; continue;
     }
-    { const m = at(NAMED, t, i); if (m) { put(i, i + m[0].length, ''); c.named++; name ||= m[0].trim(); changed = true; i += m[0].length; } }
+    { const m = at(NAMED, t, i); if (m) { put(i, i + m[0].length, ''); c.named++; if (names.size < 4) names.add(m[0].trim()); changed = true; i += m[0].length; } }
     const v = value(); if (!v) return null;
     if (v === 'open') { want = 'first'; comma = -1; } else want = 'after';
     if (v === 'done' && !stack.length) comma = -1;
@@ -244,6 +247,7 @@ function read(t, mode, two) {
     some(c.inner, 'a quote inside a string kept as a character of it', '# quotes inside strings kept as characters of them'),
     some(c.missing, 'a closing bracket left out put in', '# closing brackets left out put in'),
     some(c.quote2, 'a quote too many taken out', '# quotes too many taken out'),
+    some(c.doubled, 'a quote written twice in a text (it\'\'s) read as one', '# quotes written twice in texts (it\'\'s) read as one each'),
     some(c.colon2, 'a colon too many taken out', '# colons too many taken out'),
     some(c.equals, '= read as a colon', '= read as a colon in # places'),
     some(c.semi, 'a semicolon read as a comma', '# semicolons read as commas'),
@@ -255,7 +259,7 @@ function read(t, mode, two) {
     some(c.set, 'a set {…} became an array', '# sets {…} became arrays'),
     c.more && `what “${/(?:\.\.\.|\u2026)\s*\d+ more (?:item|character)s?/.exec(t)[0]}” stands for was not in the text: it is taken out`,
     some(c.shown, 'a value printed only as its kind ([Object], [Function]) kept as that text', '# values printed only as their kind ([Object], [Function]) kept as that text'),
-    c.named && `${c.named === 1 ? 'a class’s name' : `${c.named.toLocaleString('en-US')} classes’ names`} (${name.length > 40 ? name.slice(0, 40) + '…' : name} before a bracket) left out`,
+    c.named && `${c.named === 1 ? 'a name' : `${c.named.toLocaleString('en-US')} names`} (${[...names].slice(0, 3).map((s) => (s.length > 40 ? s.slice(0, 40) + '…' : s)).join(', ')}${names.size > 3 ? ', …' : ''} before a bracket) left out`,
     some(c.bare, 'a date without quotes became a text', '# dates without quotes became texts'),
     c.joined && 'a text written in pieces (\'…\' \'…\') joined into one',
     words.size && [...words].map((w) => `${w} became ${OTHERS[w]}`).join(', '),
