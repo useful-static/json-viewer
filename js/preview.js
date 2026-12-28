@@ -5,7 +5,7 @@
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)([?#]|$)/i;
 const URL_RE = /^https?:\/\/[^\s]+$/i;
 const HEX_RE = /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
-const FUNC_RE = /^(rgb|rgba|hsl|hsla)\(\s*[^)]+\)$/i;
+const FUNC_RE = /^(rgb|rgba|hsl|hsla)\([^)]+\)$/i;
 const NAMED = new Set(['black', 'white', 'red', 'green', 'blue', 'yellow', 'orange', 'purple', 'pink', 'brown', 'gray', 'grey', 'cyan', 'magenta', 'lime', 'navy', 'teal', 'olive', 'maroon', 'silver', 'gold', 'indigo', 'violet', 'transparent']);
 const ISO_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/i;
 const B64URL = /^[A-Za-z0-9_-]+$/;

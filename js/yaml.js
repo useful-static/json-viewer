@@ -85,7 +85,8 @@ export function looksLikeYaml(text) {
   // (more than 64 KB of comments first: what stands after them is read alone -- a "? key" map was JSON with problems)
   if (s[0] === '#') { let z = 0; while (s[z] === '#' || s[z] === '\n' || s[z] === '\r') { const n = s.indexOf('\n', z); if (n < 0) break; z = n + 1; } if (z > 65536 && looksLikeYaml(s.slice(z))) return true; }
   // ("? key" then ": value": an explicit-key map, taken for broken JSON)
-  return /^---(\s|$)/.test(s) || /^[^\s#{[\]},][^\n]*?:(\s|$)/m.test(s) || /^(?:(?:#[^\n]*)?\r?\n)*-[ \t]*(?:\r?\n[ \t]*)*\r?\n[ \t]+[^\s]/.test(s.slice(0, 65536)) /* (a list, each dash on a line of its own) */ || /^[ \t]*- \S/m.test(s) /* ([ \t], not \s: the same lines -- ^ is tried at each -- and not quadratic: 160 KB of " \n" took 14 s) */ || /^(?:(?:#[^\n]*|%[^\n]*|---[ \t]*)?\r?\n)*(?:---[ \t]+)?\?[ \t][^\n]*\r?\n[ \t]*:(\s|$)/.test(s.slice(0, 65536) /* (1 MB of comments overflowed the regex's stack) */); // (at the start only -- after comments, directives, "---": a JS ternary, a "? " line of prose was YAML)
+  // (one way only to read a comment's \r in both patterns of comments: with two, 30 lines of "# …" first in a CRLF file, no key below, took a minute)
+  return /^---(\s|$)/.test(s) || /^[^\s#{[\]},][^\n]*?:(\s|$)/m.test(s) || /^(?:(?:#[^\n]*|\r)?\n)*-[ \t]*(?:\r?\n[ \t]*)*\r?\n[ \t]+[^\s]/.test(s.slice(0, 65536)) /* (a list, each dash on a line of its own) */ || /^[ \t]*- \S/m.test(s) /* ([ \t], not \s: the same lines -- ^ is tried at each -- and not quadratic: 160 KB of " \n" took 14 s) */ || /^(?:(?:[#%][^\n]*|(?:---[ \t]*)?\r?)\n)*(?:---[ \t]+)?\?[ \t][^\n]*\r?\n[ \t]*:(\s|$)/.test(s.slice(0, 65536) /* (1 MB of comments overflowed the regex's stack) */); // (at the start only -- after comments, directives, "---": a JS ternary, a "? " line of prose was YAML)
 }
 
 // Is a text whose name says nothing YAML -- for a paste, a file, a drop and a
@@ -123,22 +124,30 @@ export function mostlyJsonLines(text) {
 // 10:00:00 UTC: start")
 const CODE_LINE = '[ \\t]+(?:(?:return|raise|import|yield|await|assert|del|global|self)\\b(?!:)|(?:pass|break|continue)[ \\t]*(?:[#;]|\\r?\\n|$)|from[ ]+[\\w.]+[ ]+import\\b|@\\w|"""|(?:async[ ]+)?def[ ]|[\\w.\\[\\]]+[ ]*(?::[ ]*(?:(?:int|str|float|bool|bytes|dict|list|set|tuple|object|Any|None)\\b|[\\w.]+\\[)[^\\n=]*)?[-+*/|&]?=[ ]|[\\w.]+\\([^\\n]*\\)[ \\t]*(?:\\r?\\n|$))';
 const PYTHON = new RegExp(`^\\s*(?:(?:async[ ]+)?def[ ]+\\w+\\([^\\n]*\\)(?:[ ]*->[^\\n]+)?|class[ ]+\\w+(?:\\([^\\n]*\\))?|(?:for|while|if|with)[ ][^\\n]+|try):[ \\t]*\\r?\\n(?:[ \\t]*\\r?\\n)*${CODE_LINE}`);
-const TRACE = /^\s*(?:Traceback \(most recent call last\):|(?:Uncaught[ ]+|Exception in thread "[^"\n]*"[ ]+)?[\w.$]*(?:Error|Exception)\b[^\n]*\r?\n[ \t]+at[ ][^\n]*(?:\(|\w:\d+:\d+))/;
+// (a place after "at": a bracket, "<anonymous>" -- Chrome's console, "at <anonymous>:1:7" --, a line and a column -- not a time, "at 10:30:15" --,
+// or a name alone over another "at", React's "at div")
+const TRACE = /^\s*(?:Traceback \(most recent call last\):|(?:Uncaught[ ]+|Exception in thread "[^"\n]*"[ ]+)?[\w.$]*(?:Error|Exception)\b[^\n]*\r?\n[ \t]+at[ ](?:[^\n]*(?:\(|<anonymous>|(?<![ \t]\d{1,2}):\d+:\d+)|[\w.$]+[ \t]*\r?\n[ \t]+at[ ]))/;
 const LOG_TIME = /^\[?(?:\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|[ ]?[+-]\d\d:?\d\d)?\]?|[A-Z][a-z]{2}[ ]{1,2}\d{1,2}[ ]\d\d:\d\d:\d\d)[ \t]+(?!(?:[AP]M|UTC|GMT|[CEW]ES?T|[ECMP][SD]T|BST|[IJK]ST|AE[SD]T):(?:[ ]|$))[\w[(<]/;
 const JS_VALUE = /:[ \t]+(?:-?[\d.]+|true|false|null|'[^'\n]*'|"[^"\n]*"|\[.*\]|\{.*\})[ \t]*,[ \t]*$/;
 const STYLE_OR_TYPE = /^[ \t]*(?:--[\w-]+|-(?:webkit|moz|ms)-[\w-]+|(?:color|background|margin|padding|border|font|display|position|width|height|(?:min|max)-(?:width|height)|top|left|right|bottom|flex|grid|gap|overflow|opacity|cursor|transition|transform|animation|float|z-index|line-height|letter-spacing|text-(?:align|decoration|transform|overflow)|white-space|box-(?:shadow|sizing)|outline|visibility|align-\w+|justify-\w+)(?:-[\w-]+)?:|[\w$]+\?:|[\w$]+:[ \t]+(?:(?:string|number|boolean|bigint|any|unknown|never|void|undefined|Date)\b|(?:Array|Record|Promise|Map|Set|Partial)<|[\w.]+\[\]))/;
+// (more of a style's names -- none that is a word of its own, "content", "order", "filter" -- SCSS's variables, a type's => and "| null")
+const MORE_STYLE = /^[ \t]*(?:(?:fill|stroke|stroke-\w+|(?:row|column)-gap|list-style(?:-\w+)?|object-(?:fit|position)|(?:pointer|touch)-(?:events|action)|user-select|vertical-align|word-(?:break|spacing|wrap)|aspect-ratio|clip-path|will-change|table-layout|backdrop-filter|accent-color|scroll-[\w-]+|\$[\w-]+):|(?:filter|content):[ \t]+(?:[a-z-]+\(|["'])|[\w$]+:[ \t]+(?:\([^\n]*\)[ \t]*=>|[^\n]*\|[ \t]*(?:null|undefined)[ \t]*;))/;
 function neverYaml(text) {
   const head = text.slice(0, 8192);
-  if (TRACE.test(head) || PYTHON.test(head)) return true;
+  if (TRACE.test(head)) return 'an error with its stack trace'; if (PYTHON.test(head)) return 'Python code'; // (the page's words: readsLike)
   const ls = head.split(/\r\n?|\n/); if (text.length > head.length) ls.pop();
   const l = ls.filter((x) => x.trim()).slice(0, 40); if (l.length < 2) return false;
-  if (LOG_TIME.test(l[0]) && LOG_TIME.test(l[1])) return true;
+  if (LOG_TIME.test(l[0]) && LOG_TIME.test(l[1])) return 'a log';
   // (one of them a style's name or a type at least: "up: CREATE TABLE a (id int);" over "down: DROP TABLE a;" is YAML, its values SQL, commands or
   // texts that end so)
-  if (l.every((x) => /^[ \t]*[\w$-]+\??:[ \t].*;[ \t]*$/.test(x)) && l.some((x) => STYLE_OR_TYPE.test(x))) return true;
+  if (l.every((x) => /^[ \t]*[\w$-]+\??:[ \t].*;[ \t]*$/.test(x)) && l.some((x) => STYLE_OR_TYPE.test(x) || MORE_STYLE.test(x))) return 'lines of a style sheet or of a type';
   if (/[[{][^\]}]*$/.test(l[0])) return false; // ("limits: {cpu: 1," over "mem: 2}": a flow map or list over lines)
   return l.some((x) => JS_VALUE.test(x)) && l.every((x, i) => /^[ \t]*[\w$]+:[ \t]+[^\s#]/.test(x) && (i === l.length - 1 || /,[ \t]*$/.test(x))); // ("greeting: Hello," over "name: Bob" is YAML)
 }
+// What a text refused as YAML reads like, for the page to say once it is opened -- "unexpected character "d"" was all that was said --, or ''.
+// (not of "a: 1," over "b: 2,": members without their braces, a broken JSON)
+const LIKE_HEAD = 65536;
+export function readsLike(text) { const w = neverYaml(lfForCR(text.slice(0, LIKE_HEAD).replace(/^\ufeff/, '').trimStart())); return typeof w === 'string' ? w : ''; }
 export function sniffYaml(text) {
   // (a line of Python's logging, a defaultdict's repr: INFO:root:{'a': 1} was "valid" YAML, the key "INFO:root:{'a'" and the text
   // "1}", and Repair, for JSON only, did not run. With a space after its colon it is YAML: WARN:x: [1, 2])

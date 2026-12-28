@@ -143,10 +143,11 @@ function quotedIn(t) {
   // (of a command: its one body, whole -- not '{"a": "'"$X"'"}', nor beside -d b=2 -- and no line of anything else below it: an answer, a second
   // command, a script's or a manual's other lines were gone, only the first 40 characters of all of it said)
   // (its other quoted arguments set aside: a header's " -d" is no body, jq's filter over several lines no other command. After a | or && at
-  // a line's end the command goes on)
-  const bare = (x) => x.replace(/\\[^]|'[^']*'|"[^"\\]*(?:\\[^][^"\\]*)*"/g, (q) => (q[0] === '\\' ? q : "''"));
+  // a line's end the command goes on. A comment's apostrophe, "# it's one", opens no argument: a second command below it was
+  // gone, unsaid)
+  const bare = (x) => x.replace(/\\[^]|'[^']*'|"[^"\\]*(?:\\[^][^"\\]*)*"|(?<=\s)#[^\n]*/g, (q) => (q[0] === '\\' ? q : "''"));
   const rest = curl ? bare(t.slice(i + 1)) : t.slice(i + 1), z = curl ? rest.search(/(?<!(?:[\\^`|]|&&)[ \t]*\r?)\n/) : -1;
-  if (curl ? /^[^\s;|&)>\\]/.test(rest) || DATA.test(bare(t.slice(0, m.index))) || DATA.test(z < 0 ? rest : rest.slice(0, z)) || (z >= 0 && /\S/.test(rest.slice(z))) : !(m[2] ? /^\s*\)\s*;?\s*$/ : /^\s*[;\\]?\s*$/).test(rest)) return null;
+  if (curl ? /^[^\s;|&)>\\]/.test(rest) || DATA.test(bare(t.slice(0, m.index))) || DATA.test(z < 0 ? rest : rest.slice(0, z)) || (z >= 0 && /\S/.test(rest.slice(z))) : !(m[2] ? /^\s*\)\s*(?:;\s*)?$/ : /^\s*(?:[;\\]\s*)?$/).test(rest)) return null;
   return { text: s, what: curl ? `the command “${short(t.slice(0, 200))}” around its body` : `“${short(m[0])}…” around it` };
 }
 function* readings(t, valid) {

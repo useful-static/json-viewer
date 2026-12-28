@@ -19,7 +19,7 @@ import { Kept } from './kept.js';
 import { shelfSave, shelfSaveReplacing, shelfList, shelfLoad, shelfDelete, shelfDropOrphan, onShelfChange, textBytes } from './shelf.js';
 import { createFold } from './fold.js';
 import { createMenus } from './menus.js';
-import { looksLikeYaml, sniffYaml, isYamlName } from './yaml.js';
+import { looksLikeYaml, sniffYaml, isYamlName, readsLike } from './yaml.js';
 import { jsonAround, holdsJson, jsonIn } from './json-around.js';
 import { maybeStartYamlHelpers } from './yaml-helpers.js';
 import { looksLikeCsv, looksLikeCsvLoosely, csvDelimiterOfName, startsAsJson, valuesByLine } from './csv-import.js';
@@ -966,7 +966,7 @@ function applyParsed(res, text, opts = {}) {
   if (opts.keepTree) { const mine = ++rowsAsked; rowsBehind = [...rowsBehind, opts.sent || null]; tree.updateRoot(res.root).then(() => { if (mine === rowsAsked) rowsBehind = []; }, () => {}); } else { rowsAsked++; rowsBehind = []; tree.setRoot(res.root); }
   if (opts.fromEdit || !opts.keepTree) repairUndone = false; // (typed, or another document: the undone Repair is no Redo's to speak of -- a Format leaves it)
   if (!opts.fromEdit && !opts.keepTree) { lintSaid = -1; clearTimeout(taTimer); const t = $('tell'); if (!t.hidden && (ENC_NOTE.test(t.textContent) || t.textContent === FETCHING || t.textContent === YAML_HINT)) t.hidden = true; } // (a fetch this replaced: its toast stayed 4 s over the file) (another document: the last one's encoding note -- also after "YAML: 2 documents —" -- does not stand over it; a paste, New's next, a file) // (a document opened, not typed: its count is the status's to say -- "4 problems" was announced on a load)
-  if ((opts.fromEdit || !opts.keepTree) && state.kind === 'json' && state.hasError && yamlHinted !== loadGen && (opts.len ?? (text || '').length) < (1 << 20) && ((tx) => !/^[{["]/.test(tx.charAt(afterComments(tx))) && /^(?:["']?[\w$][^:{}[\]\n]*:(?:[ \t]+(?![{[]\s*")(?!.*,\s*$)|[ \t]*$)|- |---|%YAML)/m.test(tx.replace(/^(?:\s*#[^\n]*\n)*\s*/, '').split('\n', 1)[0]) && looksLikeYaml(tx))(typeof text === 'string' ? text : currentText())) { /* (edits pass no text: the editor's, under 1 MiB; a file named .json that is YAML too) */ const g = loadGen, tx = typeof text === 'string' ? text : currentText(); if (yamlChecking !== g) { yamlChecking = g; work(null, 'yamlClean', { text: tx }, { quiet: true }).then((r) => { if (yamlChecking === g) yamlChecking = -1; if (r && r.ok && g === loadGen && yamlHinted !== g && state.hasError && (typeof text === 'string' || currentText() === tx)) { yamlHinted = g; tell(YAML_HINT, 10000); } }, () => { if (yamlChecking === g) yamlChecking = -1; }); } } /* (used up only when told: a text not yet YAML, fixed after, was hinted no more; one check at a time) */ /* (told only if it parses as YAML with no error -- and still this text) */
+  if ((opts.fromEdit || !opts.keepTree) && state.kind === 'json' && state.hasError && yamlHinted !== loadGen && (opts.len ?? (text || '').length) < (1 << 20) && ((tx) => !/^[{["]/.test(tx.charAt(afterComments(tx))) && /^(?:["']?[\w$][^:{}[\]\n]*:(?:[ \t]+(?![{[]\s*")(?!.*,\s*$)|[ \t]*$)|- |---|%YAML)/m.test(tx.replace(/^(?:\s*#[^\n]*\n)*\s*/, '').split(/[\r\n]/, 1)[0] /* (a line end of CR alone too: the whole text was its first line, read on from each of its lines, 7 s for 576 KB) */) && looksLikeYaml(tx))(typeof text === 'string' ? text : currentText())) { /* (edits pass no text: the editor's, under 1 MiB; a file named .json that is YAML too) */ const g = loadGen, tx = typeof text === 'string' ? text : currentText(); if (yamlChecking !== g) { yamlChecking = g; work(null, 'yamlClean', { text: tx }, { quiet: true }).then((r) => { if (yamlChecking === g) yamlChecking = -1; if (r && r.ok && g === loadGen && yamlHinted !== g && state.hasError && (typeof text === 'string' || currentText() === tx)) { yamlHinted = g; tell(YAML_HINT, 10000); } }, () => { if (yamlChecking === g) yamlChecking = -1; }); } } /* (used up only when told: a text not yet YAML, fixed after, was hinted no more; one check at a time) */ /* (told only if it parses as YAML with no error -- and still this text) */
   renderLint();
   // (written only when it changes: a live region says each write -- ten edits
   // said the same line ten times)
@@ -1287,7 +1287,15 @@ function keepShown(keep = null) { // keep: the entry a Back or Forward goes to -
 }
 // (a web page pasted or opened -- an error page saved as .json -- said as one, as a fetched one is: it opened as "0 nodes · 2 problems", unsaid)
 const WEB_PAGE = /^\s*<(!doctype html|html[\s>])/i;
-const webPageSaid = (text, res) => { if (state.hasError && typeof text === 'string' && WEB_PAGE.test(text.slice(0, 1024))) { tell('this is a web page (HTML), not JSON — an error or sign-in page saved in its place?', 8000); return true; } return false; };
+const webPageSaid = (text, res, enc = '') => {
+  if (!state.hasError || typeof text !== 'string') return false;
+  if (WEB_PAGE.test(text.slice(0, 1024))) { tell('this is a web page (HTML), not JSON — an error or sign-in page saved in its place?', 8000); return true; }
+  // (code, a log, a stack trace, a style: opened as JSON with problems, "unexpected character "d"", and nothing said why. After a load only, never while typing)
+  const like = state.kind === 'json' && !res.from ? readsLike(text) : ''; if (!like) return false;
+  const also = [unwrapNote, enc].filter(Boolean).map((s) => ` — ${s}`).join(''); unwrapNote = null;
+  tell(`this reads like ${like}, not JSON — to open it as YAML, save it as a .yaml file and open that${also}`, 10000);
+  return true;
+};
 // (the last load's failure: it stood over this one, and past its Stop. The
 // ask-first card is a question still open -- its button -- and stays till one is)
 function hideFailure() { if (!$('urlwarn').querySelector('button')) $('urlwarn').hidden = true; }
@@ -1348,7 +1356,7 @@ function unwrapPasted(text) {
   if (/^\s*```/.test(head) && /```\s*$/.test(tail) && (m = /^\s*```[\w+-]*[ \t]*\r?\n([^]*?)\r?\n[ \t]*```\s*$/.exec(text)) && !/^[ \t]*```/m.test(m[1])) return { text: m[1], what: 'the ``` code fence around it' };
   if ((m = /^\s*\)\]\}'?,?[ \t]*\r?\n?/.exec(head)) && /^\s*[[{]/.test(text.slice(m[0].length, m[0].length + 64))) return { text: text.slice(m[0].length), what: `the ${m[0].trim()} prefix before it` };
   // (a call around JSON: what is inside must be JSON -- "Results ([a] and [b])" and two calls were cut into broken JSON)
-  if (/^\s*[A-Za-z_$][\w$.]*\s*\(\s*[[{]/.test(head) && /[\]}]\s*\)\s*;?\s*$/.test(tail)) { const a = text.indexOf('('), b = text.lastIndexOf(')'); try { JSON.parse(text.slice(a + 1, b)); } catch { const inner = text.slice(a + 1, b).trim(); if (!/^\s*[A-Za-z_$][\w$.]*\(\s*\{/.test(head) || !inner.endsWith('}') || /\)\s*[-+*/%,;|&^<>!=?:]*\s*[A-Za-z_$][\w$.]*\s*\(/.test(inner.replace(/"(?:[^"\\\n]|\\.)*"?/g, '""'))) return null; } /* (outside its strings: "y(t)=x(t)" in one is no second call) */ /* (an object's only: "f([1,2]) + g([3])" and a CSV "id([x],…)" were cut) */ /* (not JSON inside: still a callback's, written name( -- broken JSON or JSON Lines in it shown as such -- but no second call) */ return { text: text.slice(a + 1, b).trim(), what: `the ${text.slice(0, a).trim()}( … ) call around it` }; }
+  if (/^\s*[A-Za-z_$][\w$.]*\s*\(\s*[[{]/.test(head) && /[\]}]\s*\)\s*;?\s*$/.test(tail)) { const a = text.indexOf('('), b = text.lastIndexOf(')'); try { JSON.parse(text.slice(a + 1, b)); } catch { const inner = text.slice(a + 1, b).trim(); if (!/^\s*[A-Za-z_$][\w$.]*\(\s*\{/.test(head) || !inner.endsWith('}') || /\)\s*(?:[-+*/%,;|&^<>!=?:]+\s*)?[A-Za-z_$][\w$.]*\s*\(/.test(inner.replace(/"(?:[^"\\\n]|\\.)*"?/g, '""'))) return null; } /* (outside its strings: "y(t)=x(t)" in one is no second call) */ /* (an object's only: "f([1,2]) + g([3])" and a CSV "id([x],…)" were cut) */ /* (not JSON inside: still a callback's, written name( -- broken JSON or JSON Lines in it shown as such -- but no second call) */ return { text: text.slice(a + 1, b).trim(), what: `the ${text.slice(0, a).trim()}( … ) call around it` }; }
   return jsonAround(text); // (words, line numbers, a command, HTTP headers, a log's time around JSON that is whole: json-around.js)
 }
 // a share link of this page, pasted: opened as the link is, by its fragment
@@ -1406,7 +1414,7 @@ const loadPasted1 = (text) => {
   const p = loadText(text, { yaml, csv: !yaml && looksLikeCsv(text), jsonl: !yaml }), g = loadGen;
   // (a table pasted with uneven rows or a space before a quote: "unexpected character" and nothing of CSV --
   // the same file named .csv opens as one)
-  const csvish = !yaml && text.length < (1 << 20) && looksLikeCsvLoosely(text);
+  const csvish = !yaml && text.length < (1 << 20) && !readsLike(text) && looksLikeCsvLoosely(text);
   return Promise.resolve(p).then((r) => { if (csvish && r && loadGen === g && state.kind === 'json' && state.hasError) tell('this reads like a table (CSV) with uneven rows or quotes — save it as a .csv file and open that to read it as one, its problems said', 10000); if (typed && r && loadGen === g) keptIn = new Kept(); if (un && r && loadGen === g && unwrapNote) tell(`opened what was inside — ${unwrapNote}`, 8000); unwrapNote = null; return r; });
 };
 // ("opens read-only", said as the load ended, was replaced 3 ms later by what the file was converted from: said with it)
@@ -1588,7 +1596,7 @@ async function loadBytes1(src, opts, failed) {
   }
   if (!(await applyParsed(res, res.text, { ...opts, load: true }))) return;
   focusLoaded(); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ const encNote = res.encoding === 'utf-8' ? `not valid UTF-8: ${res.badBytes.toLocaleString('en-US')} bad byte${res.badBytes === 1 ? '' : 's'} shown as � (Download writes � in their place)` : res.encoding ? `not UTF-8: read as ${res.encoding}${res.maybe ? ` (if its letters look wrong: it reads as ${res.maybe.join(' or ')} too — open it from an address whose server names that charset)` : ''}${res.badBytes ? `, ${res.badBytes.toLocaleString('en-US')} place${res.badBytes === 1 ? '' : 's'} no character in it, shown as �` : ''} — Download saves it as UTF-8` : res.notNamed ? `read as UTF-8, though the server named ${res.notNamed}: its bytes are valid UTF-8` : '';
-  if (webPageSaid(res.text, res)) { /* said */ } else if (res.from) toldFrom(res.from, encNote);
+  if (webPageSaid(res.text, res, encNote)) { /* said */ } else if (res.from) toldFrom(res.from, encNote);
   else if (res.documents > 1) tell(`YAML: ${res.documents.toLocaleString('en-US')} documents read as an array${encNote ? ` — ${encNote}` : ''}${roSaid()}`, encNote || roSaid() ? 8000 : undefined); // (as JSON Lines says it: three documents became an array, unsaid)
   else if (encNote) tell(encNote, 8000);
   loadNote = tellCount !== applyTells ? $('tell').textContent : '';

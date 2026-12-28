@@ -8,7 +8,7 @@ import { hashText } from './json-parse.js';
 // page parses it when it takes it.
 // in:  { id, text }   out: { id, text, emptyAt } | { id, error }
 import { loadLib } from './lib-load.js';
-import { repairNote } from './limits.js';
+import { repairNote, afterComments } from './limits.js';
 import { nearJson, DRIVE, NAMED } from './near-json.js';
 import { repairLines } from './repair-lines.js';
 import { repairWrapped } from './json-wraps.js';
@@ -596,7 +596,8 @@ const repairDoc = (jsonrepair, text, x, post) => {
     const near = (t1, f) => { const r = nearJson(t1); if (!r) return null; x.near = true; x.cut = r.cut; x.did = r.did; return [r.text, 0, 0, f]; };
     const runPlain = (t0) => {
       { const r = near(t0, null); if (r) return r; }
-      let f = jsonishFixes(t0, true); if (f.hash && !/^(?:\s|\/\/[^\n]*|\/\*[^]*?\*\/)*(?:[[{"\d-]|true\b|false\b|null\b)/.test(f.text.replace(/^\ufeff/, ''))) f = jsonishFixes(t0);
+      const value = (s) => { const i = afterComments(s); return /^(?:[[{"\d-]|(?:true|false|null)\b)/.test(s.slice(i, i + 8)); }; // (walked: a pattern of comments took time doubling with every // of a line of slashes)
+      let f = jsonishFixes(t0, true); if (f.hash && !value(f.text.replace(/^\ufeff/, ''))) f = jsonishFixes(t0);
       if (f.changed) { const r = near(f.text, f); if (r) return r; try { return [...run1(f.text), f]; } catch { /* the text as it was */ } }
       const bold = () => { const g = jsonishFixes(t0, 2); if (g.hash > f.hash) { try { return [...run1(g.text), g]; } catch { /* the text as it was */ } } return null; };
       if (f.hash) { const r = bold(); if (r) return r; }
