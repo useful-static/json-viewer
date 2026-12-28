@@ -23,7 +23,7 @@ test('what is no table is said to be a log: one rule, the same in both files', (
 });
 test('docker compose saved to a file is no table, a table of | is one', () => {
   const t = 'web-1  | {"a":1,"b":2}\nweb-1  | {"a":3,"b":4}\n'; assert.equal(looksLikeCsv(t), false); assert.match(insideSaid(jsonAround(t)), /^this text holds JSON, with .*[^,] — Repair leaves that out$/);
-  assert.equal(looksLikeCsv('id | v, w\nab | 1, 2\n'), true);
+  assert.equal(looksLikeCsv('id | v, w\nab | 1, 2\n'), true); assert.equal(looksLikeCsv('sku-1 | [red, big]\nsku-2 | [blue, small]\n'), true);
 });
 test('texts: a line that cannot be mended is its text, the others stay', () => {
   const one = (s) => ({ text: s.replace(/,}$/, '}') }), r = repairLines('[{"a":1},\n/* cut,\n{"a":2,}\n]', one, () => [], true);

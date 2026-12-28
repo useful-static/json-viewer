@@ -251,6 +251,8 @@ export function csvToJson(text, delim, pipe = false, max = Infinity) {
       // (its dates checked against the first row's under them: a pivot's "2024-01-01,2024-01-02" over numbers is a header)
       numHeader = row.every((f) => !f.q && (NUMBER.test(f.v) || DATEISH.test(f.v)));
       if (numHeader) dateCols = row.map((f, i) => (NUMBER.test(f.v) ? -1 : i)).filter((i) => i >= 0);
+      // (or a JSON object among them -- Kafka's "key⇥{…}", Lambda's log saved as a file: the first line's was a key's name, unsaid)
+      if (row.some((f) => /^\s*\{\s*"[^]*\}\s*$/.test(f.v))) numHeader = 'json';
       oneCol = row.length === 1; // (by the header: a wider row later -- "Smith, John" -- named a column, and the blanks after it were skipped, those before it cells)
       for (let i = row.length - 1; i >= 0; i--) if (row[i].v !== '' || row[i].q) { named = i + 1; break; }
       return true;
@@ -346,14 +348,16 @@ function noTable(rows, delim) {
   const line = (r) => r.map((f) => f.v).join(delim);
   if (rows.slice(0, 2).every((r) => /^\s*(?:(?:insert\s+into|select|update|delete\s+from|create|alter|drop)\s|(?:const|let|var|return|import)\s)/i.test(r[0].v) && /;\s*$/.test(line(r)) && (delim === ',' || /[=(*'"`]|\b(?:from|into|table|set|view|index)\b/i.test(line(r))))) return true; // (split at its ; or tabs, "Import ID;Name;" over "Import 1;Ann;" is a table with an empty last column)
   // (a level, a bracket or a dash after the milliseconds: "2024-01-05 10:00:00,250 EUR" and ",123 Main St" are cells)
-  if (delim === ',' && rows.every((r) => /^\[?\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d$/.test(r[0].v) && !r[1].q && /^\d{3}\]?\s+(?:[[(<]|-\s|(?:trace|debug|info|notice|warn(?:ing)?|err(?:or)?|crit(?:ical)?|fatal|severe)\b)/i.test(r[1].v))) return true;
-  // (a logger's or a thread's name, then the level in capitals: Python's "%(asctime)s %(name)s %(levelname)s")
+  // (or a logger's or a thread's name, then the level in capitals: Python's "%(asctime)s %(name)s %(levelname)s")
+  if (delim === ',' && rows.every((r) => LOG_TIMED.test(r[0].v) && !r[1].q && (LOG_NAMED.test(r[1].v) || /^\d{3}\]?\s+(?:[[(<]|-\s|(?:trace|debug|info|notice|warn(?:ing)?|err(?:or)?|crit(?:ical)?|fatal|severe)\b)/i.test(r[1].v)))) return true;
   // (docker compose's "web-1  | {…}" saved to a file: its JSON is what is meant, not columns cut at its commas)
-  if (rows.every((r) => /^\s*[A-Za-z][\w.-]*[-_]\d+\s+\|\s*[[{]/.test(line(r)))) return true;
-  if (delim === ',' && rows.every((r) => LOG_TIMED.test(r[0].v) && !r[1].q && LOG_NAMED.test(r[1].v))) return true;
+  if (rows.every((r) => /^\s*[A-Za-z][\w.-]*[-_]\d+\s+\|\s*(?:\{\s*[\"'}]|\[\s*(?:[\"{[\]]|-?\d))/.test(line(r)))) return true;
   // (a log's lines with a comma in each one's words, "2024-01-05 10:00:00 INFO start, now": in the first cell a time, a level, a word after it;
   // a space and a letter after a comma. "10:00:00,ERROR,disk", "10:00:00 Oslo;5" and "10:00:00 ERROR disk,5" are tables)
   if (delim !== '\t' && rows.every((r) => !r[0].q && (LOG_SYS.test(r[0].v) || ((LOG_CAPS.test(r[0].v) || LOG_MARKED.test(r[0].v)) && r.some((f, i) => i && !f.q && /^\s+\S*\p{L}/u.test(f.v)))))) return true;
+  // (JSON behind words in every row, cut at its own commas: `2026-12-28T10:00:00Z {"level":"info","n":1}`, `INFO:root:{'a': 1, 'b': 2}` -- its
+  // brace opened in the first cell and not closed there, and closed at the row's end. `Ann {"a":1},{"b":2}` is a table)
+  if (rows.every((r) => { const c = r[0].v; return !r[0].q && /^\s*[^\s{][^{]*\{\s*["'][^"'{}]*["']\s*:/.test(c) && c.split('{').length > c.split('}').length && /[}\]]\s*$/.test(r[r.length - 1].v); })) return true;
   const prose = () => (/\S\s+\S/.test(rows[1][0].v) || GREETING.test(h[0].v) || SIGN_OFF.test(rows[1][0].v)) && !rows[1].some((f) => /^\s*[-+]?\d[\d.,%]*\s*$/.test(f.v)) && h[h.length - 1].v.trim().split(/\s+/).length > (/[.!\u2026\u3002]\s*$/.test(rows[1][rows[1].length - 1].v) ? 2 : 3);
   return delim === ',' && rows.length === 2 && (h.every((f, i) => !i || /^\s+\p{Ll}/u.test(f.v)) || prose()) && rows.every((r) => r.every((f, i) => !f.q && (!i || /^\s/.test(f.v)))) && endsSentence(h[h.length - 1].v);
 }

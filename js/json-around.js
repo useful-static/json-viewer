@@ -85,17 +85,19 @@ function stamped(t) {
   const m = STAMP.exec(t.slice(0, 256)); if (!m) return null;
   const j = t.slice(m[0].length, m[0].length + 300).search(/\{|\[(?=\s*[{"])/); if (j < 0) return null;
   const lead = t.slice(0, m[0].length + j), more = lead.slice(m[0].length).trim();
-  // ("2026-12-27 10:00:00: {"a": 1}" is a YAML key -- "INFO app:" and "app[42]:" after the time are a log's)
-  if (/["\n]/.test(lead) || (/:$/.test(lead.trim()) && !/\[\d+\]:$/.test(more) && !LEVEL.test(more))) return null;
+  // ("2026-12-27 10:00:00: {"a": 1}" is a YAML key -- "INFO app:" and "app[42]:" after the time are a log's, as are Go's "main.go:20:" and Heroku's "app[web.1]:")
+  if (/["\n]/.test(lead) || (/:$/.test(lead.trim()) && !/(?:\[(?:\w+\.)?\d+\]|\.[a-z]+:\d+):$/.test(more) && !LEVEL.test(more))) return null;
   return { text: t.slice(lead.length).trimEnd(), what: `“${short(lead)}” before it` };
 }
 // (a value on lines of its own, from a { or [ at the margin to the last line that ends in one)
 function* blocks(t, valid) {
   const from = Math.max(0, t.length - TAIL); let z = -1;
-  for (const m of t.slice(from).matchAll(/[\]}](?=[ \t]*%?[ \t]*\r?$)/gm)) z = from + m.index + 1; // (%: zsh's mark for no line end)
+  // (an answer without a line end, curl -v's note glued to it: `{"a":1}* Connection #0 to host example.com left intact`)
+  for (const m of t.slice(from).matchAll(/[\]}](?=[ \t]*%?[ \t]*\r?$|\* (?:Connection #\d|Closing connection\b))/gm)) z = from + m.index + 1; // (%: zsh's mark for no line end)
   if (z < 0) { if (valid) return; z = t.length; } // (cut off)
   const after = linesSaid(t.slice(z).replace(/^[ \t]*%/, ''), valid); if (!after) return;
-  const re = /^([ \t]*)[[{](?![{%])/gm, head = t.slice(0, LEAD + 256); let k = 0, m;
+  // (not a template's {{ and {% -- "[{" is how a list of records begins)
+  const re = /^([ \t]*)(?:\[|\{(?![{%]))/gm, head = t.slice(0, LEAD + 256); let k = 0, m;
   while ((m = re.exec(head)) && m.index <= LEAD && k++ < 5) {
     const lead = t.slice(0, m.index); if (!lead.trim() || m.index >= z) continue;
     if (lead.split('\n').some((l) => l.trim() && /^[ \t]*/.exec(l)[0].length < m[1].length)) continue; // (deeper than a line before it: a YAML key's value)
@@ -108,7 +110,8 @@ function* blocks(t, valid) {
 // (a log's start before a whole value on every line -- docker compose's "web-1  | ", kubectl's "[pod/web-1/app] ", a time --
 // or an event stream's "data: ": a table of 2 columns, a YAML of times for keys. From two lines on; one alone is as it was)
 // (compose puts a space before its |, and a service has a letter in its name: psql -tA's 1001|{…} is a table, its ids no log's)
-const NAME_BEFORE = /^(?:(?=[\w.-]*[A-Za-z])[\w.-]{1,100} +\| ?|\[pod\/[^\]\n]{1,200}\] )\s*(?=[[{])/;
+// (and the time after the name: "docker compose logs -t", "kubectl logs --prefix --timestamps")
+const NAME_BEFORE = /^(?:(?=[\w.-]*[A-Za-z])[\w.-]{1,100} +\| ?|\[pod\/[^\]\n]{1,200}\] )(?:\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d) )?\s*(?=[[{])/;
 function logLines(t) {
   if (t.length > 4 << 20) return null;
   // (what each line had before it is said where it is not the same: "alice | {…}", "bob | {…}" said the first line's name only)
@@ -118,10 +121,24 @@ function logLines(t) {
     if (!l.trim()) continue;
     if (sse) { const m = /^data: ?(?=[[{])/.exec(l); if (m && !/^data: ?\[DONE\]/.test(l)) out.push(l.slice(m[0].length).trimEnd()); else if (!/^(?:data: ?\[DONE\]\s*$|event:|id:|retry:|:)/.test(l)) return null; else if (l.startsWith('event:')) { const w = l.slice(6).trim(); if (!led.has(w)) led.set(w, short(w)); } continue; }
     const m = NAME_BEFORE.exec(l), s = m ? l.slice(m[0].length).trimEnd() : stamped(l)?.text; if (!s) return null;
-    const lead = l.slice(0, l.trimEnd().length - s.length), w = lead.replace(STAMP, '').trim(); if (!led.has(w)) led.set(w, short(lead));
+    const lead = l.slice(0, l.trimEnd().length - s.length), w = lead.replace(STAMP, '').replace(/ \d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d)\s*$/, '').trim(); if (!led.has(w)) led.set(w, short(lead));
     said ||= short(lead); out.push(s);
   }
   return out.length > 1 && out.every(parses) ? { text: out.join('\n'), what: sse ? `the event stream’s marks (“data:” and the like)${led.size ? `, with its events’ names (${list()}),` : ''}` : led.size > 1 ? `what stood before each line, not the same on all (${list()}),` : `the log’s start (“${said}”) before each line`, lines: true } : null;
+}
+// (one value over several lines, the same name or a time before each: GitHub Actions' raw log, docker compose's of a program that prints
+// its JSON indented -- YAML with a problem a line, and nothing said)
+const LED = /^((?:(?=[\w.-]*[A-Za-z])[\w.-]{1,100} +\||\[pod\/[^\]\n]{1,200}\])(?: |(?=\r?$)))?(?:\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d)(?: |(?=\r?$)))?/;
+function ledLines(t) {
+  if (t.length > 4 << 20) return null;
+  const out = []; let name = null, said = '';
+  for (const l of t.split('\n')) {
+    if (!l.trim()) continue;
+    const m = LED.exec(l), w = (m[1] || '').trim(); if (!m[0] || (name !== null && w !== name)) return null;
+    if (name === null) { name = w; said = short(m[0]); if (!/^\s*[[{]\s*$/.test(l.slice(m[0].length))) return null; }
+    out.push(l.slice(m[0].length));
+  }
+  const s = out.join('\n'); return parses(s) ? { text: s, what: `the log’s start (“${said}”) before each line` } : null;
 }
 // (JSON in quotes, in a line of code or a command: JSON.parse('{…}'), CONFIG='{…}' of an .env, curl … -d '{…}' -- the text in them, by a
 // shell's rules, or by JavaScript's. Its end is its own quote, with nothing but the code's end after it; a command goes on)
@@ -155,6 +172,7 @@ function* readings(t, valid) {
   const at = t.search(/\S/); if (at < 0) return;
   const c = t[at], first = t.slice(at, at + 400).split('\n', 1)[0];
   if (STAMP.test(first) || NAME_BEFORE.test(first) || /^(?:data|event|id|retry):/.test(first)) { const l = logLines(t); if (l) yield l; }
+  { const l = ledLines(t); if (l) yield l; }
   // (Repair's only: members copied without their braces, or with one of them -- "a": 1, "b": 2 -- "Unexpected character ":""
   // was all it said. Only where that makes it JSON: a YAML of quoted keys is not one)
   if (!valid && c === '"' && /^"(?:[^"\\\n]|\\.)*"\s*:/.test(t.slice(at, at + 4096))) {
