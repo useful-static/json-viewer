@@ -406,13 +406,16 @@ function equalNow(a, b) {
   if (ta === 'array') {
     if (a.length !== b.length) return false;
     eqSteps += a.length;
-    return a.every((x, i) => deepEqual(x, b[i]));
+    // (loops: every() took two calls more a level, and in a worker 900 levels of lists ran out of stack -- said as "deeper than 1000 levels")
+    for (let i = 0; i < a.length; i++) if (!deepEqual(a[i], b[i])) return false;
+    return true;
   }
   if (ta === 'object') {
     const ka = Object.keys(a), kb = Object.keys(b);
     if (ka.length !== kb.length) return false;
     eqSteps += ka.length;
-    return ka.every((k) => Object.hasOwn(b, k) && deepEqual(a[k], b[k])); // (own: "toString" in any object)
+    for (const k of ka) if (!Object.hasOwn(b, k) || !deepEqual(a[k], b[k])) return false; // (own: "toString" in any object)
+    return true;
   }
   return false;
 }

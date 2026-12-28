@@ -1210,7 +1210,8 @@ const handle = async (e) => {
         kind: c.kind, path: c.path, parts: c.kind === 'added' ? [...lastOfDoc(c.parts.slice(0, -1)), ...c.parts.slice(-1)] : lastOfDoc(c.parts), // (this document's node, or an added one's parent: a repeated key's last)
         ...('old' in c && 'new' in c ? (([o, n]) => ({ old: o, new: n }))(diffPreviewPair(c.old, c.new)) : 'old' in c ? { old: diffPreview(c.old) } : 'new' in c ? { new: diffPreview(c.new) } : {}),
       }));
-      send({ id, changes, more: !!all.truncated, positional: !!all.positional, otherOk, otherWhy, otherDup, otherDupUnnamed, otherGuess, otherAs, otherEnc });
+      send({ id, changes, more: !!all.truncated, positional: !!all.positional, otherOk, otherWhy, otherDup, otherDupUnnamed, otherGuess, otherAs, otherEnc,
+        otherText: !otherOk && e.data.otherFile && !isYamlName(otherName) && otherText.length < (1 << 20) ? otherText : undefined }); // (a file refused: its text, for the page to take off what is around it, as it does of a paste)
     } else if (cmd === 'arrays') {
       send({ id, ...(compact ? graphModelC(compact, [], 0, null, arraysWalk) : graphModel(R(), [], 0, null, arraysWalk)) });
     } else if (cmd === 'graph') {

@@ -3719,7 +3719,31 @@ function setDiffOther(o, label, now = false) {
   $('diffsource').hidden = !o;
   $('diffsource').textContent = o ? `Comparing against ${label} (not shown here). Type or paste in the box to compare against that instead.` : '';
   if (o) $('difftext').value = '';
+  noDiffRepair(true);
 }
+// The second document refused for its problems: "Repair it and diff", beside Diff, compares with it as Repair puts it right.
+// The text in the box, or the file, stays as it is; what Repair did is said with the changes.
+let diffBroken = null, diffMended = null; // (diffBroken: the text refused, while the button shows; diffMended: { from, text, said })
+function noDiffRepair(forget = false) {
+  diffBroken = null; if (forget) diffMended = null;
+  if (document.activeElement === $('diffrepair')) $('diffgo').focus(); // (hidden with the focus on it, it fell to the page)
+  $('diffrepair').hidden = true;
+}
+async function repairSecond() {
+  if (repairStop) { if (performance.now() - repairFrom > 600) repairStop(); return; } // (pressed again: stopped, as Repair's)
+  const text = diffBroken, gen = loadGen; if (text === null) return;
+  let rep; try { rep = await repairText(text, gen); } catch (err) {
+    if (gen === loadGen && diffBroken === text) tell(err.message === 'stopped' ? 'repair stopped — the second document is as it was' : err.message === 'timeout' ? 'repair of the second document did not finish in 2 minutes' : /^the repairer/.test(err.message) ? err.message : 'could not repair the second document: ' + err.message);
+    return;
+  }
+  if (gen !== loadGen || diffBroken !== text || typeof rep.text !== 'string') return; // (another text, or another run, since)
+  const note = { ...(rep.note || repairNote(text, rep.text)) }; if (rep.cutOff) note.cut = true; if (rep.hashes) note.comments = true;
+  const did = [rep.guard && "the )]}' before it left out", note.cut && 'the text ended early: what was open is closed — check the end', ...Object.keys(REPAIR_SAID).map((k) => note[k] && REPAIR_SAID[k]), rep.docs > 1 && `${rep.docs.toLocaleString('en-US')} documents side by side became one array`, rep.escapes && 'backslashes before characters JSON does not escape kept as text', rep.hex && 'hex numbers (0x…) written in decimal', rep.tuples && 'Python tuples (…) became arrays', ...(rep.did || []), rep.emptyAt != null && 'an empty element (,,) may be read as a new array — check it'].filter(Boolean);
+  diffMended = { from: text, text: rep.text, said: did.join('; ') };
+  runDiff();
+}
+$('diffrepair').addEventListener('click', repairSecond);
+$('difftext').addEventListener('input', () => noDiffRepair(true));
 // (a run another load overtook: said by that load as it empties the list -- or, the load failed (a bad share link), here once it is over)
 async function diffDropped(my) {
   while (loading) await new Promise((r) => setTimeout(r, 100));
@@ -3768,14 +3792,31 @@ async function runDiff() {
   if (my !== diffSeq) return; // (a later run since: its list, not this one's too)
   if (state.hasError && !yamlValuesOnly()) { box.replaceChildren(errLi('fix the problems listed before diffing — the tree is a guess at what was meant')); return; } // (the alert says it: announced too, twice) // (not "syntax": a YAML .inf, which JSON cannot hold, is one)
   const gen = loadGen;
-  let r; diffBusy = my; try { r = await work('comparing…', 'diff', req); } catch (err) { if (diffBusy === my && gen !== loadGen) { await diffDropped(my); return; } if (diffBusy === my) diffBusy = 0; if (gen === loadGen && my === diffSeq) box.replaceChildren(errLi(err.message)); return; }
-  if (diffBusy === my && gen !== loadGen) { await diffDropped(my); return; }
-  if (diffBusy === my) diffBusy = 0;
-  if (gen !== loadGen || my !== diffSeq) return; // (another document, or another run, since: not its diff -- the first said where the list is emptied)
+  const compared = async () => {
+    let r; diffBusy = my; try { r = await work('comparing…', 'diff', req); } catch (err) { if (diffBusy === my && gen !== loadGen) { await diffDropped(my); return null; } if (diffBusy === my) diffBusy = 0; if (gen === loadGen && my === diffSeq) box.replaceChildren(errLi(err.message)); return null; }
+    if (diffBusy === my && gen !== loadGen) { await diffDropped(my); return null; }
+    if (diffBusy === my) diffBusy = 0;
+    return gen !== loadGen || my !== diffSeq ? null : r; // (another document, or another run, since: not its diff -- the first said where the list is emptied)
+  };
+  // (the same file's text again, changed: how its bytes were read is still to be said)
+  const again = async (text) => { const enc = r.otherEnc; delete req.otherFile; req.otherText = text; r = await compared(); if (r && enc) r.otherEnc = enc; return r; };
+  let r = await compared(); if (!r) return;
+  // (a file with a code fence, a )]}' or a command around its JSON: read as a paste of it is -- "unexpected character "`"" was all it said)
+  if (!r.otherOk && r.otherText) { unwrapped = unwrapPasted(r.otherText); if (unwrapped) { if (!(await again(unwrapped.text))) return; } else req.otherText = r.otherText; }
+  // (repaired by its button: the same text again, as Repair left it)
+  const broken = r.otherOk ? null : req.otherText, mended = broken && diffMended && diffMended.from === broken ? diffMended : null;
+  if (mended && !(await again(mended.text))) return;
   box.replaceChildren();
   // (its tree a guess, as this document's is refused: "~ $.b: 2 → null" was in neither)
-  if (!r.otherOk) { box.append(errLi(`the second document has a problem${r.otherWhy ? ' — ' + cutText(r.otherWhy, 200) : ''}; fix it before diffing (its tree is a guess at what was meant)`)); return; }
+  if (!r.otherOk) {
+    // (YAML has no Repair; words with no { or [ in them, a nesting too deep: nothing for it to mend)
+    if (broken && WEB_PAGE.test(broken.slice(0, 1024))) { box.append(errLi('the second document is a web page (HTML), not JSON — an error or sign-in page saved in its place?')); return; }
+    const can = !mended && broken && broken.length < BIG_PASTE && !/^YAML/.test(r.otherAs || '') && /[[{]/.test(broken) && !/^nesting deeper/.test(r.otherWhy || '');
+    if (can) { diffBroken = broken; $('diffrepair').hidden = false; }
+    box.append(errLi(`the second document has a problem${mended ? ' still, after Repair' : ''}${r.otherWhy ? ' — ' + cutText(r.otherWhy, 200) : ''}; ${can ? 'fix it, or press “Repair it and diff”' : 'fix it before diffing'} (its tree is a guess at what was meant)`)); return;
+  }
   box.append(fineLi(r.more ? `more than ${r.changes.length.toLocaleString('en-US')} changes (the first ${r.changes.length.toLocaleString('en-US')} found)` : `${r.changes.length.toLocaleString('en-US')} change${r.changes.length === 1 ? '' : 's'}`));
+  if (mended) box.append(fineLi(`compared with the second document as Repair puts it right${mended.said ? ` (${mended.said})` : ''} — its own text is as it was`));
   // (its caveats with it: "0 changes" was heard for null against .inf, the note that made it so only shown)
   // (no brackets read out; and the second document's caveat as general as its cause -- an alias or a map key was heard as ".inf … compared as null")
   // (the count and every note said once they are in -- the first 300 listed, a repeated key, arrays by position were shown only)

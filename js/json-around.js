@@ -101,7 +101,8 @@ function* blocks(t, valid) {
     if (lead.split('\n').some((l) => l.trim() && /^[ \t]*/.exec(l)[0].length < m[1].length)) continue; // (deeper than a line before it: a YAML key's value)
     const before = linesSaid(lead, valid); if (!before || !before.length) continue;
     const said = [...before, ...after];
-    yield { text: t.slice(m.index, z), what: `${said.length > 1 ? `${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}` : said[0]} ${after.length ? 'around' : 'before'} it`, block: true };
+    // (keys: "Status: 200 OK⏎Time: 35 ms" over it, more than one key and value -- a paste leaves them out, Repair does not)
+    yield { text: t.slice(m.index, z), what: `${said.length > 1 ? `${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}` : said[0]} ${after.length ? 'around' : 'before'} it`, block: true, keys: valid && !(linesSaid(lead, false) && linesSaid(t.slice(z).replace(/^[ \t]*%/, ''), false)) };
   }
 }
 // (a log's start before a whole value on every line -- docker compose's "web-1  | ", kubectl's "[pod/web-1/app] ", a time --
@@ -188,15 +189,15 @@ function* readings(t, valid) {
 // a pasted text: { text, what } where JSON as it stands is left, else null
 export function jsonAround(t) {
   if (t.length > MAX) return null;
-  for (const r of readings(t, true)) if ((r.lines || parses(r.text)) && !(r.block && !r.text.includes('"') && csvShape(t))) return { text: r.text, what: r.what }; // (a table's row of [1,2,3]; one that cuts {"a": 1, "b": 2} at its comma is none)
+  for (const r of readings(t, true)) if ((r.lines || parses(r.text)) && !(r.block && !r.text.includes('"') && csvShape(t))) return { text: r.text, what: r.what, ...(r.keys && { keys: true }) }; // (a table's row of [1,2,3]; one that cuts {"a": 1, "b": 2} at its comma is none)
   return null;
 }
 // a file's or a link's text, shown as it is: what a paste would have opened (un: main.js unwrapPasted), said with the way to it, or ''.
 // yaml: it was read as YAML; broken: with an error in it, so that Repair runs. Repair reads the same things around JSON as a paste, but for
-// words around a code fence and a call by a dotted name
-export function insideSaid({ text, what }, yaml = false, broken = true) {
+// words around a code fence, a call by a dotted name, and lines of keys and values (keys: a YAML document's, to it)
+export function insideSaid({ text, what, keys = false }, yaml = false, broken = true) {
   const whole = parses(text) || (/^\s*[[{][^\n]*\n\s*\S/.test(text) && text.trim().split('\n').every(parses)); if (!whole) return '';
-  const repair = broken && !(yaml ? /code fence around it$|^the \)\]\}|\( … \) call around it$/ : /^the words[^]* code fence around it$|^the [\w$]+\.[\w$.]+\( … \) call/).test(what);
+  const repair = broken && !keys && !(yaml ? /code fence around it$|^the \)\]\}|\( … \) call around it$/ : /^the words[^]* code fence around it$|^the [\w$]+\.[\w$.]+\( … \) call/).test(what);
   return `this text holds JSON, with ${what} — ${repair ? 'Repair leaves that out' : `copy the text, New, then paste it: a paste leaves that out${yaml ? ', and opens it as JSON' : ''}`}`;
 }
 // for Repair, one: its repair of a text. { error } when nothing was around it
