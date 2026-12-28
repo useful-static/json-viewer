@@ -953,7 +953,7 @@ function splice(prev, prevText, text, loc, run, maxLen) {
   // the JSON: the replaced entries' piece replaced by the run's
   const o0 = C.js[i], o1 = C.je[j], frag = run.frag;
   const json = prev.text.slice(0, o0) + frag + prev.text.slice(o1);
-  if (json.length > maxLen) throw new Error('YAML: the JSON it makes is too large');
+  if (json.length > maxLen) throw new Error(`YAML: the JSON it makes is past the ${maxLen / 1048576} MB limit — JSON is larger (quotes, brackets); open part of it`);
   const jd = frag.length - (o1 - o0);
   // where the JSON changed, narrowed to what differs: the compact tree can
   // splice just that (editCompact)

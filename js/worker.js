@@ -1170,7 +1170,8 @@ const handle = async (e) => {
       let otherBytes = e.data.otherFile ? await fileBytes(e.data.otherFile) : null;
       if (otherBytes && otherBytes.length >= 2 && otherBytes[0] === 0x1f && otherBytes[1] === 0x8b) otherBytes = await gunzip(otherBytes);
       if (otherBytes) { const kind = binaryKind(otherBytes); if (kind) { send({ id, error: `the other file is not text — it looks like ${kind}` }); return; } }
-      let otherText = otherBytes ? utf8Text(otherBytes).text : e.data.otherText;
+      let otherText = e.data.otherText, otherEnc = null; // (otherEnc: a file that is not UTF-8, or not all of it, said as an opened one's is -- a Windows-1252 one was compared with no word, a bad byte listed as "�")
+      if (otherBytes) { const r = utf8Text(otherBytes); otherText = r.text; if (r.encoding) otherEnc = { encoding: r.encoding, badBytes: r.badBytes || 0, maybe: r.maybe }; }
       otherBytes = null;
       if (otherText.length > MAX_TEXT) { send({ id, error: tooLarge(otherText.length) }); return; }
       const otherName = e.data.otherFile ? e.data.otherFile.name.replace(/\.gz$/i, '') : '';
@@ -1213,7 +1214,7 @@ const handle = async (e) => {
         kind: c.kind, path: c.path, parts: c.kind === 'added' ? [...lastOfDoc(c.parts.slice(0, -1)), ...c.parts.slice(-1)] : lastOfDoc(c.parts), // (this document's node, or an added one's parent: a repeated key's last)
         ...('old' in c && 'new' in c ? (([o, n]) => ({ old: o, new: n }))(diffPreviewPair(c.old, c.new)) : 'old' in c ? { old: diffPreview(c.old) } : 'new' in c ? { new: diffPreview(c.new) } : {}),
       }));
-      send({ id, changes, more: !!all.truncated, positional: !!all.positional, otherOk, otherWhy, otherDup, otherDupUnnamed, otherGuess, otherAs });
+      send({ id, changes, more: !!all.truncated, positional: !!all.positional, otherOk, otherWhy, otherDup, otherDupUnnamed, otherGuess, otherAs, otherEnc });
     } else if (cmd === 'arrays') {
       send({ id, ...(compact ? graphModelC(compact, [], 0, null, arraysWalk) : graphModel(R(), [], 0, null, arraysWalk)) });
     } else if (cmd === 'graph') {

@@ -40,16 +40,19 @@ image preview loads only when asked, contacting that image's host. The app
 works offline after one online visit (installable PWA; an installed app opens
 `.json`, `.yaml`, `.csv` and `.tsv` files).
 
-Limits: a document up to 100 MiB; a share link up to 2 MiB (Firefox: 1 MiB; a warning past
+Limits: a document up to 100 MiB (of YAML or CSV, the JSON it makes too); a
+share link up to 2 MiB (Firefox: 1 MiB; a warning past
 32 KiB, which chat apps may cut); documents up to 10 MiB open in the editor,
 larger ones read-only (Edit edits them; a YAML one past 1 MiB, as an edit
 that makes a parse error converts all of it -- 28 s at 10 MiB); past 2 MiB the
-editor does not highlight (it cost each key 100 ms at 10 MB); past 1 MiB a
-Format, Minify or Repair is undone on its own, the edits before it no longer
-(each kept the whole text: 2.9 GB after 100); the table shows
+editor does not highlight (it cost each key 100 ms at 10 MB); past 1 MiB
+Undo goes back over the last 3 Formats or Minifies at most, and to the edits
+before them only when there were no more (each keeps the whole text: 2.9 GB
+after 100); the table shows
 the first 1,000
 columns (CSV export has all); nesting up to 1,000 levels (deeper is a parse
-error). YAML is read as YAML 1.2: a `<<` merge key merges only under a
+error), in YAML up to 700 (deeper does not open). YAML is read as YAML 1.2: a
+`<<` merge key merges only under a
 `%YAML 1.1` line, otherwise it is an ordinary key. Back and Forward return to earlier
 documents, a dropped or pasted one included, with their edits (the last 8, up
 to 8 MiB each, kept in the page).
@@ -59,7 +62,7 @@ to 8 MiB each, kept in the page).
 - `?src=<json-url>` — fetch and open a document (the host must send CORS); an address with `&`, `#` or `+` in it percent-encoded. A link that still says `?url=` opens too.
 - `?path=a.b[0].c` — select and scroll to a node after load.
 - `#data=…` — a share link carrying the document in the URL fragment, which
-  browsers never send to a server. Copy it with the Share button. The node
+  browsers never send to a server. Copy it with File → Share link. The node
   selected goes with it in the fragment too (`#path=…&data=…`): its keys are
   the document's.
 - `#yaml=…` — the same, for a YAML document (shared as YAML).

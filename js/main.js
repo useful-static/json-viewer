@@ -3324,7 +3324,7 @@ async function runJsonPath() {
   const my = ++transformSeq; // (a later run's results only: two quick runs appended both lists)
   if (jqStop) jqStop();
   if (!expr) return;
-  if (!state.rootDesc && !loading) { box.append(fineLi('open a document first — JSONPath queries the document shown')); announce(box.lastChild.textContent); return; } // (Enter did nothing, unsaid)
+  if (!state.rootDesc && !loading) { box.append(fineLi(state.len ? 'nothing to query — the document open holds no value: see the problems listed' : 'open a document first — JSONPath queries the document shown')); announce(box.lastChild.textContent); return; } // (Enter did nothing, unsaid) // (comments only: "open a document first" was said of one open)
   await flushEdits(); // (the worker queries its copy)
   if (!state.rootDesc || my !== transformSeq) return;
   // (a broken document's tree is a guess: "$.b = null" was invented, a comment read as a key -- refused, as Diff does)
@@ -3437,7 +3437,7 @@ async function runJq(retried = null) {
   const box = $('transformresults'); box.replaceChildren();
   const typed = retried ?? $('jqinput').value, filter = typed.trim(); // (a retry: the filter that failed, not what the box holds since; typed: the note's places in the box)
   if (!filter) return;
-  if (!state.rootDesc && !loading) { box.append(fineLi('open a document first — jq reads the document shown')); announce(box.lastChild.textContent); return; } // (Enter did nothing, unsaid)
+  if (!state.rootDesc && !loading) { box.append(fineLi(state.len ? 'nothing to query — the document open holds no value: see the problems listed' : 'open a document first — jq reads the document shown')); announce(box.lastChild.textContent); return; } // (Enter did nothing, unsaid)
   // (a document still opening: run once it is open, as JSONPath waits -- "run it again" was cleared by the load 250 ms later, unheard)
   if (loading) { const g = loadGen; box.append(fineLi('jq: runs once the document is open…')); announce('jq: runs once the document is open'); while (loading && g === loadGen) await new Promise((r) => setTimeout(r, 100)); if (!$('transformpanel') || $('transformpanel').hidden) return; if (g !== loadGen) { tell('jq: not run — the document changed while it waited (opened, failed or cleared); run it again'); return; } /* (a toast: a line in the list was cleared by the next load 200 ms later) */ return runJq(retried); } // (dropped unsaid: "runs once open" was the last word heard) // (it read the document being replaced)
   // (a YAML .inf or .nan went to jq as null, unsaid; a broken JSON one gave jq's parse error)
@@ -3712,6 +3712,10 @@ async function runDiff() {
   // (said always, as the rest of the page keeps a number as written: {"n":1} against {"n":1.0}, or keys reordered, "0 changes" unsaid)
   { const how = 'keys in any order, numbers by value (1.0 as 1, 1e2 as 100, -0 as 0)';
     box.append(fineLi(r.otherAs ? `the second document was read as ${r.otherAs} and compared as JSON, ${how}` : `compared as JSON: ${how}`)); }
+  // (how the second file's bytes were read, as opening it says: decoded as Windows-1252 or UTF-16 with no word)
+  if (r.otherEnc) { const { encoding, badBytes: n, maybe } = r.otherEnc, many = n.toLocaleString('en-US');
+    box.append(fineLi(encoding === 'utf-8' ? `the second document is not valid UTF-8: ${many} bad byte${n === 1 ? '' : 's'} read as �`
+      : `the second document is not UTF-8: read as ${encoding}${maybe ? ` (if its letters look wrong: it reads as ${maybe.join(' or ')} too)` : ''}${n ? `, ${many} place${n === 1 ? '' : 's'} no character in it, read as �` : ''}`)); }
   if (unwrapped) box.append(fineLi(`compared with what was inside — ${unwrapped.what} left out`));
   if (state.hasError) box.append(fineLi(YAML_GUESS));
   if (r.otherGuess) box.append(fineLi('the second document holds what JSON cannot (a .inf, -.inf or .nan, a merge, a recursive alias): compared as the converter reads it — .inf, -.inf and .nan each as null, so they compare equal to one another')); // ("the problems listed": the second document's are listed nowhere) // (a YAML .inf compared as its null, as jq reads it -- either document's)
@@ -4329,10 +4333,10 @@ window.addEventListener('paste', (e) => {
   if (el.tagName === 'INPUT' && el.value.length - ((el.selectionEnd || 0) - (el.selectionStart || 0)) + n > INPUT_MAX) {
     // (stopped first: its own words, if it has any, are the ones to stand)
     if (el.id === 'emptyurl' && n <= URL_MAX + 1024 && !/\s/.test(t.trim())) { const own = typedAddress(t); if (own.startsWith(location.origin) && openOwnShare(own)) { e.preventDefault(); e.stopPropagation(); return; } }
-    no(`not pasted: ${fmtBytes(n)} is too much for this box${$('empty').hidden ? '' : ' — a document goes in the box above'}`);
+    no(`not pasted: ${fmtBytes(n)} is too much for this box (512 KB at most)${$('empty').hidden ? '' : ' — a document goes in the box above'}`);
     return;
   }
-  if (el.id === 'validatetext') { if (n > 5 * 1048576) no(`not pasted: ${fmtBytes(n)} is too much for a schema here (5 MB at most)`); } else if (n > BIG_PASTE) no(`not pasted: ${fmtBytes(n)} is too much for this box${$('empty').hidden ? '' : ' — a document goes in the box above'}`);
+  if (el.id === 'validatetext') { if (n > 5 * 1048576) no(`not pasted: ${fmtBytes(n)} is too much for a schema here (5 MB at most)`); } else if (n > BIG_PASTE) no(`not pasted: ${fmtBytes(n)} is too much for this box (1 MB at most)${$('empty').hidden ? '' : ' — a document goes in the box above'}`);
 }, true);
 window.addEventListener('paste', (e) => {
   // (a paste into any text control is its own -- the editor's is a

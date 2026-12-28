@@ -6,7 +6,7 @@ The viewer is driven by its address, so a link can open a document with no accou
 
 ## Open JSON from a URL: `?src=`
 
-`https://json.place/?src=<url of the JSON>` fetches and opens one document. The file's host must send CORS headers (`Access-Control-Allow-Origin`), because the browser fetches it from the viewer's page. When it does not, the viewer says so; the user can download the file and drop it on json.place instead.
+`https://json.place/?src=<url of the JSON>` fetches and opens one document. An address with `&`, `#` or `+` in it must be percent-encoded, and so must a `path` (below). The file's host must send CORS headers (`Access-Control-Allow-Origin`), because the browser fetches it from the viewer's page. When it does not, the viewer says so; the user can download the file and drop it on json.place instead.
 
 Example: `https://json.place/?src=https://example.com/data.json` (`?url=` is read the same way)
 
@@ -41,7 +41,7 @@ A document opened from the device, from a URL, or from a share fragment is read 
 - A shelf of documents saved in this browser only.
 - Numbers stay lossless, including big integers. The app works offline after one online visit; installed, it opens .json, .geojson, .jsonl, .ndjson, .jsonc, .json5 (read as JSON, comments and extensions listed as problems), .yaml, .yml, .csv, .tsv and gzip-compressed (.gz) files.
 - Opens .gz files (gzip, several members too), and a file or URL whose name says nothing of its kind by its text or its served type (YAML, CSV).
-- Limits (sizes in UTF-8 bytes, as the status bar shows them, 1 MB = 1,048,576; a paste's 100 MB counts its characters): a file up to 100 MB of bytes, a paste up to 100 MB; a share link up to 2 MB of link (Firefox opens at most 1 MB; long links may be cut by chat apps past 32 KB); up to 10 MB opens in the editor (a YAML one, 1 MB; no highlighting past 2 MB; on a touch screen, read-only until Edit), larger read-only; the table shows the first 1,000 columns.
+- Limits (sizes in UTF-8 bytes, as the status bar shows them, 1 MB = 1,048,576; a paste's 100 MB counts its characters): a file up to 100 MB of bytes, a paste up to 100 MB (of YAML or CSV, the JSON it makes too); a share link up to 2 MB of link (Firefox opens at most 1 MB; long links may be cut by chat apps past 32 KB); up to 10 MB opens in the editor (a YAML one, 1 MB; no highlighting past 2 MB; on a touch screen, or after Done, read-only until Edit), larger read-only; the table shows the first 1,000 columns.
 - Back and Forward return to the earlier documents of the visit, with their edits.
 
 ## Help pages
@@ -54,8 +54,8 @@ A document opened from the device, from a URL, or from a share fragment is read 
 ## Questions
 
 - How do I view a JSON file without uploading it? Open https://json.place/ and drop the file, or paste it. The browser parses it. The document is never uploaded.
-- How do I open a JSON file from a URL? Use `https://json.place/?src=<url>`. The file's host must send CORS headers. A deep link adds `&path=items[0]["weird key"]` for a key that is not a bare name, and `&path=a.b[0].c` for bare names.
-- How do I share JSON without storing it on a server? Share copies a link whose fragment (`#data=`) carries the document. Browsers do not send the fragment to the server.
+- How do I open a JSON file from a URL? Use `https://json.place/?src=<url>`, the address percent-encoded if it has `&`, `#` or `+` in it. The file's host must send CORS headers. A deep link adds `&path=items[0]["weird key"]` for a key that is not a bare name, and `&path=a.b[0].c` for bare names.
+- How do I share JSON without storing it on a server? File → Share link copies a link whose fragment (`#data=`) carries the document. Browsers do not send the fragment to the server.
 - Is json.place free? Yes. No account, no ads, no tracking, and it works offline after one online visit.
 
 ## Source

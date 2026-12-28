@@ -81,7 +81,7 @@
       </div>
     </div>
     <span class="sep"></span>
-    <button id="edit" title="Toggle editing (CodeMirror): documents up to 10 MB open in the editor (a YAML one, 1 MB), larger ones open read-only (Edit still edits them); on a touch screen, documents open read-only until Edit" aria-pressed="false" aria-label="Edit"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg><span class="lbl">Edit</span></button>
+    <button id="edit" title="Toggle editing (CodeMirror): documents up to 10 MB open in the editor (a YAML one, 1 MB), larger ones open read-only (Edit still edits them); on a touch screen, or after Done, documents open read-only until Edit" aria-pressed="false" aria-label="Edit"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg><span class="lbl">Edit</span></button>
     <button id="undo" title="Undo (Ctrl/Cmd+Z)" aria-label="Undo" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg><span class="lbl">Undo</span></button>
     <button id="redo" title="Redo (Ctrl/Cmd+Shift+Z)" aria-label="Redo" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg><span class="lbl">Redo</span></button>
     <span class="sep"></span>
@@ -125,7 +125,7 @@
       <p><strong>How do I open JSON from a URL?</strong> Use <code>https://json.place/?src=</code> and the address of the file, percent-encoded if it has <code>&amp;</code>, <code>#</code> or <code>+</code> in it. That host must send CORS headers. Add <code>&amp;path=a.b[0].c</code> to open one node. The file is fetched by your browser, not sent here — but its address becomes part of this page's address, so a reload or bookmark sends that address, and the path, to this site.</p>
       <p><strong>What else opens?</strong> CSV and TSV (converted to a JSON array), JSON Lines and NDJSON, GeoJSON, and gzip-compressed files. JSONC and JSON5 open as JSON: their comments and extensions are listed as problems, and Repair takes them out.</p>
       <p><strong>Can I open YAML?</strong> Yes. YAML opens as YAML: edit, format, search and query it, and share it. File → Export JSON converts it; numbers stay exact. <a href="/help/yaml">More</a></p>
-      <p><strong>How do I share JSON without storing it on a server?</strong> Share copies a link whose fragment carries the document. Browsers do not send the fragment to the server.</p>
+      <p><strong>How do I share JSON without storing it on a server?</strong> File → Share link copies a link whose fragment carries the document. Browsers do not send the fragment to the server.</p>
       <p><a href="/help/">How-to guides</a> · <a href="/llms.txt">llms.txt</a></p>
     </section>
   </section>
@@ -177,7 +177,7 @@
     <tr><td>Esc</td><td>Close panels</td></tr>
     <tr><td>?</td><td>This help · <a href="/help/">how-to guides</a></td></tr>
     <tr><td>Editor Ctrl + Alt + G</td><td>Go to a line (or line:column, the column counted from 0; Problems counts from 1); Mac: Cmd + Alt + G</td></tr>
-    <tr><td>Editor Ctrl + Shift + [ / ]</td><td>Fold / unfold the object or array that opens on the caret’s line (Mac: Cmd + Alt + [ / ]; Ctrl + Alt + [ / ]: all); off past 2 MB, where the editor has no colours either</td></tr>
+    <tr><td>Editor Ctrl + Shift + [ / ]</td><td>Fold / unfold the object or array that opens on the caret’s line (Mac: Cmd + Alt + [ / ]; Ctrl + Alt + [ / ]: all); in a text past some 100 KB, only what ends near the lines on screen; off past 2 MB, where the editor has no colours either</td></tr>
     <tr><td>Tree ↑ ↓ ← →</td><td>Move / out or collapse / expand or in</td></tr>
     <tr><td>Tree Home End PgUp PgDn</td><td>First / last / a screen up / down</td></tr>
     <tr><td>Tree Enter, a–z 0–9</td><td>Open or close an object or array / go to the next key that starts with what you type</td></tr>
@@ -188,7 +188,7 @@
     <tr><td>Graph ↑ ↓ ← → Home End, + − 0</td><td>Move between nodes, Enter or Space selects, Ctrl/Cmd + C copies the selected value; zoom in (+ or =) / out / fit, or Ctrl + wheel or pinch; Esc, or Graph again, closes the graph</td></tr>
     <tr><td>Shelf Delete</td><td>Delete the focused saved document (Undo brings it back)</td></tr>
     <tr><td>Click the path (bottom left)</td><td>Copy the path</td></tr>
-    <tr><td>Search ↑ ↓ Enter</td><td>Pick a result</td></tr>
+    <tr><td>Code, read-only ↑ ↓ Home End PgUp PgDn</td><td>Move by line; Enter: select the line’s value in the tree</td></tr>
     <tr><td>JSONPath / jq Enter</td><td>Run the query (in the jq box, Shift + Enter: a new line); in the URL box, Enter opens it</td></tr>
     <tr><td>Menus ↑ ↓ ← → Home End, a–z</td><td>Move in a menu / to the next menu (in More: the next item) / first, last / the item that starts with the letter</td></tr>
     <tr><td>Problems ↑ ↓ Home End</td><td>Move between problems; Enter goes to one</td></tr>

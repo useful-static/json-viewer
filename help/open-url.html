@@ -14,7 +14,7 @@
 <script src="/theme.js" data-key="jp.theme"></script>
 <script src="/switcher.js"></script>
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"How do I open a JSON file from a URL?","acceptedAnswer":{"@type":"Answer","text":"Use https://json.place/?src= and the address of the file. The file's host must send Access-Control-Allow-Origin. A bare name is dotted: a.b[0].c or a.0.b. A key that is not a bare name is written only inside brackets, with quotes: items[0][\"weird key\"]. Do not quote a dot segment. When the host sends no CORS header, download the file and drop it on json.place."}}]}
+{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"How do I open a JSON file from a URL?","acceptedAnswer":{"@type":"Answer","text":"Use https://json.place/?src= and the address of the file, percent-encoded if it has &, # or + in it. The file's host must send Access-Control-Allow-Origin. A bare name is dotted: a.b[0].c or a.0.b. A key that is not a bare name is written only inside brackets, with quotes: items[0][\"weird key\"]. Do not quote a dot segment. When the host sends no CORS header, download the file and drop it on json.place."}}]}
 </script>
 </head>
 <body>
@@ -22,7 +22,7 @@
 <div id="hdend" data-us-globals><a data-us="help" href="/help/" aria-label="Help">?</a></div></header>
 <main>
 <h1>How do I open a JSON file from a URL?</h1>
-<p class="lead">Use <code>https://json.place/?src=</code> and the address of the file.</p>
+<p class="lead">Use <code>https://json.place/?src=</code> and the address of the file, percent-encoded if it has <code>&amp;</code>, <code>#</code> or <code>+</code> in it.</p>
 <p>The file's host must send <code>Access-Control-Allow-Origin</code>, because the browser fetches it from this page. When it does not, download the file and drop it on json.place.</p>
 <p>Add <code>&amp;path=</code> to select and scroll to one field. A bare name is dotted, and an index may be dotted too: <code>a.b[0].c</code> or <code>a.0.b</code>. A key that is not a bare name is written only inside brackets, with quotes: <code>items[0]["weird key"]</code>. Do not quote a dot segment. <code>items.0."weird key"</code> is a different key, one whose name includes the quote marks.</p>
 </main>
