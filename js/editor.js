@@ -196,7 +196,7 @@ export async function createEditor(container, opts = {}) {
     for (const r of s.selection.ranges) { if (!r.empty) continue; const p = r.head, m = bracketAt(s, p, -1) || (p > 0 && bracketAt(s, p - 1, 1)) || bracketAt(s, p, 1) || bracketAt(s, p + 1, -1); if (m) for (const a of m.at) out.push(Decoration.mark({ class: m.ok ? 'cm-matchingBracket' : 'cm-nonmatchingBracket' }).range(a, a + 1)); }
     return Decoration.set(out, true);
   };
-  const plainBrackets = !bracketFacet ? [] : [bracketFacet.of({ brackets: '\uffff\uffff' }), ViewPlugin.fromClass(class {
+  const plainBrackets = !bracketFacet ? [] : [bracketFacet.of({ brackets: [] }), /* (none: a U+FFFF of the text was one of '\uffff\uffff', marked as wrong) */ ViewPlugin.fromClass(class {
     constructor(v) { this.decorations = bracketMarks(v.state); this.late = false; }
     update(u) { if (!u.docChanged && !u.selectionSet && !this.late) return; this.late = u.view.composing; this.decorations = this.late ? this.decorations.map(u.changes) : bracketMarks(u.state); }
   }, { decorations: (p) => p.decorations })];
@@ -315,10 +315,11 @@ export async function createEditor(container, opts = {}) {
     // in, so 95,888 in the one line of a 5 MB text froze the page for minutes. Not a few on short lines, far apart: the text between is copied)
     EditorState.transactionFilter.of((tr) => {
       if (!tr.docChanged || !tr.isUserEvent('input.replace.all')) return tr;
-      const doc = tr.startState.doc, out = []; let n = 0, from = -1, to = -1, copied = 0;
+      // (one for each line, not one for all: the folds between are gone with that, and the view, its top line inside it, went to the first match)
+      const doc = tr.startState.doc, lines = []; let n = 0, copied = 0, l = null;
       tr.changes.iterChanges((a) => { n++; if (copied < 2e7) copied += doc.lineAt(a).length; }); if (n < 2 || (copied < 2e7 && n < 20000)) return tr;
-      tr.changes.iterChanges((a, b, c, d, ins) => { if (from < 0) from = a; else out.push(doc.sliceString(to, a)); out.push(ins.toString()); to = b; });
-      return { changes: { from, to, insert: out.join('') }, selection: tr.newSelection, effects: tr.effects, userEvent: 'input.replace.all' };
+      tr.changes.iterChanges((a, b, c, d, ins) => { if (l && a <= l.end) l.out.push(doc.sliceString(l.to, a)); else lines.push(l = { from: a, to: b, end: -1, out: [] }); l.out.push(ins.toString()); l.to = b; if (b > l.end) l.end = doc.lineAt(b).to; });
+      return { changes: lines.map((x) => ({ from: x.from, to: x.to, insert: x.out.join('') })), selection: tr.newSelection, effects: tr.effects, userEvent: 'input.replace.all' };
     }),
     bidiIso,
     hidMarks,

@@ -1314,7 +1314,7 @@ async function loadText1(text, opts) {
 function tellPastCap(offset) {
   if (code.isEditor || !code.lineCol) return;
   const lc = code.lineCol(offset);
-  if (lc.col > CODE_LINE_CAP && capTold !== lc.line) { capTold = lc.line; const el = $('tell'), was = !el.hidden && el.textContent.startsWith('undone — ') ? `${el.textContent}; ` : ''; /* (an Undo's word stood 80 ms, then this over it) */ tell(`${was}it is at line ${lc.line.toLocaleString('en-US')}, column ${lc.col.toLocaleString('en-US')} — past the ${CODE_LINE_CAP.toLocaleString('en-US')} characters of the line shown` + (state.kind === 'yaml' ? '' : state.hasError ? ': Repair, then Format, splits the line' : ': Format splits the line'), 8000); }
+  if (lc.col > CODE_LINE_CAP && capTold !== lc.line) { capTold = lc.line; const el = $('tell'), was = !el.hidden && el.textContent.startsWith('undone — ') ? `${el.textContent.split('; it is at line ')[0]}; ` : ''; /* (an Undo's word stood 80 ms, then this over it; one place with it, the last: each problem pressed after an Undo added its own) */ const at = `it is at line ${lc.line.toLocaleString('en-US')}, column ${lc.col.toLocaleString('en-US')} — past the ${CODE_LINE_CAP.toLocaleString('en-US')} characters of the line shown` + (state.kind === 'yaml' ? '' : state.hasError ? ': Repair, then Format, splits the line' : ': Format splits the line'); tell(was + at, 8000, at); }
   else if (lc.col <= CODE_LINE_CAP) capTold = -1;
 }
 let lintClick = 0;
