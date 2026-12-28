@@ -277,7 +277,7 @@ function nearestFirst(list, doc, depth = 0) {
     if (!u.choices) { r.push(u); continue; }
     let best = null, least = Infinity, alone = false; const at = u.own ? u.own.instancePath : null, both = !!u.own && Array.isArray(u.own.params.passingSchemas);
     for (const [i, l] of u.choices) u.choices.set(i, nearestFirst(l, doc, depth + 1)); // (the unions inside first: how far each is)
-    const v = at !== null && !both ? valueAt(doc, at) : null;
+    const v = at === null || both ? null : u.own.propertyName !== undefined ? u.own.propertyName : valueAt(doc, at); // (under "propertyNames" the key is what is checked, not the object it is in)
     if (at !== null && !both) for (const [i, l] of u.choices) { let n = 0; for (const e of l) if (e.jpIn.length === 2 * depth + 2 && !underContains(e.schemaPath)) n += farness(e, at, v); if (n < least) { least = n; best = i; alone = true; } else if (n === least) alone = false; }
     if (best !== null) put(u.choices.get(best));
     if (u.own) { if (best !== null) u.own.jpFar = least; if (best !== null && alone && u.choices.size > 1) u.own.jpNear = best + 1; r.push(u.own); }
@@ -473,8 +473,8 @@ export async function runValidate(schemaText, doc, ready) {
     // unevaluatedItems is used, what a branch evaluated: the library makes its run-time record of it inside the first
     // branch that holds, so with another branch what $ref or allOf had evaluated before was lost, and an "if"'s own
     // names were counted when it failed and not when it held -- the record made first, EVAL, and "if" written again)
-    const EVAL = 'x-json-place-evaluated', branches = (o) => ['anyOf', 'oneOf', 'if', 'dependentSchemas'].some((k) => Object.hasOwn(o, k));
-    const uneval = JSON.stringify(s).includes('"unevaluated');
+    const EVAL = 'x-json-place-evaluated', branches = (o) => ['anyOf', 'oneOf', 'if', 'dependentSchemas', 'contains'].some((k) => Object.hasOwn(o, k));
+    const uneval = JSON.stringify(s).includes('"unevaluated'), hasContains = uneval && JSON.stringify(s).includes('"contains"');
     // (used nowhere, no record at all: made for nothing, it threw -- "Cannot set properties of undefined" -- for every schema with
     // "if" and "then" beside "patternProperties" once a document did not take the branch)
     // (its own meta-schemas' options too: a "$ref" to the 2020-12 schema called from one kind into the other -- "Cannot read properties of undefined (reading 'props')")
@@ -494,6 +494,32 @@ export async function runValidate(schemaText, doc, ready) {
       // into it was "Cannot set properties of undefined" for the whole answer)
       { const def = ajv.getKeyword('patternProperties'), code = def.code;
         def.code = (cxt, ...r) => { const { gen, it } = cxt; if (it.props !== true && it.props && it.props.constructor === gen.name('n').constructor) gen.assign(it.props, _`${it.props} || {}`); return code.call(def, cxt, ...r); }; }
+      // ("contains" evaluates the items it matches, and those alone; the library took every one: [2, "a"] passed
+      // {"contains": {"type": "number"}, "unevaluatedItems": false}. The matched ones kept by number in the record of the names --
+      // a list has none --, which goes through "$ref", "allOf" and the branches as a name does; "additionalProperties", of
+      // objects only, marks all of it for an object only)
+      if (hasContains) {
+        const isName = (x) => !!x && typeof x === 'object' && typeof x.str === 'string', mark = (i) => _`"\\u0000#" + ${i}`;
+        for (const k of ['additionalProperties', 'unevaluatedProperties']) { const def = ajv.getKeyword(k), code = def.code;
+          def.code = (cxt, ...r) => { const { gen, it } = cxt, was = it.props, out = code.call(def, cxt, ...r); if (it.props === true && was !== true) { it.props = isName(was) ? was : gen.var('props', _`{}`); gen.assign(it.props, true); } return out; }; }
+        ajv.getKeyword('contains').code = (cxt) => {
+          const { gen, it, data, parentSchema: p } = cxt, min = p.minContains ?? 1, max = p.maxContains, n = gen.let('count', 0), held = gen.name('_valid'), rec = isName(it.props) ? it.props : null;
+          cxt.setParams({ min, max }); if (rec) gen.assign(rec, _`${rec} || {}`);
+          gen.forRange('i', 0, _`${data}.length`, (i) => { cxt.subschema({ keyword: 'contains', dataProp: i, dataPropType: 0, compositeRule: true }, held); gen.if(held, () => { gen.code(_`${n}++`); if (rec) gen.assign(_`${rec}[${mark(i)}]`, true); }); });
+          cxt.result(max === undefined ? _`${n} >= ${min}` : _`${n} >= ${min} && ${n} <= ${max}`, () => cxt.reset());
+        };
+        { const def = ajv.getKeyword('unevaluatedItems'); def.error = { ...def.error, message: 'must NOT have unevaluated items' };
+          def.code = (cxt) => {
+            const { gen, it, data, schema: sub } = cxt; if (it.items === true) return;
+            const from = isName(it.items) ? gen.const('upto', _`${it.items} === true ? ${data}.length : ${it.items} || 0`) : it.items || 0, rec = isName(it.props) ? it.props : null;
+            const len = gen.const('len', _`${data}.length`), done = (i) => (rec ? _`${rec} && ${rec}[${mark(i)}]` : _`false`); it.items = true;
+            if (sub === false) { const i = gen.let('first', from); gen.code(_`while (${i} < ${len} && ${done(i)}) ${i}++;`); cxt.setParams({ len: i }); cxt.fail(_`${len} > ${i}`); } else if (sub !== true) {
+              const ok = gen.let('valid', true), held = gen.name('_valid');
+              gen.forRange('i', from, len, (i) => gen.if(_`!(${done(i)})`, () => { cxt.subschema({ keyword: 'unevaluatedItems', dataProp: i, dataPropType: 0 }, held); gen.if(_`!${held}`, () => { gen.assign(ok, false); if (!it.allErrors) gen.break(); }); }));
+              cxt.ok(ok);
+            }
+          }; }
+      }
       ajv.removeKeyword('if');
       ajv.addKeyword({ keyword: 'if', schemaType: ['object', 'boolean'], trackErrors: true,
         error: { message: ({ params }) => str`must match "${params.ifClause}" schema`, params: ({ params }) => _`{failingKeyword: ${params.ifClause}}` },
@@ -588,15 +614,13 @@ export async function runValidate(schemaText, doc, ready) {
   const raw = unchecked ? [] : validateFn.errors || [], all = raw.filter((x) => x !== HOLE && x !== HIDDEN), holes = raw.filter((x) => x === HOLE).length;
   const unknown = unknownKeywords(schema).filter((k) => !nullable || k !== 'nullable'); // (said on its own, one behind a "$ref" into "components" too)
   // (what this validator reads wrong, said beside its verdict -- by the schema's keywords, not its text: a description reading "contains" flagged it)
-  // (a "contains" applied to the same list, through its "$ref"s too, and an "if" with no "then": either was "✓ valid", nothing said)
-  const unevC = subschemas(schema, false, (o, res) => Object.hasOwn(o, 'unevaluatedItems') && inPlace(schema, o, res, (x) => Object.hasOwn(x, 'contains')));
   // (a number in the schema written past a double's digits -- its comments out)
   let inexactSchema = false; try { inexactSchema = inexactNumberIn(noComments(schemaText)); } catch { /* (not said) */ }
   // (whether the verdict rests on a number's value at all: a schema with no
   // keyword comparing numbers is the same on doubles -- the document's text
   // not scanned for them, 95 MB of 17-digit numbers 2.5 s)
   const numeric = comparesNumbers(schema);
-  return { numeric, nullable, inexactSchema, capped: holes > 0, unchecked, dyn, unevC, valid: unchecked ? false : valid, errors: shownErrors(nearestFirst(all, doc), doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length + holes, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
+  return { numeric, nullable, inexactSchema, capped: holes > 0, unchecked, dyn, valid: unchecked ? false : valid, errors: shownErrors(nearestFirst(all, doc), doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length + holes, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
 }
 
 // (a local $ref chain that comes back to where it began, nothing between: "#/$defs/a → #/$defs/a")
@@ -718,19 +742,6 @@ function subschemas(schema, refs, visit, any = false) {
     if (!Array.isArray(o) && visit(o, res)) return true;
     if (refs && !Array.isArray(o) && typeof o.$ref === 'string') { const to = refAt(schema, o.$ref, res); if (to && to[0] && typeof to[0] === 'object') first.push(to); }
     for (const [, x, map] of childrenOf(o, any)) { if (refs && (map === '$defs' || map === 'definitions')) continue; stack.push([x, res]); }
-  }
-  return false;
-}
-// (the subschemas applied to the very value o is applied to, o itself first)
-function inPlace(schema, o, res, test) {
-  const stack = [[o, res]], seen = new Set();
-  while (stack.length) {
-    const [x, r0] = stack.pop(); if (x === null || typeof x !== 'object' || seen.has(x)) continue; seen.add(x);
-    const r = x !== schema && typeof x.$id === 'string' ? x : r0; if (test(x)) return true;
-    for (const k of ['allOf', 'anyOf', 'oneOf']) if (Array.isArray(x[k])) for (const y of x[k]) stack.push([y, r]);
-    for (const k of ['if', 'then', 'else']) stack.push([x[k], r]);
-    if (isObj(x.dependentSchemas)) for (const y of Object.values(x.dependentSchemas)) stack.push([y, r]);
-    for (const k of ['$ref', '$dynamicRef']) if (typeof x[k] === 'string') { const to = refAt(schema, x[k], r); if (to) stack.push(to); }
   }
   return false;
 }

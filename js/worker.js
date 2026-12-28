@@ -814,7 +814,7 @@ async function validate(schemaText, ag) {
   let repeated = false;
   if (compact) repeated = !!(compact.dups && compact.dups.length);
   else { const st = [root]; while (st.length && !repeated) { const n = st.pop(); if (!n || !n.children) continue; if (n.type === 'object') { const ks = new Set(); for (const m of n.children) { const k = m.key ?? ''; if (ks.has(k)) { repeated = true; break; } ks.add(k); st.push(m.node); } } else for (const c of n.children) st.push(c); } }
-  return { valid: r.valid, errors, total: r.total, inexact, repeated, formats: r.formats, proto: r.proto, nullable: r.nullable, unknown: r.unknown, unknownMore: r.unknownMore, dyn: r.dyn, unevC: r.unevC, capped: r.capped, unchecked: r.unchecked }; // (each note's flag passed on: dyn and unevC were made and dropped here)
+  return { valid: r.valid, errors, total: r.total, inexact, repeated, formats: r.formats, proto: r.proto, nullable: r.nullable, unknown: r.unknown, unknownMore: r.unknownMore, dyn: r.dyn, capped: r.capped, unchecked: r.unchecked }; // (each note's flag passed on: dyn was made and dropped here)
 }
 
 // One message at a time, in order: a command waiting on something (a file's

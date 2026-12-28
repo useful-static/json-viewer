@@ -90,11 +90,13 @@ test('unevaluatedItems beside a branch whose items holds', async () => {
   }
   assert.equal(await v({ anyOf: [{ prefixItems: [true] }, { items: { type: 'integer' } }], unevaluatedItems: false }, ['a', 2]), false);
 });
-test('unevaluatedItems with a contains behind a $ref or in an if alone: said', async () => {
-  const c = { contains: { type: 'string' } }, said = async (s, d) => (await runValidate(JSON.stringify(s), d)).unevC;
-  assert.equal(await said({ if: c, unevaluatedItems: false }, [1, 'a']), true);
-  assert.equal(await said({ properties: { x: { $ref: '#/$defs/c', unevaluatedItems: false } }, $defs: { c } }, { x: [1, 'a'] }), true);
-  assert.equal(await said({ properties: { x: { prefixItems: [c], unevaluatedItems: false } } }, { x: [['a']] }), false);
+test('contains evaluates the items it matches, and those alone', async () => {
+  const c = { contains: { type: 'number' } }, v = async (s, d) => (await runValidate(JSON.stringify({ unevaluatedItems: false, ...s }), d)).valid;
+  for (const s of [c, { anyOf: [c] }, { allOf: [c] }, { $ref: '#/$defs/c', $defs: { c } }, { if: c }, { oneOf: [{ anyOf: [c] }, { type: 'object' }] }]) assert.deepEqual([await v(s, [2, 'a']), await v(s, [2, 3]), await v(s, ['a', 2])], [false, true, false], JSON.stringify(s));
+  assert.deepEqual([await v({ contains: true }, [1]), await v({ ...c, minContains: 0 }, [1]), await v({ ...c, minContains: 0 }, ['a']), await v({ ...c, maxContains: 1 }, [1, 2]), await v({ ...c, prefixItems: [true] }, ['a', 2]), await v({ ...c, unevaluatedItems: { type: 'string' } }, [1, 'a']), await v({ ...c, unevaluatedItems: { type: 'string' } }, [1, null])], [true, true, false, false, true, true, false]);
+});
+test('a union on a key name: the nearest choice is one of a text', async () => {
+  assert.match((await runValidate(JSON.stringify({ propertyNames: { anyOf: [{ enum: ['name', 'version'] }, { type: 'string', pattern: '^x-' }] } }), { nam: 1 })).errors[0].message, /must be one of/);
 });
 test('$dynamicRef to a name one $dynamicAnchor has is a $ref; with two, said as read in part', async () => {
   const v = async (s, d) => { const r = await runValidate(JSON.stringify(s), d); return [r.valid, r.dyn]; }, n = { $dynamicAnchor: 'n', type: 'integer' };

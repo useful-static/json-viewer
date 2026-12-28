@@ -95,7 +95,7 @@ export function createTable(container, opts = {}) {
   // (no child of the grid to a screen reader -- a paragraph among its rows -- it describes the grid instead)
   guess.id = (container.id || 'table') + '-guess'; guess.setAttribute('aria-hidden', 'true');
   guess.textContent = 'The document has syntax errors — this table shows a guess at what was meant.';
-  const describe = () => { const ids = [guess, note].filter((p) => !p.hidden).map((p) => p.id).join(' '); if (ids) container.setAttribute('aria-describedby', ids); else container.removeAttribute('aria-describedby'); };
+  let guessed = false, noRows = false; const describe = () => { guess.hidden = !guessed || (!note.hidden && !noRows); /* (no table shown: nothing that is a guess -- it stood over "Not an array") */ const ids = [guess, note].filter((p) => !p.hidden).map((p) => p.id).join(' '); if (ids) container.setAttribute('aria-describedby', ids); else container.removeAttribute('aria-describedby'); };
   container.append(guess, head, note, body); // (above the body, which takes the pane's height)
   // (a table to a screen reader: its header a row of column headers, each row
   // and cell placed by its index -- only the rows and columns in view are drawn)
@@ -432,7 +432,7 @@ export function createTable(container, opts = {}) {
       const empty = from === 0 && res.total === 0 && columns.length > 0;
       if (note.firstElementChild && note.contains(document.activeElement)) container.focus(); // (on a button of the list drawn again: the focus fell to the page, Escape closing nothing)
       note.textContent = empty ? 'An empty array — no rows.' : NOT_ARRAY;
-      note.hidden = columns.length > 0 && !empty; describe(); // (heard with the region's name: "Document table" alone was)
+      note.hidden = columns.length > 0 && !empty; noRows = empty; describe(); // (heard with the region's name: "Document table" alone was)
       if (!note.hidden && !empty && opts.onNotArray) opts.onNotArray(note);
       if (empty) { columns = []; shownCols = 0; }
       container.setAttribute('role', note.hidden ? 'grid' : 'region'); // (the note is a paragraph: no child of a table)
@@ -537,7 +537,7 @@ export function createTable(container, opts = {}) {
     forget() { parts = null; },
     get target() { return parts; }, // (the array shown: an edit's refresh and the CSV keep to it)
     setGuess(on) {
-      guess.hidden = !on;
+      guessed = !!on;
       describe();
       guess.textContent = on === 'values' ? 'The YAML has values JSON cannot hold — this table shows them as converted (a value JSON has no form for is null, a repeated key its last).' : 'The document has syntax errors — this table shows a guess at what was meant.';
     },
@@ -565,6 +565,6 @@ export function createTable(container, opts = {}) {
       // (sized again: an edit's narrower values kept the old text's widths, 320 px for "b")
       fetchWindow(Math.floor(tall.top() / ROW_H / WINDOW) * WINDOW);
     },
-    clear() { guess.hidden = true; cur = { r: -1, c: 0 }; generation++; parts = []; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; colW = null; note.hidden = true; describe(); container.setAttribute('role', 'grid'); head.replaceChildren(); layer.replaceChildren(); tall.size(0); },
+    clear() { guessed = false; cur = { r: -1, c: 0 }; generation++; parts = []; cache.clear(); columns = []; colsKey = ''; total = 0; template = ''; colX = null; colW = null; note.hidden = true; describe(); container.setAttribute('role', 'grid'); head.replaceChildren(); layer.replaceChildren(); tall.size(0); },
   });
 }

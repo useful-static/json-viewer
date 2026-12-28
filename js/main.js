@@ -3048,16 +3048,13 @@ async function validateRun() {
     if (r.unknown && r.unknown.length) box.append(fineLi(`not keywords of draft 2020-12, so not checked: ${r.unknown.map((k) => JSON.stringify(k)).join(', ')}${r.unknownMore ? ` and ${r.unknownMore.toLocaleString('en-US')} more` : ''} — a misspelling?`));
     if (r.proto) box.append(fineLi('a schema property named "__proto__" is not checked by this validator'));
     if (r.dyn) box.append(fineLi('"$dynamicRef" is read by this validator only in part: a verdict that rests on it may be wrong'));
-    if (r.unevC) box.append(fineLi('"unevaluatedItems" with "contains": this validator counts every item as evaluated by "contains" — items it did not match pass'));
     if (state.hasError) box.append(fineLi(YAML_GUESS)); // (a .inf validated as its null)
     else if (r.repeated) box.append(fineLi('a repeated key is checked by its last value only, as JSON.parse reads it — the earlier ones are not checked'));
   };
   // (keyed: two runs close together said as one -- "1 error — valid"; the verdict scrolled into sight -- on a phone it was under the panel's edge)
-  // (unevaluatedItems with contains: its "valid" may not be -- no ✓, as no error found)
   // (and with "$dynamicRef", or a number past a double's digits: "✓ valid" beside "may be wrong" --
   // {"n":9007199254740993} under maximum 9007199254740992 was ✓)
-  if (r.valid && r.dyn && !r.unevC) { box.append(fineLi('no errors found — not a verdict: it rests on "$dynamicRef", which this validator reads only in part')); notes(); announce('no errors found, not a verdict', { key: 'validate' }); box.firstElementChild.scrollIntoView({ block: 'nearest' }); return; }
-  if (r.valid && r.unevC) { box.append(fineLi('no errors found — not a verdict: this validator reads "unevaluatedItems" with "contains" wrongly')); notes(); announce('no errors found, not a verdict', { key: 'validate' }); box.firstElementChild.scrollIntoView({ block: 'nearest' }); return; }
+  if (r.valid && r.dyn) { box.append(fineLi('no errors found — not a verdict: it rests on "$dynamicRef", which this validator reads only in part')); notes(); announce('no errors found, not a verdict', { key: 'validate' }); box.firstElementChild.scrollIntoView({ block: 'nearest' }); return; }
   // (a number past a double's digits: ✓, said on its line -- not a verdict, a 19-digit id
   // anywhere took the ✓ from a schema whose number checks never reached it)
   // (no ✓ either: 9007199254740993 under maximum 9007199254740992 is not valid, and was ✓ -- which number a
