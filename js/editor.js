@@ -352,12 +352,13 @@ export async function createEditor(container, opts = {}) {
       // (what is typed goes in through the browser, which keeps the pieces of the page it replaced for an Undo of its own -- 1,000
       // steps of it in Chromium -- and with each CodeMirror's text of it, a window on the whole line: 5.2 MB for each place typed at in
       // a one-line text of 5 MB. Those drawn are given strings of their own. cmTile is not CodeMirror's API: without it, as it was)
-      if (u.docChanged || u.viewportChanged) for (const w = document.createTreeWalker(u.view.contentDOM, 4 /* text */); w.nextNode();) { const tile = w.currentNode.cmTile; if (tile && typeof tile.text === 'string' && tile.ownText !== tile.text) tile.ownText = tile.text = ownString(tile.text); }
+      // (only with a long line on the screen: 165,000 short ones in a wide window took 15 ms more at each change)
+      if ((u.docChanged || u.viewportChanged) && u.view.viewportLineBlocks.some((b) => b.length > 2e4)) for (const w = document.createTreeWalker(u.view.contentDOM, 4 /* text */); w.nextNode();) { const tile = w.currentNode.cmTile; if (tile && typeof tile.text === 'string' && tile.ownText !== tile.text) tile.ownText = tile.text = ownString(tile.text); }
       if (u.docChanged || u.selectionSet) spotAt = -1;
       for (const tr of u.transactions) { if (tr.isUserEvent('select.search')) finds++; for (const e of tr.effects) if (e.value && typeof e.value.search === 'string' && 'wholeWord' in e.value) query = e.value; } // (see finds, below)
-      if (replacedAll && u.transactions.some((tr) => tr.isUserEvent('undo'))) { if (opts.onFind) opts.onFind(null, replacedAll); replacedAll = ''; } // (undone: "2 matches replaced" stood over the text put back)
+      if (replacedAll && u.state.doc.length === replacedFrom && u.transactions.some((tr) => tr.isUserEvent('undo'))) { if (opts.onFind) opts.onFind(null, replacedAll); replacedAll = ''; } // (undone: "2 matches replaced" stood over the text put back; not at the Undo of what was typed after it)
       // (Replace all: how many, on the screen too -- CodeMirror tells a screen reader alone, and the places may be out of view)
-      for (const tr of u.transactions) if (tr.isUserEvent('input.replace.all')) for (const e of tr.effects) { const n = typeof e.value === 'string' && /\d+/.exec(e.value); if (n) say(replacedAll = `${Number(n[0]).toLocaleString('en-US')} match${n[0] === '1' ? '' : 'es'} replaced`, ''); /* (not "replaced …" first: the page hides such a toast at the next edit, this one) */ }
+      for (const tr of u.transactions) if (tr.isUserEvent('input.replace.all')) for (const e of tr.effects) { const n = typeof e.value === 'string' && /\d+/.exec(e.value); if (n) replacedFrom = tr.startState.doc.length, say(replacedAll = `${Number(n[0]).toLocaleString('en-US')} match${n[0] === '1' ? '' : 'es'} replaced`, ''); /* (not "replaced …" first: the page hides such a toast at the next edit, this one) */ }
       // (plain, and edited: the long line may be gone -- an undo of a Minify --
       // asked again after a pause; it stayed plain until the next load)
       // (and highlighted, grown past the cap -- a paste, an undo of a delete --
@@ -406,7 +407,7 @@ export async function createEditor(container, opts = {}) {
     }),
     ...look,
   ];
-  let query = null, finds = 0, nothing = null, replacedAll = ''; // (the find box's search as last set, how many times it found something, the last it found nothing of, and Replace all's count as said)
+  let query = null, finds = 0, nothing = null, replacedAll = '', replacedFrom = 0; // (the find box's search as last set, how many times it found something, the last it found nothing of, and Replace all's count as said, with the length of the text before it)
   const composeOver = () => { if (!composeWaiting || ended.signal.aborted) return; if (view.composing) { setTimeout(composeOver, 300); return; } composeWaiting = false; if (opts.onChange) opts.onChange(); };
   const view = new EditorView({ parent: container, state: EditorState.create({ doc: '', extensions: extensions() }) });
   // (Caps Lock on: with Shift the key is "z", which CodeMirror reads as Ctrl+Z -- one more Undo for a Redo -- and "m" as its
@@ -465,7 +466,7 @@ export async function createEditor(container, opts = {}) {
   for (const type of ['keydown', 'submit']) {
     view.dom.addEventListener(type, (e) => {
       const form = (type === 'submit' || (e.key === 'Enter' && !e.isComposing && e.target.tagName === 'INPUT')) && e.target.closest('.cm-goto-line form'), box = form && form.elements.line;
-      if (box && /^\s|\s$/.test(box.value)) box.value = box.value.trim(); // (pasted with a space: "“12 ” is not a line number" was said)
+      if (box && /^\s+\S|\S\s+$/.test(box.value)) box.value = box.value.trim(); // (pasted with a space: "“12 ” is not a line number" was said)
       if (!box || /^([+-])?(\d+)?(:\d+)?(%)?$/.test(box.value)) return;
       e.preventDefault(); e.stopImmediatePropagation(); box.select();
       say(`“${box.value.length > 40 ? box.value.slice(0, 40) + '…' : box.value}” is not a line number — type 12, or 12:5 for a column too`);
@@ -889,13 +890,14 @@ export async function createEditor(container, opts = {}) {
 // line it was cut from, and holds that whole line: in a one-line text each word erased or typed over kept the text once more,
 // 5.2 MB an edit at 5 MB, the 100 steps of Undo 630 MB. The first and last line of a piece, the only ones cut, are made strings of
 // their own; not of a piece past half the text, which holds no more than twice itself)
-const ownString = (s) => (s.length < 13 ? s : (' ' + s).slice(1)); // (under 13 characters: copied anyway)
+// (WebKit gives (' ' + s).slice(1) back as the same window, and makes a window of 2 characters too: joined, a string is written anew)
+const ownString = (s) => (s.length < (NBSP_LOST ? 2 : 13) ? s : [' ', s].join('').slice(1)); // (elsewhere under 13 characters: copied anyway)
 const ownText = (Text) => {
   const slice = Text.prototype.slice, own = ownString;
   if (!slice || slice.owns) return;
   Text.prototype.slice = function (from, to) {
     const t = slice.call(this, from, to);
-    if (t.length < 13 || t.length > this.length / 2) return t;
+    if (t.length < 2 || t.length > this.length / 2) return t;
     let a = t, b = t; while (a.children) a = a.children[0]; while (b.children) b = b.children[b.children.length - 1];
     if (a.text && b.text) { a.text[0] = own(a.text[0]); b.text[b.text.length - 1] = own(b.text[b.text.length - 1]); }
     return t;
