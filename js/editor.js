@@ -278,6 +278,8 @@ export async function createEditor(container, opts = {}) {
     // had Ctrl+Y alone, the help saying Ctrl+Shift+Z)
     ...(keymap ? [keymap.of([{ key: 'Mod-Shift-z', run: (v) => redoAll(v) || (opts.onRedoPast ? opts.onRedoPast() : false) }, { key: 'Mod-y', run: (v) => redoAll(v) || (opts.onRedoPast ? opts.onRedoPast() : false) }, /* (past the editor's: the page's word -- a Replace undone said nothing) */ ...(opts.onMinify ? [{ key: 'Mod-Shift-m', run: () => (opts.onMinify(), true) }] : [])])] : []),
     basicSetup,
+    // (JSON has no comments to put in: the key went on to GTK, which marks everything -- the next letter replaced the document)
+    ...(keymap ? [keymap.of([{ key: 'Mod-/', run: () => true }])] : []),
     lang.of(langExt()),
     labelC.of(label()),
     lockC.of([]),
@@ -381,9 +383,24 @@ export async function createEditor(container, opts = {}) {
   }, true);
   // (a NUL cut or copied here goes out as U+FFFD -- main.js: WebKit's clipboard ends at one, Firefox's leaves it out. Pasted back
   // here, the text is as it was; a line copied with nothing marked goes in above the caret's, as CodeMirror puts it)
+  const ended = new AbortController();
   let nulOut = null, bareOut = false, cutLine = null;
+  // (marked text dragged off quickly: a first move of 10 px or more reached CodeMirror before the browser's dragstart, and it
+  // marked from the press to there -- `ne two",` moved for "one". Moves are kept from it until the drag begins, 100 ms at most, and
+  // during it: WebKit brings a few of them late)
+  let press = null;
+  view.contentDOM.addEventListener('mousedown', (e) => { const at = e.button === 0 && e.detail === 1 ? view.posAtCoords({ x: e.clientX, y: e.clientY }) : null; press = at != null && view.state.selection.ranges.some((r) => !r.empty && r.from <= at && r.to >= at) ? { x: e.clientX, y: e.clientY, till: 0, drag: false } : null; }, true);
+  addEventListener('mousemove', (e) => {
+    if (!press) return;
+    if (!e.buttons) { press = null; return; }
+    if (!press.till && Math.max(Math.abs(e.clientX - press.x), Math.abs(e.clientY - press.y)) < 10) return;
+    if (!press.till) press.till = performance.now() + 100;
+    if (press.drag || performance.now() < press.till) e.stopPropagation(); else press = null;
+  }, { capture: true, signal: ended.signal });
+  view.contentDOM.addEventListener('dragstart', () => { if (press) press.drag = true; });
+  addEventListener('dragend', () => { press = null; }, { capture: true, signal: ended.signal });
   // (another text of the page copied since: its own U+FFFD stays one)
-  const ended = new AbortController(); addEventListener('copy', (e) => { if (!view.contentDOM.contains(e.target)) nulOut = null; }, { capture: true, signal: ended.signal }); addEventListener('cut', (e) => { if (!view.contentDOM.contains(e.target)) nulOut = null; }, { capture: true, signal: ended.signal });
+  addEventListener('copy', (e) => { if (!view.contentDOM.contains(e.target)) nulOut = null; }, { capture: true, signal: ended.signal }); addEventListener('cut', (e) => { if (!view.contentDOM.contains(e.target)) nulOut = null; }, { capture: true, signal: ended.signal });
   // (WebKit: with nothing marked one Ctrl+X brings the cut event twice -- two lines went, the clipboard had the second alone.
   // The second of one press leaves the text, and the clipboard as the first made it)
   view.contentDOM.addEventListener('cut', (e) => {
@@ -396,11 +413,14 @@ export async function createEditor(container, opts = {}) {
   view.contentDOM.addEventListener('cut', (e) => { if (e.defaultPrevented && e.clipboardData) { cutLine = e.clipboardData.getData('text/plain'); setTimeout(() => { cutLine = null; }, 0); } });
   for (const type of ['copy', 'cut']) {
     view.contentDOM.addEventListener(type, () => { bareOut = view.state.selection.ranges.every((r) => r.empty); }, true);
-    view.contentDOM.addEventListener(type, (e) => { const s = e.clipboardData ? e.clipboardData.getData('text/plain') : ''; nulOut = s.includes('\0') ? { s, sent: s.replaceAll('\0', '\ufffd'), bare: bareOut } : null; });
+    view.contentDOM.addEventListener(type, (e) => { const s = e.clipboardData ? e.clipboardData.getData('text/plain') : ''; nulOut = s.includes('\0') || (NBSP_LOST && s.includes('\xa0')) ? { s, sent: s.replaceAll('\0', '\ufffd'), bare: bareOut } : null; });
   }
   view.contentDOM.addEventListener('paste', (e) => {
     const sel = view.state.selection;
-    if (!nulOut || view.state.readOnly || sel.ranges.length > 1 || !e.clipboardData || e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n') !== nulOut.sent) return;
+    if (!nulOut || view.state.readOnly || sel.ranges.length > 1 || !e.clipboardData) return;
+    // (WebKitGTK puts U+00A0 on the clipboard as a plain space: a value cut and pasted back was another, unseen)
+    const got = e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
+    if (got !== nulOut.sent && !(NBSP_LOST && got === nulOut.sent.replaceAll('\xa0', ' '))) return;
     e.preventDefault(); e.stopImmediatePropagation();
     const { s, bare } = nulOut, at = sel.main.head, o = { userEvent: 'input.paste', scrollIntoView: true };
     if (bare && sel.main.empty) view.dispatch({ ...o, changes: { from: view.state.doc.lineAt(at).from, insert: s + '\n' }, selection: { anchor: at + s.length + 1 } });
@@ -701,6 +721,7 @@ export async function createEditor(container, opts = {}) {
 
 const SLICE_MIN = 1 << 20; // chars: below this the split is a few ms, done at once
 const FIRST_CHARS = 1 << 16; // chars shown before the rest is split (screens of lines)
+const NBSP_LOST = typeof navigator !== 'undefined' && /AppleWebKit/.test(navigator.userAgent || '') && !/Chrom/.test(navigator.userAgent || '');
 const yieldToPage = () => (globalThis.scheduler && scheduler.yield ? scheduler.yield() : new Promise((r) => setTimeout(r, 0)));
 
 const CHUNK_LINES = 4096; // lines per Text.of: ~1 ms each, so no step freezes the page

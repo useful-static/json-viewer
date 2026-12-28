@@ -4213,8 +4213,8 @@ $('paste').addEventListener('paste', (e) => { const t = e.clipboardData.getData(
 // (a drag that started in this page -- text moved within the editor, a
 // tree label -- is the editor's or nothing: the overlay took it, and the
 // dragged piece replaced the whole document)
-let dragInside = false;
-window.addEventListener('dragstart', () => { dragInside = true; });
+let dragInside = false, dragText = false; // (dragText: a piece of the document's own text)
+window.addEventListener('dragstart', (e) => { dragInside = true; const s = getSelection(), n = s && s.anchorNode; dragText = !!n && $('code').contains(n) && $('code').contains(e.target); });
 window.addEventListener('dragend', () => { dragInside = false; });
 // (the on-screen keyboard opening, the page shortened: a focused box in a
 // panel was left under it -- the jq box on a landscape phone -- the panel
@@ -4246,8 +4246,20 @@ function fileEntries(dt) { const fl = dt.files, its = dt.items ? [...dt.items].f
 function firstFile(dt) { const es = fileEntries(dt); if (!es.length) return undefined; const e = es.find((x) => x.file); return e ? e.f : null; }
 // (files dropped beside the one used: folders not counted -- "the first of 2 files" for a folder and a.json)
 const otherFiles = (dt) => fileEntries(dt).filter((x) => x.file).length - 1;
+// (the document's text dropped in a box of the page: the browser puts there what is drawn -- `"c": {…}` for a folded value, the
+// lines on the screen for a long one -- and takes all of it out of the document. The box gets the text itself then, the document keeps it)
+function textIntoBox(e) {
+  const box = e.target; if (e.defaultPrevented || !(box instanceof Element) || !/^(?:INPUT|TEXTAREA)$/.test(box.tagName) || box.readOnly || box.disabled) return;
+  const s = e.dataTransfer.getData('text/plain'), flat = (x) => x.replace(/\s+/g, ''); if (!s || (s.length < BIG_PASTE && flat(s) === flat(String(getSelection())))) return;
+  e.preventDefault();
+  const max = box.tagName === 'INPUT' ? INPUT_MAX : box.id === 'validatetext' ? 5 * 1048576 : BIG_PASTE;
+  if (box.value.length + s.length > max) { tell(`not put in: ${fmtBytes(s.length)} is too much for this box (${max === INPUT_MAX ? '512 KB' : max > BIG_PASTE ? '5 MB' : '1 MB'} at most)`, 8000); return; }
+  box.focus();
+  if (s.length > 1 << 14 || !document.execCommand('insertText', false, s)) { // (a long one line by line by the browser's command: 590 KB held Chromium for a minute)
+     box.setRangeText(s, box.selectionStart, box.selectionEnd, 'end'); box.dispatchEvent(new Event('input', { bubbles: true })); }
+}
 window.addEventListener('drop', (e) => {
-  if (fromPage(e)) { dragInside = false; return; }
+  if (fromPage(e)) { dragInside = false; if (dragText) textIntoBox(e); return; }
   // (onto the editor itself, the cover not up: the editor put it in -- in twice, this too)
   // (a file is opened, as a drop on the cover opens it)
   if (e.defaultPrevented && !e.dataTransfer.files.length && e.target && e.target.closest && e.target.closest('#code .cm-editor')) { $('drop').hidden = true; return; }
