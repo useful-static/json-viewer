@@ -38,6 +38,12 @@ test('what it reads like, in words', () => {
   for (const t of ['', '{"a": 1,}', '[1, 2', 'a: 1,\nb: 2,', '"a": 1,\n"b": 2', 'a: 1\nb: 2', 'Note: this is important.', 'some words', 'a,b\n1,2', '{a: 1; b: 2}']) assert.equal(readsLike(t), '', t);
   for (const t of ['Error: disk full\n  at 10:30:15 it stopped', 'Error:\n  at startup: exit\n  at shutdown: stop', 'content: Hello;\norder: 5;', 'up: CREATE TABLE a (id int);\ndown: DROP TABLE a;']) assert.equal(sniffYaml(t), true, t);
 });
+test('a table with times first is not called a log, two "at" lines alone no stack trace', () => {
+  for (const t of ['Jan  5 10:00:00\ta\t5\nJan  5 10:00:01\tb\nJan  5 10:00:02\tb\t7', '2024-01-05 10:00:00\ta\t5\n2024-01-05 10:00:01\tb', '2024-01-05 10:00:00 UTC,5,6\n2024-01-05 10:00:01 UTC,5']) { assert.equal(readsLike(t), '', t); assert.equal(sniffYaml(t), false, t); }
+  for (const t of ['Jan  5 10:00:00 host app[1]: up\nJan  5 10:00:01 host app[1]: down', '2024-01-05T10:00:00Z start: a\n2024-01-05T10:00:01Z stop: b']) assert.equal(readsLike(t), 'a log', t);
+  assert.equal(sniffYaml('Error: x\n  at noon\n  at home'), true);
+  assert.equal(readsLike('Error: x\n    at div\n    at span\n    at App (http://127.0.0.1/a.js:1:2)'), 'an error with its stack trace');
+});
 test('a log whose logger has a name before the level is no table', () => {
   assert.equal(looksLikeCsv('2024-01-05 10:00:00,123 myapp INFO start\n2024-01-05 10:00:01,456 myapp ERROR stop'), false);
   assert.equal(looksLikeCsv('2024-01-05 10:00:00,250 EUR\n2024-01-05 10:00:01,300 EUR'), true);

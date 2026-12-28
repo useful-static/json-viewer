@@ -904,7 +904,13 @@ const handle = async (e) => {
         // touch converted (yamlEdit), or, when it cannot, the whole text
         if (ysrc.length !== base) { send({ id, stale: true }); return; }
         let y = ysrc, lo = Infinity, hi = -1;
-        for (let i = changes.length - 1; i >= 0; i--) {
+        // (in one pass, as the JSON text's below: each change copied the whole text, Replace all in 240 KB of rows took 4.5 s)
+        if (changes.length > 1 && changes.every(([from, to], i) => from <= to && (!i || from >= changes[i - 1][1]))) {
+          const parts = []; let at = 0;
+          for (const [from, to, ins] of changes) { parts.push(y.slice(at, from), ins); at = to; }
+          parts.push(y.slice(at)); y = parts.join('');
+          lo = changes[0][0]; hi = changes[changes.length - 1][1];
+        } else for (let i = changes.length - 1; i >= 0; i--) {
           const [from, to, ins] = changes[i];
           y = y.slice(0, from) + ins + y.slice(to);
           lo = Math.min(lo, from); hi = Math.max(hi, to);

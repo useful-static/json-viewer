@@ -128,9 +128,9 @@ export function stripStrayBom(text) {
 // (the line's last " before i not a string's close: nothing after it -- "a" # b" -- or a word, not , : ] } --
 // ["say "hi 1 # there" -- a stray quote's string runs on to the " in the cut; "a": 1 # 5" screen is a comment's)
 function strayBefore(text, i, inObject) {
-  let s = i; while (s > 0 && text[s - 1] !== '\n' && text[s - 1] !== '\r') s--;
-  const q = text.lastIndexOf('"', i - 1);
-  if (q < s) return false;
+  // (looked for on this line only: with no " in the lines before, each # read back to the text's start, 500 KB of "a: 1 # b" lines took 4 s)
+  let q = i - 1; while (q >= 0 && text[q] !== '"' && text[q] !== '\n' && text[q] !== '\r') q--;
+  if (q < 0 || text[q] !== '"') return false;
   // (a value after it -- "a" 1 # 5" screen, a colon missing -- a key's close: only a word, "say "hi 1, is a string's)
   // (in an object only -- in an array, ["it was "true # y" and ["pick "[1] # u" are a stray quote's string)
   return !(inObject ? /^\s*(?:[,:\]}[{"]|-?\d|(?:true|false|null)\b)/ : /^\s*[,:\]}]/).test(text.slice(q + 1, i));

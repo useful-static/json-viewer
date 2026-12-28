@@ -125,8 +125,8 @@ export function mostlyJsonLines(text) {
 const CODE_LINE = '[ \\t]+(?:(?:return|raise|import|yield|await|assert|del|global|self)\\b(?!:)|(?:pass|break|continue)[ \\t]*(?:[#;]|\\r?\\n|$)|from[ ]+[\\w.]+[ ]+import\\b|@\\w|"""|(?:async[ ]+)?def[ ]|[\\w.\\[\\]]+[ ]*(?::[ ]*(?:(?:int|str|float|bool|bytes|dict|list|set|tuple|object|Any|None)\\b|[\\w.]+\\[)[^\\n=]*)?[-+*/|&]?=[ ]|[\\w.]+\\([^\\n]*\\)[ \\t]*(?:\\r?\\n|$))';
 const PYTHON = new RegExp(`^\\s*(?:(?:async[ ]+)?def[ ]+\\w+\\([^\\n]*\\)(?:[ ]*->[^\\n]+)?|class[ ]+\\w+(?:\\([^\\n]*\\))?|(?:for|while|if|with)[ ][^\\n]+|try):[ \\t]*\\r?\\n(?:[ \\t]*\\r?\\n)*${CODE_LINE}`);
 // (a place after "at": a bracket, "<anonymous>" -- Chrome's console, "at <anonymous>:1:7" --, a line and a column -- not a time, "at 10:30:15" --,
-// or a name alone over another "at", React's "at div")
-const TRACE = /^\s*(?:Traceback \(most recent call last\):|(?:Uncaught[ ]+|Exception in thread "[^"\n]*"[ ]+)?[\w.$]*(?:Error|Exception)\b[^\n]*\r?\n[ \t]+at[ ](?:[^\n]*(?:\(|<anonymous>|(?<![ \t]\d{1,2}):\d+:\d+)|[\w.$]+[ \t]*\r?\n[ \t]+at[ ]))/;
+// or a name alone over an "at" with one, React's "at div")
+const TRACE = /^\s*(?:Traceback \(most recent call last\):|(?:Uncaught[ ]+|Exception in thread "[^"\n]*"[ ]+)?[\w.$]*(?:Error|Exception)\b[^\n]*\r?\n[ \t]+at[ ](?:[^\n]*(?:\(|<anonymous>|(?<![ \t]\d{1,2}):\d+:\d+)|[\w.$]+[ \t]*(?:\r?\n[ \t]+at[ ][\w.$]+[ \t]*)*\r?\n[ \t]+at[ ][^\n]*(?:\(|<anonymous>|(?<![ \t]\d{1,2}):\d+:\d+)))/;
 const LOG_TIME = /^\[?(?:\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|[ ]?[+-]\d\d:?\d\d)?\]?|[A-Z][a-z]{2}[ ]{1,2}\d{1,2}[ ]\d\d:\d\d:\d\d)[ \t]+(?!(?:[AP]M|UTC|GMT|[CEW]ES?T|[ECMP][SD]T|BST|[IJK]ST|AE[SD]T):(?:[ ]|$))[\w[(<]/;
 const JS_VALUE = /:[ \t]+(?:-?[\d.]+|true|false|null|'[^'\n]*'|"[^"\n]*"|\[.*\]|\{.*\})[ \t]*,[ \t]*$/;
 const STYLE_OR_TYPE = /^[ \t]*(?:--[\w-]+|-(?:webkit|moz|ms)-[\w-]+|(?:color|background|margin|padding|border|font|display|position|width|height|(?:min|max)-(?:width|height)|top|left|right|bottom|flex|grid|gap|overflow|opacity|cursor|transition|transform|animation|float|z-index|line-height|letter-spacing|text-(?:align|decoration|transform|overflow)|white-space|box-(?:shadow|sizing)|outline|visibility|align-\w+|justify-\w+)(?:-[\w-]+)?:|[\w$]+\?:|[\w$]+:[ \t]+(?:(?:string|number|boolean|bigint|any|unknown|never|void|undefined|Date)\b|(?:Array|Record|Promise|Map|Set|Partial)<|[\w.]+\[\]))/;
@@ -137,7 +137,7 @@ function neverYaml(text) {
   if (TRACE.test(head)) return 'an error with its stack trace'; if (PYTHON.test(head)) return 'Python code'; // (the page's words: readsLike)
   const ls = head.split(/\r\n?|\n/); if (text.length > head.length) ls.pop();
   const l = ls.filter((x) => x.trim()).slice(0, 40); if (l.length < 2) return false;
-  if (LOG_TIME.test(l[0]) && LOG_TIME.test(l[1])) return 'a log';
+  if (LOG_TIME.test(l[0]) && LOG_TIME.test(l[1])) return l.slice(0, 2).some((x) => /^\S+(?:[ ]+[\d:.,]+\S*|[ ]+\d+[ ][\d:]+)?(?:\t|[ ]+\w+[,;])/.test(x)) ? true : 'a log'; // (no YAML; but a tab, or a word and a comma, after the time: a table's cells more likely, not said)
   // (one of them a style's name or a type at least: "up: CREATE TABLE a (id int);" over "down: DROP TABLE a;" is YAML, its values SQL, commands or
   // texts that end so)
   if (l.every((x) => /^[ \t]*[\w$-]+\??:[ \t].*;[ \t]*$/.test(x)) && l.some((x) => STYLE_OR_TYPE.test(x) || MORE_STYLE.test(x))) return 'lines of a style sheet or of a type';
