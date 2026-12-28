@@ -2522,7 +2522,8 @@ async function doExportYaml() {
   // (both said, in one: the second tell took the first's place -- and "saved as" once, said by saveAs with the notes)
   const notes = [];
   // (PyYAML stops at about 500 levels: below json.place's own limit nothing was said, past it "other YAML readers may")
-  if (res.reopens === false) notes.push(`nested ${state.depth.toLocaleString('en-US')} levels deep, it is deeper than json.place reads YAML, so it will not open here again — common readers such as PyYAML stop near 500 levels too`);
+  if (res.over) notes.push(`it is larger than json.place opens (${MAX_TEXT / 1048576} MB), so it will not open here again`);
+  if (res.reopens === false && !res.over) notes.push(`nested ${state.depth.toLocaleString('en-US')} levels deep, it is deeper than json.place reads YAML, so it will not open here again — common readers such as PyYAML stop near 500 levels too`);
   else if (state.depth >= 500) notes.push(`nested ${state.depth.toLocaleString('en-US')} levels deep — some YAML readers, PyYAML among them, stop near 500 levels`);
   // (written as they are: YAML readers refuse a repeated key)
   if ((state.errors || []).some((e) => /^duplicate key/.test(e.message))) notes.push('the document repeats keys — the YAML keeps each key’s last member, as JSON reads it; the earlier ones are left out');

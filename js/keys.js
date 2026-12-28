@@ -23,7 +23,9 @@ export function keyLetter(e) {
   // (its own key when it is a Latin letter or ASCII punctuation -- Dvorak's ";" sits at KeyZ, AZERTY's "," at KeyM: Ctrl+;
   // undid, Ctrl+Shift+? minified; any other -- a letter of another script, a vowel sign (Hindi's at KeyS), "Process"
   // while an IME composes -- by its place)
-  if (/^[\x21-\x7e]$/.test(k)) return k.toLowerCase();
   const m = /^Key([A-Z])$/.exec(e.code || '');
+  // (a sign on a letter's key that keeps the letter's key code: an Arabic "}" is Shift and C's key -- Ctrl+Shift+C copied nothing,
+  // Chrome opened its inspector. Dvorak's ";" and AZERTY's "," have their own)
+  if (/^[\x21-\x7e]$/.test(k) && !(m && !/[a-z]/i.test(k) && e.keyCode === m[1].charCodeAt(0))) return k.toLowerCase();
   return m ? m[1].toLowerCase() : k.toLowerCase();
 }

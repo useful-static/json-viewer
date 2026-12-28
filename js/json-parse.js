@@ -110,7 +110,7 @@ export function quotedKeyEnd(t, p) {
 // where a single-quoted value's text ends: its closing quote, or the line's end. A \' is an apostrophe ('don\'t'), but before a
 // "," "}" "]" or the line's end only if the string then closes with one of them after it: in {'p': 'C:\', 'q': 1} it does not,
 // the quote there is the closing one, and "q" was lost in it
-const SQ_AFTER = /[^\S\n]*(?:[,}\]\n]|$)/y, SQ_CLOSED = /[^\S\n]*(?:[,}\]:\n#]|\/[/*]|$)/y;
+const SQ_AFTER = /[^\S\n]*(?:[,}\]\n]|$)/y, SQ_CLOSED = /[^\S\n]*(?:[,}\]:\n#]|;[^\S\n]*(?:\n|$)|\/[/*]|$)/y; // (a ';' that ends the line: x = 'a\', b';)
 export function quotedValueEnd(t, p) {
   sqLook = 0;
   for (let i = p, c; ; i++) {
@@ -122,7 +122,7 @@ export function quotedValueEnd(t, p) {
       if (SQ_AFTER.test(t)) {
         let k = i + 2; for (let e; (e = t.charCodeAt(k)) === e && e !== 39 && e !== 10; k++) if (e === 92 && t.charCodeAt(k + 1) !== 10) k++;
         SQ_CLOSED.lastIndex = k + 1; const ok = t.charCodeAt(k) === 39 && SQ_CLOSED.test(t); sqLook = ok ? SQ_CLOSED.lastIndex : k + 2;
-        if (!ok) { while (/[^\S\n]/.test(t.charAt(sqLook - 1))) sqLook++; return i + 1; }
+        if (!ok) { while (/[^\S\n]|;/.test(t.charAt(sqLook - 1))) sqLook++; return i + 1; }
       }
     }
     i++;

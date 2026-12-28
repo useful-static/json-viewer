@@ -385,6 +385,9 @@ export async function runValidate(schemaText, doc, ready) {
     // names were counted when it failed and not when it held -- the record made first, EVAL, and "if" written again)
     const EVAL = 'x-json-place-evaluated', branches = (o) => ['anyOf', 'oneOf', 'if', 'dependentSchemas'].some((k) => Object.hasOwn(o, k));
     const uneval = JSON.stringify(s).includes('"unevaluated');
+    // (used nowhere, no record at all: made for nothing, it threw -- "Cannot set properties of undefined" -- for every schema with
+    // "if" and "then" beside "patternProperties" once a document did not take the branch)
+    if (!uneval) ajv.opts.unevaluated = false;
     if (uneval) {
       ajv.addKeyword({ keyword: EVAL, before: '$ref', code({ gen, it }) {
         const Name = gen.name('n').constructor;

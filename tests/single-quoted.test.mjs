@@ -18,7 +18,7 @@ test('a backslash and a quote before a comma end the text only where it would no
   // [the text after its opening quote, what is read of it]
   for (const [t, own] of [
     [raw`C:\', 'q': 1}`, raw`C:\ `.trim()], [raw`C:\', 'D:\']`, raw`C:\ `.trim()], [raw`C:\'}`, raw`C:\ `.trim()], [raw`C:\', "q": 1}`, raw`C:\ `.trim()],
-    [raw`he said \'hi\', then left', 'b': 1}`, raw`he said \'hi\', then left`], [raw`don\'t', 1]`, raw`don\'t`], [raw`C:\\', 1]`, raw`C:\\`], [raw`[\'a\', \'b\']'}`, raw`[\'a\', \'b\']`],
+    [raw`he said \'hi\', then left', 'b': 1}`, raw`he said \'hi\', then left`], [raw`don\'t', 1]`, raw`don\'t`], [raw`a\', b';`, raw`a\', b`], [raw`C:\', ';x']`, raw`C:\ `.trim()], [raw`C:\\', 1]`, raw`C:\\`], [raw`[\'a\', \'b\']'}`, raw`[\'a\', \'b\']`],
   ]) assert.equal(t.slice(0, quotedValueEnd(t, 0)), own, t);
 });
 test('one problem for each single-quoted string, none for what is in it', () => {

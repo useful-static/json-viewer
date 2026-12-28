@@ -2,6 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { multipleOfExact, runValidate } from '../js/validate-worker.js';
 
+test('if and then beside patternProperties, the branch taken and not', async () => {
+  const S = { if: { required: ['k'] }, then: { properties: { k: { type: 'string' } } }, patternProperties: { '^x-': { type: 'number' } } };
+  for (const more of [{}, { unevaluatedProperties: false }]) for (const [doc, want] of [[{ 'x-a': 1 }, true], [{ 'x-a': 'no' }, false], [{ k: 'a', 'x-a': 1 }, true], [{ k: 1, 'x-a': 1 }, false]]) {
+    assert.equal((await runValidate(JSON.stringify({ ...S, ...more }), doc)).valid, want, JSON.stringify([more, doc]));
+  }
+});
 test('multipleOf is exact by the numbers\' decimals, not a double\'s remainder or a 12-digit tolerance', () => {
   // (the JSON Schema Test Suite's and python-jsonschema's verdicts)
   assert.equal(multipleOfExact(3.0000000000001, 1), false);

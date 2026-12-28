@@ -303,8 +303,12 @@ export async function createEditor(container, opts = {}) {
       // (Chrome on Android: for a second after a mark's end moved CodeMirror leaves the browser's caret alone, for the handles.
       // Typed in within that second, a "," and the "]" after it, one coloured piece, were split by the quotes typed between them, the
       // browser's caret went to that piece's end and was read back as the person's: [1] and ,"Jo" typed became [1,""]Jo". A change of the
-      // text ends that second, or new colours and underlines while nothing is marked: the browser's caret goes where the editor's is. inputState is not CodeMirror's API: tests/vendored.test.mjs)
-      if (u.docChanged || (u.state.selection.main.empty && u.transactions.some((tr) => tr.effects.length))) { const own = u.view.inputState; if (own && own.androidSelection > -1 && own.endAndroidSelection) own.endAndroidSelection(); }
+      // text ends that second, or new colours and underlines: the browser's caret goes where the editor's is. inputState is not CodeMirror's API: tests/vendored.test.mjs)
+      // (a mark too: an underline come beside one just made split its text, the browser's mark drifted and was read back -- "was" marked by
+      // a double tap was a caret elsewhere 0.1 s later. And a mark that itself takes a colour away, of the brackets beside the caret, or
+      // puts one on: asked where the browser's went. It is set again only where it is not the editor's any more)
+      const own = u.view.inputState, astray = () => { try { const s = getSelection(), m = u.state.selection.main, at = u.view.contentDOM; return at.contains(s.anchorNode) && at.contains(s.focusNode) && (u.view.posAtDOM(s.anchorNode, s.anchorOffset) !== m.anchor || u.view.posAtDOM(s.focusNode, s.focusOffset) !== m.head); } catch { return false; } };
+      if (own && own.androidSelection > -1 && own.endAndroidSelection && (u.docChanged || u.transactions.some((tr) => tr.effects.length) || (u.selectionSet && astray()))) own.endAndroidSelection();
       if (u.docChanged) { wasMoved = moved; moved = false; } else if (u.selectionSet) moved = true;
       if (u.docChanged || u.selectionSet) spotAt = -1;
       // (plain, and edited: the long line may be gone -- an undo of a Minify --
@@ -370,9 +374,12 @@ export async function createEditor(container, opts = {}) {
   // the reader back to it -- 4,000 px up)
   // (a layout of another script: Firefox and WebKit on Linux may give its letters no key code, by which CodeMirror finds the
   // Latin one -- Ctrl+Z undid nothing on a Russian layout, Ctrl+F opened the page's search: asked again by the key's place)
-  view.contentDOM.addEventListener('keydown', (e) => {
-    const k = e.isTrusted && !e.keyCode && !e.isComposing && !e.altKey && (e.ctrlKey || e.metaKey) && !/^[\x21-\x7e]$/.test(e.key) ? keyLetter(e) : '';
-    if (!/^[a-z]$/.test(k)) return;
+  // (its find box too: Ctrl+G there found nothing)
+  view.dom.addEventListener('keydown', (e) => {
+    const k = e.isTrusted && !e.isComposing && !e.altKey && (e.ctrlKey || e.metaKey) && !/^[\x21-\x7e]$/.test(e.key) ? keyLetter(e) : '';
+    // (or another key's code: Firefox on an Arabic layout alone gives the sign the key has with Shift -- Ctrl+D, a "]" there, indented the line,
+    // Ctrl+F the other way, Ctrl+Z undid nothing. Not a Latin letter's, which is its own)
+    if (!/^[a-z]$/.test(k) || (e.keyCode && (e.keyCode === k.toUpperCase().charCodeAt(0) || e.keyCode === 229 || /\p{Script=Latin}/u.test(e.key)))) return;
     if (!e.target.dispatchEvent(new KeyboardEvent('keydown', { key: e.shiftKey ? k.toUpperCase() : k, code: e.code, keyCode: k.toUpperCase().charCodeAt(0), ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, repeat: e.repeat, bubbles: true, cancelable: true }))) { e.preventDefault(); e.stopImmediatePropagation(); }
   }, true);
   // (disconnected on destroy: it held each old view -- 20 New cycles of a 2 MB document kept 45 MB)
