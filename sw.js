@@ -9,7 +9,7 @@ const APP = [
   'js/boot-check.js', 'js/busy.js', 'js/caret-map.js', 'js/census.js', 'js/code-view.js', 'js/common-ends.js', 'js/compact-query.js',
   'js/csv-import.js', 'js/csv.js', 'js/diff.js', 'js/editor.js', 'js/fold.js', 'js/format.js', 'js/fuzzy.js', 'js/hidden.js',
   'js/graph-view.js', 'js/hint.js', 'js/iregexp.js', 'js/jq-worker.js', 'js/repair-worker.js', 'js/json-compact.js',
-  'js/near-json.js', 'js/repair-lines.js', 'js/json-wraps.js', 'js/json-around.js', 'js/repair-check.js',
+  'js/near-json.js', 'js/near-indent.js', 'js/repair-lines.js', 'js/json-wraps.js', 'js/json-around.js', 'js/repair-check.js',
   'js/json-parse.js', 'js/jsonl-lines.js', 'js/jsonpath.js', 'js/kept.js', 'js/keys.js', 'js/late-worker.js', 'js/lib-load.js', 'js/limits.js', 'js/main.js', 'js/menus.js', 'js/path.js',
   'js/piece-text.js', 'js/preview.js', 'js/schema.js', 'js/share.js', 'js/shelf.js', 'js/table-view.js',
   'js/tall-scroll.js', 'js/tree-model.js', 'js/tree-query.js', 'js/tree-view.js', 'js/url-fail.js',

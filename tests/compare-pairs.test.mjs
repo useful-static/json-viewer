@@ -14,6 +14,14 @@ test('one row out, or one in, among rows all changed: each change once', () => {
 test('rows changed in place stay paired in place', () => {
   assert.deepEqual(diff([{ id: 1, n: 'a', v: 1 }, { id: 2, n: 'b', v: 2 }], [{ id: 1, n: 'z', v: 9 }, { id: 2, n: 'b', v: 3 }]).map((d) => d.parts.map((p) => p.key ?? p.index).join('.')), ['0.n', '0.v', '1.v']);
 });
+test('rows of many values, all new, are changed in place: by their id, or none moved', () => {
+  const row = (id, f) => Object.fromEntries([...(id ? [['id', id]] : []), ...Array.from({ length: 12 }, (_, i) => ['m' + i, f + i])]), kinds = (a, b) => [...new Set(diff(a, b).map((d) => d.kind))].join();
+  assert.equal(kinds([row('w1', 0), row('w2', 100)], [row('w1', 200), row('w2', 300)]), 'changed');
+  assert.equal(kinds([row(0, 0), row(0, 100)], [row(0, 200), row(0, 300)]), 'changed');
+  const l = (id, f) => [id, ...Object.values(row(0, f))]; assert.equal(kinds([l('w1', 0), l('w2', 100)], [l('w1', 200), l('w2', 300)]), 'changed');
+  const out = diff([row('w1', 0), row('w2', 100), row('w3', 400)], [row('w1', 200), row('w3', 300)]); // (w2 out, the others all new)
+  assert.deepEqual(out.filter((d) => d.parts.length === 1).map((d) => [d.kind, d.parts[0].index]), [['removed', 1]]);
+});
 test('long lists, all other, are not paired at any price', () => {
   let s = 7; const r = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) >> 8, list = (n) => Array.from({ length: n }, () => Array.from({ length: 200 }, () => r() % 1000));
   const a = list(64), b = list(63), t0 = performance.now(); diff(a, b);

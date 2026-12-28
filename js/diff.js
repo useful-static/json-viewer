@@ -185,8 +185,8 @@ function align(a, b, out) {
   if (n && m && (n !== m || n > 1) && !n0) {
     // (each item's form made when the alignment first reaches it: one that gives
     // up early -- every item changed -- made the forms of all 50 MB first, 3.6 s)
-    const ha = new Array(n), hb = new Array(m);
-    const A = (i) => ha[i] ??= canon(a[s + i]), B = (j) => hb[j] ??= canon(b[s + j]);
+    const ha = formsOf(a), hb = formsOf(b);
+    const A = (i) => ha[s + i] ??= canon(a[s + i]), B = (j) => hb[s + j] ??= canon(b[s + j]);
     script = myers(n, m, (x, y) => A(x) === B(y));
     let fell = false;
     if (!script) { script = patience(n, m, A, B); fell = true; }
@@ -219,9 +219,19 @@ function align(a, b, out) {
 // change, not one out and one in; taken only where the list is then shorter. Bounded: GAP_CELLS pairs a gap,
 // GAP_WORK values walked in a diff -- the lists inside are aligned for each pair, up to their lengths multiplied: 64 lists of
 // 200 numbers each, 7 s, so that is counted too; past them, and in a pair's cost, by position)
+// (its lists' forms, made once for the gap: made again for each pair, 64 lists with a text of 100 KB took 4.3 s for 0.2,
+// 40 with an integer of 100,000 digits 45 s)
+let gapForms = null;
+const formsOf = (list) => { if (!gapForms) return []; let f = gapForms.get(list); if (!f) gapForms.set(list, f = []); return f; };
 const GAP_CELLS = 4096, GAP_WORK = 2e6;
 let gapLeft = 0, squares = 0; // (squares: the lengths of the lists seen by leaves(), each by itself)
 const leaves = (v) => { let n = 0; const st = [v]; while (st.length) { const x = st.pop(), k = kind(x); if (k === 'array' || k === 'object') { n++; if (k === 'array') squares += x.length * x.length; for (const y of k === 'array' ? x : Object.values(x)) st.push(y); } else n++; if (n > GAP_WORK) break; } return n; };
+// (a gap's rows by their id -- "id", or the first member or item -- and where: -1, found twice)
+function idsOnce(list, from, n) {
+  const m = new Map();
+  for (let i = 0; i < n; i++) { const v = list[from + i]; if (kind(v) !== 'object' && (kind(v) !== 'array' || !v.length)) continue; const k = kind(v) === 'array' ? 0 : Object.hasOwn(v, 'id') ? 'id' : Object.keys(v)[0], x = k === undefined ? null : v[k]; if (typeof x !== 'string' && typeof x !== 'number') continue; const id = JSON.stringify([k, x]); m.set(id, m.has(id) ? -1 : i); }
+  return m;
+}
 function gapPairs(a, x0, gx, b, y0, gy) {
   const plain = byPosition(gx, gy);
   if (flat || !gx || !gy || gx * gy < 2 || gx * gy > GAP_CELLS) return plain;
@@ -233,19 +243,25 @@ function gapPairs(a, x0, gx, b, y0, gy) {
   if ((sa === gx && sb === gy) || work > gapLeft) return plain; // (scalars alone: by position is the fewest)
   gapLeft -= work;
   const w = gy + 1, C = new Float64Array(gx * gy), D = new Float64Array((gx + 1) * w), skip = (n) => 1 + n / 4;
-  flat++;
-  try { for (let i = 0; i < gx; i++) for (let j = 0; j < gy; j++) { const o = []; walk(a[x0 + i], b[y0 + j], [], o, 1e5); C[i * gy + j] = o.length; } } finally { flat--; }
+  flat++; gapForms = new Map();
+  try { for (let i = 0; i < gx; i++) for (let j = 0; j < gy; j++) { const o = []; walk(a[x0 + i], b[y0 + j], [], o, 1e5); C[i * gy + j] = o.length; } } finally { flat--; gapForms = null; }
+  // (a row of the same id, found once on each side, is never dearer than one out and one in: rows of 8 measures, all new, were
+  // 2 rows removed and 2 added where each is changed in place. P: a pair's weight for the pairing, C: what the list says of it)
+  const P = C.slice(), ia = idsOnce(a, x0, gx), ib = idsOnce(b, y0, gy);
+  for (const [id, i] of ia) { const j = ib.get(id); if (i >= 0 && j >= 0) P[i * gy + j] = Math.min(P[i * gy + j], skip(la[i]) + skip(lb[j]) - 0.5); }
   for (let i = gx; i >= 0; i--) for (let j = gy; j >= 0; j--) {
     if (i === gx && j === gy) continue;
-    D[i * w + j] = Math.min(i < gx && j < gy ? C[i * gy + j] + D[(i + 1) * w + j + 1] : Infinity, i < gx ? skip(la[i]) + D[(i + 1) * w + j] : Infinity, j < gy ? skip(lb[j]) + D[i * w + j + 1] : Infinity);
+    D[i * w + j] = Math.min(i < gx && j < gy ? P[i * gy + j] + D[(i + 1) * w + j + 1] : Infinity, i < gx ? skip(la[i]) + D[(i + 1) * w + j] : Infinity, j < gy ? skip(lb[j]) + D[i * w + j + 1] : Infinity);
   }
   const like = []; let i = 0, j = 0;
   while (i < gx || j < gy) {
     const d = D[i * w + j];
-    if (i < gx && j < gy && d === C[i * gy + j] + D[(i + 1) * w + j + 1]) like.push([i++, j++]);
+    if (i < gx && j < gy && d === P[i * gy + j] + D[(i + 1) * w + j + 1]) like.push([i++, j++]);
     else if (i < gx && d === skip(la[i]) + D[(i + 1) * w + j]) like.push([i++, -1]);
     else like.push([-1, j++]);
   }
+  // (as many on both sides and none moved: each changed in place, however much of it)
+  if (gx === gy && like.every(([p, q]) => p < 0 || q < 0 || p === q)) return plain;
   const said = (l) => l.reduce((n, [p, q]) => n + (p < 0 || q < 0 ? 1 : C[p * gy + q]), 0);
   return said(like) < said(plain) ? like : plain;
 }

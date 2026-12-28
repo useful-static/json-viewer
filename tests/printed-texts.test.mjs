@@ -45,6 +45,7 @@ test('dates and class names as console.log prints them', () => {
   assert.match(nearJson('[ User { id: 1 } ]').did.join(), /a name \(User before a bracket\) left out/);
   assert.deepEqual(near('[True {a: 1}]'), [true, { a: 1 }]);
   assert.deepEqual(JSON.parse(nearJson('{"a":]1,"b":2}').text), { a: 1, b: 2 }); // (a ] between a colon and its value)
+  assert.equal(nearJson('{"a":]1]}'), null); // (that ] was a [)
   for (const t of ['["Hello", World]', '[Hello {name}]']) assert.equal(nearJson(t), null, t);
 });
 test('a text in pieces with an apostrophe in each, as pprint writes it; two texts of JSON stay two', () => {
