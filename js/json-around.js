@@ -104,9 +104,43 @@ function* blocks(t, valid) {
     yield { text: t.slice(m.index, z), what: `${said.length > 1 ? `${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}` : said[0]} ${after.length ? 'around' : 'before'} it`, block: true };
   }
 }
+// (a log's start before a whole value on every line -- docker compose's "web-1  | ", kubectl's "[pod/web-1/app] ", a time --
+// or an event stream's "data: ": a table of 2 columns, a YAML of times for keys. From two lines on; one alone is as it was)
+const NAME_BEFORE = /^(?:[\w.-]{1,100} *\| ?|\[pod\/[^\]\n]{1,200}\] )\s*(?=[[{])/;
+function logLines(t) {
+  if (t.length > 4 << 20) return null;
+  const out = [], sse = /^\s*(?:data|event|id|retry):/.test(t.slice(0, 200)); let said = '';
+  for (const l of t.split('\n')) {
+    if (!l.trim()) continue;
+    if (sse) { const m = /^data: ?(?=[[{])/.exec(l); if (m && !/^data: ?\[DONE\]/.test(l)) out.push(l.slice(m[0].length).trimEnd()); else if (!/^(?:data: ?\[DONE\]\s*$|event:|id:|retry:|:)/.test(l)) return null; continue; }
+    const m = NAME_BEFORE.exec(l), s = m ? l.slice(m[0].length).trimEnd() : stamped(l)?.text; if (!s) return null;
+    said ||= short(l.slice(0, l.trimEnd().length - s.length)); out.push(s);
+  }
+  return out.length > 1 && out.every(parses) ? { text: out.join('\n'), what: sse ? 'the event stream’s marks (“data:” and the like)' : `the log’s start (“${said}”) before each line`, lines: true } : null;
+}
+// (JSON in quotes, in a line of code or a command: JSON.parse('{…}'), CONFIG='{…}' of an .env, curl … -d '{…}' -- the text in them, by a
+// shell's rules, or by JavaScript's. Its end is its own quote, with nothing but the code's end after it; a command goes on)
+const QUOTED = /^\s*(?:(?:export\s+|((?:const|let|var)\s+))?[A-Za-z_]\w*\s*=\s*|((?:(?:const|let|var)\s+)?(?:[\w$.]+\s*=\s*)?(?:JSON\.parse|json\.loads)\s*\(\s*)|(?:-d|--data(?:-raw|-binary)?|--json)\s+)(\$?)(['"`])(?=\s*[[{])/;
+const BODY = /\s(?:-d|--data(?:-raw|-binary|-ascii)?|--json)(?:\s+|=)()()(\$?)(['"])(?=\s*[[{])/, CURL = /^\s*(?:[$%>]\s+)?curl\s/;
+function quotedIn(t) {
+  if (t.length > 4 << 20) return null;
+  const curl = CURL.test(t.slice(0, 200)), m = (curl ? BODY : QUOTED).exec(t.slice(0, LEAD)); if (!m) return null;
+  const q = m[4], js = !!(m[1] || m[2] || m[3]); let i = m.index + m[0].length, s = '';
+  if (js || q !== "'") {
+    const from = i; while (i < t.length && t[i] !== q) i += t[i] === '\\' ? 2 : 1; if (i >= t.length) return null;
+    s = t.slice(from, i);
+    if (js) { try { s = JSON.parse(`"${s.replace(/\\\r?\n|\\['`$]|\\[^]|["\n\r\t]/g, (x) => (x[0] !== '\\' ? JSON.stringify(x).slice(1, -1) : /[\r\n]/.test(x) ? '' : "'`$".includes(x[1]) ? x[1] : x))}"`); } catch { return null; } } else s = s.replace(/\\(["\\$`\n])/g, (x, c) => (c === '\n' ? '' : c));
+  } else for (;;) { // (a shell's '…': '\'' and '"'"' in it are one ')
+    const k = t.indexOf("'", i); if (k < 0) return null; s += t.slice(i, k); i = k;
+    const n = t.startsWith("'\\''", k) ? 4 : t.startsWith("'\"'\"'", k) ? 5 : 0; if (!n) break; s += "'"; i = k + n;
+  }
+  const rest = t.slice(i + 1); if (curl ? BODY.test(rest) || /^[ \t]*[[{]/m.test(rest) /* (its answer below it: that is what is read) */ : !(m[2] ? /^\s*\)\s*;?\s*$/ : /^\s*[;\\]?\s*$/).test(rest)) return null;
+  return { text: s, what: curl ? `the command “${short(t.slice(0, 200))}” around its body` : `“${short(m[0])}…” around it` };
+}
 function* readings(t, valid) {
   const at = t.search(/\S/); if (at < 0) return;
   const c = t[at], first = t.slice(at, at + 400).split('\n', 1)[0];
+  if (STAMP.test(first) || NAME_BEFORE.test(first) || /^(?:data|event|id|retry):/.test(first)) { const l = logLines(t); if (l) yield l; }
   // (Repair's only: members copied without their braces, or with one of them -- "a": 1, "b": 2 -- "Unexpected character ":""
   // was all it said. Only where that makes it JSON: a YAML of quoted keys is not one)
   if (!valid && c === '"' && /^"(?:[^"\\\n]|\\.)*"\s*:/.test(t.slice(at, at + 4096))) {
@@ -117,6 +151,9 @@ function* readings(t, valid) {
   if (c === '{' || c === '"' || (c === '[' && !STAMP.test(first) && !PROMPT.test(first))) return; // (JSON's own start)
   if (/^[\u200b-\u200d\u2060\u00ad]/.test(first)) yield { text: t.replace(/^[\s\u200b-\u200d\u2060\u00ad]+/, ''), what: 'the characters not seen (zero-width) before it' };
   if (/^(?:[>|\u2502+]|\d+\s*[.:|)\u2502]?)\s*[[{]/.test(first)) { const p = linePrefix(t), w = p ? /^[ \t]*/.exec(p.text)[0] : ''; if (p) yield { text: w && p.text.split('\n').every((l) => !l.trim() || l.startsWith(w)) ? p.text.replace(/^[ \t]+/gm, (s) => s.slice(w.length)) : p.text /* (the space after each number too) */, what: p.did.replace(/ taken off$/, '') }; }
+  { const s = quotedIn(t); if (s) yield s; }
+  // (a console's marks -- Chrome's ▶, the "(3) " it puts before every list, "app.js:12 " --, Jupyter's Out[3]:, Elixir's %, while(1);)
+  { const m = /^(?:[\u25b6\u25bc\u25b8\u25be\u25ba]\ufe0f?\s*(?:\(\d+\)\s*)?|\(\d+\)\s+(?=\[)|(?:VM\d+|[\w.-]+\.js):\d+(?::\d+)?\s+|Out\[\d+\]:\s*|%(?=[\w.]*\{)|(?:while\s*\(1\)|for\s*\(;;\))\s*;\s*)(?=[[{(A-Z])/.exec(first); if (m) yield { text: t.slice(at + m[0].length).trimEnd(), what: `“${short(m[0])}” before it` }; }
   { const a = assigned(t); if (a) yield { text: a.text.trimEnd(), what: a.did.replace(/ left out$/, '') }; }
   { const s = stamped(t); if (s) yield s; }
   // (Python's logging, a value on every line: "Unexpected character ":" at line 1, column 5" was all Repair said)
@@ -138,13 +175,14 @@ function* readings(t, valid) {
 // a pasted text: { text, what } where JSON as it stands is left, else null
 export function jsonAround(t) {
   if (t.length > MAX) return null;
-  for (const r of readings(t, true)) if (parses(r.text) && !(r.block && !r.text.includes('"') && csvShape(t))) return { text: r.text, what: r.what }; // (a table's row of [1,2,3]; one that cuts {"a": 1, "b": 2} at its comma is none)
+  for (const r of readings(t, true)) if ((r.lines || parses(r.text)) && !(r.block && !r.text.includes('"') && csvShape(t))) return { text: r.text, what: r.what }; // (a table's row of [1,2,3]; one that cuts {"a": 1, "b": 2} at its comma is none)
   return null;
 }
 // for Repair, one: its repair of a text. { error } when nothing was around it
 export function repairAround(t, one) {
   if (t.length > MAX) return { error: 'too large' };
-  const all = [...readings(t, false)];
+  const all = [...readings(t, false)], rows = all.find((r) => r.lines);
+  if (rows) return { text: `[\n${rows.text.replace(/\n/g, ',\n')}\n]`, note: {}, did: [`${rows.what} left out`, `${rows.text.split('\n').length.toLocaleString('en-US')} values, one a line, became one array`] };
   for (const r of all) if (parses(r.text)) return { text: r.text, note: {}, did: [r.did || `${r.what} left out`] };
   if (t.length <= 2e6) for (const r of all) if (!r.members) {
     const q = one(r.text); if (q.error || !parses(q.text) || (/^\s*\[/.test(q.text) && !/^\s*\[/.test(r.text) && strays(q.text))) continue; // ("a = {…}\nb = {…}" was [{…}, "b =", {…}] here still)

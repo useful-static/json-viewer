@@ -508,8 +508,11 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     // (around: a document read as YAML -- repaired only as JSON with something around it)
     let r = around ? repairAround(text, one) : lines ? repairLines(text, one, topValues) : repairWrapped(text, one);
     if (r.error && !lines && !around) { const q = repairAround(text, one); if (!q.error) r = q; }
+    // (a line of words or a prompt above it -- ">>> d", "configmap/web created" -- was a text of the array made of both)
+    if (!r.error && !lines && !around && text.length < 200000 && (r.did || []).some((d) => d.startsWith('values one after another'))) { const q = repairAround(text, one); if (!q.error && !(q.docs > 1)) r = q; }
     // (what cannot be read, named: of PHP's print_r it said "Unexpected character "(" at line 2, column 1")
-    if (r.error && !around) { const by = printedBy(text); if (by) r = { error: by }; }
+    // (Java's User[id=1, name=Ann] too: it was ["id=1", "name=Ann"], the words around it left out)
+    if (r.error || RECORD.test(text.slice(0, 4000))) { const by = printedBy(text); if (by) r = { error: by }; }
     self.postMessage({ ...r, id });
   } catch (err) {
     self.postMessage({ id, error: String(err && err.message || err) });
@@ -537,7 +540,7 @@ function pairsLost(before, after) {
 const opening = (s) => /^[[{]*/.exec(s.slice(0, 20000).replace(/^(?:\s|\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)+/, '').slice(0, 1000).replace(/\s+/g, ''))[0].length;
 // (the classes' names near-json.js left out and said, blank to the check: of User { id: 1 } it said "“id” had words before it that are gone" too)
 // (a quote written twice, read as one and said: \' to the check. A comment as it is: the ' of "don't" in one began a text)
-const noNames = (t, did) => { if (did && did.some((d) => d.includes('written twice in'))) { const two = (s) => s.replace(/(\p{L})''(?=(?:s|t|d|m|ll|re|ve)(?![\p{L}\d_]))/giu, "$1\\'"); try { t = t.replace(/\/\/[^\n]*|\/\*[^]*?\*\/|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.|'')*'/g, (m) => (m[0] === "'" ? two(m) : m)); /* (in '…' alone: "it''s" beside one is as it is written) */ } catch { t = two(t); /* (a text of many MB in it) */ } } if (!did || !did.some((d) => d.endsWith('before a bracket) left out'))) return t; try { return t.replace(new RegExp(`//[^\\n]*|/\\*[^]*?\\*/|"(?:[^"\\\\\\n]|\\\\.)*"|'(?:[^'\\\\\\n]|\\\\.)*'|(?<![\\w$.])(?:${NAMED.source})`, 'g'), (m) => (/^["'/]/.test(m) ? m : ' '.repeat(m.length))); } catch { return t; /* (a text of many MB in it: past the pattern's stack) */ } };
+const noNames = (t, did) => { if (did && did.some((d) => d.includes('Python’s bytes'))) t = t.replace(/(?<![\w$'"])b(?=['"])/g, ' '); /* (the b of b'…', said) */ if (did && did.some((d) => d.includes('written twice in'))) { const two = (s) => s.replace(/(\p{L})''(?=(?:s|t|d|m|ll|re|ve)(?![\p{L}\d_]))/giu, "$1\\'"); try { t = t.replace(/\/\/[^\n]*|\/\*[^]*?\*\/|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.|'')*'/g, (m) => (m[0] === "'" ? two(m) : m)); /* (in '…' alone: "it''s" beside one is as it is written) */ } catch { t = two(t); /* (a text of many MB in it) */ } } if (!did || !did.some((d) => d.endsWith('before a bracket) left out'))) return t; try { return t.replace(new RegExp(`//[^\\n]*|/\\*[^]*?\\*/|"(?:[^"\\\\\\n]|\\\\.)*"|'(?:[^'\\\\\\n]|\\\\.)*'|(?<![\\w$.])(?:${NAMED.source})`, 'g'), (m) => (/^["'/]/.test(m) ? m : ' '.repeat(m.length))); } catch { return t; /* (a text of many MB in it: past the pattern's stack) */ } };
 // (a text another program prints that no reader here takes: its name and the way to JSON, or '')
 const printedBy = (t) => {
   const s = t.slice(0, 4000), ls = s.split('\n');
@@ -547,8 +550,20 @@ const printedBy = (t) => {
   // (not in a text: {"help": "call(x, :status => 200)", … with a fault of its own)
   if (/^\s*[[{]/.test(s) && /[{,]\s*:[A-Za-z_]\w*[?!]?\s*=>/.test(s.replace(/"(?:[^"\\\n]|\\.)*"/g, '""'))) return 'this is how Ruby prints a hash (:a=>1), not JSON: puts x.to_json in Ruby writes JSON';
   if (ls.some((l) => /^-(?!--)\s*["\]}[{]/.test(l)) && ls.some((l) => /^\+(?!\+\+)\s*["\]}[{]/.test(l)) && ls.slice(0, -1).every((l) => !l.trim() || /^(?:[ +\-\\]|@@|diff |index )/.test(l))) return 'this is a diff, not JSON: delete the lines that begin with - and the + of the others, then Repair';
+  // (their texts in quotes set aside: a word in one names nothing)
+  const b = s.replace(/"(?:[^"\\\n]|\\.){0,1000}"|'(?:[^'\\\n]|\\.){0,1000}'/g, "''"); let m;
+  if (RECORD.test(s)) return 'this is how Java prints a record, not JSON: new ObjectMapper().writeValueAsString(x) (Jackson) writes JSON';
+  if (/^\s*\[?#</.test(s)) return 'this is how Ruby prints an object, not JSON: puts x.to_h.to_json writes JSON';
+  if (/^\s*(?:return\s+|\$\w+\s*=\s*)?array\s*\(\s*(?:''|\d+)\s*=>/.test(b)) return 'this is what PHP’s var_export writes, not JSON: echo json_encode($x) in PHP writes JSON';
+  if (/^\s*(?:\{:\w+, |%[\w.]*\{)/.test(b)) return 'this is how Elixir prints a value, not JSON: Jason.encode!(x) writes JSON';
+  if (/^\s*\{\s*:[\w-]+\s+[^=\s]/.test(b)) return 'this is how Clojure prints a map, not JSON: (clojure.data.json/write-str x) writes JSON';
+  if (/^\s*\[\s*''\s*:/.test(b) && /\]\s*$/.test(t.slice(-100))) return 'keys stand in a list, ["key": value], as Swift prints a dictionary: write { } for those brackets, then Repair';
+  if (/^\s*[A-Za-z_]\w*\(\w+=/.test(b)) return 'this is how Python, Kotlin or Java prints an object, not JSON: write it with a JSON library there (json.dumps, Gson, Jackson)';
+  if (/^\s*[[{(]/.test(b) && (m = /(?<![\w.])(?:datetime\.\w+|defaultdict|frozenset|range|deque|array|[A-Z]\w*(?=\(\w+=))\(|<[\w.]+ object at 0x|<[\w.]+: [^>\n]{1,80}>|(?<!\w)b(?='')/.exec(b))) return `this is Python’s, with a value JSON cannot hold (“${m[0]}…”): json.dumps(x, default=str) in Python writes JSON`;
+  if (/^\s*[A-Z]\w* \{/.test(b) && /\b[A-Z]\w*\(/.test(b) && !/=/.test(b)) return 'this is how Rust prints a value ({:?}), not JSON: serde_json::to_string(&x) writes JSON';
   return '';
 };
+const RECORD = /^\s*[A-Z][\w$]*\[\w+=[^\n]*\]\s*$/;
 const severalIn = (before, after) => /^\s*\[\n/.test(after) && opening(after) > opening(before);
 // (the names of calls left out, their values kept: Decimal('1.10'), t('hello'), fn(1) were "1.10", "hello" and 1, unsaid)
 // (in texts too, before and after alike; not in comments: "// optional (see docs)" was said as a call's name left out)
@@ -669,7 +684,7 @@ const repairDoc = (jsonrepair, text, x, post) => {
     if (!(docs > 1) && severalIn(inCall(fix ? fix.text : src), out)) x.did = [...x.did, 'values one after another became one array, what is no JSON among them as texts'];
     { const s0 = inCall(src), b = callNames(out); let a = callNames(s0); if (a.length > b.length) { try { a = callNames(uncommented(s0)); } catch { a = []; /* (a text of many MB, past the pattern's stack: not said, no failed repair) */ } } const more = a.length - b.length; if (more > 0 && a.length < 1e5) x.did = [...x.did, `${more === 1 ? 'a call’s name' : `${more.toLocaleString('en-US')} calls’ names`} (${a.find((w) => !b.includes(w)) || a[0]}(…)) left out, the value in it kept`]; }
     // (near-json.js keeps every number as written: of ['a' => 1.0] the note read a number changed)
-    if (x.near) { const post0 = post, named = x.did.some((d) => d.endsWith('before a bracket) left out')); post = (m) => post0(m.note ? { ...m, note: { ...m.note, badNums: 0, ellipsis: false /* (its own did says it) */, ...(named ? { jsonp: false } : null) } } : m); }
+    if (x.near) { const post0 = post, named = x.did.some((d) => d.endsWith('before a bracket) left out')); post = (m) => post0(m.note ? { ...m, note: { ...m.note, cut: false /* (its own cut says it: of [1, 2} in an object "ended early" was said beside the bracket put in) */, badNums: 0, ellipsis: false /* (its own did says it) */, ...(named ? { jsonp: false } : null) } } : m); }
     // (its note by the text the repair read: ｛…｝ was said to have ended early)
     if (x.read) { const post1 = post; post = (m) => post1(m.note ? { ...m, note: repairNote(fix && fix.tuples ? fix.text : src, out) } : m); }
     post({ id, text: out, note: repairNote(fix && fix.tuples ? fix.text : fence ? src : text, out), /* (fenced: the text inside -- the fence's ``` read as cut off) */ ...(at >= 0 ? { emptyAt: at } : null), ...(fence ? { fence } : null), ...(docs > 1 ? { docs } : null), ...(hex ? { hex } : null), ...(bom ? { bom } : null), ...(fix && fix.esc ? { escapes: fix.esc } : null), ...(fix && fix.hash ? { hashes: fix.hash } : null), ...(fix && fix.tuples ? { tuples: fix.tuples } : null) });

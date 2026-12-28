@@ -3181,7 +3181,7 @@ async function repairYaml(gen) {
   if (!state.hasError || yamlValuesOnly()) { no(); return; }
   const t0 = currentText();
   let rep;
-  try { rep = await repairText(t0, gen, false, true); } catch (err) { if (gen !== loadGen) return; if (err.message === 'stopped') tell('repair stopped — the document is as it was'); else no(); return; }
+  try { rep = await repairText(t0, gen, false, true); } catch (err) { if (gen !== loadGen) return; if (err.message === 'stopped') tell('repair stopped — the document is as it was'); else if (/^this is /.test(err.message)) tell('repair failed: ' + err.message); /* (another program's print, named with its way to JSON) */ else no(); return; }
   if (gen !== loadGen) return;
   await flushEdits();
   if (gen !== loadGen) return;

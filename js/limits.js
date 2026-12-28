@@ -256,7 +256,10 @@ function endRun(s, chars) {
 const brackets = (r) => { let n = 0; for (const c of r) if (c === ']' || c === '}') n++; return n; };
 function quoteAdded(before, after) {
   const strip = (s) => { s = s.trimEnd(); return s.slice(0, s.length - endRun(s, ']}').length); };
-  return /"$/.test(strip(after)) && !/"$/.test(strip(before));
+  const a = strip(after), b = strip(before); if (!a.endsWith('"') || b.endsWith('"')) return false;
+  // (a word without quotes, whole, is no string cut short: {"s": ""k", "a": x} "ended early")
+  const w = a.slice(a.lastIndexOf('"', a.length - 2) + 1, -1), k = b.length - w.length;
+  return !(w && b.endsWith(w) && /[,:[]\s*$/.test(b.slice(Math.max(0, k - 40), k)));
 }
 function closedMore(before, after, closersBefore) {
   const run = (s) => brackets(endRun(s, ']});')); // (JSONP's ); left out)

@@ -172,6 +172,7 @@ export function checkRepair(src, out) {
         p = k; gap(a, text ? b : a);
       }
     }
+    if (!text && e < 0) { const w = /^(?:![01]|void 0|undef|np\.(?:True|False)_)(?![\w$])/.exec(src.slice(p, p + 10)); if (w) { p += w[0].length; prev = null; opens = 0; seen++; continue; } } // (read as true, false or null, and said)
     if (!text) { // (a number or a word: 0x1F and None are written another way; null may be put in)
       let j = e >= 0 ? e : p; while (j < N && (isWord(src.charCodeAt(j)) || (e < 0 && (src.charCodeAt(j) === 46 || src.charCodeAt(j) === 43 || src.charCodeAt(j) === 45)))) j++;
       if (e >= 0) e = j; else {
@@ -192,7 +193,9 @@ export function checkRepair(src, out) {
       const d = src.charCodeAt(e);
       // (a key with a quote at an end of it: ""tab": 1, 'type': 'scan, 'cost": 1)
       const odd = key && q && e > 1 && ((own(q, src.charCodeAt(e - 1)) && src.charCodeAt(e - 2) !== 92) || (isQuote(src.charCodeAt(e - 1)) && src.charCodeAt(e - 2) !== 92 && !own(q, d)) || (out.charCodeAt(a) === 92 && out.charCodeAt(a + 1) === 34 && q === 34 && src.charCodeAt(p) === 34 && src.charCodeAt(p + 1) === 34));
-      if (mQuote) flag('quote', at, i); else if (odd) flag('inner', at, i); else if (mEsc) flag('escape', at, i); else if (q && mInner) flag('inner', at, i); else if (q && mLine) flag('lines', at, i);
+      // (a value's: "x“, -- its closing quote a curly one, kept; ""k" -- a quote before it, kept. A number JSON has not -- –1, 1 234 -- !0, undef: a text)
+      const curly = q === 34 && e < N && !isQuote(d) && doubles(src.charCodeAt(e - 1)) && src.charCodeAt(e - 1) > 0x2000, twice = !key && q === 34 && src.charCodeAt(p) === 34 && src.charCodeAt(p + 1) === 34 && out.charCodeAt(a) === 92 && out.charCodeAt(a + 1) === 34;
+      if (mQuote) flag('quote', at, i); else if (curly) flag('curly', at, i); else if (twice) flag('twice', at, i); else if (bare && !key && !isQuote(d) && b - a < 40 && LIKE.test(out.slice(a, b))) flag('word', at, i); else if (odd) flag('inner', at, i); else if (mEsc) flag('escape', at, i); else if (q && mInner) flag('inner', at, i); else if (q && mLine) flag('lines', at, i);
       else if (q && isQuote(d) && e + 1 < N) { // (its closing quote, one that opens the next)
         let k = b - 1; while (k > a && (isSpace(out.charCodeAt(k)) || (out.charCodeAt(k) === 110 && out.charCodeAt(k - 1) === 92))) k -= out.charCodeAt(k) === 110 ? 2 : 1;
         const l = out.charCodeAt(k), x = src.charCodeAt(e + 1);
@@ -208,7 +211,8 @@ export function checkRepair(src, out) {
   return { n, first, kinds };
 }
 
-const SAID = { inner: 'may be more than one value', tail: 'may be more than one value', lines: 'may be more than one value', empty: 'may have been one text', split: 'may have been one text', word: 'had no quotes and became a text', quote: 'had other quotes inside', escape: 'lost a backslash', opener: 'may be in the wrong place', lost: 'had words before it that are gone', made: 'is not in the original' };
+const LIKE = /^(?:undef|![01]|void 0|(?=[^]*[^\x21-\x7e])[-+\u2012-\u2015\u2212]?\p{Nd}[\p{Nd}\s.,]*)$/u; // (a number with a dash for its minus, a space in it, another script's digits)
+const SAID = { curly: 'ends in a curly quote, kept in it', twice: 'begins with a quote kept in it — one too many?', inner: 'may be more than one value', tail: 'may be more than one value', lines: 'may be more than one value', empty: 'may have been one text', split: 'may have been one text', word: 'had no quotes and became a text', quote: 'had other quotes inside', escape: 'lost a backslash', opener: 'may be in the wrong place', lost: 'had words before it that are gone', made: 'is not in the original' };
 // what is said of it, or '': the first place, by its line in the result, and how many more. line: false for one line of many
 // (JSON Lines: each kind once, js/repair-lines.js counts them)
 export function checkSaid(r, out, line = true) {

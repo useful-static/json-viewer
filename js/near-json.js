@@ -11,7 +11,10 @@ const NUM = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?(?=[\s,;\]}"'[{/\u2026]|
 const NUM_CUT = /-?(?:(?:0|[1-9]\d*)(?:\.\d*)?(?:[eE][+-]?\d*)?)?$/y;
 const WORD = /[A-Za-z_$][\w$]*/y;
 const LITERAL = { true: 'true', false: 'false', null: 'null', True: 'true', False: 'false', None: 'null', undefined: 'null' };
-const CALL = /(?:new\s+Date|ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal)\s*\(\s*("(?:[^"\\\n]|\\.)*"|'[^'"\\\n]*'|-?\d+(?:\.\d+)?)\s*\)/y;
+// (numpy's np.int64(1), in every dict of its numbers, and Rust's Some(⏎"x",⏎): "could not read on")
+const CALL = /(?:new\s+Date|ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal|Some|np\.(?:u?int|float)\d+)\s*\(\s*("(?:[^"\\\n]|\\.)*"|'[^'"\\\n]*'|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*,?\s*\)/y;
+// (Python's bytes, b'abc', where each is a character JSON writes too; with a \x in it the value is no text)
+const BYTES = /b('(?:[^'\\\n]|\\['"\\nrt]){0,10000}'|"(?:[^"\\\n]|\\['"\\nrt]){0,10000}")(?=\s*(?:[,\]}]|$))/y;
 const KEY = /(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[A-Za-z_$][\w$-]*|[\u201c\u2018][^\u201d\u2019\n]*[\u201d\u2019])\s*(?::|=)/y;
 // (PHP's array with keys, ['a' => 1] -- was ["a", "=> 1"], unsaid -- and Python's set, {'x', 'y'}: {"x', 'y": …})
 // (a key to 1,000 characters: a list's 10 MB text, an image in base64, was past the pattern's stack -- "nests too deeply")
@@ -24,7 +27,8 @@ const SHOWN = /\[(?:Object|Array|Getter|Setter|Getter\/Setter|Circular(?: \*\d+)
 // (one long text as Python's pprint writes it, 'the first words '⏎'the rest': each piece was a text of its own. Ruby's, SQL's and PHP's words)
 const PIECE = /['"][ \t]*\r?\n[ \t]*(['"])/y;
 // (Python's nan and inf as NaN and Infinity are written: {'a': nan} was the text "nan", unsaid)
-const OTHER = /(?:nil|NULL|TRUE|FALSE|nan|-?inf)(?=\s*(?:[,;\]}]|$|\/[/*]))/y, OTHERS = { nil: 'null', NULL: 'null', TRUE: 'true', FALSE: 'false', nan: '"NaN"', inf: '"Infinity"', '-inf': '"-Infinity"' };
+// (minified JavaScript's !0, !1 and void 0, Perl's undef, numpy's np.True_: each was a text, "!0", unsaid)
+const OTHER = /(?:nil|NULL|TRUE|FALSE|nan|-?inf|undef|![01]|void 0|np\.(?:True|False)_)(?=\s*(?:[,;\]}]|$|\/[/*]))/y, OTHERS = { undef: 'null', '!0': 'true', '!1': 'false', 'void 0': 'null', 'np.True_': 'true', 'np.False_': 'false', nil: 'null', NULL: 'null', TRUE: 'true', FALSE: 'false', nan: '"NaN"', inf: '"Infinity"', '-inf': '"-Infinity"' };
 // (a date without quotes, as console.log prints a Date: { at: 2026-12-27T10:30:00.000Z } was refused, "Object key expected")
 const DATE = /\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:[.,]\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?(?=\s*(?:[,;}\]]|\/[/*]|$))/y;
 // (the class's name console.log and Rust print before an object -- User {…}, [Object: null prototype] {…}, Map(2) {…},
@@ -183,6 +187,7 @@ function read(t, mode, two) {
     let m = at(NUM, t, i);
     if (m && m[0]) { i += m[0].length; return 'done'; }
     if ((m = at(NUM_CUT, t, i)) && m[0]) { const s = m[0].replace(/(?:\.|[eE][+-]?|-)$/, ''); if (s) put(i + s.length, n, ''); else { put(i, n, 'null'); c.keyNull++; } i = n; cut = changed = true; return 'done'; }
+    if ((m = at(BYTES, t, i))) { put(i, i + m[0].length, `"${m[1].slice(1, -1).replace(/\\'|\\[^]|"/g, (x) => (x === "\\'" ? "'" : x === '"' ? '\\"' : x))}"`); c.bytes = (c.bytes || 0) + 1; changed = true; i += m[0].length; return 'done'; }
     if ((m = at(CALL, t, i))) { const v = m[1][0] === "'" ? `"${m[1].slice(1, -1)}"` : m[1]; put(i, i + m[0].length, v); if (/^new/.test(m[0])) c.date++; changed = true; i += m[0].length; return 'done'; }
     if ((m = at(OTHER, t, i))) { put(i, i + m[0].length, OTHERS[m[0]]); words.add(m[0]); changed = true; i += m[0].length; return 'done'; }
     if ((m = at(WORD, t, i))) {
@@ -201,7 +206,7 @@ function read(t, mode, two) {
     if (i >= n) break;
     if (want === 'after' && !stack.length) {
       if (d === ';') { put(i, i + 1, ''); changed = true; i++; continue; }
-      if (d === '}' || d === ']') { if (/^[\s}\];]*$/.test(t.slice(i))) { put(i, n, ''); c.extra++; changed = true; i = n; break; } return null; }
+      if (d === '}' || d === ']') { if (/^[\s}\];]*$/.test(t.slice(i))) { put(i, n, ''); c.extra += t.slice(i).replace(/[\s;]/g, '').length; /* (each: of }}} "a closing bracket" was said) */ changed = true; i = n; break; } return null; }
       // ({"a": {"b": 1}}, "c": 2} -- the closer before this one too many: the document goes on, to a closer of its own)
       if (d === ',' && !undone && rootAt >= 0 && comma >= last && comma > 0 && ']}'.includes(t[comma - 1]) && (t[rootAt] === '[' || keyAt(blank(i + 1)))) { put(comma, comma + 1, ''); stack.push(t[rootAt]); undone = true; c.extra++; changed = true; continue; }
       return null;
@@ -321,6 +326,7 @@ function read(t, mode, two) {
     some(c.shown, 'a value printed only as its kind ([Object], [Function]) kept as that text', '# values printed only as their kind ([Object], [Function]) kept as that text'),
     c.named && `${c.named === 1 ? 'a name' : `${c.named.toLocaleString('en-US')} names`} (${[...names].slice(0, 3).map((s) => (s.length > 40 ? s.slice(0, 40) + '…' : s)).join(', ')}${names.size > 3 ? ', …' : ''} before a bracket) left out`,
     some(c.bare, 'a date without quotes became a text', '# dates without quotes became texts'),
+    some(c.bytes, 'Python’s bytes (b\'…\') became a text', '# of Python’s bytes (b\'…\') became texts'),
     c.joined && 'a text written in pieces (\'…\' \'…\') joined into one',
     words.size && [...words].map((w) => `${w} became ${OTHERS[w]}`).join(', '),
   ].filter(Boolean);

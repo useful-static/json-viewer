@@ -105,6 +105,16 @@ function hardWrap(t) {
   return { text: out, did: `lines broken at ${w} characters joined again` };
 }
 
+// (a table's cell, as Excel and every CSV writes JSON: "{""a"":1}" -- "could not read on at line 1, column 4")
+function cell(t) {
+  const s = t.trim(); if (!/^"\s*[[{]/.test(s) || !s.endsWith('"') || !s.includes('""')) return null;
+  const b = s.slice(1, -1); return b.replace(/""/g, '').includes('"') ? null : { text: b.replace(/""/g, '"'), did: 'the quotes of a table’s cell taken off, its "" read as "', sure: true };
+}
+// (a terminal's colours, in a saved log or jq -C's output)
+function colours(t) {
+  if (!t.includes('\u001b[')) return null; let n = 0; const text = t.replace(/\u001b\[[\d;]*[mK]/g, () => { n++; return ''; });
+  return n ? { text, did: `${n === 1 ? 'a colour code' : `${n.toLocaleString('en-US')} colour codes`} of a terminal taken out`, sure: true } : null;
+}
 export { linePrefix, assigned, short, strays }; // (js/json-around.js: the same, before a paste is read)
 // (how many brackets a text starts with: one more after its repair, and it was several values, "a = {…}\nb = {…}")
 const opens = (s) => /^[[{]*/.exec(s.slice(0, 1000).replace(/\s+/g, ''))[0].length;
@@ -112,7 +122,8 @@ const opens = (s) => /^[[{]*/.exec(s.slice(0, 1000).replace(/\s+/g, ''))[0].leng
 const strays = (s) => { try { const v = JSON.parse(s); return !Array.isArray(v) || v.some((x) => x === null || typeof x !== 'object'); } catch { return true; } };
 export function repairWrapped(t, one, deep = 0) {
   if (t.length > 32 << 20) return one(t);
-  const all = [unseen(t), linePrefix(t), entities(t), escaped(t), assigned(t), ...around(t), foreign(t), hardWrap(t)].filter((w) => w && w.text !== t);
+  { const m = /^([^]*[\]}])[ \t]*%\s*$/.exec(t.length < 1e6 ? t.slice(-200) : ''); if (m && /^\s*[[{]/.test(t)) { const s = t.slice(0, t.lastIndexOf('%')); if (parses(s)) return { text: s, note: {}, did: ['the % after it (zsh’s mark for no line end) left out'] }; } }
+  const all = [colours(t), cell(t), unseen(t), linePrefix(t), entities(t), escaped(t), assigned(t), ...around(t), foreign(t), hardWrap(t)].filter((w) => w && w.text !== t);
   for (const w of all) if (parses(w.text)) return { text: w.text, note: {}, did: [w.did] };
   // (one inside another: "> " before lines of &quot;. Cut off with words after it: those are inside it, not words)
   const taken = (w) => { const r = deep < 2 ? repairWrapped(w.text, one, deep + 1) : one(w.text); if (r.error || (w.solo && (r.docs > 1 || opens(r.text) > opens(w.text)) && strays(r.text)) || (w.tail && (r.cutOff || (r.note && r.note.cut)))) return null; const did = [w.did, ...(r.did || [])]; if (r.emptyAt != null) { delete r.emptyAt; did.push('check the empty element (,,) it had'); } return { ...r, did }; };

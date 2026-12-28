@@ -117,6 +117,8 @@ export function sniffYaml(text) {
   // (a line of Python's logging, a defaultdict's repr: INFO:root:{'a': 1} was "valid" YAML, the key "INFO:root:{'a'" and the text
   // "1}", and Repair, for JSON only, did not run. With a space after its colon it is YAML: WARN:x: [1, 2])
   if (/^\s*(?:(?:DEBUG|INFO|WARN|WARNING|ERROR|CRITICAL):[\w.]+:[[{(]|defaultdict\((?:<[^>\n]*>|[\w.]+), \{)/.test(text.slice(0, 400))) return false;
+  // (Elixir's %{a: 1} was a directive, the document null; Jupyter's Out[3]: {'a': None}, Node's Map(2) { 'a' => { x: 1 } }: keys, "valid")
+  if (/^\s*(?:%[\w.]*\{|Out\[\d+\]: *[[{(]|(?:Map|Set)\(\d+\) \{|(?:while\s*\(1\)|for\s*\(;;\))\s*;\s*[[{])/.test(text.slice(0, 400))) return false;
   if (/^\ufeff?\u001e/.test(text) && startsAsJson(text.replace(/^\ufeff?\u001e+/, ''))) return false;
   // (a sequence of strings or numbers too: "a: b" in its second record made it YAML)
   if (/^\ufeff?\u001e/.test(text)) { try { JSON.parse(text.replace(/^\ufeff?\u001e+/, '').split('\u001e', 1)[0]); return false; } catch { /* (YAML after a mark) */ } }
