@@ -368,6 +368,7 @@ main > .empty:not([hidden]) ~ #doch, #doch:has(~ .empty:not([hidden])) { display
 
 /* M3: CodeMirror editor fills the code pane */
 .code .cm-editor { height: 100%; }
+#code .cm-panels { z-index: 10; } /* (the find box: CodeMirror's 300 drew it over the panels, the menus and the dialogs, z 19 to 30 -- on a phone over Search's results) */
 .code .cm-scroller { overflow: auto; }
 
 /* M3: graph view */

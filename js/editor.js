@@ -3,6 +3,37 @@ import { keyLetter, modKey } from './keys.js';
 import { yamlScalarClass, yamlIs11 } from './code-view.js';
 import { mapCaret, mapRepairedRange, insideEscape } from './caret-map.js';
 let look = null; // (the editor's theme and highlighting: one for every editor -- the library is one)
+// (CodeMirror's own regexp Replace wrote "undefined" for a group that took no part: "(\d)(\d)?" to "$1.$2" made 3 "3.undefined".
+// Its query's class is not exported: reached by the first query set in the find box)
+let mended = false;
+function mendRegexp(query) {
+  if (mended) return; mended = true;
+  const P = Object.getPrototypeOf(new query.constructor({ search: '.', regexp: true }).create()), put = P.getReplacement;
+  if (!put || !P.nextMatch || !P.prevMatch) return; // (another version of the library: left as it is)
+  P.getReplacement = function (found) { return put.call(this, { match: Array.from(found.match, (s) => s ?? '') }); };
+  // (and its next and previous read the text from the caret on, or up to it, as if it began or ended there: "^\s+" found a space inside
+  // a line, "\d$" each digit of 12345 backwards, and "(?<=:\s)\d+" was no match where it stood marked -- Replace went on and
+  // replaced nothing. Read from the line before, and to the end of the line after)
+  const cursor = (spec, state, at, to) => {
+    const d = state.doc, n = d.lineAt(at).number, c = spec.getCursor(state, d.line(Math.max(1, n - 1)).from, to);
+    if (!('flat' in c)) return spec.getCursor(state, at, to); // (its search line by line reads the whole line already)
+    c.matchPos = at; return c;
+  };
+  P.nextMatch = function (state, from, to) {
+    const end = state.doc.length, c = cursor(this.spec, state, to, end).next(); if (!c.done) return c.value;
+    const w = cursor(this.spec, state, 0, end).next(); return w.done || w.value.from >= from ? null : w.value;
+  };
+  const before = (spec, state, from, to) => {
+    const d = state.doc, end = d.lineAt(Math.min(d.length, d.lineAt(to).to + 1)).to;
+    for (let size = 1; ; size *= 2) { // (doubled: a line of 2 MB is read from its start each time)
+      const start = Math.max(from, to - size * 1e4), c = cursor(spec, state, start, end); let was = null;
+      while (!c.next().done && c.value.from <= to) if (c.value.to <= to) was = c.value;
+      if (was && (start === from || was.from > start + 10)) return was;
+      if (start === from) return null;
+    }
+  };
+  P.prevMatch = function (state, from, to) { return before(this.spec, state, 0, from) || before(this.spec, state, to, state.doc.length); };
+}
 // (kept once by name, the last: main.js mark)
 const mark = (name) => { performance.clearMarks(name); performance.mark(name); };
 // json.place editor (M3): a CodeMirror 6 editor for the code pane, lazy-loaded
@@ -355,7 +386,7 @@ export async function createEditor(container, opts = {}) {
       // (only with a long line on the screen: 165,000 short ones in a wide window took 15 ms more at each change)
       if ((u.docChanged || u.viewportChanged) && u.view.viewportLineBlocks.some((b) => b.length > 2e4)) for (const w = document.createTreeWalker(u.view.contentDOM, 4 /* text */); w.nextNode();) { const tile = w.currentNode.cmTile; if (tile && typeof tile.text === 'string' && tile.ownText !== tile.text) tile.ownText = tile.text = ownString(tile.text); }
       if (u.docChanged || u.selectionSet) spotAt = -1;
-      for (const tr of u.transactions) { if (tr.isUserEvent('select.search')) finds++; for (const e of tr.effects) if (e.value && typeof e.value.search === 'string' && 'wholeWord' in e.value) query = e.value; } // (see finds, below)
+      for (const tr of u.transactions) { if (tr.isUserEvent('select.search')) finds++; for (const e of tr.effects) if (e.value && typeof e.value.search === 'string' && 'wholeWord' in e.value) mendRegexp(query = e.value); } // (see finds, below)
       if (replacedAll && u.state.doc.length === replacedFrom.length && u.state.sliceDoc(replacedFrom.at, replacedFrom.at + replacedFrom.was.length) === replacedFrom.was && u.transactions.some((tr) => tr.isUserEvent('undo'))) { if (opts.onFind) opts.onFind(null, replacedAll); replacedAll = ''; } // (undone: "2 matches replaced" stood over the text put back; not at the Undo of what was typed after it)
       // (Replace all: how many, on the screen too -- CodeMirror tells a screen reader alone, and the places may be out of view)
       for (const tr of u.transactions) if (tr.isUserEvent('input.replace.all')) for (const e of tr.effects) { const n = typeof e.value === 'string' && /\d+/.exec(e.value); if (n) replacedFrom = beforeReplace(tr), say(replacedAll = `${Number(n[0]).toLocaleString('en-US')} match${n[0] === '1' ? '' : 'es'} replaced`, ''); /* (not "replaced …" first: the page hides such a toast at the next edit, this one) */ }
@@ -426,6 +457,14 @@ export async function createEditor(container, opts = {}) {
   // yet: "no match" was said of the words before. And a box just opened has its search from the mark, told to nobody: set anew, by a change)
   const asked = () => { const b = box(); if (!b) return; const f = (n) => { const el = b.querySelector(`[name=${n}]`); el.dispatchEvent(new Event('change')); return el; }; if (f('search').value !== (query ? query.search : null)) for (let i = 0; i < 2; i++) { const c = b.querySelector('[name=case]'); c.checked = !c.checked; f('case'); } };
   const findKey = (e) => !e.isComposing && !e.altKey && inFind(e) && ((e.key === 'F3' && !e.ctrlKey && !e.metaKey) || (e.key === 'Enter' && e.target.name === 'search' && !!e.target.closest('.cm-search')) || (modKey(e) && keyLetter(e) === 'g'));
+  // (Ctrl+F on marked text puts it in the box, where "\n" "\t" "\\" stand for a line break, a tab, a backslash -- and, with regexp on,
+  // "(" for a group: a JSON escape or a Windows path marked in the text was "no match" in it. Written so that it finds itself)
+  view.dom.addEventListener('keydown', (e) => {
+    const b = box(), m = view.state.selection.main; if (!b || m.empty || m.to - m.from > 100 || !modKey(e) || e.altKey || e.shiftKey || keyLetter(e) !== 'f' || !view.contentDOM.contains(e.target)) return;
+    const f = b.querySelector('[name=search]'), s = view.state.sliceDoc(m.from, m.to); if (f.value !== s.replace(/\n/g, '\\n')) return;
+    const q = (b.querySelector('[name=re]').checked ? s.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&') : s.replace(/\\(?=[nrt\\])/g, '\\\\')).replace(/\n/g, '\\n');
+    if (q !== f.value) { f.value = q; f.dispatchEvent(new Event('change')); f.select(); }
+  });
   const findButton = (e) => !!e.target.closest('.cm-search button[name=next], .cm-search button[name=prev]');
   // (and nothing said so: the box stood there as after a match. Nor that more than 1,000 are not selected at once)
   // (gone at the next key or press here: "no match" stood seconds over the match found next. Not a count, heard '')

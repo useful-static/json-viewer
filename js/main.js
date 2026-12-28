@@ -568,7 +568,6 @@ async function toggleEdit(ev) {
 // aria-pressed on the toggle buttons reflecting their panel's visibility.
 const TOGGLES = { table: 'tablepane', graph: 'graphpane', insight: 'insightpanel', schema: 'schemapanel', transform: 'transformpanel', diff: 'diffpanel', shelf: 'shelfpanel', searchtoggle: 'search' };
 function syncPressed() {
-  $('searchreplace').hidden = !(state.editMode && code && code.isEditor); // (Replace is the editor's: Ctrl+F in it alone opened it, which a phone has not)
   for (const [btn, panel] of Object.entries(TOGGLES)) {
     const b = $(btn), p = $(panel);
     if (b && p) b.setAttribute('aria-pressed', String(!p.hidden));
@@ -663,6 +662,7 @@ function focusPanel(id, again = false) {
 // Undo/Redo only act in edit mode; they show (and work) only while editing.
 function syncEditButtons() {
   for (const id of ['undo', 'redo']) { $(id).disabled = !state.editMode; $(id).hidden = !state.editMode; }
+  $('searchreplace').hidden = !(state.editMode && code && code.isEditor); // (Replace is the editor's: Ctrl+F in it alone opened it, which a phone has not. Here, not with the panels: Search stays open over Edit and Done)
   if (!state.editMode && preRepair) { $('undo').disabled = false; $('undo').hidden = false; } // (read-only: a Format's or Repair's original to put back)
   if (state.rootDesc && code) renderLint(); // (the Problems bar steady while editing: shown from the start, a line high)
 }
