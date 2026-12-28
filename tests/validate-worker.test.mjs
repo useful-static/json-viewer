@@ -22,6 +22,13 @@ test('a "$ref" to the 2020-12 schema through another "$ref"', async () => {
   assert.equal((await runValidate(s, [{ type: 'object', properties: { a: { type: 'string' } } }])).valid, true);
   assert.equal((await runValidate(s, [{ type: 5 }])).valid, false);
 });
+test('the nearest choice is one of the value\'s own type; exclusiveMinimum: false; an escaped comma is no count', async () => {
+  const first = async (s, d) => (await runValidate(JSON.stringify(s), d)).errors[0].message;
+  assert.match(await first({ anyOf: [{ type: 'object', required: ['id'] }, { anyOf: [{ type: 'string' }, { type: 'null' }] }] }, {}), /'id'/);
+  assert.match(await first({ anyOf: [{ type: 'object', required: ['a', 'b'] }, { enum: ['auto'] }] }, {}), /'a'/);
+  await assert.rejects(runValidate('{"minimum":5,"exclusiveMinimum":false}', 1), /asks nothing: leave it out/);
+  await assert.rejects(runValidate(JSON.stringify({ pattern: '^a{1\\,2}$' }), 'aa'), /not a regular expression/);
+});
 test('multipleOf is exact by the numbers\' decimals, not a double\'s remainder or a 12-digit tolerance', () => {
   // (the JSON Schema Test Suite's and python-jsonschema's verdicts)
   assert.equal(multipleOfExact(3.0000000000001, 1), false);

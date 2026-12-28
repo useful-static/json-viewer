@@ -61,7 +61,7 @@ const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\ud
 function badPattern(s, want = null, at = '#', seen = new Set(), names = false) {
   if (!s || typeof s !== 'object' || seen.has(s)) return null; seen.add(s);
   // (want: the pattern's source, or the error met -- Firefox's names no source: the one that fails in the same words)
-  const bad = (src) => { if (typeof want === 'string' && src !== want) return false; try { new RegExp(src, 'u'); return false; } catch (err) { return want === null || typeof want === 'string' || err.message === want.message; } };
+  const bad = (src) => { if (typeof want === 'string' && src !== want) return false; try { patternOf(src, 'u'); return false; } catch (err) { return want === null || typeof want === 'string' || err.message === want.message; } };
   if (typeof s.pattern === 'string' && bad(s.pattern)) return `${at}/pattern ${JSON.stringify(s.pattern)}`;
   if (s.patternProperties && typeof s.patternProperties === 'object') for (const k of Object.keys(s.patternProperties)) if (bad(k)) return `${at}/patternProperties ${JSON.stringify(k)}`;
   // (names: under properties, $defs ... a key is a name -- a property called "enum" is a schema)
@@ -77,7 +77,7 @@ const outOfStack = (err) => (err instanceof RangeError && /call stack/i.test(err
 // further in, was "must match pattern" still.)
 // V8 and Firefox throw, as their stack does: said with the pattern -- it read "the schema is too large")
 const GIVES_UP = typeof navigator !== 'undefined' && /AppleWebKit\//.test(navigator.userAgent) && !/Chrome\//.test(navigator.userAgent);
-function plainSigns(src) { let inside = false; return src.replace(/\\([\s\S])|[[\]]/g, (m, c) => { if (c === undefined) { inside = m === '['; return m; } return /[_@#%&!"'~:;<>=,` ]/.test(c) || (c === '-' && !inside) ? c : m; }); }
+function plainSigns(src) { let inside = false; return src.replace(/\\([\s\S])|[[\]]/g, (m, c) => { if (c === undefined) { inside = m === '['; return m; } return /[_@#%&!"'~:;<>=,` ]/.test(c) || (c === '-' && !inside) ? '\\x' + c.charCodeAt(0).toString(16) : m; }); /* (by its number: of "a{1\,2}" and "(?\:a)" the bare sign made a count and a group) */ }
 export function patternOf(src, flags, givesUp = GIVES_UP) {
   // ("\-", "\_", "\@": refused in Unicode mode, plain in the older one, and many a published schema has them. Read as the sign itself,
   // which is all they can mean; a "\-" in brackets is as it was)
@@ -246,6 +246,7 @@ function tellApart(schema) {
   });
 }
 function ofKind(d, own) { if (!isObj(d) || Array.isArray(d)) return true; for (const [k, v] of own) if (Object.hasOwn(d, k) && d[k] !== v) return false; return true; }
+const otherKind = (own, schemaPath) => (errs, d, at) => jpJoin(errs, [...own].filter(([k, v]) => Object.hasOwn(d, k) && d[k] !== v).map(([k, v]) => { const p = k.replace(/~/g, '~0').replace(/\//g, '~1'); return { instancePath: `${at}/${p}`, schemaPath: `${schemaPath}/properties/${encodeURIComponent(p)}/const`, keyword: 'const', params: { allowedValue: v }, message: 'must be equal to constant' }; }));
 // An anyOf or oneOf that nothing matches lists what every choice misses, in the schema's order: a wrong color of a
 // "square" stood under what "circle" and "text" miss, a wrong coordinate in the 8th row. The nearest choice's first,
 // then the anyOf's own error, then the others': the one of the value's own type, whose "kind" (a const, or an enum of
@@ -253,12 +254,15 @@ function ofKind(d, own) { if (!isObj(d) || Array.isArray(d)) return true; for (c
 function ofChoice(errs, from, of, i) { // (in the validator's own code: an error's choices, the innermost first; i -1: the union's own error)
   for (let j = from; errs !== null && j < errs.length; j++) { const e = errs[j]; if (e === HOLE || e === HIDDEN) continue; if (i < 0) e.jpOf = of; else if (!e.jpIn) e.jpIn = [of, i]; else if (e.jpIn.length < (errs.length > 5000 ? 64 : 2000)) e.jpIn.push(of, i); } // (100,000 errors under 500 unions would hold 100 million places: of many, 32 deep)
 }
-function farness(e, at) {
+const kindOf = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
+function farness(e, at, v) {
   const own = e.instancePath === at, allowed = e.keyword === 'const' ? 1 : e.keyword === 'enum' ? e.params.allowedValues.length : 0;
-  if (own) return e.keyword === 'type' ? 1e12 : e.jpOf ? 1 : 10; // (past any count of errors: a list of 12,000 wrong items is a list)
+  // (an enum or const with nothing of the value's type is another type too -- {} was nearest "auto", not the object that
+  // misses two names --; a union in the choice, a nullable string behind a "$ref", is as far as the nearest of its own)
+  if (own) return e.keyword === 'type' || e.keyword === 'false schema' || (allowed && !(e.keyword === 'const' ? [e.params.allowedValue] : e.params.allowedValues).some((x) => kindOf(x) === kindOf(v))) ? 1e12 : e.jpOf ? e.jpFar || 1 : 10; // (past any count of errors: a list of 12,000 wrong items is a list)
   return allowed === 1 && !e.instancePath.slice(at.length + 1).includes('/') ? 1e7 : 1;
 }
-function nearestFirst(list, depth = 0) {
+function nearestFirst(list, doc, depth = 0) {
   if (depth > 200) return list;
   const out = [], unions = new Map();
   for (const e of list) {
@@ -272,10 +276,12 @@ function nearestFirst(list, depth = 0) {
   for (const u of out) {
     if (!u.choices) { r.push(u); continue; }
     let best = null, least = Infinity, alone = false; const at = u.own ? u.own.instancePath : null, both = !!u.own && Array.isArray(u.own.params.passingSchemas);
-    if (at !== null && !both) for (const [i, l] of u.choices) { let n = 0; for (const e of l) if (e.jpIn.length === 2 * depth + 2 && !underContains(e.schemaPath)) n += farness(e, at); if (n < least) { least = n; best = i; alone = true; } else if (n === least) alone = false; }
-    if (best !== null) put(nearestFirst(u.choices.get(best), depth + 1));
-    if (u.own) { if (best !== null && alone && u.choices.size > 1) u.own.jpNear = best + 1; r.push(u.own); }
-    for (const [i, l] of u.choices) if (i !== best) put(nearestFirst(l, depth + 1));
+    for (const [i, l] of u.choices) u.choices.set(i, nearestFirst(l, doc, depth + 1)); // (the unions inside first: how far each is)
+    const v = at !== null && !both ? valueAt(doc, at) : null;
+    if (at !== null && !both) for (const [i, l] of u.choices) { let n = 0; for (const e of l) if (e.jpIn.length === 2 * depth + 2 && !underContains(e.schemaPath)) n += farness(e, at, v); if (n < least) { least = n; best = i; alone = true; } else if (n === least) alone = false; }
+    if (best !== null) put(u.choices.get(best));
+    if (u.own) { if (best !== null) u.own.jpFar = least; if (best !== null && alone && u.choices.size > 1) u.own.jpNear = best + 1; r.push(u.own); }
+    for (const [i, l] of u.choices) if (i !== best) put(l);
   }
   return r;
 }
@@ -372,7 +378,7 @@ export async function runValidate(schemaText, doc, ready) {
   // times, kept their verdict -- a cap that stopped them said a valid document invalid)
   // (the names evaluated, kept in an object with no prototype: "constructor" was one always)
   const capErrors = (src) => outsideStrings(src, (code) => code.replace(/(\bprops\d+ = (?:props\d+ \|\| )?)\{\}/g, '$1Object.create(null)').replace(/\bvErrors\.push\((err\d+)\);/g, `vErrors.push(errors < ${MAX_ERRORS} ? $1 : globalThis.jpPast($1));`).replace(/\bvErrors = vErrors === null \? ([\w$]+(?:\.validate)?)\.errors : vErrors\.concat\(\1\.errors\);/g, 'vErrors = globalThis.jpJoin(vErrors, $1.errors);').replace(/\berrors\+\+;/g, `errors++;if(errors>${HARD_ERRORS})throw {jpCap:vErrors};`).replace(/\berrors = vErrors\.length;/g, `errors = vErrors.length;if(errors>${HARD_ERRORS})throw {jpCap:vErrors};`));
-  const makeAjv = () => {
+  const makeAjv = (marks = true) => {
     const ajv = new Ajv({ allErrors: true, strict: false, ownProperties: true, validateFormats: false, code: { process: capErrors, regExp: patternOf } });
     // (multipleOf exact, by the numbers' decimals: Ajv's multipleOfPrecision 12
     // let 3.0000000000001 be a multiple of 1, and 1e308 of 0.123456789; its own
@@ -400,13 +406,17 @@ export async function runValidate(schemaText, doc, ready) {
     { const def = ajv.getKeyword('prefixItems'), code = def.code;
       def.code = (cxt, ...r) => { const sub = cxt.subschema; let i = 0; cxt.subschema = (a, valid) => { i = a.schemaProp; return sub.call(cxt, a, valid); }; cxt.ok = (cond) => { if (!cxt.allErrors) cxt.gen.if(_`${cxt.data}.length <= ${i} || ${cond}`); }; return code.call(def, cxt, ...r); }; }
     // (each error of an anyOf's or oneOf's choice marked with that choice, for nearestFirst)
-    for (const k of ['anyOf', 'oneOf']) { const def = ajv.getKeyword(k), code = def.code;
+    const others = []; if (marks) for (const k of ['anyOf', 'oneOf']) { const def = ajv.getKeyword(k), code = def.code;
       def.code = (cxt, ...r) => { const { gen, it } = cxt; if (it.createErrors === false) return code.call(def, cxt, ...r);
         const of = gen.const('union', _`{}`), Name = of.constructor, errs = new Name('vErrors'), n = new Name('errors'), f = gen.scopeValue('func', { ref: ofChoice }), sub = cxt.subschema, error = cxt.error;
         cxt.subschema = (a, valid) => { const from = gen.const('from', n), own = (CHOICES.get(cxt.schema) || [])[a.schemaProp], all = () => sub.call(cxt, a, valid); let s;
           // (a value whose "kind" is another choice's: only that is checked of this one -- each choice checked its "children"
           // too, eight kinds seven deep, 248 bytes, took 7 s, and two deeper 100 s and no verdict)
-          if (own) { const one = { properties: Object.fromEntries([...own].map(([p, v]) => [p, { const: v }])) }; gen.if(_`${gen.scopeValue('func', { ref: (d) => ofKind(d, own) })}(${cxt.data})`, () => { s = all(); }, () => { sub.call(cxt, { schema: one, schemaPath: _``, topSchemaRef: gen.scopeValue('schema', { ref: one }), errSchemaPath: `${it.errSchemaPath}/${k}/${a.schemaProp}`, compositeRule: true }, valid); }); } else s = all();
+          // (its errors made by a function, not by a schema compiled beside each choice: 1,000 unions in one object took four
+          // times as long to compile, and 2,000 ran out of stack)
+          // (all of them in one list: each value of its own in the validator's scope is copied for the next, the square of them)
+          const j = own ? others.push({ is: (d) => ofKind(d, own), not: otherKind(own, `${it.errSchemaPath}/${k}/${a.schemaProp}`) }) - 1 : 0, o = own ? gen.scopeValue('func', { ref: others }) : null;
+          if (own) gen.if(_`${o}[${j}].is(${cxt.data})`, () => { s = all(); }, () => { gen.assign(valid, false); gen.assign(errs, _`${o}[${j}].not(${errs},${cxt.data}, ${new Name('instancePath')} + ${it.errorPath})`); gen.code(_`${n} = ${errs}.length;`); }); else s = all();
           gen.if(_`!${valid}`, () => gen.code(_`${f}(${errs}, ${from}, ${of}, ${a.schemaProp})`)); return s; };
         cxt.error = (...a) => { error.apply(cxt, a); gen.code(_`${f}(${errs}, ${n} - 1, ${of}, -1)`); };
         return code.call(def, cxt, ...r); }; }
@@ -416,7 +426,7 @@ export async function runValidate(schemaText, doc, ready) {
     for (const k of ['dependencies', '$recursiveRef', '$recursiveAnchor']) { try { ajv.removeKeyword(k); } catch { /* (not one of this build's) */ } }
     return ajv;
   };
-  const ajv = makeAjv();
+  let ajv = makeAjv();
   let schema;
   // (comments, as a .jsonc or a schema.json headed "// see …" has them: read past -- dropped, it was refused as "not JSON")
   schemaText = schemaText.replace(/^\ufeff/, ''); // (a file's byte order mark: refused, for nothing to be seen)
@@ -520,7 +530,10 @@ export async function runValidate(schemaText, doc, ready) {
     });
     return c;
   };
-  try { const read = readable(schema); tellApart(read); validateFn = ajv.compile(read); } catch (err) {
+  try {
+    // (its choices not marked when the marks are what is too much: 5,000 $defs of unions compiled without them)
+    try { const read = readable(schema); tellApart(read); validateFn = ajv.compile(read); } catch (err) { if (!outOfStack(err) || refLoop(schema)) throw err; ajv = makeAjv(false); validateFn = ajv.compile(readable(schema)); }
+  } catch (err) {
     // (100,000 properties: said as a loop or nesting, which it had not)
     if (outOfStack(err)) { const loop = refLoop(schema); throw new Error(loop ? `the schema's "$ref" leads back to itself with nothing between (${loop}): it cannot be compiled` : 'the schema is too large or nests too deeply for the validator here to compile (it ran out of stack)' + recNote(schema)); }
     // (a key under properties with half a surrogate pair: "URI malformed" was all it said)
@@ -555,7 +568,7 @@ export async function runValidate(schemaText, doc, ready) {
     const where = (p) => { const own = placeOf.get(p); if (own) return `${own[0] ? `at ${segs(own[0])}` : 'at its top'}, ${own[1]}`; const mm = /^data((?:\/.*?)?) (must |should )/.exec(p); return mm ? `${mm[1] ? `at ${segs(mm[1])}` : 'at its top'}, ${p.slice(mm[0].length - mm[2].length)}` : p; };
     // (true or false where an older draft had it: "must be array" named no way on)
     const hints = [...new Set(parts.flatMap((p) => { const own = placeOf.get(p); if (!own || typeof at(own[0]) !== 'boolean') return []; const k = own[0].slice(own[0].lastIndexOf('/') + 1);
-      return k === 'required' ? ['"required" is a list of names on the object, "required": ["a", "b"], not true or false on each property'] : k === 'exclusiveMinimum' || k === 'exclusiveMaximum' ? [`"${k}": true is draft-04's form: 2020-12 writes the limit itself, "${k}": ${at(own[0].slice(0, own[0].lastIndexOf('/')))[k === 'exclusiveMinimum' ? 'minimum' : 'maximum'] ?? 0}, in place of "${k === 'exclusiveMinimum' ? 'minimum' : 'maximum'}"`] : []; }))].map((h) => ' — ' + h).join('');
+      return k === 'required' ? ['"required" is a list of names on the object, "required": ["a", "b"], not true or false on each property'] : (k === 'exclusiveMinimum' || k === 'exclusiveMaximum') && at(own[0]) === false ? [`"${k}": false is draft-04's form, and asks nothing: leave it out`] : k === 'exclusiveMinimum' || k === 'exclusiveMaximum' ? [`"${k}": true is draft-04's form: 2020-12 writes the limit itself, "${k}": ${at(own[0].slice(0, own[0].lastIndexOf('/')))[k === 'exclusiveMinimum' ? 'minimum' : 'maximum'] ?? 0}, in place of "${k === 'exclusiveMinimum' ? 'minimum' : 'maximum'}"`] : []; }))].map((h) => ' — ' + h).join('');
     const named = new Map();
     for (const p of parts) { const mm = /^data((?:\/.*?)?)\/type must be equal to one of the allowed values/.exec(p); /* (lazy: a key with a space -- "my key" -- stopped [^ ]*) */ if (!mm) continue; const ty = at(mm[1] + '/type'); const bad = (typeof ty === 'string' ? [ty] : Array.isArray(ty) ? ty : []).find((v) => typeof v === 'string' && !T.has(v)); if (bad != null) named.set(mm[1], bad); }
     if (named.size) {
@@ -583,7 +596,7 @@ export async function runValidate(schemaText, doc, ready) {
   // keyword comparing numbers is the same on doubles -- the document's text
   // not scanned for them, 95 MB of 17-digit numbers 2.5 s)
   const numeric = comparesNumbers(schema);
-  return { numeric, nullable, inexactSchema, capped: holes > 0, unchecked, dyn, unevC, valid: unchecked ? false : valid, errors: shownErrors(nearestFirst(all), doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length + holes, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
+  return { numeric, nullable, inexactSchema, capped: holes > 0, unchecked, dyn, unevC, valid: unchecked ? false : valid, errors: shownErrors(nearestFirst(all, doc), doc), total: all.filter((e) => e.keyword !== 'propertyNames' && !underContains(e.schemaPath)).length + holes, unknown: unknown.slice(0, 20), unknownMore: Math.max(0, unknown.length - 20), ...scan(schema, { formats: false, proto: false }) };
 }
 
 // (a local $ref chain that comes back to where it began, nothing between: "#/$defs/a → #/$defs/a")

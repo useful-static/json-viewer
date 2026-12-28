@@ -35,6 +35,9 @@ test('a path on drive B is one by its second backslash; two kinds of quote, a ke
   assert.deepEqual(tree(raw`['B:\tools\bin', 'C:\t1\x', 'Q:\nYes\r\nNo', 'A:\nb\tc']`), ['B:\\tools\\bin', 'C:\\t1\\x', 'Q:\nYes\r\nNo', 'A:\nb\tc']);
   assert.notDeepEqual(near("{'a':'b''s':'c'}"), { a: "b's':'c" });
 });
+test('a letter, a colon, a line break and an accent written as a number is no path', () => {
+  assert.deepEqual(tree(raw`['A:\nCaf\u00e9 is open', 'B:\tools\users']`), ['A:\nCaf\u00e9 is open', 'B:\\tools\\users']);
+});
 test('dates and class names as console.log prints them', () => {
   assert.deepEqual(near('{ at: 2026-12-27T10:30:00.000Z, b: [ 2026-12-27 ] }'), { at: '2026-12-27T10:30:00.000Z', b: ['2026-12-27'] });
   assert.deepEqual(near("[ User { id: 1 }, User { id: 2 } ]"), [{ id: 1 }, { id: 2 }]);
