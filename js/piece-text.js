@@ -39,6 +39,14 @@ export class PieceText {
     for (let k = x + 1; k < y; k++) out += this.parts[k];
     return out + this.parts[y].slice(0, b - this.ends[y - 1]);
   }
+  // as String.prototype.lastIndexOf, for one character (the worker's sayBroken looks for the start of a line: an edit
+  // that took a string's closing quote threw there -- the bar said "valid", the tree was of the text before)
+  lastIndexOf(c, i = this.length - 1) {
+    if (!this.length) return -1;
+    i = Math.min(Math.max(i, 0), this.length - 1);
+    for (let k = this.at(i); k >= 0; k--) { const lo = k ? this.ends[k - 1] : 0, j = this.parts[k].lastIndexOf(c, i - lo); if (j >= 0) return lo + j; }
+    return -1;
+  }
   // this text with [from, to) replaced by s (0 <= from <= to <= length)
   edit(from, to, s) {
     const parts = [], ends = [];

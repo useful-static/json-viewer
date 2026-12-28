@@ -173,6 +173,7 @@ const table = createTable($('tablepane'), { query, onNotArray: async (note) => {
   const gen = loadGen, was = note.textContent; let r; try { r = await ask('arrays'); } catch { return; }
   if (gen !== loadGen || note.hidden || note.textContent !== was) return;
   const arrs = r.arrays;
+  if (!arrs) { note.textContent = state.len ? 'Nothing to show — the document holds no value: see the problems listed.' : 'The document is empty — nothing in it to show.'; return; } // (emptied with the table open: no list came, and this threw -- "select an array" stood over no document)
   // (none to select: "select an array" could not be done)
   if (!arrs.length && !r.cut) { note.textContent = 'Not an array, and no array with items is in this document — the table shows arrays only. Table again, or Esc, closes it.'; return; }
   if (!arrs.length) { if (r.cut) note.textContent = 'Not an array, and the document is too large to look for its arrays here. Select one in the tree or the code.'; return; }
@@ -244,7 +245,7 @@ const graph = createGraph($('graphpane'), { announce: (s, o) => announce(s, o), 
 const reparse = (text, kind = state.kind) => ask('parse', { text, yaml: kind === 'yaml' });
 let editTimer = null, formatHold = 0;
 function scheduleEdit() {
-  { const t = $('tell'); if (!t.hidden && /^(?:already )?(formatted|minified|repaired|replaced)\b/.test(t.textContent)) t.hidden = true; } /* ("already minified" stood over re-formatted text) */ // (the text changed since -- typed, undone, redone: "formatted" no longer says what it is)
+  { const t = $('tell'); if (!t.hidden && /^(?:(?:already )?(formatted|minified|repaired|replaced)\b|nothing to repair\b|no problems in this document)/.test(t.textContent)) t.hidden = true; } /* ("already minified" stood over re-formatted text) */ // (the text changed since -- typed, undone, redone: "formatted" no longer says what it is)
   searchEdit++; { const box = $('searchresults'); if (box.children.length && box.dataset.q) box.dataset.stale = '1'; } $('transformresults').dataset.stale = '1'; // (stale from the key: a row clicked before the re-parse selected the text where its node was)
   clearTimeout(editTimer);
   editTimer = setTimeout(sendEdits, 300);
@@ -1041,6 +1042,7 @@ function applyParsed(res, text, opts = {}) {
   else if (!opts.fromEdit || !state.tableView) table.forget();
   if (!opts.keepTree && !opts.fromEdit) graph.resetZoom();
   if (opts.fromEdit) {
+    if (!state.hasError) { const t = $('tell'); if (!t.hidden && /^fix the (?:problems listed|syntax errors) before\b/.test(t.textContent)) t.hidden = true; } // (fixed by this edit: it stood 10 s over a valid document)
     const parts = state.selectedParts;
     descAsked++;
     ask('locate', { parts }).finally(() => { descAsked--; }).then((r) => {

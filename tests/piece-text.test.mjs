@@ -8,6 +8,7 @@ function same(p, s, what) {
   assert.equal(p.toString(), s, what);
   assert.equal(flatText(p), s, what);
   for (let i = -1; i <= s.length; i++) assert.equal(String(p.charCodeAt(i)), String(s.charCodeAt(i)), `${what}: charCodeAt(${i})`);
+  for (const c of ['l', '<', '1', '\n']) for (let i = -2; i <= s.length + 1; i++) assert.equal(p.lastIndexOf(c, i), s.lastIndexOf(c, i), `${what}: lastIndexOf(${JSON.stringify(c)}, ${i})`);
   for (let a = 0; a <= s.length; a += 1 + (s.length >> 4)) {
     for (let b = a; b <= s.length + 2; b += 1 + (s.length >> 5)) assert.equal(p.slice(a, b), s.slice(a, b), `${what}: slice(${a}, ${b})`);
   }
