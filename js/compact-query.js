@@ -145,7 +145,7 @@ export function csvC(c, id) {
   else if (objectItems && scalars) sharedCount.n += scalars; // (csv.js's: the objects' own "value" shared)
   const columns = objectItems ? cols : ['value'];
   const out = [columns.map(csvHeader).join(',')];
-  const cell = new Array(columns.length), seen = new Int32Array(columns.length).fill(-1);
+  const cell = new Array(columns.length), seen = new Int32Array(columns.length).fill(-1), last = new Int32Array(columns.length);
   const text = c.text;
   // items of one shape: member p's key is usually the previous item's member
   // p's -- the same key text there gives its column without decoding the key
@@ -169,10 +169,11 @@ export function csvC(c, id) {
         // (no object in the sample: the one column is "value" -- an object past it fills it with its member "value", as toCSV)
         const j = objectItems ? columnOf(k, p) : keyOf(c, k) === 'value' ? 0 : undefined;
         if (j === undefined) continue;
-        const t = c.type[k];
         if (seen[j] !== el) { seen[j] = el; filled++; }
-        cell[j] = t === OBJ || t === ARR ? csvCell(nestedJSONC(c, k)) : scalarCell(k);
+        last[j] = k;
       }
+      // (written once the last is known: {"a":"=1","a":"=2"} counted both, "2 cells have a ' put first" over the one in the file)
+      for (let j = 0; j < columns.length; j++) if (seen[j] === el) { const k = last[j], t = c.type[k]; cell[j] = t === OBJ || t === ARR ? csvCell(nestedJSONC(c, k)) : scalarCell(k); }
       if (objectItems) missingCount.n += columns.length - filled; // (as csv.js counts: each column a row has no key for)
     } else {
       // an item that is no object fills the "value" column ('' for a container)

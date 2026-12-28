@@ -213,7 +213,9 @@ const table = createTable($('tablepane'), { query, onNotArray: async (note) => {
   // values. A string a spreadsheet would run as a formula has a ' first, as in Export CSV, and that is said)
   // (as one cell's. Of a block longer than the rows held here only those are on the clipboard: 64 of 5,000 marked, said as "the cells")
   if (loading) { copySeq++; Promise.resolve(rows0).catch(() => {}); const few = cut && cut.have < cut.of; tell(few && !cut.have ? 'nothing copied — another document is being opened' : `copied ${few ? `only ${cut.have.toLocaleString('en-US')} of the ${cut.of.toLocaleString('en-US')} rows marked` : 'the cells'} as shown, long values cut — another document is being opened`, 8000); return; }
-  const gen = loadGen; let seq = ++copySeq, quoted = 0;
+  const gen = loadGen; let seq = ++copySeq, quoted = 0, drops = 0; const texts = [];
+  // (007 pasted into a spreadsheet is 7, 3/4 a date: said, by csv.js's rule, as Export CSV says it)
+  const seen = (s, text) => { texts.push([s, text]); return s; };
   const json = (p) => ask('nodeJson', { parts: p }).then((r) => (r && r.text != null ? r.text : null));
   const safe = (s) => (/^[=+\-@\t\r]/.test(s) && !/^-\d[\d.,]*(?:[eE][+-]?\d+)?$/.test(s) ? (quoted++, "'" + s) : s);
   const value = async (cell) => {
@@ -222,15 +224,15 @@ const table = createTable($('tablepane'), { query, onNotArray: async (note) => {
     const c = cellNode(cell, true); let j = await c.want.then(json);
     if (j == null && (cell.rowsMode ? cell.index === 0 : cell.col === 'value')) j = await json(c.item);
     if (j == null) return cell;
-    if (j[0] !== '"') return { text: j };
+    if (j[0] !== '"') return { text: seen(j, false) };
     let s; try { s = JSON.parse(j); } catch { return { text: j }; }
-    return { text: safe(s) };
+    return { text: safe(seen(s, true)) };
   };
   const n = (k, w) => `${k.toLocaleString('en-US')} ${w}${k === 1 ? '' : 's'}`, size = `${cut && cut.of > cut.rows ? `the first ${cut.rows.toLocaleString('en-US')} of ` : ''}${n(cut ? cut.of : rows0.length, 'row')} × ${n(cut ? cut.cols : rows0[0].length, 'column')}${cut && cut.of > cut.rows ? ' (1,500 cells at most)' : ''}`;
   Promise.resolve(rows0).then((rows) => Promise.all(rows.map((r) => Promise.all(r.map(value))))).then(async (vals) => {
     if (gen !== loadGen || seq !== copySeq) return;
-    const put = toClipboard(gridText(vals)); seq = copySeq; await put; // (a slow clipboard said meanwhile; the copy counted there is this one)
-    if (gen === loadGen && seq === copySeq) tell(`copied ${size}, for a spreadsheet${quoted ? ` — ${n(quoted, 'cell')} that would run as a formula ${quoted === 1 ? 'has' : 'have'} a ' put first` : ''} — Export CSV has the whole table`, 8000);
+    const put = toClipboard(gridText(vals)); seq = copySeq; await put; await import('./csv.js').then((m) => { drops = texts.filter((x) => m.sheetReads(...x)).length; }, () => { /* (not said) */ }); // (a slow clipboard said meanwhile; the copy counted there is this one)
+    if (gen === loadGen && seq === copySeq) tell(`copied ${size}, for a spreadsheet${quoted ? ` — ${n(quoted, 'cell')} that would run as a formula ${quoted === 1 ? 'has' : 'have'} a ' put first` : ''}${drops ? ` — a spreadsheet may change ${n(drops, 'cell')} (007 to 7, digits past the 15th to 0, 3/4 to a date, 12E3 to 12000): paste into cells set to Text to keep ${drops === 1 ? 'it' : 'them'}` : ''} — Export CSV has the whole table`, 8000);
   }).catch(() => { if (gen === loadGen && seq === copySeq) tell(cut && cut.have < cut.rows ? `the clipboard did not take the ${n(cut.rows, 'row')} — ${cut.have ? `only the ${cut.have.toLocaleString('en-US')} held here are on it, as shown` : 'nothing copied'}; Export CSV has the whole table` : `copied ${size} as shown — long values are cut; Export CSV has them whole`, 8000); });
 } });
 const graph = createGraph($('graphpane'), { announce: (s, o) => announce(s, o), onSelect: (parts) => tree.select(parts), onClose: () => { if (state.graphView) toggleGraph(); } });
@@ -3099,8 +3101,9 @@ async function doCSV() {
   // (named at the press: New while a large one was written, and it was saved as "document.csv")
   // (the name saved and the name said: data.csv.json saved data.csv, said data.csv.csv; data..json.json no "data..csv")
   const csvName = (docBase().replace(/\.(?:json|ya?ml|csv)$/i, '').replace(/[.\s]+$/, '') || 'document') + '.csv';
-  let r;
-  try { r = await work('writing CSV…', 'csv', { parts: state.tableView ? tableArr(state.selectedParts || []) : nearestArray(state.selectedParts) }); } catch (err) { tell(err.message); return; }
+  // (at: the array written -- the selection's; [{"id":1,"tags":["x"]}] with the caret in "x" saved the one tag, "saved as data.csv" all that was said)
+  let r, at = [];
+  try { at = state.tableView ? tableArr(state.selectedParts || []) : nearestArray(state.selectedParts); r = await work('writing CSV…', 'csv', { parts: at }); } catch (err) { tell(err.message); return; }
   // ([{}, {}]: no column -- blank lines, read back as no rows)
   if (/^\n*$/.test(r.text)) { tell('nothing to export as CSV: the rows have no members'); return; }
   if (/^[^\n]*\n?$/.test(r.text)) { tell('nothing to export as CSV: the array is empty'); return; } // (a header alone: [] gave a file of "value")
@@ -3117,8 +3120,9 @@ async function doCSV() {
   if (r.jsonText) back.push(`${r.jsonText.toLocaleString('en-US')} string${r.jsonText === 1 ? '' : 's'} holding JSON text, read back as that value`);
   const csvNote1 = back.length ? `${csvNote || `saved as ${csvName}`} — opened again: ${back.join('; ')}` : csvNote;
   // (007, 9007199254740993: as written in the file, another number once a spreadsheet opened it, unsaid)
-  const csvNote2 = r.sheet ? `${csvNote1 || `saved as ${csvName}`} — a spreadsheet may change ${r.sheet.toLocaleString('en-US')} cell${r.sheet === 1 ? '' : 's'} (007 to 7, or digits past the 15th to 0): import ${r.sheet === 1 ? 'its column' : 'their columns'} as text to keep ${r.sheet === 1 ? 'it' : 'them'}` : csvNote1;
-  saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', csvName, csvNote2, 8000); /* (data.csv.json: data.csv, not data.csv.csv) */ // (one message: two tells at once were said joined, "saved as x.csv — saved as x.csv — 6 cells…")
+  const csvNote2 = r.sheet ? `${csvNote1 || `saved as ${csvName}`} — a spreadsheet may change ${r.sheet.toLocaleString('en-US')} cell${r.sheet === 1 ? '' : 's'} (007 to 7, digits past the 15th to 0, 3/4 to a date, 12E3 to 12000): import ${r.sheet === 1 ? 'its column' : 'their columns'} as text to keep ${r.sheet === 1 ? 'it' : 'them'}` : csvNote1;
+  const csvNote3 = at.length ? `saved as ${csvName} — only the array ${cutLabel(jsonPath(at), 80)}, where the selection is${(csvNote2 || '').slice(`saved as ${csvName}`.length)}` : csvNote2;
+  saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', csvName, csvNote3, 8000); /* (data.csv.json: data.csv, not data.csv.csv) */ // (one message: two tells at once were said joined, "saved as x.csv — saved as x.csv — 6 cells…")
 }
 
 // -- M3 workbench: edit / repair / transform / diff / graph / shelf ---------

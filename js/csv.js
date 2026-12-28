@@ -95,7 +95,7 @@ const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/; // (csv-import's
 export function csvHeader(k) { return k === '' ? '""' : k.charCodeAt(0) === 0xfeff || /^sep=/i.test(k) || /^ +$/.test(k) /* (spaces alone: a one-column table's header line read as blank, its first row then the header) */ ? '"' + k.replace(/"/g, '""') + '"' : csvCell(NUMBER.test(k) ? k : defused(k)); }
 // a string's cell: quoted when, unquoted, it would read back as another value
 export function csvString(s) {
-  if (SHEET.test(s)) sheetCount.n++;
+  if (sheetReads(s, true)) sheetCount.n++;
   if (s === '' || s === 'true' || s === 'false' || s === 'null' || NUMBER.test(s)) return '"' + s + '"';
   { const c = s.charCodeAt(0); if ((c === 123 || c === 91) && MAYBE_JSON.test(s)) { try { JSON.parse(s); jsonTextCount.n++; } catch { /* text */ } } } // (csv-import's test)
   return csvCell(defused(s));
@@ -116,6 +116,10 @@ export const defusedCount = { n: 0 }, dupCount = { n: 0 }, jsonTextCount = { n: 
 // (and the cells a spreadsheet reads as another number, quoted or not: 007 as 7, an integer past 15 digits with zeros
 // for the rest -- the file has them as written; said, so they are not lost unseen. Zeros there already -- 1700000000000000000 -- are kept)
 export const sheetCount = { n: 0 }, SHEET = /^-?(?:0\d+|(?!\d{15}0+$)\d{16,})$/;
+// (a text read as another thing, quoted or not: the size 3/4 as a date, the part number 12E3 as 12000 -- said nothing of. A
+// full date, a time stay what they are, drawn another way: not counted)
+const SHEET_TEXT = /^(?:(?:0?[1-9]|1[0-2])[/-](?:0?[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])[/-](?:0?[1-9]|1[0-2])|\d+(?:\.\d+)?[eE][+-]?\d+)$/;
+export const sheetReads = (s, text) => SHEET.test(s) || (text && SHEET_TEXT.test(s)); // (a table's copied cells too)
 export const csvNumber = (raw) => { if (raw.length > 15 && SHEET.test(raw)) sheetCount.n++; return raw; };
 const defused = (s) => (FORMULA.test(s) && !COMMA_NUMBER.test(s) ? (defusedCount.n++, "'" + s) : s);
 
