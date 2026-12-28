@@ -20,7 +20,7 @@ import { shelfSave, shelfSaveReplacing, shelfList, shelfLoad, shelfDelete, shelf
 import { createFold } from './fold.js';
 import { createMenus } from './menus.js';
 import { looksLikeYaml, sniffYaml, isYamlName, readsLike, mostlyJsonLines } from './yaml.js';
-import { jsonAround, holdsJson, jsonIn } from './json-around.js';
+import { jsonAround, holdsJson, jsonIn, insideSaid } from './json-around.js';
 import { maybeStartYamlHelpers } from './yaml-helpers.js';
 import { looksLikeCsv, looksLikeCsvLoosely, csvDelimiterOfName, startsAsJson, valuesByLine } from './csv-import.js';
 import { modKey, keyLetter, MOD } from './keys.js';
@@ -969,8 +969,9 @@ function applyParsed(res, text, opts = {}) {
   if (opts.keepTree) { const mine = ++rowsAsked; rowsBehind = [...rowsBehind, opts.sent || null]; tree.updateRoot(res.root).then(() => { if (mine === rowsAsked) rowsBehind = []; }, () => {}); } else { rowsAsked++; rowsBehind = []; tree.setRoot(res.root); }
   if (opts.fromEdit || !opts.keepTree) repairUndone = false; // (typed, or another document: the undone Repair is no Redo's to speak of -- a Format leaves it)
   if (!opts.fromEdit && !opts.keepTree) { lintSaid = -1; clearTimeout(taTimer); const t = $('tell'); if (!t.hidden && (ENC_NOTE.test(t.textContent) || t.textContent === FETCHING || t.textContent === YAML_HINT || t.textContent.startsWith('this text reads as '))) t.hidden = true; } // (a fetch this replaced: its toast stayed 4 s over the file) (another document: the last one's encoding note -- also after "YAML: 2 documents —" -- does not stand over it; a paste, New's next, a file) // (a document opened, not typed: its count is the status's to say -- "4 problems" was announced on a load)
-  if ((opts.fromEdit || !opts.keepTree) && state.kind === 'json' && state.hasError && linesHinted !== loadGen && (opts.len ?? (text || '').length) < (1 << 20)) {
-    const tx = typeof text === 'string' ? text : currentText(), as = /^\s*[[{]/.test(tx) ? (/^\s*[[{][^\n]*[\]}]\s*\n/.test(tx) && mostlyJsonLines(tx) ? 'JSON Lines' : '') : !readsLike(tx) && looksLikeCsv(tx) && !sniffYaml(tx) ? 'a table (CSV)' : ''; // ("[" alone on the first line: an array whose commas are missing)
+  if ((opts.fromEdit || !opts.keepTree) && state.kind === 'json' && state.hasError && linesHinted !== loadGen && (opts.len ?? (text || '').length) < (1 << 20) && !opts.inPlace) { // (inPlace, an Undo: read out before its "undone", which stood over it)
+    // (what ends in ] or } is JSON whose start is gone -- the [ of thirty lines of numbers deleted -- or stands under a "# comment, with a comma")
+    const tx = typeof text === 'string' ? text : currentText(), as = /^\s*[[{]/.test(tx) ? (/^\s*[[{][^\n]*[\]}]\s*\n/.test(tx) && mostlyJsonLines(tx) ? 'JSON Lines' : '') : !']}'.includes(tx.trimEnd().slice(-1)) && !readsLike(tx) && looksLikeCsv(tx) && !sniffYaml(tx) ? 'a table (CSV)' : ''; // ("[" alone on the first line: an array whose commas are missing)
     if (as) { linesHinted = loadGen; tell(linesHint(as), 10000); }
   }
   if ((opts.fromEdit || !opts.keepTree) && state.kind === 'json' && state.hasError && yamlHinted !== loadGen && (opts.len ?? (text || '').length) < (1 << 20) && ((tx) => !/^[{["]/.test(tx.charAt(afterComments(tx))) && /^(?:["']?[\w$][^:{}[\]\n]*:(?:[ \t]+(?![{[]\s*")(?!.*,\s*$)|[ \t]*$)|- |---|%YAML)/m.test(tx.replace(/^(?:\s*#[^\n]*\n)*\s*/, '').split(/[\r\n]/, 1)[0] /* (a line end of CR alone too: the whole text was its first line, read on from each of its lines, 7 s for 576 KB) */) && looksLikeYaml(tx))(typeof text === 'string' ? text : currentText())) { /* (edits pass no text: the editor's, under 1 MiB; a file named .json that is YAML too) */ const g = loadGen, tx = typeof text === 'string' ? text : currentText(); if (yamlChecking !== g) { yamlChecking = g; work(null, 'yamlClean', { text: tx }, { quiet: true }).then((r) => { if (yamlChecking === g) yamlChecking = -1; if (r && r.ok && g === loadGen && yamlHinted !== g && state.hasError && (typeof text === 'string' || currentText() === tx)) { yamlHinted = g; tell(YAML_HINT, 10000); } }, () => { if (yamlChecking === g) yamlChecking = -1; }); } } /* (used up only when told: a text not yet YAML, fixed after, was hinted no more; one check at a time) */ /* (told only if it parses as YAML with no error -- and still this text) */
@@ -1294,9 +1295,13 @@ function keepShown(keep = null) { // keep: the entry a Back or Forward goes to -
 }
 // (a web page pasted or opened -- an error page saved as .json -- said as one, as a fetched one is: it opened as "0 nodes · 2 problems", unsaid)
 const WEB_PAGE = /^\s*<(!doctype html|html[\s>])/i;
-const webPageSaid = (text, res, enc = '') => {
+// (enc: a file's or a link's encoding note, '' for none; null for a paste, whose wrapping is off already)
+const webPageSaid = (text, res, enc = null) => {
   if (!state.hasError || typeof text !== 'string') return false;
   if (WEB_PAGE.test(text.slice(0, 1024))) { tell('this is a web page (HTML), not JSON — an error or sign-in page saved in its place?', 8000); return true; }
+  // (JSON in a code fence, behind )]}', below a command: a paste opens what is inside; the file was "unexpected character "`"", the way to it unsaid)
+  const un = enc !== null && !res.from && text.length < (1 << 20) ? unwrapPasted(text) : null, inside = un ? insideSaid(un, state.kind === 'yaml', !yamlValuesOnly()) : '';
+  if (inside) { yamlHinted = linesHinted = loadGen; tell(inside + (enc ? ` — ${enc}` : ''), 12000); return true; }
   // (code, a log, a stack trace, a style: opened as JSON with problems, "unexpected character "d"", and nothing said why. After a load only, never while typing)
   const like = state.kind === 'json' && !res.from ? readsLike(text) : ''; if (!like) return false;
   const also = [unwrapNote, enc].filter(Boolean).map((s) => ` — ${s}`).join(''); unwrapNote = null;
@@ -1605,7 +1610,8 @@ async function loadBytes1(src, opts, failed) {
   focusLoaded(); state.jsonlAs = res.from && res.from.kind === 'JSON Lines' ? state.orig : null; state.jsonlFrom = res.from && { ...res.from, bom: res.from.bom || !!res.bom }; /* (a file's BOM is taken off as it is read: said by the load) */ const encNote = res.encoding === 'utf-8' ? `not valid UTF-8: ${res.badBytes.toLocaleString('en-US')} bad byte${res.badBytes === 1 ? '' : 's'} shown as � (Download writes � in their place)` : res.encoding ? `not UTF-8: read as ${res.encoding}${res.maybe ? ` (if its letters look wrong: it reads as ${res.maybe.join(' or ')} too — open it from an address whose server names that charset)` : ''}${res.badBytes ? `, ${res.badBytes.toLocaleString('en-US')} place${res.badBytes === 1 ? '' : 's'} no character in it, shown as �` : ''} — Download saves it as UTF-8` : res.notNamed ? `read as UTF-8, though the server named ${res.notNamed}: its bytes are valid UTF-8` : '';
   if (webPageSaid(res.text, res, encNote)) { /* said */ } else if (res.from) toldFrom(res.from, encNote);
   else if (res.documents > 1) tell(`YAML: ${res.documents.toLocaleString('en-US')} documents read as an array${encNote ? ` — ${encNote}` : ''}${roSaid()}`, encNote || roSaid() ? 8000 : undefined); // (as JSON Lines says it: three documents became an array, unsaid)
-  else if (encNote) tell(encNote, 8000);
+  // (beside "this text reads as a table": over it, that stood for no time at all)
+  else if (encNote) { const t = $('tell'), hint = linesHinted === gen && !t.hidden && t.textContent.startsWith('this text reads as ') ? `${t.textContent} — ` : ''; tell(hint + encNote, hint ? 12000 : 8000, encNote); }
   loadNote = tellCount !== applyTells ? $('tell').textContent : '';
   mark('jp:load-applied');
   return true;

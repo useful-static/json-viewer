@@ -330,6 +330,10 @@ function endsSentence(v) {
   for (let j = n - 1; j > f; j--) { if (/[\n\r\u2028\u2029]/.test(e[j])) return false; if (/\s/.test(e[j - 1]) && /\S/.test(e[j])) return true; }
   return false;
 }
+// (a level in capitals, a logger's or a thread's name before it or not; or one in any letters with its brackets or its colon: [error], <info>, warn:)
+const LOG_START = '^\\[?\\d{4}-\\d\\d-\\d\\d[ T]\\d\\d:\\d\\d:\\d\\d(?:[.,]\\d+)?(?:Z|[ ]?[+-]\\d\\d:?\\d\\d)?\\]?[ ]+(?:[[(]?[\\w.$:/-]+[\\])]?[ ]+)?';
+const LOG_CAPS = new RegExp(`${LOG_START}(?:TRACE|DEBUG|INFO|NOTICE|WARN|WARNING|ERROR|CRITICAL|FATAL|SEVERE)[ ]+\\S`);
+const LOG_MARKED = new RegExp(`${LOG_START}(?:[[<(]LEVEL[\\]>)]:?|LEVEL:)[ ]+\\S`.replaceAll('LEVEL', '(?:trace|debug|info|notice|warn|warning|err|error|crit|critical|fatal)'), 'i');
 function noTable(rows, delim) {
   if (rows.every((r) => !r[0].q && /^\s*(?:export\s+)?[A-Za-z_][\w.]*=/.test(r[0].v))) return true;
   const h = rows[0];
@@ -342,6 +346,9 @@ function noTable(rows, delim) {
   if (delim === ',' && rows.every((r) => /^\[?\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d$/.test(r[0].v) && !r[1].q && /^\d{3}\]?\s+(?:[[(<]|-\s|(?:trace|debug|info|notice|warn(?:ing)?|err(?:or)?|crit(?:ical)?|fatal|severe)\b)/i.test(r[1].v))) return true;
   // (a logger's or a thread's name, then the level in capitals: Python's "%(asctime)s %(name)s %(levelname)s")
   if (delim === ',' && rows.every((r) => /^\[?\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d$/.test(r[0].v) && !r[1].q && /^\d{3}\]?\s+(?:[\w.$:-]+\s+)?\[?(?:TRACE|DEBUG|INFO|NOTICE|WARN(?:ING)?|ERROR|CRITICAL|FATAL|SEVERE|FINE|VERBOSE)\b/.test(r[1].v))) return true;
+  // (a log's lines with a comma in each one's words, "2024-01-05 10:00:00 INFO start, now": in the first cell a time, a level, a word after it;
+  // a space and a letter after a comma. "10:00:00,ERROR,disk", "10:00:00 Oslo;5" and "10:00:00 ERROR disk,5" are tables)
+  if (delim !== '\t' && rows.every((r) => !r[0].q && (LOG_CAPS.test(r[0].v) || LOG_MARKED.test(r[0].v)) && r.some((f, i) => i && !f.q && /^\s+\S*\p{L}/u.test(f.v)))) return true;
   const prose = () => (/\S\s+\S/.test(rows[1][0].v) || GREETING.test(h[0].v) || SIGN_OFF.test(rows[1][0].v)) && !rows[1].some((f) => /^\s*[-+]?\d[\d.,%]*\s*$/.test(f.v)) && h[h.length - 1].v.trim().split(/\s+/).length > (/[.!\u2026\u3002]\s*$/.test(rows[1][rows[1].length - 1].v) ? 2 : 3);
   return delim === ',' && rows.length === 2 && (h.every((f, i) => !i || /^\s+\p{Ll}/u.test(f.v)) || prose()) && rows.every((r) => r.every((f, i) => !f.q && (!i || /^\s/.test(f.v)))) && endsSentence(h[h.length - 1].v);
 }

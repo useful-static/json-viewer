@@ -191,6 +191,14 @@ export function jsonAround(t) {
   for (const r of readings(t, true)) if ((r.lines || parses(r.text)) && !(r.block && !r.text.includes('"') && csvShape(t))) return { text: r.text, what: r.what }; // (a table's row of [1,2,3]; one that cuts {"a": 1, "b": 2} at its comma is none)
   return null;
 }
+// a file's or a link's text, shown as it is: what a paste would have opened (un: main.js unwrapPasted), said with the way to it, or ''.
+// yaml: it was read as YAML; broken: with an error in it, so that Repair runs. Repair reads the same things around JSON as a paste, but for
+// words around a code fence and a call by a dotted name
+export function insideSaid({ text, what }, yaml = false, broken = true) {
+  const whole = parses(text) || (/^\s*[[{][^\n]*\n\s*\S/.test(text) && text.trim().split('\n').every(parses)); if (!whole) return '';
+  const repair = broken && !(yaml ? /code fence around it$|^the \)\]\}|\( … \) call around it$/ : /^the words[^]* code fence around it$|^the [\w$]+\.[\w$.]+\( … \) call/).test(what);
+  return `this text holds JSON, with ${what} — ${repair ? 'Repair leaves that out' : `copy the text, New, then paste it: a paste leaves that out${yaml ? ', and opens it as JSON' : ''}`}`;
+}
 // for Repair, one: its repair of a text. { error } when nothing was around it
 export function repairAround(t, one) {
   if (t.length > MAX) return { error: 'too large' };
