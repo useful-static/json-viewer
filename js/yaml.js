@@ -60,7 +60,7 @@ export function looksLikeYaml(text) {
   const s = lfForCR(text.replace(/^﻿/, '').trimStart());
   if (neverYaml(s)) return false; // (here, not in sniffYaml alone: the page asks this too before it says "this text reads as YAML")
   // (a Helm template that begins with its "{{- if … }}", keys below it: a YAML with a problem, said as such -- it was a broken JSON)
-  const helm = s.startsWith('{{') && /^\{\{[-\s]*(?:\/\*|[\w.$"])[^\n]*\}\}[ \t]*\r?\n(?:[ \t]*(?:\{\{[^\n]*|#[^\n]*)?\r?\n)*[ \t]*["']?[\w./-]+["']?:(?:\s|$)/.test(s.slice(0, 8192));
+  const helm = s.startsWith('{{') && /^\{\{[-\s]*(?:\/\*|[\w.$"])[^\n]*\}\}[ \t]*\r?\n(?:[ \t\r]*(?:(?:\{\{|#)[^\n]*)?\n)*[ \t]*["']?[\w./-]+["']?:(?:\s|$)/.test(s.slice(0, 8192)); // (one way only to read a line's \r: with two, 30 such lines of a CRLF file took minutes)
   if (!s || (!helm && '{['.includes(s[0]))) return false;
   // (JSON after comments -- "// config: prod" then {"a": 1}, a .jsonc's head -- is JSON: it was a YAML key "// config")
   if (s[0] === '/' && /^[{[]/.test(s.charAt(afterComments(s)))) return false;
@@ -119,18 +119,24 @@ export function mostlyJsonLines(text) {
 // (texts that are "valid" YAML and never meant: the members of an object without its braces -- "a: 1,"/"b: 2,", the values "1," and "2," --;
 // a style's or a type's lines, each ending in ";"; Python's def, class, if, for over a line of code; a stack trace; a log of lines that begin
 // with a date and time. The first lines only)
-const CODE_LINE = '[ \\t]+(?:(?:return|pass|raise|break|continue|import|from|yield|await|assert|del|global|self)\\b(?!:)|@\\w|"""|(?:async[ ]+)?def[ ]|[\\w.\\[\\]]+[ ]*(?::[^\\n=]*)?[-+*/|&]?=[ ]|[\\w.]+\\([^\\n]*\\)[ \\t]*(?:\\r?\\n|$))';
+// (YAML's own look like them: "if needed:" over "code: x = 1" -- a name's type is one of Python's --, "Error:" over "at startup: exit", "2024-01-05
+// 10:00:00 UTC: start")
+const CODE_LINE = '[ \\t]+(?:(?:return|raise|import|yield|await|assert|del|global|self)\\b(?!:)|(?:pass|break|continue)[ \\t]*(?:[#;]|\\r?\\n|$)|from[ ]+[\\w.]+[ ]+import\\b|@\\w|"""|(?:async[ ]+)?def[ ]|[\\w.\\[\\]]+[ ]*(?::[ ]*(?:(?:int|str|float|bool|bytes|dict|list|set|tuple|object|Any|None)\\b|[\\w.]+\\[)[^\\n=]*)?[-+*/|&]?=[ ]|[\\w.]+\\([^\\n]*\\)[ \\t]*(?:\\r?\\n|$))';
 const PYTHON = new RegExp(`^\\s*(?:(?:async[ ]+)?def[ ]+\\w+\\([^\\n]*\\)(?:[ ]*->[^\\n]+)?|class[ ]+\\w+(?:\\([^\\n]*\\))?|(?:for|while|if|with)[ ][^\\n]+|try):[ \\t]*\\r?\\n(?:[ \\t]*\\r?\\n)*${CODE_LINE}`);
-const TRACE = /^\s*(?:Traceback \(most recent call last\):|(?:Uncaught[ ]+|Exception in thread "[^"\n]*"[ ]+)?[\w.$]*(?:Error|Exception)\b[^\n]*\r?\n[ \t]+at[ ])/;
-const LOG_TIME = /^\[?(?:\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|[ ]?[+-]\d\d:?\d\d)?\]?|[A-Z][a-z]{2}[ ]{1,2}\d{1,2}[ ]\d\d:\d\d:\d\d)[ \t]+[\w[(<]/;
+const TRACE = /^\s*(?:Traceback \(most recent call last\):|(?:Uncaught[ ]+|Exception in thread "[^"\n]*"[ ]+)?[\w.$]*(?:Error|Exception)\b[^\n]*\r?\n[ \t]+at[ ][^\n]*(?:\(|\w:\d+:\d+))/;
+const LOG_TIME = /^\[?(?:\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|[ ]?[+-]\d\d:?\d\d)?\]?|[A-Z][a-z]{2}[ ]{1,2}\d{1,2}[ ]\d\d:\d\d:\d\d)[ \t]+(?!(?:[AP]M|UTC|GMT|[CEW]ES?T|[ECMP][SD]T|BST|[IJK]ST|AE[SD]T):(?:[ ]|$))[\w[(<]/;
 const JS_VALUE = /:[ \t]+(?:-?[\d.]+|true|false|null|'[^'\n]*'|"[^"\n]*"|\[.*\]|\{.*\})[ \t]*,[ \t]*$/;
+const STYLE_OR_TYPE = /^[ \t]*(?:--[\w-]+|-(?:webkit|moz|ms)-[\w-]+|(?:color|background|margin|padding|border|font|display|position|width|height|(?:min|max)-(?:width|height)|top|left|right|bottom|flex|grid|gap|overflow|opacity|cursor|transition|transform|animation|float|z-index|line-height|letter-spacing|text-(?:align|decoration|transform|overflow)|white-space|box-(?:shadow|sizing)|outline|visibility|align-\w+|justify-\w+)(?:-[\w-]+)?:|[\w$]+\?:|[\w$]+:[ \t]+(?:(?:string|number|boolean|bigint|any|unknown|never|void|undefined|Date)\b|(?:Array|Record|Promise|Map|Set|Partial)<|[\w.]+\[\]))/;
 function neverYaml(text) {
   const head = text.slice(0, 8192);
   if (TRACE.test(head) || PYTHON.test(head)) return true;
   const ls = head.split(/\r\n?|\n/); if (text.length > head.length) ls.pop();
   const l = ls.filter((x) => x.trim()).slice(0, 40); if (l.length < 2) return false;
   if (LOG_TIME.test(l[0]) && LOG_TIME.test(l[1])) return true;
-  if (l.every((x) => /^[ \t]*[\w$-]+\??:[ \t].*;[ \t]*$/.test(x))) return true;
+  // (one of them a style's name or a type at least: "up: CREATE TABLE a (id int);" over "down: DROP TABLE a;" is YAML, its values SQL, commands or
+  // texts that end so)
+  if (l.every((x) => /^[ \t]*[\w$-]+\??:[ \t].*;[ \t]*$/.test(x)) && l.some((x) => STYLE_OR_TYPE.test(x))) return true;
+  if (/[[{][^\]}]*$/.test(l[0])) return false; // ("limits: {cpu: 1," over "mem: 2}": a flow map or list over lines)
   return l.some((x) => JS_VALUE.test(x)) && l.every((x, i) => /^[ \t]*[\w$]+:[ \t]+[^\s#]/.test(x) && (i === l.length - 1 || /,[ \t]*$/.test(x))); // ("greeting: Hello," over "name: Bob" is YAML)
 }
 export function sniffYaml(text) {

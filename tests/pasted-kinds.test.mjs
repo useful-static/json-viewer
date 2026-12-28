@@ -13,6 +13,7 @@ test('a log, an event stream, a console, a command: the JSON in it', () => {
     ['data: {"a":1}\n\ndata: {"a":2}\n\ndata: [DONE]\n', [{ a: 1 }, { a: 2 }]],
     ['(3) [1, 2, 3]', [1, 2, 3]], ['while(1);{"a": 1}', { a: 1 }],
     ["export C='{\"a\": \"it'\\''s\"}'", { a: "it's" }], ["JSON.parse('{\"a\": \"x\\\\ny\"}')", { a: 'x\ny' }],
+    ["curl http://127.0.0.1/x -d '{\"a\": 1}' |\n  jq .", { a: 1 }],
     ["curl -X POST http://127.0.0.1/ -H 'x: y' -d '{\"a\": 1}'", { a: 1 }],
   ]) assert.deepEqual(got(t), want, t);
 });

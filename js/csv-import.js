@@ -328,8 +328,9 @@ function noTable(rows, delim) {
   // (SQL's and JavaScript's statements, "INSERT INTO t (a, b) VALUES (1, 2);", "const a = 1, b = 2;": a word of theirs first and a ; last, in
   // the first two rows. A log whose time has a comma before its milliseconds, "10:00:00,123 INFO started": two columns of every line)
   const line = (r) => r.map((f) => f.v).join(delim);
-  if (rows.slice(0, 2).every((r) => /^\s*(?:(?:insert\s+into|select|update|delete\s+from|create|alter|drop)\s|(?:const|let|var|return|import)\s)/i.test(r[0].v) && /;\s*$/.test(line(r)))) return true;
-  if (delim === ',' && rows.every((r) => /^\[?\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d$/.test(r[0].v) && !r[1].q && /^\d{3}\]?\s+[\p{L}[(<]/u.test(r[1].v))) return true;
+  if (rows.slice(0, 2).every((r) => /^\s*(?:(?:insert\s+into|select|update|delete\s+from|create|alter|drop)\s|(?:const|let|var|return|import)\s)/i.test(r[0].v) && /;\s*$/.test(line(r)) && (delim === ',' || /[=(*'"`]|\b(?:from|into|table|set|view|index)\b/i.test(line(r))))) return true; // (split at its ; or tabs, "Import ID;Name;" over "Import 1;Ann;" is a table with an empty last column)
+  // (a level, a bracket or a dash after the milliseconds: "2024-01-05 10:00:00,250 EUR" and ",123 Main St" are cells)
+  if (delim === ',' && rows.every((r) => /^\[?\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d$/.test(r[0].v) && !r[1].q && /^\d{3}\]?\s+(?:[[(<]|-\s|(?:trace|debug|info|notice|warn(?:ing)?|err(?:or)?|crit(?:ical)?|fatal|severe)\b)/i.test(r[1].v))) return true;
   const prose = () => (/\S\s+\S/.test(rows[1][0].v) || GREETING.test(h[0].v) || SIGN_OFF.test(rows[1][0].v)) && !rows[1].some((f) => /^\s*[-+]?\d[\d.,%]*\s*$/.test(f.v)) && h[h.length - 1].v.trim().split(/\s+/).length > (/[.!\u2026\u3002]\s*$/.test(rows[1][rows[1].length - 1].v) ? 2 : 3);
   return delim === ',' && rows.length === 2 && (h.every((f, i) => !i || /^\s+\p{Ll}/u.test(f.v)) || prose()) && rows.every((r) => r.every((f, i) => !f.q && (!i || /^\s/.test(f.v)))) && /\S\s+\S.*[.!\u2026\u3002]\s*$/.test(h[h.length - 1].v);
 }

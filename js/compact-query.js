@@ -804,6 +804,7 @@ export function oddIndentNote(c, src) {
     for (const at of [K ? K[id] : -1, S ? S[id] : -1]) {
       if (!(at >= 0) || at === prev || src.charCodeAt(at) < 160 || !ODD_SPACE.test(src[at])) continue;
       prev = at; // (a map's first key and the map itself stand at one place)
+      if (src[at] === '\u3000' && !(K && (K[id] === at || K[id + 1] === at))) continue; // (a value alone, no key: a Japanese or Chinese paragraph begins so, inside the key above it)
       let k = at - 1; while (k >= 0 && (src[k] === ' ' || src[k] === '\t')) k--; if (k >= 0 && src[k] !== '\n' && src[k] !== '\r') continue; // (at its line's start)
       n++; if (first < 0 || at < first) first = at;
     }
