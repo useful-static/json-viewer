@@ -120,7 +120,7 @@ test('Repair: a zero-width character beside a bare key goes, an apostrophe in a 
 
 test('nearJson: PHP pairs, Python sets and pieces, console.log, templates, other languages\' words -- read, and said', () => {
   for (const [t, want, said] of [
-    ["['host' => 'db', 'port' => 5432]", { host: 'db', port: 5432 }, /PHP/], ["{'tags': {'x', 'y'}, 'b': 1}", { tags: ['x', 'y'], b: 1 }, /Python set/],
+    ["['host' => 'db', 'port' => 5432]", { host: 'db', port: 5432 }, /PHP/], ["{'tags': {'x', 'y'}, 'b': 1}", { tags: ['x', 'y'], b: 1 }, /a set \{/],
     ["['a red shoe '\n 'in a box', 'x']", ['a red shoe in a box', 'x'], /pieces/], ['[1, 2, ... 98 more items]', [1, 2], /98 more items/],
     ["{q: `SELECT 'x'\nFROM t`}", { q: "SELECT 'x'\nFROM t" }, /^$/], ['{q: `a \\${b} it\'s`}', { q: "a ${b} it's" }, /^$/], ['{"a": NULL, "b": [nil, TRUE]}', { a: null, b: [null, true] }, /NULL/], ['{\u201ea\u201c: \u201ex\u201c}', { a: 'x' }, /^$/],
   ]) { const r = nearJson(t); assert.ok(r, t); assert.deepEqual(JSON.parse(r.text), want, t); assert.match(r.did.join('; '), said, t); }

@@ -9,7 +9,7 @@ import { hashText } from './json-parse.js';
 // in:  { id, text }   out: { id, text, emptyAt } | { id, error }
 import { loadLib } from './lib-load.js';
 import { repairNote } from './limits.js';
-import { nearJson, DRIVE } from './near-json.js';
+import { nearJson, DRIVE, NAMED } from './near-json.js';
 import { repairLines } from './repair-lines.js';
 import { repairWrapped } from './json-wraps.js';
 import { repairAround } from './json-around.js';
@@ -205,20 +205,22 @@ export function jsonishFixes(text, hashes = false, withTuples = false) {
       i = j + 1; start = false; continue;
     }
     if (CLOSE[c]) {
-      const q = CLOSE[c]; let j = i + 1; const five = [], drive = /^[A-Za-z]:\\(?!\\)/.test(text.slice(i + 1, i + 5)); // (a Windows path, its backslashes single: 'C:\x86\vendor' is no U+0086)
+      const q = CLOSE[c]; let j = i + 1; const five = [], drive = c === "'" && DRIVE.test(text.slice(i + 1, i + 6)); // (a Windows path, its backslashes single: 'C:\x86\vendor' is no U+0086, 'C:\temp' no tab)
       for (; j < len && !q.includes(text[j]); j++) if (text[j] === '\\') {
         const e = text[j + 1];
-        if (c === "'" && start) {
-          if (drive && e && !/["'\\/bfnrtu\r\n]/.test(e)) { five.push([j, j + 1, '\\\\']); continue; }
+        if ((c === "'" || c === '`') && start) {
+          if (drive && e && !/["'\\\r\n]/.test(e)) { five.push([j, j + 1, '\\\\', true]); continue; }
           if (e === 'x' && /^[0-9a-fA-F]{2}$/.test(text.slice(j + 2, j + 4))) five.push([j, j + 4, '\\u00' + text.slice(j + 2, j + 4)]);
           else if (e === 'v') five.push([j, j + 2, '\\u000b']);
           else if (e === '0' && !/\d/.test(text[j + 2] || '')) five.push([j, j + 2, '\\u0000']);
           else if (e === '\n' || e === '\r') { five.push([j, lineOn(j), '']); j = lineOn(j) - 1; continue; }
+          // (one JSON does not know, as in a "…" string: '\d+' was "d+", unsaid. JavaScript drops the backslash, Python keeps it: kept, and said)
+          else if (e && !/[\d"'\\/bfnrtux`]/.test(e) && !(c === '`' && /[${]/.test(e))) five.push([j, j + 1, '\\\\', true]);
         }
         j++;
       }
       // (closed, and as a value or a key is: an apostrophe's text is not one)
-      if (five.length && j < len && /^(?:[ \t]*[\r\n]|\s*(?:[,:\]})+;#'"]|\/[/*]|$))/.test(text.slice(j + 1, j + 200))) for (const [a, b, s] of five) { put(a, b, s); other++; }
+      if (five.length && j < len && /^(?:[ \t]*[\r\n]|\s*(?:[,:\]})+;#'"]|\/[/*]|$))/.test(text.slice(j + 1, j + 200))) for (const [a, b, s, kept] of five) { put(a, b, s); if (kept) esc++; else other++; }
       if (j < len && /^[ \t]*[^\s,:\]})+;#'"\/]/.test(text.slice(j + 1, j + 60))) stray = true;
       if (j < len || c === '`') { i = j + 1; start = false; continue; }
     }
@@ -498,7 +500,7 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
       // (every reader's result, beside the text it was given: where a text may hold several values, said -- repair-check.js)
       if (x.read) t = x.read; // (its punctuation put right first: plainPunct)
       // (only a word beside it: a fault of the check's own is not the repair's)
-      if (!r.error) { let say = ''; try { say = checkSaid(checkRepair(t, r.text), r.text, !lines); } catch { /* unsaid */ } if (!say && doubledAt >= 0) say = `check${lines ? '' : ` line ${t.slice(0, /three quotes/.test(x.wide || '') ? doubledIn : doubledAt).split(/\r\n|\r|\n/).length}`}: quotes doubled in a text (""…"") may have split it`; if (say) x.did = [...x.did, say]; }
+      if (!r.error) { let say = ''; try { say = checkSaid(checkRepair(noNames(t, x.did), r.text), r.text, !lines); } catch { /* unsaid */ } if (!say && doubledAt >= 0) say = `check${lines ? '' : ` line ${t.slice(0, /three quotes/.test(x.wide || '') ? doubledIn : doubledAt).split(/\r\n|\r|\n/).length}`}: quotes doubled in a text (""…"") may have split it`; if (say) x.did = [...x.did, say]; }
       if (!r.error && x.wide) x.did = [x.wide, ...x.did];
       return r.error ? r : { ...r,...(x.cut ? { cutOff: true } : null), ...(x.did.length ? { did: x.did } : null) };
     };
@@ -520,14 +522,18 @@ function pairsLost(before, after) {
   // (not one in a comment, taken out with it: {a: 1, // e.g. ['x' => 1]⏎ b: 2} was refused)
   { const k = n(after, KEYED); if (n(before, KEYED) > k) { let s = before; try { s = uncommented(before); } catch { /* (many MB, past the pattern's stack: as it is) */ } if (n(s, KEYED) > k) return '=>'; } }
   // (each looked for within 200 characters: a line of 'a = 1', 'b = 2', … read to its end from every one took minutes for 1 MB)
+  // ({tags=[a, b]}, Java's and C#'s way: "tags=" was the key, and of {u=http://x/y} "u=http", the rest a comment -- unsaid)
+  { const name = '[A-Za-z_][\\w.-]* ?=(?:https?|ftp|file)?'; if (n(after, new RegExp(`[{,]\\s*"${name}"\\s*:`, 'g')) > n(before, new RegExp(`["'\`\\u201c\\u2018]${name}["'\`\\u201d\\u2019]\\s*[:=]`, 'g'))) return '='; }
   const k = n(after, /[{,]\s*"[A-Za-z_][\w.-]* = [^"\n]{0,200}"\s*:/g); return k && k > n(before, /["'`\u201c\u2018][A-Za-z_][\w.-]* = [^\n]{0,200}?["'`\u201d\u2019]\s*[:=]/g) ? '=' : '';
 }
 // Values one after another that the repairer put in one array: more brackets at its start than the text had
 const opening = (s) => /^[[{]*/.exec(s.slice(0, 20000).replace(/^(?:\s|\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)+/, '').slice(0, 1000).replace(/\s+/g, ''))[0].length;
+// (the classes' names near-json.js left out and said, blank to the check: of User { id: 1 } it said "“id” had words before it that are gone" too)
+const noNames = (t, did) => { if (!did || !did.some((d) => d.endsWith('before a bracket) left out'))) return t; try { return t.replace(new RegExp(`"(?:[^"\\\\\\n]|\\\\.)*"|'(?:[^'\\\\\\n]|\\\\.)*'|(?<![\\w$.])(?:${NAMED.source})`, 'g'), (m) => (m[0] === '"' || m[0] === "'" ? m : ' '.repeat(m.length))); } catch { return t; /* (a text of many MB in it: past the pattern's stack) */ } };
 const severalIn = (before, after) => /^\s*\[\n/.test(after) && opening(after) > opening(before);
 // (the names of calls left out, their values kept: Decimal('1.10'), t('hello'), fn(1) were "1.10", "hello" and 1, unsaid)
 // (in texts too, before and after alike; not in comments: "// optional (see docs)" was said as a call's name left out)
-const callNames = (s) => s.match(/(?<![\w$.-])(?!(?:ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal|Timestamp|BinData|UUID|DBRef|Date|MinKey|MaxKey)\b)[A-Za-z_$][\w$.]*(?=\s*\(\s*(?:["'\d[{-]|[A-Za-z_]))/g) || [];
+const callNames = (s) => s.match(/(?<![\w$.-])(?!(?:ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal|Timestamp|BinData|UUID|DBRef|Date|MinKey|MaxKey)\b|[A-Z][\w$]*\(\d+\) [[{])[A-Za-z_$][\w$.]*(?=\s*\(\s*(?:["'\d[{-]|[A-Za-z_]))/g) || []; // (Map(2) {…} is no call: near-json.js says it)
 const uncommented = (s) => s.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`|\/\/[^\n]*|\/\*(?:[^]*?\*\/|[^]*)|#(?=\s)[^\n]*/g, (m) => (m[0] === '/' || m[0] === '#' ? ' ' : m));
 // (one text repaired: post({ text, … } | { error }); x: what near-json.js did in it)
 const repairDoc = (jsonrepair, text, x, post) => {
@@ -644,7 +650,7 @@ const repairDoc = (jsonrepair, text, x, post) => {
     if (!(docs > 1) && severalIn(inCall(fix ? fix.text : src), out)) x.did = [...x.did, 'values one after another became one array, what is no JSON among them as texts'];
     { const s0 = inCall(src), b = callNames(out); let a = callNames(s0); if (a.length > b.length) { try { a = callNames(uncommented(s0)); } catch { a = []; /* (a text of many MB, past the pattern's stack: not said, no failed repair) */ } } const more = a.length - b.length; if (more > 0 && a.length < 1e5) x.did = [...x.did, `${more === 1 ? 'a call’s name' : `${more.toLocaleString('en-US')} calls’ names`} (${a.find((w) => !b.includes(w)) || a[0]}(…)) left out, the value in it kept`]; }
     // (near-json.js keeps every number as written: of ['a' => 1.0] the note read a number changed)
-    if (x.near) { const post0 = post; post = (m) => post0(m.note ? { ...m, note: { ...m.note, badNums: 0, ellipsis: false /* (its own did says it) */ } } : m); }
+    if (x.near) { const post0 = post, named = x.did.some((d) => d.endsWith('before a bracket) left out')); post = (m) => post0(m.note ? { ...m, note: { ...m.note, badNums: 0, ellipsis: false /* (its own did says it) */, ...(named ? { jsonp: false } : null) } } : m); }
     // (its note by the text the repair read: ｛…｝ was said to have ended early)
     if (x.read) { const post1 = post; post = (m) => post1(m.note ? { ...m, note: repairNote(fix && fix.tuples ? fix.text : src, out) } : m); }
     post({ id, text: out, note: repairNote(fix && fix.tuples ? fix.text : fence ? src : text, out), /* (fenced: the text inside -- the fence's ``` read as cut off) */ ...(at >= 0 ? { emptyAt: at } : null), ...(fence ? { fence } : null), ...(docs > 1 ? { docs } : null), ...(hex ? { hex } : null), ...(bom ? { bom } : null), ...(fix && fix.esc ? { escapes: fix.esc } : null), ...(fix && fix.hash ? { hashes: fix.hash } : null), ...(fix && fix.tuples ? { tuples: fix.tuples } : null) });

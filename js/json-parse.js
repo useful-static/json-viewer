@@ -84,7 +84,7 @@ export function slipValue(t, p) {
   LITERAL.lastIndex = p; if (LITERAL.test(t)) return null;
   BARE.lastIndex = p; const m = BARE.exec(t); if (!m) return null;
   const w = m[0].replace(/(?<=\s)(?:\/[/*]|#(?=\s|$))[^]*$/, '').trimEnd(), low = w.toLowerCase(), end = p + w.length; // ("Room #5" is a text, "x # note" one and a comment)
-  const word = low === 'none' || low === 'nil' || low === 'undefined' ? 'null' : low.length > 1 ? ['true', 'false', 'null'].find((x) => x.startsWith(low)) : undefined;
+  const word = low === 'none' || low === 'nil' || low === 'undefined' || w === 'nan' || w === 'inf' ? 'null' : low.length > 1 ? ['true', 'false', 'null'].find((x) => x.startsWith(low)) : undefined; // (nan, inf: Python's -- "a text without quotes" was said of a number)
   if (word) return { message: `${w} is not JSON: write ${word}`, end };
   if (/^\+(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(w)) return { message: `a number with "+" before it: write ${shown(w.slice(1))}`, end };
   if (/^\.\d+(?:[eE][+-]?\d+)?$/.test(w)) return { message: `a number with no digit before its point: write ${shown('0' + w)}`, end };
@@ -128,8 +128,18 @@ export function quotedValueEnd(t, p) {
     i++;
   }
 }
-export const unquoteValue = (s) => s.replace(/\\(['\\])/g, '$1');
-export const unquoteKey = (k) => k.replace(/^'|'$/g, '').replace(/\\(['\\])/g, '$1'); // (\' and \\ as in a value)
+// a Windows path's start, its backslashes single: C:\temp, C:\new -- not "Q:\nWhat now?", a letter, a colon and a line
+// break: \n before anything but a small letter, or after A, B or Q
+export const DRIVE = /^(?![A-Za-z]:\\n(?![a-z"])|[ABQabq]:\\n)[A-Za-z]:\\(?!\\)/;
+// (its escapes as Python, JavaScript and JSON5 read them, and as Repair writes them: of {'msg': 'one\ntwo'} the tree, a
+// search and Copy value had a backslash and an n, unsaid. One they do not all know -- \d, \a -- stays as written; a path's all do)
+const SQ_ESC = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v', 0: '\0' };
+export function unquoteValue(s) {
+  if (!s.includes('\\')) return s;
+  if (DRIVE.test(s)) return s.replace(/\\(['\\])/g, '$1');
+  return s.replace(/\\(?:x([\da-fA-F]{2})|u([\da-fA-F]{4})|0(?!\d)|[nrtbfv'"\\/])/g, (m, x, u) => (x || u ? String.fromCharCode(parseInt(x || u, 16)) : SQ_ESC[m[1]] ?? m[1]));
+}
+export const unquoteKey = (k) => unquoteValue(k.replace(/^'|'$/g, '')); // (as in a value)
 export function slipKey(bare) {
   const k = bare.trim();
   if (!k) return 'object key must be a double-quoted string';

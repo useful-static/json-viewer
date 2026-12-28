@@ -23,11 +23,16 @@ const MORE = /(?:\.\.\.|\u2026)\s*\d+ more (?:item|character)s?\b/y;
 const SHOWN = /\[(?:Object|Array|Getter|Setter|Getter\/Setter|Circular(?: \*\d+)?|(?:Async)?(?:Generator)?Function(?:: [^\]\n]+| \(anonymous\))?|class [^\]\n]+)\]/y;
 // (one long text as Python's pprint writes it, 'the first words '⏎'the rest': each piece was a text of its own. Ruby's, SQL's and PHP's words)
 const PIECE = /['"][ \t]*\r?\n[ \t]*(['"])/y;
-const OTHER = /(?:nil|NULL|TRUE|FALSE)(?=\s*(?:[,;\]}]|$|\/[/*]))/y, OTHERS = { nil: 'null', NULL: 'null', TRUE: 'true', FALSE: 'false' };
+// (Python's nan and inf as NaN and Infinity are written: {'a': nan} was the text "nan", unsaid)
+const OTHER = /(?:nil|NULL|TRUE|FALSE|nan|-?inf)(?=\s*(?:[,;\]}]|$|\/[/*]))/y, OTHERS = { nil: 'null', NULL: 'null', TRUE: 'true', FALSE: 'false', nan: '"NaN"', inf: '"Infinity"', '-inf': '"-Infinity"' };
+// (a date without quotes, as console.log prints a Date: { at: 2026-12-27T10:30:00.000Z } was refused, "Object key expected")
+const DATE = /\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:[.,]\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?(?=\s*(?:[,;}\]]|\/[/*]|$))/y;
+// (the class's name console.log and Rust print before an object -- User {…}, [Object: null prototype] {…}, Map(2) {…},
+// Uint8Array(2) […]: [ User { id: 1 } ] was ["User", {"id": 1}], a value more, unsaid; at a key it was refused)
+export const NAMED = /\[(?:Object|[A-Z]\w*): null prototype\] (?=\{)|(?!(?:True|False|None|NULL|TRUE|FALSE|NaN|Infinity)\b)(?:[A-Z_$][\w$.]*(?:\(\d+\))? ?(?=\{)|[A-Z][\w$]*\(\d+\) (?=\[))/y;
 const at = (re, t, i) => { re.lastIndex = i; return re.exec(t); };
-// a Windows path's start, its backslashes single: C:\temp, C:\new -- not "Q:\nWhat now?", a letter, a colon and a line
-// break: \n before anything but a small letter, or after A, B or Q
-export const DRIVE = /^(?![A-Za-z]:\\n(?![a-z"])|[ABQabq]:\\n)[A-Za-z]:\\(?!\\)/;
+import { DRIVE } from './json-parse.js';
+export { DRIVE }; // (a Windows path's start, its backslashes single)
 const some = (n, one, many) => (n ? (n === 1 ? one : many.replace('#', n.toLocaleString('en-US'))) : '');
 
 export function nearJson(t) {
@@ -44,6 +49,8 @@ function read(t, mode, two) {
   const c = { inner: 0, quote2: 0, colon2: 0, equals: 0, semi: 0, extra: 0, kind: 0, missing: 0, dots: 0, more: 0 /* (dots with "5 more items" after them) */, date: 0, keyNull: 0, word: 0 };
   c.pairs = c.set = 0; const own = []; let numKeys = false; // (own: by depth, a bracket written as the other kind, its closer too)
   c.shown = c.joined = 0; const words = new Set();
+  c.bare = 0;
+  c.named = 0; let name = '';
   let cutKey = null, cut = false, undone = false, changed = false, rootAt = -1, comma = -1;
   // (white space -- a non-breaking one too, written as a space -- and comments)
   const blank = (j) => {
@@ -54,7 +61,7 @@ function read(t, mode, two) {
   };
   const space = () => { const j = blank(i); if (j > i) { const s = t.slice(i, j); if (/[^ \t\r\n]/.test(s)) { put(i, j, s.replace(/\/\/[^\n]*|\/\*[^]*?(?:\*\/|$)/g, '').replace(/[^ \t\r\n]/g, ' ')); changed = true; } i = j; } };
   const dots = (j) => { const m = at(MORE, t, j); return m ? m[0].length : t.startsWith('...', j) ? 3 : t[j] === '\u2026' ? 1 : 0; };
-  const starts = (j) => j >= n || QUOTES[t[j]] || '[{-'.includes(t[j]) || (t[j] >= '0' && t[j] <= '9') || dots(j) || at(OTHER, t, j) || /^(?:true|false|null|True|False|None|undefined|new\s+Date\b|[A-Z]\w+\()/.test(t.slice(j, j + 24));
+  const starts = (j) => j >= n || QUOTES[t[j]] || '[{-'.includes(t[j]) || (t[j] >= '0' && t[j] <= '9') || dots(j) || at(OTHER, t, j) || at(NAMED, t, j) || /^(?:true|false|null|True|False|None|undefined|new\s+Date\b|[A-Z]\w+\()/.test(t.slice(j, j + 24));
   const keyAt = (j) => j >= n || QUOTES[t[j]] || dots(j) || at(KEY, t, j) || at(numKeys ? NUMKEY : NUMKEY1, t, j);
   // is the quote at j its string's end: 1 yes, 0 a character of the string, 2 yes and the one after it is one too many, -1 cannot say
   const ends = (j, where) => {
@@ -83,7 +90,7 @@ function read(t, mode, two) {
     if (t[q] === '"' && t[q + 1] === '"' && /[^\s,;:\]}"'/=.\u2026]/.test(t[q + 2] || ' ')) { put(q, q + 1, ''); c.quote2++; changed = true; q++; }
     let close = QUOTES[t[q]], plain = t[q] === '"'; if (!plain) { put(q, q + 1, '"'); changed = true; }
     let inner = 0, j = q + 1;
-    if (plain && DRIVE.test(t.slice(j, j + 5))) return false; // (a Windows path, its \t no tab: repair-worker.js jsonishFixes first)
+    if ((plain || (t[q] === "'" && !c.pairs)) && DRIVE.test(t.slice(j, j + 5))) return false; // (a Windows path, its \t no tab: repair-worker.js jsonishFixes first)
     for (; j < n; j++) {
       const d = t[j];
       if (d === '\n' || d === '\r') c.lines = 1;
@@ -100,7 +107,9 @@ function read(t, mode, two) {
       // (a piece ends in a space or a \n, the next is on a line below, no key; one of the two in '…': JSON with a comma missing has "…" only)
       if ((d === "'" || d === '"') && where !== 'key' && close.includes(d) && /[ \t]|n/.test(t[j - 1])) {
         const m = at(PIECE, t, j);
-        if (m && (d === "'" || m[1] === "'") && /(?:[ \t]|(?:^|[^\\])(?:\\\\)*\\n)$/.test(t.slice(Math.max(q + 1, j - 40), j)) && !(where === '{' && at(KEY, t, j + m[0].length - 1))) { put(j, j + m[0].length, ''); c.joined++; changed = true; close = QUOTES[m[1]]; plain = m[1] === '"'; j += m[0].length - 1; continue; }
+        // (or an apostrophe in both, for which Python writes "…": ["it's one, "⏎"it's two"] was two values, unsaid)
+        const both = m && d === '"' && m[1] === '"' && t.slice(Math.max(q + 1, j - 400), j).includes("'") && /^[^"\n]*'[^"\n]*"/.test(t.slice(j + m[0].length, j + m[0].length + 400));
+        if (m && (d === "'" || m[1] === "'" || both) && /(?:[ \t]|(?:^|[^\\])(?:\\\\)*\\n)$/.test(t.slice(Math.max(q + 1, j - 40), j)) && !(where === '{' && at(KEY, t, j + m[0].length - 1))) { put(j, j + m[0].length, ''); c.joined++; changed = true; close = QUOTES[m[1]]; plain = m[1] === '"'; j += m[0].length - 1; continue; }
       }
       if (close.includes(d)) {
         const e = ends(j, where);
@@ -135,6 +144,7 @@ function read(t, mode, two) {
       i++; return 'open';
     }
     if (QUOTES[d]) return string(where) ? 'done' : null;
+    { const b = at(DATE, t, i); if (b) { put(i, i + b[0].length, `"${b[0]}"`); c.bare++; changed = true; i += b[0].length; return 'done'; } }
     let m = at(NUM, t, i);
     if (m && m[0]) { i += m[0].length; return 'done'; }
     if ((m = at(NUM_CUT, t, i)) && m[0]) { const s = m[0].replace(/(?:\.|[eE][+-]?|-)$/, ''); if (s) put(i + s.length, n, ''); else { put(i, n, 'null'); c.keyNull++; } i = n; cut = changed = true; return 'done'; }
@@ -204,6 +214,7 @@ function read(t, mode, two) {
       if (QUOTES[d]) { const from = i, z = out.length, l = last; if (!string('key')) return null; if (cutKey !== null) { out.length = z; last = l; i = from; break; } } else { const m = at(WORD, t, i); if (!m) return null; const e = i + m[0].length; if (e >= n) { cut = true; cutKey = m[0]; break; } if (!/^\s*[:=]/.test(t.slice(e, e + 50))) return null; put(i, e, `"${m[0]}"`); changed = true; i = e; }
       want = 'colon'; continue;
     }
+    { const m = at(NAMED, t, i); if (m) { put(i, i + m[0].length, ''); c.named++; name ||= m[0].trim(); changed = true; i += m[0].length; } }
     const v = value(); if (!v) return null;
     if (v === 'open') { want = 'first'; comma = -1; } else want = 'after';
     if (v === 'done' && !stack.length) comma = -1;
@@ -241,9 +252,11 @@ function read(t, mode, two) {
     some(c.dots, 'a "…" placeholder taken out', '# "…" placeholders taken out'),
     some(c.date, 'new Date(…) became the text or number in it', '# new Date(…) became the text or number in them'),
     some(c.pairs, 'an array written with => (PHP) became an object', '# arrays written with => (PHP) became objects'),
-    some(c.set, 'a Python set {…} became an array', '# Python sets {…} became arrays'),
+    some(c.set, 'a set {…} became an array', '# sets {…} became arrays'),
     c.more && `what “${/(?:\.\.\.|\u2026)\s*\d+ more (?:item|character)s?/.exec(t)[0]}” stands for was not in the text: it is taken out`,
     some(c.shown, 'a value printed only as its kind ([Object], [Function]) kept as that text', '# values printed only as their kind ([Object], [Function]) kept as that text'),
+    c.named && `${c.named === 1 ? 'a class’s name' : `${c.named.toLocaleString('en-US')} classes’ names`} (${name.length > 40 ? name.slice(0, 40) + '…' : name} before a bracket) left out`,
+    some(c.bare, 'a date without quotes became a text', '# dates without quotes became texts'),
     c.joined && 'a text written in pieces (\'…\' \'…\') joined into one',
     words.size && [...words].map((w) => `${w} became ${OTHERS[w]}`).join(', '),
   ].filter(Boolean);

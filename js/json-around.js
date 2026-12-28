@@ -119,6 +119,14 @@ function* readings(t, valid) {
   if (/^(?:[>|\u2502+]|\d+\s*[.:|)\u2502]?)\s*[[{]/.test(first)) { const p = linePrefix(t), w = p ? /^[ \t]*/.exec(p.text)[0] : ''; if (p) yield { text: w && p.text.split('\n').every((l) => !l.trim() || l.startsWith(w)) ? p.text.replace(/^[ \t]+/gm, (s) => s.slice(w.length)) : p.text /* (the space after each number too) */, what: p.did.replace(/ taken off$/, '') }; }
   { const a = assigned(t); if (a) yield { text: a.text.trimEnd(), what: a.did.replace(/ left out$/, '') }; }
   { const s = stamped(t); if (s) yield s; }
+  // (Python's prompt and its logging's start, console.log's mark of an object that holds itself, a class's name, a defaultdict's call:
+  // INFO:root:{'a': 1} and defaultdict(<class 'int'>, {'a': 1}) are a YAML key and a text with no problem, and Repair refused them)
+  {
+    const m = /^(?:>>>\s+|(?:DEBUG|INFO|WARN|WARNING|ERROR|CRITICAL):[\w.]+:\s*|<ref \*\d+>\s+)(?=[[{(A-Z])/.exec(first) || (!valid && /^[A-Z][\w$]*\s+(?=\{)/.exec(first));
+    if (m) yield { text: t.slice(at + m[0].length), what: `“${short(m[0])}” before it` };
+    const f = /^defaultdict\((?:<[^>\n]*>|[\w.]+), (?=\{)/.exec(first), s = f && t.trimEnd();
+    if (f && s.endsWith('})')) yield { text: s.slice(at + f[0].length, -1), what: `the ${short(f[0])} … ) around it` };
+  }
   yield* blocks(t, valid);
 }
 // a pasted text: { text, what } where JSON as it stands is left, else null

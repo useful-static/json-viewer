@@ -181,7 +181,8 @@ export function checkRepair(src, out) {
       }
     } else if (e < 0) {
       const k = find(a, b);
-      if (k < 0) { if (++unfit < 3) flag('made', at, i); prev = null; opens = 0; seen++; continue; }
+      const py = k < 0 && /^-?(?:NaN|Infinity)$/.test(out.slice(a, b)) && /^-?(?:nan|inf)\b/.exec(src.slice(p, p + 5)); // (Python's nan: "NaN" is not made up)
+      if (k < 0) { if (py) p += py[0].length; else if (++unfit < 3) flag('made', at, i); prev = null; opens = 0; seen++; continue; }
       if (seen && wordsIn(p, k)) flag('lost', at, i);
       q = k > 0 && isQuote(src.charCodeAt(k - 1)) ? src.charCodeAt(k - 1) : 0; e = match(a, b, k, q); if (e < 0) e = k; gOpen = opens; gSep = true;
     }
