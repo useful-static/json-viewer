@@ -232,9 +232,7 @@ export async function createEditor(container, opts = {}) {
       { tag: t.string, color: 'var(--tk-str)' },
       { tag: t.number, color: 'var(--tk-num)' },
       { tag: [t.bool, t.null], color: 'var(--tk-lit)' },
-      // (not where CodeMirror types by EditContext, Chrome on Android: a "," and the "]" after it are one coloured piece there, split by the
-      // quotes typed between them, and the browser's caret went to its end -- [1] and ,"Jo" typed became [1,""]Jo")
-      ...(window.EditContext && /Android/.test(navigator.userAgent) ? [] : [{ tag: [t.punctuation, t.separator, t.brace, t.squareBracket], color: 'var(--tk-punc)' }]),
+      { tag: [t.punctuation, t.separator, t.brace, t.squareBracket], color: 'var(--tk-punc)' },
       // (YAML's comments, anchors, aliases and tags)
       { tag: [t.comment, t.lineComment], color: 'var(--tk-punc)', fontStyle: 'italic' },
       { tag: [t.labelName, t.meta, t.typeName], color: 'var(--tk-punc)' },
@@ -302,6 +300,11 @@ export async function createEditor(container, opts = {}) {
     }),
     EditorView.domEventHandlers({ cut: (e) => { if (spotAt < 0) return false; e.preventDefault(); return true; } }),
     EditorView.updateListener.of((u) => {
+      // (Chrome on Android: for a second after a mark's end moved CodeMirror leaves the browser's caret alone, for the handles.
+      // Typed in within that second, a "," and the "]" after it, one coloured piece, were split by the quotes typed between them, the
+      // browser's caret went to that piece's end and was read back as the person's: [1] and ,"Jo" typed became [1,""]Jo". A change of the
+      // text ends that second, or new colours and underlines while nothing is marked: the browser's caret goes where the editor's is. inputState is not CodeMirror's API: tests/vendored.test.mjs)
+      if (u.docChanged || (u.state.selection.main.empty && u.transactions.some((tr) => tr.effects.length))) { const own = u.view.inputState; if (own && own.androidSelection > -1 && own.endAndroidSelection) own.endAndroidSelection(); }
       if (u.docChanged) { wasMoved = moved; moved = false; } else if (u.selectionSet) moved = true;
       if (u.docChanged || u.selectionSet) spotAt = -1;
       // (plain, and edited: the long line may be gone -- an undo of a Minify --
