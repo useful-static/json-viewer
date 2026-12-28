@@ -506,10 +506,12 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
       return r.error ? r : { ...r,...(x.cut ? { cutOff: true } : null), ...(x.did.length ? { did: x.did } : null) };
     };
     // (around: a document read as YAML -- repaired only as JSON with something around it)
-    let r = around ? repairAround(text, one) : lines ? repairLines(text, one, topValues) : repairWrapped(text, one);
+    let r = around ? repairAround(text, one) : lines ? repairLines(text, one, topValues, lines === 'texts') : repairWrapped(text, one);
     if (r.error && !lines && !around) { const q = repairAround(text, one); if (!q.error) r = q; }
     // (a line of words or a prompt above it -- ">>> d", "configmap/web created" -- was a text of the array made of both)
     if (!r.error && !lines && !around && text.length < 200000 && (r.did || []).some((d) => d.startsWith('values one after another'))) { const q = repairAround(text, one); if (!q.error && !(q.docs > 1)) r = q; }
+    // (kubectl logs --prefix, "[pod/web-1/app] {…}" on every line: the page says Repair leaves that out, and it read [["pod/web-1/app"],{…},…])
+    if (!r.error && !lines && !around && /^\s*\[pod\//.test(text)) { const q = repairAround(text, one); if (!q.error) r = q; }
     // (what cannot be read, named: of PHP's print_r it said "Unexpected character "(" at line 2, column 1")
     // (Java's User[id=1, name=Ann] too: it was ["id=1", "name=Ann"], the words around it left out)
     if (r.error || RECORD.test(text.slice(0, 4000))) { const by = printedBy(text); if (by) r = { error: by }; }

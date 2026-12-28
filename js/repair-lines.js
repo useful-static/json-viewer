@@ -32,7 +32,8 @@ function wholeTo(items, n) {
 // split(line): the whole values side by side in it, or null.
 // out: { notLines } when the values are no longer one a line, { error } when
 // no line could be mended, or { text, lines }
-export function repairLines(t, one, split) {
+// texts: a line that cannot be mended is its text, a JSON string at its place (Diff's second document: compared so)
+export function repairLines(t, one, split, texts = false) {
   const ls = t.split('\n'); let a = 0, z = ls.length - 1;
   while (a <= z && !ls[a].trim()) a++;
   while (z > a && !ls[z].trim()) z--;
@@ -105,7 +106,8 @@ export function repairLines(t, one, split) {
     if (COMMENT.test(b)) { r.comments++; r.mended++; out.push(end); continue; }
     const m = mend(b);
     if (Array.isArray(m)) { r.mended++; for (const x of m) place(x + end, false, -1); continue; }
-    place(it.open ? it.raw : it.body, it.open, it.k); r.leftN++;
+    // (the comma that parts it from the next line, unseen behind a "/*" or a quote, is none of its text)
+    if (texts) { const y = items[n + 1]; place(JSON.stringify(!it.open && it.k < 0 && y && !y.led ? b.replace(/,[ \t]*$/, '') : b) + end, false, -1); } else place(it.open ? it.raw : it.body, it.open, it.k); r.leftN++;
     if (r.left.length < 5) r.left.push({ line: out.length, why: m.replace(/ at line 1, column (\d+)/g, ' at column $1').replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()) });
   }
   // (each reason once, with its lines: five times the same advice filled half a phone)
@@ -113,7 +115,7 @@ export function repairLines(t, one, split) {
   const named = [...why.values()].map((l) => (l.length === 1 ? `line ${l[0].line.toLocaleString('en-US')} (${l[0].why})` : `lines ${l.map((x) => x.line.toLocaleString('en-US')).join(', ')} (${l[0].why.replace(/ at column \d+/g, '')})`)).join(', ') + (r.leftN > r.left.length ? ` and ${(r.leftN - r.left.length).toLocaleString('en-US')} more` : '');
   r.named = named;
   if (!r.broken && !r.commas) return { error: 'no line has a fault Repair can mend — see the problems listed' }; // (a line nested past the limit: "none of the 0 broken lines could be mended — ")
-  if (!r.mended && !r.commas) return { error: `${r.broken === 1 ? 'the broken line' : `none of the ${r.broken.toLocaleString('en-US')} broken lines`} could${r.broken === 1 ? ' not' : ''} be mended — ${named}` };
+  if (!r.mended && !r.commas && !texts) return { error: `${r.broken === 1 ? 'the broken line' : `none of the ${r.broken.toLocaleString('en-US')} broken lines`} could${r.broken === 1 ? ' not' : ''} be mended — ${named}` };
   if (!last) return { error: 'no line holds a JSON value' };
   for (; from <= lastLine; from++) out.push(ls[from]);
   if (own) out.push(ls[z]); else if (last.open || out.length - 1 !== last.at) out.push(']'); else out[last.at] += ']';

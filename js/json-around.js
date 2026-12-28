@@ -198,7 +198,7 @@ export function jsonAround(t) {
 export function insideSaid({ text, what, keys = false }, yaml = false, broken = true) {
   const whole = parses(text) || (/^\s*[[{][^\n]*\n\s*\S/.test(text) && text.trim().split('\n').every(parses)); if (!whole) return '';
   const repair = broken && !keys && !(yaml ? /code fence around it$|^the \)\]\}|\( … \) call around it$/ : /^the words[^]* code fence around it$|^the [\w$]+\.[\w$.]+\( … \) call/).test(what);
-  return `this text holds JSON, with ${what} — ${repair ? 'Repair leaves that out' : `copy the text, New, then paste it: a paste leaves that out${yaml ? ', and opens it as JSON' : ''}`}`;
+  return `this text holds JSON, with ${what.replace(/,$/, '')} — ${repair ? 'Repair leaves that out' : `copy the text, New, then paste it: a paste leaves that out${yaml ? ', and opens it as JSON' : ''}`}`;
 }
 // for Repair, one: its repair of a text. { error } when nothing was around it
 export function repairAround(t, one) {

@@ -3742,10 +3742,9 @@ async function repairSecond() {
   const mend = (...a) => { const run = repairText(...a); secondStop = repairStop; return run; };
   let rep; try {
     // (JSON Lines: each line on its own, as Repair of the document does -- as one text, a line cut off took in the lines after it, and they were gone from the diff)
-    if (diffLines) try { rep = await mend(spareCommas(diffLines), gen, true); } catch (err) { if (/^(?:stopped|timeout|the repairer .*)$/.test(err.message)) throw err; }
+    // ('texts': a line of plain words among them is its text, at its place. The whole repaired again for it, a "/* cut" among the lines took every good line after it, unsaid)
+    if (diffLines) try { rep = await mend(spareCommas(diffLines), gen, 'texts'); } catch (err) { if (/^(?:stopped|timeout|the repairer .*)$/.test(err.message)) throw err; }
     if (!rep || rep.notLines) rep = await mend(text, gen);
-    // (a line of plain words among them is left as it is: with it "a problem still", and no comparison -- one of "Killed" and one cut off, a log's. The rest now read as the text whole, the lines mended first)
-    else if (rep.lines && rep.lines.leftN) rep = { ...(await mend(linesForRepair(rep.text), gen)), lines: rep.lines };
   } catch (err) {
     if (gen === loadGen && diffBroken === text) tell(secondSaid = err.message === 'stopped' ? 'repair stopped — the second document is as it was' : err.message === 'timeout' ? 'repair of the second document did not finish in 2 minutes' : /^the repairer/.test(err.message) ? err.message : 'could not repair the second document: ' + err.message);
     return;
@@ -3753,6 +3752,7 @@ async function repairSecond() {
   if (gen !== loadGen || diffBroken !== text || typeof rep.text !== 'string') return; // (another text, or another run, since)
   const note = { ...(rep.note || repairNote(text, rep.text)) }; if (rep.cutOff) note.cut = true; if (rep.hashes) note.comments = true;
   const did = rep.lines ? [linesSaid(rep.lines).replace(/^repaired(?:, | — )/, '') + (rep.lines.leftN ? '; what was left is compared as a text' : '')] : [rep.guard && "the )]}' before it left out", note.cut && 'the text ended early: what was open is closed — check the end', ...Object.keys(REPAIR_SAID).map((k) => note[k] && REPAIR_SAID[k]), rep.docs > 1 && `${rep.docs.toLocaleString('en-US')} documents side by side became one array`, rep.escapes && 'backslashes before characters JSON does not escape kept as text', rep.hex && 'hex numbers (0x…) written in decimal', rep.tuples && 'Python tuples (…) became arrays', ...(rep.did || []), rep.emptyAt != null && 'an empty element (,,) may be read as a new array — check it'].filter(Boolean);
+  if (!rep.lines) did.push(...[note.jsonp && 'the function call around it (JSONP) taken off', rep.fence && 'the Markdown code fence (```) taken off', rep.bom && 'a byte order mark (U+FEFF) inside the text taken out'].filter(Boolean)); // (as doRepair says them)
   diffMended = { from: text, text: rep.text, said: did.join('; ') };
   runDiff();
 }
