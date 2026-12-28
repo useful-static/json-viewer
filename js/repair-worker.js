@@ -185,7 +185,7 @@ export function jsonishFixes(text, hashes = false, withTuples = false) {
     if (c === '"') {
       let j = i + 1, goesOn = null;
       // (a Windows path, its backslashes single -- "C:\temp\new" -- was a tab and a line break: each kept, one before its closing " too)
-      const drive = DRIVE.test(text.slice(j, j + 5));
+      const drive = DRIVE.test(text.slice(j, j + 90));
       for (; j < len && text[j] !== '"'; j++) {
         const d = text[j], k = d.charCodeAt(0);
         if (d === '\\') {
@@ -205,7 +205,7 @@ export function jsonishFixes(text, hashes = false, withTuples = false) {
       i = j + 1; start = false; continue;
     }
     if (CLOSE[c]) {
-      const q = CLOSE[c]; let j = i + 1; const five = [], drive = c === "'" && DRIVE.test(text.slice(i + 1, i + 6)); // (a Windows path, its backslashes single: 'C:\x86\vendor' is no U+0086, 'C:\temp' no tab)
+      const q = CLOSE[c]; let j = i + 1; const five = [], drive = c === "'" && DRIVE.test(text.slice(i + 1, i + 91)); // (a Windows path, its backslashes single: 'C:\x86\vendor' is no U+0086, 'C:\temp' no tab)
       for (; j < len && !q.includes(text[j]); j++) if (text[j] === '\\') {
         const e = text[j + 1];
         if ((c === "'" || c === '`') && start) {
@@ -537,14 +537,15 @@ function pairsLost(before, after) {
 const opening = (s) => /^[[{]*/.exec(s.slice(0, 20000).replace(/^(?:\s|\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)+/, '').slice(0, 1000).replace(/\s+/g, ''))[0].length;
 // (the classes' names near-json.js left out and said, blank to the check: of User { id: 1 } it said "“id” had words before it that are gone" too)
 // (a quote written twice, read as one and said: \' to the check. A comment as it is: the ' of "don't" in one began a text)
-const noNames = (t, did) => { if (did && did.some((d) => d.includes('written twice in'))) t = t.replace(/(\p{L})''(?=(?:s|t|d|m|ll|re|ve)(?![\p{L}\d_]))/giu, "$1\\'"); if (!did || !did.some((d) => d.endsWith('before a bracket) left out'))) return t; try { return t.replace(new RegExp(`//[^\\n]*|/\\*[^]*?\\*/|"(?:[^"\\\\\\n]|\\\\.)*"|'(?:[^'\\\\\\n]|\\\\.)*'|(?<![\\w$.])(?:${NAMED.source})`, 'g'), (m) => (/^["'/]/.test(m) ? m : ' '.repeat(m.length))); } catch { return t; /* (a text of many MB in it: past the pattern's stack) */ } };
+const noNames = (t, did) => { if (did && did.some((d) => d.includes('written twice in'))) { const two = (s) => s.replace(/(\p{L})''(?=(?:s|t|d|m|ll|re|ve)(?![\p{L}\d_]))/giu, "$1\\'"); try { t = t.replace(/\/\/[^\n]*|\/\*[^]*?\*\/|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.|'')*'/g, (m) => (m[0] === "'" ? two(m) : m)); /* (in '…' alone: "it''s" beside one is as it is written) */ } catch { t = two(t); /* (a text of many MB in it) */ } } if (!did || !did.some((d) => d.endsWith('before a bracket) left out'))) return t; try { return t.replace(new RegExp(`//[^\\n]*|/\\*[^]*?\\*/|"(?:[^"\\\\\\n]|\\\\.)*"|'(?:[^'\\\\\\n]|\\\\.)*'|(?<![\\w$.])(?:${NAMED.source})`, 'g'), (m) => (/^["'/]/.test(m) ? m : ' '.repeat(m.length))); } catch { return t; /* (a text of many MB in it: past the pattern's stack) */ } };
 // (a text another program prints that no reader here takes: its name and the way to JSON, or '')
 const printedBy = (t) => {
   const s = t.slice(0, 4000), ls = s.split('\n');
   if (/^\s*(?:Array|[\w\\]+ Object)\s*\(\s*(?:\[[^\]\n]*\] =>|\))/.test(s)) return 'this is what PHP’s print_r writes, not JSON: echo json_encode($x) in PHP writes JSON';
   if (/^\s*(?:array|object)\([^)\n]{1,200}\)(?:#\d+ \(\d+\))? \{\s*\[[^\]\n]*\]=>/.test(s)) return 'this is what PHP’s var_dump writes, not JSON: echo json_encode($x) in PHP writes JSON';
   if (/^\s*&?map\[[^\]\s:]+:/.test(s)) return 'this is how Go prints a map (%v), not JSON: json.Marshal(x) in Go writes JSON';
-  if (/^\s*[[{]/.test(s) && /[{,]\s*:[A-Za-z_]\w*[?!]?\s*=>/.test(s)) return 'this is how Ruby prints a hash (:a=>1), not JSON: puts x.to_json in Ruby writes JSON';
+  // (not in a text: {"help": "call(x, :status => 200)", … with a fault of its own)
+  if (/^\s*[[{]/.test(s) && /[{,]\s*:[A-Za-z_]\w*[?!]?\s*=>/.test(s.replace(/"(?:[^"\\\n]|\\.)*"/g, '""'))) return 'this is how Ruby prints a hash (:a=>1), not JSON: puts x.to_json in Ruby writes JSON';
   if (ls.some((l) => /^-(?!--)\s*["\]}[{]/.test(l)) && ls.some((l) => /^\+(?!\+\+)\s*["\]}[{]/.test(l)) && ls.slice(0, -1).every((l) => !l.trim() || /^(?:[ +\-\\]|@@|diff |index )/.test(l))) return 'this is a diff, not JSON: delete the lines that begin with - and the + of the others, then Repair';
   return '';
 };

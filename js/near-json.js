@@ -90,7 +90,7 @@ function read(t, mode, two) {
     if (t[q] === '"' && t[q + 1] === '"' && /[^\s,;:\]}"'/=.\u2026]/.test(t[q + 2] || ' ')) { put(q, q + 1, ''); c.quote2++; changed = true; q++; }
     let close = QUOTES[t[q]], plain = t[q] === '"'; if (!plain) { put(q, q + 1, '"'); changed = true; }
     let inner = 0, j = q + 1;
-    if ((plain || (t[q] === "'" && !c.pairs)) && DRIVE.test(t.slice(j, j + 5))) return false; // (a Windows path, its \t no tab: repair-worker.js jsonishFixes first)
+    if ((plain || (t[q] === "'" && !c.pairs)) && DRIVE.test(t.slice(j, j + 90))) return false; // (a Windows path, its \t no tab: repair-worker.js jsonishFixes first)
     for (; j < n; j++) {
       const d = t[j];
       if (d === '\n' || d === '\r') c.lines = 1;
@@ -112,7 +112,8 @@ function read(t, mode, two) {
         if (m && (d === "'" || m[1] === "'" || both) && /(?:[ \t]|(?:^|[^\\])(?:\\\\)*\\n)$/.test(t.slice(Math.max(q + 1, j - 40), j)) && !(where === '{' && at(KEY, t, j + m[0].length - 1))) { put(j, j + m[0].length, ''); c.joined++; changed = true; close = QUOTES[m[1]]; plain = m[1] === '"'; j += m[0].length - 1; continue; }
       }
       // (a quote doubled, as YAML and SQL write one in '…', where a word goes on as English does: ['it''s', 'b'] was ["it", "s", "b"], unsaid)
-      if (d === "'" && t[q] === "'" && t[j + 1] === "'" && (/\p{L}/u.test(t[j - 1]) && /^(?:s|t|d|m|ll|re|ve)(?![\p{L}\d_])/iu.test(t.slice(j + 2, j + 6)))) { put(j, j + 2, "'"); c.doubled = (c.doubled || 0) + 1; changed = true; j++; continue; }
+      // (not a key after a comma forgotten: {'a':'b''s':'c'})
+      if (d === "'" && t[q] === "'" && t[j + 1] === "'" && (/\p{L}/u.test(t[j - 1]) && /^(?:s|t|d|m|ll|re|ve)(?![\p{L}\d_])/iu.test(t.slice(j + 2, j + 6))) && !(where === '{' && /^\p{L}+'\s*:/u.test(t.slice(j + 2, j + 40)))) { put(j, j + 2, "'"); c.doubled = (c.doubled || 0) + 1; changed = true; j++; continue; }
       if (close.includes(d)) {
         const e = ends(j, where);
         if (e < 0) return false;

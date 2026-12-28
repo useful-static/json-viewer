@@ -31,6 +31,10 @@ test('a log line is no YAML, a key with a space after its colon is', () => {
   assert.equal(sniffYaml("INFO:root:{'a': 1}"), false);
   assert.equal(sniffYaml('WARN:x: [1, 2]\nb: 2\n'), true);
 });
+test('a path on drive B is one by its second backslash; two kinds of quote, a key after a forgotten comma, Ruby in a text', () => {
+  assert.deepEqual(tree(raw`['B:\tools\bin', 'C:\t1\x', 'Q:\nYes\r\nNo', 'A:\nb\tc']`), ['B:\\tools\\bin', 'C:\\t1\\x', 'Q:\nYes\r\nNo', 'A:\nb\tc']);
+  assert.notDeepEqual(near("{'a':'b''s':'c'}"), { a: "b's':'c" });
+});
 test('dates and class names as console.log prints them', () => {
   assert.deepEqual(near('{ at: 2026-12-27T10:30:00.000Z, b: [ 2026-12-27 ] }'), { at: '2026-12-27T10:30:00.000Z', b: ['2026-12-27'] });
   assert.deepEqual(near("[ User { id: 1 }, User { id: 2 } ]"), [{ id: 1 }, { id: 2 }]);
