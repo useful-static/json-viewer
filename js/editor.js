@@ -363,6 +363,8 @@ export async function createEditor(container, opts = {}) {
     if (back) { if (!undo(view) && !undoBig() && opts.onUndoPast) opts.onUndoPast(); }
     else if (!redoAll(view) && opts.onRedoPast) opts.onRedoPast();
   }, true);
+  // (WebKit on Linux: Shift+Delete with nothing marked cuts the line, then types the key's own U+007F in its place, unseen)
+  view.dom.addEventListener('beforeinput', (e) => { if (e.inputType === 'insertText' && e.data === '\x7f' && view.contentDOM.contains(e.target)) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
   view.dom.addEventListener('beforeinput', (e) => {
     if (!held || !view.contentDOM.contains(e.target)) return;
     const s = e.inputType === 'insertText' ? e.data : /^insert(?:Paragraph|LineBreak)$/.test(e.inputType) ? '\n' : e.inputType === 'deleteContentBackward' ? null : undefined;
@@ -388,7 +390,10 @@ export async function createEditor(container, opts = {}) {
     if (cutLine === null || !e.clipboardData || !view.state.selection.ranges.every((r) => r.empty)) return;
     e.preventDefault(); e.stopImmediatePropagation(); e.clipboardData.setData('text/plain', cutLine.replaceAll('\0', '\ufffd'));
   }, true);
-  view.contentDOM.addEventListener('cut', (e) => { if (e.defaultPrevented && e.clipboardData && bareOut) { cutLine = e.clipboardData.getData('text/plain'); setTimeout(() => { cutLine = null; }, 0); } });
+  // (after a cut of something marked too: with a word marked and a caret after it, the second took the lines of both)
+  // (and to the next key at most: of presses queued while the page is busy, Chromium brings the next before the timer: its line stayed)
+  view.contentDOM.addEventListener('keydown', () => { cutLine = null; }, true);
+  view.contentDOM.addEventListener('cut', (e) => { if (e.defaultPrevented && e.clipboardData) { cutLine = e.clipboardData.getData('text/plain'); setTimeout(() => { cutLine = null; }, 0); } });
   for (const type of ['copy', 'cut']) {
     view.contentDOM.addEventListener(type, () => { bareOut = view.state.selection.ranges.every((r) => r.empty); }, true);
     view.contentDOM.addEventListener(type, (e) => { const s = e.clipboardData ? e.clipboardData.getData('text/plain') : ''; nulOut = s.includes('\0') ? { s, sent: s.replaceAll('\0', '\ufffd'), bare: bareOut } : null; });

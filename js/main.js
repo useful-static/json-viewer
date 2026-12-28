@@ -3189,8 +3189,9 @@ async function doRepair() {
   // (a large table under a .json name: the repairer copies all it has written at each row -- 400 KB 6 s, 10 MB given up after
   // 2 minutes -- and what it makes is one flat list of the cells, no rows. The page's own CSV reader takes 10 MB in seconds)
   // (not with a ":", a "{" or a "[" in its first line: "a: 1, b: 2," is an object's inside; nor one that
-  // starts with a "(" or whose first line ends in a comma: Python's tuples, a list's inside -- repaired in 1 to 3 s)
-  if (state.jsonlAs == null && orig0.length > BIG_PASTE && !/^\s*(?:[^\r\n]*[:{[]|\(|[^\r\n]*,[ \t]*[\r\n])/.test(orig0.slice(0, 4096)) && (looksLikeCsv(orig0) || looksLikeCsvLoosely(orig0))) { tell('not repaired: this reads like a table (CSV), and one this large does not get through Repair — save it as a .csv file and open that to read it as rows', 12000); return; }
+  // whose first line is a Python tuple with a comma after it, or values -- quoted, numbers, None -- with one after the last, a
+  // list's inside: repaired in 1 to 3 s. "id,name,city," is a table's: Excel's, made one flat list; "Report,,\nid,name" ran on)
+  if (state.jsonlAs == null && orig0.length > BIG_PASTE && !/^\s*(?:[^\r\n]*[:{[]|\([^\r\n]*\)[ \t]*,[ \t]*[\r\n]|(?:[ \t]*(?:'[^'\r\n]*'|"[^"\r\n]*"|-?\d[\d.eE+-]*|None|True|False|null|true|false)[ \t]*,)+[ \t]*[\r\n])/.test(orig0.slice(0, 4096)) && (looksLikeCsv(orig0) || looksLikeCsvLoosely(orig0))) { tell('not repaired: this reads like a table (CSV), and one this large does not get through Repair — save it as a .csv file and open that to read it as rows', 12000); return; }
   const sent0 = editsSent, done0 = doneTyped, inEditor = code.isEditor;
   let res, rep;
   if (repairStop) return; // (two presses at once: the first's runs)
