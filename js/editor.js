@@ -16,6 +16,7 @@ export async function createEditor(container, opts = {}) {
   try { CM = await loadLib(new URL('../vendor/codemirror.mjs', import.meta.url), 'the editor', undefined, 'EditorView'); } catch (err) { if (opts.onLoadError) opts.onLoadError(err); return null; } // (asked again at a new URL next time: the failed import is kept)
   mark('jp:edit-imported');
   const { EditorView, EditorState, Text, basicSetup, json, yaml, Compartment, ViewPlugin, Decoration, syntaxTree, lintGutter, setDiagnostics, undo, redo, keymap, HighlightStyle, syntaxHighlighting, tags: t } = CM;
+  ownText(Text);
   let suppress = false;
   // A large text goes in WITHOUT freezing the page: its line split (most of
   // the cost: one string per line) runs in ~8 ms slices, yielding between,
@@ -348,6 +349,10 @@ export async function createEditor(container, opts = {}) {
       const own = u.view.inputState, astray = () => { try { const s = getSelection(), m = u.state.selection.main, at = u.view.contentDOM; return at.contains(s.anchorNode) && at.contains(s.focusNode) && (u.view.posAtDOM(s.anchorNode, s.anchorOffset) !== m.anchor || u.view.posAtDOM(s.focusNode, s.focusOffset) !== m.head); } catch { return false; } };
       if (own && own.androidSelection > -1 && own.endAndroidSelection && (u.docChanged || u.transactions.some((tr) => tr.effects.length) || (u.selectionSet && astray()))) own.endAndroidSelection();
       if (u.docChanged) { wasMoved = moved; moved = false; } else if (u.selectionSet) moved = true;
+      // (what is typed goes in through the browser, which keeps the pieces of the page it replaced for an Undo of its own -- 1,000
+      // steps of it in Chromium -- and with each CodeMirror's text of it, a window on the whole line: 5.2 MB for each place typed at in
+      // a one-line text of 5 MB. Those drawn are given strings of their own. cmTile is not CodeMirror's API: without it, as it was)
+      if (u.docChanged || u.viewportChanged) for (const w = document.createTreeWalker(u.view.contentDOM, 4 /* text */); w.nextNode();) { const tile = w.currentNode.cmTile; if (tile && typeof tile.text === 'string' && tile.ownText !== tile.text) tile.ownText = tile.text = ownString(tile.text); }
       if (u.docChanged || u.selectionSet) spotAt = -1;
       for (const tr of u.transactions) { if (tr.isUserEvent('select.search')) finds++; for (const e of tr.effects) if (e.value && typeof e.value.search === 'string' && 'wholeWord' in e.value) query = e.value; } // (see finds, below)
       if (replacedAll && u.transactions.some((tr) => tr.isUserEvent('undo'))) { if (opts.onFind) opts.onFind(null, replacedAll); replacedAll = ''; } // (undone: "2 matches replaced" stood over the text put back)
@@ -879,6 +884,24 @@ export async function createEditor(container, opts = {}) {
     return splitText(Text, text, current, { from, head });
   }
 }
+
+// (a piece cut out of the text -- the history takes one of what each edit erases -- is, in every browser's engine, a window on the
+// line it was cut from, and holds that whole line: in a one-line text each word erased or typed over kept the text once more,
+// 5.2 MB an edit at 5 MB, the 100 steps of Undo 630 MB. The first and last line of a piece, the only ones cut, are made strings of
+// their own; not of a piece past half the text, which holds no more than twice itself)
+const ownString = (s) => (s.length < 13 ? s : (' ' + s).slice(1)); // (under 13 characters: copied anyway)
+const ownText = (Text) => {
+  const slice = Text.prototype.slice, own = ownString;
+  if (!slice || slice.owns) return;
+  Text.prototype.slice = function (from, to) {
+    const t = slice.call(this, from, to);
+    if (t.length < 13 || t.length > this.length / 2) return t;
+    let a = t, b = t; while (a.children) a = a.children[0]; while (b.children) b = b.children[b.children.length - 1];
+    if (a.text && b.text) { a.text[0] = own(a.text[0]); b.text[b.text.length - 1] = own(b.text[b.text.length - 1]); }
+    return t;
+  };
+  Text.prototype.slice.owns = true;
+};
 
 const SLICE_MIN = 1 << 20; // chars: below this the split is a few ms, done at once
 const FIRST_CHARS = 1 << 16; // chars shown before the rest is split (screens of lines)
