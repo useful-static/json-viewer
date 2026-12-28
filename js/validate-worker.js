@@ -72,7 +72,9 @@ function badPattern(s, want = null, at = '#', seen = new Set(), names = false) {
 const outOfStack = (err) => (err instanceof RangeError && /call stack/i.test(err.message)) || (!!err && err.name === 'InternalError' && /recursion/i.test(err.message));
 // (a pattern the engine gives up on, on a long text. WebKit's stops after about a million steps and answers "no match",
 // nothing said: a valid 4 MB text under "^(?:a|b|[A-Z])*$" was "must match pattern", and under "not" an invalid one was
-// valid. Asked once more with an empty choice after it, which every text matches: no match then is the engine giving up.
+// valid. Asked once more with the text's end as a choice after it, which every text has: no match then is the engine giving up.
+// (its end, not nothing: an empty choice matched at the first character, and "BEGIN (?:\w|\n)+ END", given up on
+// further in, was "must match pattern" still.)
 // V8 and Firefox throw, as their stack does: said with the pattern -- it read "the schema is too large")
 const GIVES_UP = typeof navigator !== 'undefined' && /AppleWebKit\//.test(navigator.userAgent) && !/Chrome\//.test(navigator.userAgent);
 export function patternOf(src, flags, givesUp = GIVES_UP) {
@@ -83,7 +85,7 @@ export function patternOf(src, flags, givesUp = GIVES_UP) {
     let yes;
     try { yes = test.call(re, s); } catch (err) { if (typeof s === 'string' && s.length > 100000 && outOfStack(err)) throw unfinished(s); throw err; } // (a short text: the stack was run out by the document's depth)
     if (!yes && givesUp) {
-      if (!any) any = new RegExp(`(?:${src})|`, flags);
+      if (!any) any = new RegExp(`(?:${src})|$`, flags);
       if (!test.call(any, s)) throw unfinished(s);
     }
     return yes;

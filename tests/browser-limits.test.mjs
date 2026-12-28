@@ -11,6 +11,9 @@ test('EUC-JP without a charset keeps its bytes and is named; a damaged UTF-8 tex
   assert.equal(utf8Text(EUC_JP, 'euc-jp').text, '["名前","山田","東京","住所"]');
   const b = new TextEncoder().encode('{"a": "déjà vu", "b": "été"}'), bad = Uint8Array.from([...b.subarray(0, 8), 0x9c, 0xe1, 0x85, 0xff, 0xb3, 0x90, 0xf9, ...b.subarray(8)]);
   assert.equal(utf8Text(bad).encoding, 'utf-8');
+  // (ASCII first, the letters and the damage past its first 256 KB: read as EUC-JP by its head, every "é" was "Ã©")
+  const e = new TextEncoder(), far = Uint8Array.from([...e.encode('{"level": "info"}\\n'.repeat(20000) + '"Müller, Größe'), 0xfc, ...e.encode(' Zürich"')]);
+  const f = utf8Text(far); assert.equal(f.encoding, 'utf-8'); assert.ok(f.text.includes('Größe')); assert.equal(f.badBytes, 1);
 });
 
 test('bytes that are no character are counted in UTF-16 too', () => {

@@ -379,7 +379,16 @@ export async function createEditor(container, opts = {}) {
   }, true);
   // (a NUL cut or copied here goes out as U+FFFD -- main.js: WebKit's clipboard ends at one, Firefox's leaves it out. Pasted back
   // here, the text is as it was; a line copied with nothing marked goes in above the caret's, as CodeMirror puts it)
-  let nulOut = null, bareOut = false;
+  let nulOut = null, bareOut = false, cutLine = null;
+  // (another text of the page copied since: its own U+FFFD stays one)
+  const ended = new AbortController(); addEventListener('copy', (e) => { if (!view.contentDOM.contains(e.target)) nulOut = null; }, { capture: true, signal: ended.signal }); addEventListener('cut', (e) => { if (!view.contentDOM.contains(e.target)) nulOut = null; }, { capture: true, signal: ended.signal });
+  // (WebKit: with nothing marked one Ctrl+X brings the cut event twice -- two lines went, the clipboard had the second alone.
+  // The second of one press leaves the text, and the clipboard as the first made it)
+  view.contentDOM.addEventListener('cut', (e) => {
+    if (cutLine === null || !e.clipboardData || !view.state.selection.ranges.every((r) => r.empty)) return;
+    e.preventDefault(); e.stopImmediatePropagation(); e.clipboardData.setData('text/plain', cutLine.replaceAll('\0', '\ufffd'));
+  }, true);
+  view.contentDOM.addEventListener('cut', (e) => { if (e.defaultPrevented && e.clipboardData && bareOut) { cutLine = e.clipboardData.getData('text/plain'); setTimeout(() => { cutLine = null; }, 0); } });
   for (const type of ['copy', 'cut']) {
     view.contentDOM.addEventListener(type, () => { bareOut = view.state.selection.ranges.every((r) => r.empty); }, true);
     view.contentDOM.addEventListener(type, (e) => { const s = e.clipboardData ? e.clipboardData.getData('text/plain') : ''; nulOut = s.includes('\0') ? { s, sent: s.replaceAll('\0', '\ufffd'), bare: bareOut } : null; });
@@ -669,7 +678,7 @@ export async function createEditor(container, opts = {}) {
     redo() { return redoAll(view); },
     focus() { view.focus(); },
     clear() { this.setText(''); },
-    destroy() { gen++; finishing = null; if (resizeObs) resizeObs.disconnect(); view.destroy(); },
+    destroy() { gen++; finishing = null; nulOut = null; ended.abort(); if (resizeObs) resizeObs.disconnect(); view.destroy(); },
   };
 
   // text -> CodeMirror Text. Small texts, and any with '\r' (CodeMirror's own

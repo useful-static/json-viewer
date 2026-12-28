@@ -64,9 +64,11 @@ export function parseFast(text, bytes = null) {
 // U+FFFD, and the download lost every accented letter, said nowhere.
 // (EUC-JP or EUC-KR by its bytes: each past ASCII at A1 or over -- EUC-JP's 8E and 8F beside -- and read strictly as one. Their pairs
 // have UTF-8's shape two times in four: such files were "not valid UTF-8", most letters lost. A damaged UTF-8 text does not pass)
+// (the whole of it, its end cut or not: by its first 256 KB a UTF-8 file of ASCII or Spanish that far, a bad byte
+// after them, passed, and every "é" was "Ã©")
 function isEuc(bytes) {
-  const head = bytes.subarray(0, 262144), strict = (l) => { try { new TextDecoder(l, { fatal: true }).decode(head, { stream: head.length < bytes.length }); return true; } catch { return false; } };
-  let jp = false; for (let i = 0; i < head.length; i++) { const b = head[i]; if (b >= 0x80 && b < 0xa1) { if (b !== 0x8e && b !== 0x8f) return false; jp = true; } }
+  const strict = (l) => { try { new TextDecoder(l, { fatal: true }).decode(bytes, { stream: true }); return true; } catch { return false; } };
+  let jp = false; for (let i = 0; i < bytes.length; i++) { const b = bytes[i]; if (b >= 0x80 && b < 0xa1) { if (b !== 0x8e && b !== 0x8f) return false; jp = true; } }
   return strict('euc-jp') || (!jp && strict('euc-kr'));
 }
 export function utf8Text(bytes, charset = null) {
@@ -178,7 +180,7 @@ export function utf8Text(bytes, charset = null) {
       if (odd) w1252++;
       i = j;
     }
-    if (bom || named === 'utf-8' || (u8 > w1252 && !(w1252 && isEuc(bytes)))) {
+    if (bom || named === 'utf-8' || (u8 > w1252 && !(w1252 > 1 && w1252 * 3 >= u8 && isEuc(bytes)))) { // (EUC's runs of no UTF-8 shape are many: one damaged pair among a UTF-8 text's letters reads as EUC too)
       // (decoded once, as the answer says: both, for a 100 MB file, were seconds)
       const lossy = new TextDecoder('utf-8').decode(bytes);
       let bad = 0;
