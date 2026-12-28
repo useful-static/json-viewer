@@ -87,6 +87,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 @media (max-width: 340px) { #tb .morepanel button { padding-left: 6px; padding-right: 6px; } }
 @media (max-width: 319px) { .morepanel { grid-template-columns: minmax(0, 1fr); } }
 .morepanel button { justify-content: flex-start; text-align: left; background: transparent; border-color: transparent; padding: 6px 10px; }
+.morepanel button .lbl { white-space: normal; overflow-wrap: anywhere; min-width: 0; } /* (a phone's text at 200%: "Pretty-print" ran over Minify, "Transform" over Diff) */
 .morepanel button:hover, .morepanel button:focus-visible { background: var(--fill); border-color: var(--line); }
 .morepanel #edit[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
 .morepanel .sep { display: none; }
@@ -107,7 +108,7 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; position: relative
 @media (prefers-reduced-motion: reduce) { .loadbar::before { animation: none; left: 0; width: 100%; opacity: .6; } }
 /* (the start card's own line and Stop left as they are: what is looked for while it loads, at 2.3:1) */
 .loadbar:not([hidden]) ~ section:not(.empty), .loadbar:not([hidden]) ~ .empty > :not(.emptybusy) { opacity: .55; transition: opacity .2s; }
-.empty { margin: auto; max-width: 640px; padding: 24px; text-align: center; }
+.empty { margin: auto; min-width: 0; max-width: 640px; padding: 24px; text-align: center; } /* (min-width: with a phone's text at 200% the URL box's own width made the card 439 px of 360, every line cut) */
 .empty h1 { font-size: 28px; margin: 0 0 8px; }
 .urlwarn { text-align: left; color: var(--err-on-tint, var(--err)); border: 1px solid currentColor; border-radius: 8px;
   padding: 10px 12px; margin: 0 auto 12px; max-width: 640px; overflow-wrap: anywhere;
@@ -123,7 +124,7 @@ main { flex: 1; min-height: 0; display: flex; overflow: auto; position: relative
 .emptyrow { display: flex; gap: 8px; justify-content: center; margin: 12px 0; flex-wrap: wrap; }
 .urlrow input { flex: 1; min-width: 240px; }
 .fine { color: var(--muted); font-size: 12px; }
-.facts { text-align: left; margin-top: 28px; color: var(--muted); font-size: 14px; line-height: 1.5; }
+.facts { text-align: left; margin-top: 28px; color: var(--muted); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; } /* (its addresses broken, at that text size) */
 .facts h2 { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; margin: 0 0 8px; }
 .facts p { margin: 8px 0; }
 .facts strong, .facts code { color: var(--ink); }

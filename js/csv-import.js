@@ -384,8 +384,9 @@ export function csvShape(text, pipe = false) {
 // JSON's or Python's values one line after another, no table: a ":", a "{" or a "[" in the first line ("a: 1, b: 2," is an
 // object's inside), or its first two lines each a tuple with a comma after it, or values -- quoted, numbers, None -- with one
 // after the last. ("id,name,city," is a table's: Excel's, made one flat list by Repair, its rows gone; so is a quoted head over plain words)
-const VALUES = /^[ \t]*(?:\([^\r\n]*\)[ \t]*,|(?:[ \t]*(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|[+-]?(?:\.?\d[\d.eE+-]*|Infinity|inf)|NaN|nan|None|True|False|null|true|false)[ \t]*,)+)[ \t]*(?:(?:#|\/\/).*)?$/;
+// (the second line may be a list or an object too; one longer than what is looked at: by its first value)
+const VALUES = /^(?:[ \t]*\([^\r\n]*\)[ \t]*,|(?:[ \t]*(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|[+-]?(?:\.?\d[\d.eE+-]*|Infinity|inf)|NaN|nan|None|True|False|null|true|false)[ \t]*,)+)[ \t]*(?:(?:#|\/\/).*)?$/;
 export function valuesByLine(text) {
-  const lines = text.slice(0, 8192).split(/[\r\n]+/).filter((l) => l.trim());
-  return lines.length > 0 && (/[:{[]/.test(lines[0]) || (VALUES.test(lines[0]) && (lines.length === 1 || VALUES.test(lines[1]))));
+  const lines = text.slice(0, 8192).split(/[\r\n]+/).filter((l) => l.trim()), two = lines[1] || '', cut = lines.length === 2 && text.length > 8192;
+  return lines.length > 0 && (/[:{[]/.test(lines[0]) || (VALUES.test(lines[0]) && (lines.length === 1 || /^[ \t]*[[{]/.test(two) || (cut && /^[ \t]*\(/.test(two)) || VALUES.test(cut ? two.slice(0, two.indexOf(',') + 1) : two))));
 }

@@ -516,6 +516,9 @@ export function createCode(container, opts = {}) {
         let idx = caretIndex(code, ev.clientX, ev.clientY);
         if (idx < 0) { const rect = code.getBoundingClientRect(); idx = Math.floor((ev.clientX - rect.left) / charWidth()); } // (no caret API: by one char's width)
         idx = Math.max(0, Math.min(line.length, LINE_CAP, idx));
+        // (right of the text: the line's own value -- past its comma was the object around it, and Copy value then took all of
+        // that, the whole document from a top line)
+        if (idx === line.length) idx = line.replace(/,?\s*$/, '').length;
         cursorLine = i; // (the keyboard goes on from the line clicked)
         // (clicked inside what was marked, the browser leaves no caret: Shift+click after it marked and copied nothing)
         // (it takes the mark away after this event: looked at then)

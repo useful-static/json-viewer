@@ -20,13 +20,20 @@ export function createMenus(root) {
   let hovered = null; // the menu the pointer's coming onto its button opened
   // (an item double clicked: the menu is gone at the first click, and the second landed on what was under it -- another node
   // selected, the table then of that one, the caret and a word marked in the editor, the shelf's name box left)
-  let chosen = null, eat = false;
+  // (and so with every control its own click takes away: an item of More -- two quick Undos on a phone, the second fell on the
+  // problems, the keyboard gone -- a panel's ×, a result or a saved document opened, the start page's buttons)
+  let tapped = null, eat = false;
   for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick']) window.addEventListener(t, (e) => {
     if (t === 'pointerdown') {
-      eat = !!chosen && !e.button && performance.now() - chosen.t < 500 && Math.hypot(e.clientX - chosen.x, e.clientY - chosen.y) <= 5;
-      chosen = null;
+      // (a finger's second tap comes down some 5 to 20 px from its first: at 5 it went through)
+      // (the same button there again, only drawn anew by its click: pressed twice on purpose)
+      const now = e.target.closest ? e.target.closest('button') : null;
+      eat = !!tapped && !tapped.el.getClientRects().length && !(now && now.className === tapped.el.className && now.textContent === tapped.text) && !e.button && e.timeStamp - tapped.t < 500 /* (when it was pressed: the page busy with the first, it came here late) */ && Math.hypot(e.clientX - tapped.x, e.clientY - tapped.y) <= (e.pointerType === 'touch' ? 30 : 5);
+      tapped = null;
     }
-    if (eat && !(t === 'click' && !e.detail)) { e.preventDefault(); e.stopImmediatePropagation(); } // (a click by a key or a script: its own)
+    if (eat && !(t === 'click' && !e.detail)) { e.preventDefault(); e.stopImmediatePropagation(); return; } // (a click by a key or a script: its own)
+    // (the tree's, table's and graph's rows are no such control: drawn again at each click, their second one is meant)
+    if (t === 'click') { const el = e.detail && e.target.closest ? e.target.closest('button, .results li') : null; tapped = el ? { el, text: el.textContent, x: e.clientX, y: e.clientY, t: e.timeStamp } : null; }
   }, true);
 
   const parts = (m) => ({ btn: m.querySelector('.menu-btn'), panel: m.querySelector('.menu-panel') });
@@ -86,7 +93,6 @@ export function createMenus(root) {
       const stranded = panel.contains(document.activeElement);
       close();
       if (stranded) btn.focus({ preventScroll: true });
-      chosen = e.detail ? { x: e.clientX, y: e.clientY, t: performance.now() } : null;
     });
     panel.addEventListener('keydown', (e) => {
       if (folded(m)) return;

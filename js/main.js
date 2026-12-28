@@ -4069,7 +4069,10 @@ $('saveshelf').addEventListener('click', doSaveShelf);
 $('shelfsave').addEventListener('click', doShelfSave);
 // (a double click on a ×: the list is drawn again between its two presses, the Undo row put in at the top, and the second one
 // was on the × of the document above -- deleted too, and its Undo alone shown. On Undo: the delete before put back as well)
-$('shelflist').addEventListener('click', (e) => { if (e.detail > 1 && e.target.closest('button:not(.shelf-open)')) { e.preventDefault(); e.stopPropagation(); } }, true);
+// (300 ms at most: several deleted one after another at one spot, a press each 0.4 s, are one long multiple click to the browser --
+// all but the first did nothing, unsaid)
+let shelfClick = -Infinity;
+$('shelflist').addEventListener('click', (e) => { const was = shelfClick; shelfClick = performance.now(); if (e.detail > 1 && shelfClick - was < 300 && e.target.closest('button:not(.shelf-open)')) { e.preventDefault(); e.stopPropagation(); } }, true);
 // (the list by keys: Up/Down, Home/End between its documents, Delete deletes one -- Tab through every × was the only way)
 $('shelflist').addEventListener('keydown', (e) => {
   const opens = [...$('shelflist').querySelectorAll('button:not(.x)')], a = document.activeElement, row = a && a.closest && a.closest('li'), i = row ? opens.findIndex((b) => row.contains(b)) : -1; // (from a row's x: that row -- it went to the first)

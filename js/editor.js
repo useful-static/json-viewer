@@ -428,7 +428,8 @@ export async function createEditor(container, opts = {}) {
   // (dragged within the editor, the same: WebKit's drag brings U+00A0 as a space and ends at a NUL -- `a\0b` moved left "a")
   let dragOut = null;
   view.contentDOM.addEventListener('dragstart', () => { const r = view.state.selection.main, s = NBSP_LOST ? view.state.sliceDoc(r.from, r.to) : ''; dragOut = /[\0\xa0]/.test(s) ? s : null; }, true);
-  view.contentDOM.addEventListener('drop', () => { if (dragOut !== null) { putBack = dragOut; setTimeout(() => { putBack = null; }, 0); } dragOut = null; }, true);
+  // (only for what the drag brings of it: the line dragged gone meanwhile, its dragend comes to nobody, and another text dropped next was this one)
+  view.contentDOM.addEventListener('drop', (e) => { const got = e.dataTransfer ? e.dataTransfer.getData('text/plain').replace(/\r\n?/g, '\n').replaceAll('\xa0', ' ') : ''; if (dragOut !== null && [dragOut, dragOut.split('\0')[0], dragOut.replaceAll('\0', '\ufffd')].some((s) => s.replaceAll('\xa0', ' ') === got)) { putBack = dragOut; setTimeout(() => { putBack = null; }, 0); } dragOut = null; }, true);
   addEventListener('dragend', () => { dragOut = null; }, { capture: true, signal: ended.signal });
   view.contentDOM.addEventListener('paste', (e) => {
     const sel = view.state.selection;

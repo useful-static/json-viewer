@@ -232,7 +232,9 @@ export function createGraph(container, opts = {}) {
       g.addEventListener('click', () => onSelect(n.parts)); g.jpParts = n.parts; // (its path, for a copy of the node in focus)
       // (a node clicked: its value is what Ctrl+C takes. What the press marked on its way -- a double click's word, one letter
       // under a hand's tremble -- was copied in its place, unsaid: "zed" for 99. Text marked over several nodes is no click)
-      g.addEventListener('click', () => { const s = getSelection(); if (s && !s.isCollapsed && container.contains(s.anchorNode)) s.removeAllRanges(); });
+      // (nor is text marked in one node by a drag of more than a tremble: that is what was marked, and Ctrl+C takes it)
+      let at = null; g.addEventListener('pointerdown', (e) => { at = { x: e.clientX, y: e.clientY }; });
+      g.addEventListener('click', (e) => { const s = getSelection(), drawn = e.detail === 1 && at && (Math.abs(e.clientX - at.x) > 4 || Math.abs(e.clientY - at.y) > 4); if (!drawn && s && !s.isCollapsed && container.contains(s.anchorNode)) s.removeAllRanges(); });
       // (by keyboard too: one Tab stop for the graph -- every node was one,
       // 200 for a large graph -- and the arrows move between nodes; Enter
       // or Space selects one)
