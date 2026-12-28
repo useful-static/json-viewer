@@ -1257,7 +1257,8 @@ function keepShown(keep = null) { // keep: the entry a Back or Forward goes to -
   if (dirty || text.length <= ENTRY_MAX) entryDocs.set(shownEntry, { text, bom: state.bom, kind: state.kind, name: state.name, nameUrl: state.nameUrl, parts: state.selectedParts ? [...state.selectedParts] : [], get dirty() { return !!text && !isKept(at); }, keptIn: where, orig, asShelf, asCame, pos: posOf.get(shownEntry) ?? shownPos, jsonlAs: state.jsonlAs, jsonlFrom: state.jsonlFrom }); // (and the node selected; a JSON Lines file's lines, for Download)
   while (entryDocs.size > ENTRY_KEEP) {
     let drop = null;
-    for (const [id, e] of entryDocs) if (!e.dirty && id !== keep) { drop = id; break; }
+    // (nor the one just left: 8 edited ones before it, it was the only one without unsaved edits -- downloaded, then New, and Back said "no longer kept")
+    for (const [id, e] of entryDocs) if (!e.dirty && id !== keep && id !== shownEntry) { drop = id; break; }
     if (drop == null) break;
     entryDocs.delete(drop);
   }
