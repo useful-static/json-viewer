@@ -14,18 +14,38 @@
 // Pure; operates on the parsed tree.
 // (compact-query csvC writes the same CSV from the compact tree.)
 import { MAYBE_JSON } from './csv-import.js';
+// (a CSV longer than the longest text this browser makes -- 512 MB in Chrome, 1 GB in Firefox -- refused before its rows are
+// written: 60,000 rows of 10,000 columns, 1 MB of sparse JSON, ran 5 s and then said "Invalid string length", the engine's own
+// words. By what it takes at least -- its header, a comma or a line end for every cell, empty or not --, then by the rows as
+// written: none refused that the browser could hold)
+// (asked of the engine itself: a text of n characters joined of halves, which copies nothing)
+const SURE = 2 ** 27;
+function holds(n) {
+  let t = '', s = ','; const all = n;
+  try { for (;;) { if (n % 2) t += s; n = Math.floor(n / 2); if (!n) return t.length === all; s += s; } } catch { return false; }
+}
+export function csvRoom(header, rows, columns) {
+  let size = header.length + 2, next = SURE; // (its line end, and the BOM the page puts first)
+  const check = (n) => { if (n > SURE && !holds(n)) throw new Error(`the CSV would be over ${Math.floor(n / 1048576).toLocaleString('en-US')} MB, more than this browser holds in one text: ${rows.toLocaleString('en-US')} rows of ${columns.toLocaleString('en-US')} columns, each cell with its comma, empty or not. Keep the columns you need — in jq, map({a, b}), then Replace document — and export that; Download has all of it as JSON`); };
+  check(size + rows * columns);
+  return {
+    line(s) { size += s.length + 1; if (size > next) { check(size); next = size + 2 ** 26; } return s; },
+    text(lines) { check(size); return lines.join('\n') + '\n'; },
+  };
+}
+
 export function toCSV(node) {
   if (!node) return '';
   const items = node.type === 'array' ? node.children : [node];
   // (rows of no elements -- [[],[]] -- not rows: the table's "value" column, [] each; the CSV said null)
   const rowsMode = items.length > 0 && !items.some((el) => el.type === 'object') && items.some((el) => el.type === 'array' && el.children.length);
   const columns = rowsMode ? arrayColumns(items) : discoverColumns(items);
-  const lines = [columns.map(csvHeader).join(',')];
+  const lines = [columns.map(csvHeader).join(',')], room = csvRoom(lines[0], items.length, columns.length);
   for (const el of items) {
     const row = rowsMode ? columns.map((_, i) => arrayCell(el, i)) : columns.map((col) => cellOut(el, col));
-    lines.push(row.length === 1 && row[0] === '' ? 'null' : row.join(',')); // (one column: an empty row is a blank line, which reads as no row)
+    lines.push(room.line(row.length === 1 && row[0] === '' ? 'null' : row.join(','))); // (one column: an empty row is a blank line, which reads as no row)
   }
-  return lines.join('\n') + '\n';
+  return room.text(lines);
 }
 
 // an array of arrays: as many columns as its longest row; a scalar among

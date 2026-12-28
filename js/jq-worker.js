@@ -143,6 +143,9 @@ const otherName = (n) => (Object.hasOwn(OTHER_NAMES, n) ? OTHER_NAMES[n] : null)
 // (functions jq has, or the filter defines, asked for with another number of things in the brackets: of .users | map it said "jq has no such function")
 const TAKES_NONE = new Set('length keys keys_unsorted values type tostring tonumber tojson fromjson ascii_downcase ascii_upcase reverse add to_entries from_entries not floor ceil round sqrt fabs min max unique sort transpose explode implode now fromdate todate utf8bytelength empty'.split(' '));
 const TAKES_SOME = new Set('map select sort_by group_by unique_by min_by max_by has in inside contains test match capture scan split splits sub gsub startswith endswith ltrimstr rtrimstr join range del path paths map_values with_entries walk getpath setpath delpaths index rindex indices limit until while repeat nth strptime strftime pick flatten first last any all recurse'.split(' '));
+// (functions of a newer jq than the one here, by name and number of things in the brackets: "jq has no such function" was said
+// of trim, which jq's own manual has -- and what does the same here)
+const NEWER = new Map(Object.entries({ 'trim/0': String.raw`sub("^\\s+"; "") | sub("\\s+$"; "")`, 'ltrim/0': String.raw`sub("^\\s+"; "")`, 'rtrim/0': String.raw`sub("\\s+$"; "")`, 'trimstr/1': 'ltrimstr(…) | rtrimstr(…)', 'toboolean/0': 'if type == "string" then fromjson else . end', 'add/1': '[…] | add', 'skip/2': '[…][n:][]' }));
 export function jqHint(filter, said, text = '') {
   if (/^\s*\$(?:\.|\[)/.test(filter)) return ''; // (a JSONPath: the page says so)
   const h = hintOf(filter, said, text);
@@ -168,6 +171,7 @@ function hintOf(filter, said, text) {
   if (undef) {
     const n = undef[1], first = new RegExp(`^\\s*${n}\\b`).test(bare), other = otherName(n);
     const own = new RegExp(`\\bdef\\s+${n}\\b`).test(bare), none = undef[2] === '0';
+    if (!own && NEWER.has(`${n}/${undef[2]}`) && !(none && first && new RegExp(`"${n}"\\s*:`).test(text))) return `a newer jq than the one here has ${n}; the same here: ${NEWER.get(`${n}/${undef[2]}`)}`;
     if (own || TAKES_NONE.has(n) || TAKES_SOME.has(n)) {
       if (none && first && !own && new RegExp(`"${n}"\\s*:`).test(text)) return `a key begins with a dot: .${n}`;
       if (n === 'join' && none) return 'it needs what goes between the items: join(",")';

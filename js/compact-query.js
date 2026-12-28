@@ -8,7 +8,7 @@
 import { OBJ, ARR, STR, NUM, TRUE, FALSE, NUL, ERR, lineCol, settle, startC, endC, keyStartC } from './json-compact.js';
 import { partsKey, placeIn } from './path.js';
 import { fuzzyScorer, topMatches, fold, isMark, matchPreview } from './fuzzy.js';
-import { csvCell, csvString, csvNumber, csvHeader, dupCount, missingCount, sharedCount } from './csv.js';
+import { csvCell, csvString, csvNumber, csvHeader, csvRoom, dupCount, missingCount, sharedCount } from './csv.js';
 import { yamlString, yamlNumber, LONG_KEY } from './yaml.js';
 import { setMember, numberOf, graphWalk, descOf } from './tree-query.js';
 import { pickHint, HINT_SCAN } from './hint.js';
@@ -144,7 +144,7 @@ export function csvC(c, id) {
   if (objectItems && scalars && !col.has('value')) { col.set('value', cols.length); cols.push('value'); } // (csv.js: items no object, among objects)
   else if (objectItems && scalars) sharedCount.n += scalars; // (csv.js's: the objects' own "value" shared)
   const columns = objectItems ? cols : ['value'];
-  const out = [columns.map(csvHeader).join(',')];
+  const out = [columns.map(csvHeader).join(',')], room = csvRoom(out[0], items.length, columns.length); // (csv.js: refused early, past what the browser holds)
   const cell = new Array(columns.length), seen = new Int32Array(columns.length).fill(-1), last = new Int32Array(columns.length);
   const text = c.text;
   // items of one shape: member p's key is usually the previous item's member
@@ -181,14 +181,14 @@ export function csvC(c, id) {
       if (j !== undefined) { const t = c.type[el]; cell[j] = t === OBJ || t === ARR ? csvCell(nestedJSONC(c, el)) : scalarCell(el); }
       if (objectItems) missingCount.n += columns.length - (j !== undefined ? 1 : 0); // (as csv.js counts)
     }
-    out.push(cell.length === 1 && cell[0] === '' ? 'null' : cell.join(',')); // (csv.js: one column, an empty row)
+    out.push(room.line(cell.length === 1 && cell[0] === '' ? 'null' : cell.join(','))); // (csv.js: one column, an empty row)
   }
-  return out.join('\n') + '\n';
+  return room.text(out);
 }
 function arrayRowsC(c, items) {
   let n = 1;
   for (const x of items) if (c.type[x] === ARR && c.count[x] > n) n = c.count[x];
-  const out = [Array.from({ length: n }, (_, i) => csvHeader(`column ${i + 1}`)).join(',')];
+  const out = [Array.from({ length: n }, (_, i) => csvHeader(`column ${i + 1}`)).join(',')], room = csvRoom(out[0], items.length, n);
   const cellOf = (x) => { const t = c.type[x]; return t === OBJ || t === ARR ? csvCell(nestedJSONC(c, x)) : t === NUM ? csvNumber(rawOf(c, x)) : t === TRUE ? 'true' : t === FALSE ? 'false' : t === STR ? csvString(valueOf(c, x)) : ''; };
   const cell = new Array(n);
   for (const x of items) {
@@ -197,9 +197,9 @@ function arrayRowsC(c, items) {
     if (c.type[x] === ARR) { i = 0; for (let k = c.first[x]; k >= 0; k = c.next[k], i++) cell[i] = cellOf(k); }
     else cell[0] = cellOf(x);
     missingCount.n += n - i; // (as csv.js counts)
-    out.push(cell.length === 1 && cell[0] === '' ? 'null' : cell.join(','));
+    out.push(room.line(cell.length === 1 && cell[0] === '' ? 'null' : cell.join(',')));
   }
-  return out.join('\n') + '\n';
+  return room.text(out);
 }
 function nestedJSONC(c, id) {
   switch (c.type[id]) {
