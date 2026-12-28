@@ -474,6 +474,7 @@ export async function runValidate(schemaText, doc, ready) {
     // branch that holds, so with another branch what $ref or allOf had evaluated before was lost, and an "if"'s own
     // names were counted when it failed and not when it held -- the record made first, EVAL, and "if" written again)
     const EVAL = 'x-json-place-evaluated', branches = (o) => ['anyOf', 'oneOf', 'if', 'dependentSchemas', 'contains', ...(hasContains ? ['additionalProperties', 'unevaluatedProperties'] : [])].some((k) => Object.hasOwn(o, k)); // (those two: their record, made in the code for an object alone, was still the last item's at the next, a list -- [{}, [2]])
+    let PRE = '\u0000#'; while (JSON.stringify(s).includes(JSON.stringify(PRE).slice(1, -1))) PRE += '#';
     const uneval = JSON.stringify(s).includes('"unevaluated'), hasContains = uneval && JSON.stringify(s).includes('"contains"');
     // (used nowhere, no record at all: made for nothing, it threw -- "Cannot set properties of undefined" -- for every schema with
     // "if" and "then" beside "patternProperties" once a document did not take the branch)
@@ -499,7 +500,7 @@ export async function runValidate(schemaText, doc, ready) {
       // a list has none --, which goes through "$ref", "allOf" and the branches as a name does; "additionalProperties", of
       // objects only, marks all of it for an object only)
       if (hasContains) {
-        const isName = (x) => !!x && typeof x === 'object' && typeof x.str === 'string', mark = (i) => _`"\\u0000#" + ${i}`;
+        const isName = (x) => !!x && typeof x === 'object' && typeof x.str === 'string', mark = (i) => _`${PRE} + ${i}`; // (an item's key in the record: a name the schema does not hold, or a property called so was the item)
         for (const k of ['additionalProperties', 'unevaluatedProperties']) { const def = ajv.getKeyword(k), code = def.code;
           def.code = (cxt, ...r) => { const { gen, it } = cxt, was = it.props, out = code.call(def, cxt, ...r); if (it.props === true && was !== true) { it.props = isName(was) ? was : gen.var('props', _`{}`); gen.assign(it.props, true); } return out; }; }
         ajv.getKeyword('contains').code = (cxt) => {

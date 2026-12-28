@@ -1289,7 +1289,7 @@ async function loadText1(text, opts) {
   const done = loadBusy(`reading ${fmtBytes(text.length)}…`);
   try { res = await ask('parse', { text, yaml: !!opts.yaml, csv: opts.csv || false, jsonl: !!opts.jsonl, jsonlHint: !!opts.jsonlNamed }); } catch (err) { done(); tell(err.message); return; } /* (jsonlNamed: lines known to be JSON Lines -- a shelf record: its "1\n2" lines were one value) */
   done();
-  if (gen !== loadGen) return;
+  if (gen !== loadGen || (opts.stopped && opts.stopped())) return; // (stopped: repairYaml's)
   mark('jp:load-parsed');
   // for the tests: which parser ran in the worker (wasm | js), and its ms
   Object.assign(document.documentElement.dataset, { parser: res.parser, parseMs: res.parseMs, parseSteps: JSON.stringify(res.parseSteps) });
@@ -2717,8 +2717,9 @@ async function updateInsight(parts) {
   if (!state.rootDesc) { body.append(fineText('no document open')); body.removeAttribute('aria-busy'); return; } // (a wait cut short by New: busy, said so, until the next update)
   body.append(fineText('reading…')); body.setAttribute('aria-busy', 'true'); // (a blank panel while it worked)
   // (a moment's pause: arrows held through a 1M-item array asked for each row passed -- 7 moves, 5.8 s before the last one's)
-  // (not for one asked alone: the panel opened 0.12 s late. 700 ms: a held key's first repeat comes within)
-  const now = performance.now(), alone = now - insightAt > 700; insightAt = now;
+  // (not for one asked alone of a document read in a moment: the panel opened 0.12 s late. 700 ms: a held key's first repeat comes within.
+  // A large one's reading holds up what is asked next: a row of 1M items opened 0.35 s late)
+  const now = performance.now(), alone = now - insightAt > 700 && state.len < 4 << 20; insightAt = now;
   if (!alone) { await new Promise((r) => setTimeout(r, 120)); if (my !== insightSeq) return; }
   let ins, cen, sch;
   // (a recovered tree's schema is a guess, as the Schema panel says)
@@ -3172,8 +3173,18 @@ async function repairYaml(gen) {
   if (gen !== loadGen) return;
   if (currentText() !== t0) { tell('the text changed while repairing; repair again'); return; }
   const before = { ...docBefore(), ...(preRepair && preRepair.orig !== undefined ? { orig: preRepair.orig, origSeq: preRepair.origSeq } : { orig: state.orig, origSeq }) };
-  const ok = await loadText(rep.text, { name: state.name == null ? undefined : state.nameUrl ? docBase() + '.json' /* (an address: its last part, as Download names it) */ : String(state.name).replace(/\.ya?ml$/i, '.json'), nameUrl: null });
-  if (!ok) return;
+  // (a stop pressed as the repairer's answer came, while the worker reads it: not taken, as in doRepair -- the worker is given the YAML back)
+  let stopped = false; const stop = () => { stopped = true; }; repairStop = stop;
+  const load = loadText(rep.text, { stopped: () => stopped, name: state.name == null ? undefined : state.nameUrl ? docBase() + '.json' /* (an address: its last part, as Download names it) */ : String(state.name).replace(/\.ya?ml$/i, '.json'), nameUrl: null }), mine = loadGen;
+  let ok; try { ok = await load; } finally { if (repairStop === stop) { repairStop = null; hideTell(REPAIRING); } }
+  if (!ok) {
+    if (!stopped || mine !== loadGen) return;
+    if (code.isEditor) code.takeChanges();
+    const whole = currentText();
+    try { const r = await reparse(whole, 'yaml'); if (mine !== loadGen) return; const ro = !code.isEditor; if (!ro || state.text === whole) applyParsed(r, ro ? whole : null, { fromEdit: true, keepTree: true, len: whole.length, sameText: whole === t0 }); } catch (err) { tell(err.message); return; }
+    tell('repair stopped — the document is as it was');
+    return;
+  }
   keptIn = new Kept(); setPre(before); preRepair.after = currentText();
   // (all it did, as doRepair says it: "Here it is:⏎{"a": NaN}" said the words left out, not that NaN became a text)
   const note = rep.note || {}, more = [(rep.cutOff || note.cut) && 'the text ended early: what was open is closed — check the end', ...Object.keys(REPAIR_SAID).map((k) => (note[k] || (k === 'comments' && rep.hashes)) && REPAIR_SAID[k])].filter(Boolean);
@@ -3225,7 +3236,7 @@ async function doRepair() {
   // (a stop pressed as the repairer's answer came, while the worker reads it: Esc did nothing, the menu's Repair began a second
   // run, and the text came out repaired -- the worker is given the page's own text back, as after typing)
   let stopped = false; const stop = () => { stopped = true; }; repairStop = stop;
-  try { res = await work('repairing…', 'parse', { text: rep.text, yaml: false }); } catch (err) { tell('repair failed: ' + err.message); return; } finally { if (repairStop === stop) repairStop = null; }
+  try { res = await work('repairing…', 'parse', { text: rep.text, yaml: false }); } catch (err) { tell('repair failed: ' + err.message); return; } finally { if (repairStop === stop) { repairStop = null; hideTell(REPAIRING); /* (said again by a second press: it stood 2 minutes over a file opened meanwhile) */ } }
   if (gen !== loadGen) return;
   if (stopped || (code.isEditor && !code.isFilling() && code.hasChanges()) || editsSent !== sent0 || doneTyped !== done0) {
     // (typed while it repaired -- still in the editor, or sent behind it: the repair is of the text before, and the
@@ -3234,7 +3245,7 @@ async function doRepair() {
     // (or Done pressed after it: read-only, the typing in the text held -- the repair went over it, no Undo)
     if (code.isEditor) code.takeChanges();
     const whole = currentText();
-    try { const r = await reparse(whole); if (gen !== loadGen) return; const ro = !code.isEditor; if (!ro || state.text === whole) applyParsed(r, ro ? whole : null, { fromEdit: true, keepTree: true, len: whole.length }); } catch (err) { tell(err.message); }
+    try { const r = await reparse(whole); if (gen !== loadGen) return; const ro = !code.isEditor; if (!ro || state.text === whole) applyParsed(r, ro ? whole : null, { fromEdit: true, keepTree: true, len: whole.length, sameText: whole === orig0 }); } catch (err) { tell(err.message); } // (stopped, nothing typed: no list marked stale)
     tell(stopped ? 'repair stopped — the document is as it was' : 'the text changed while repairing; repair again');
     return;
   }

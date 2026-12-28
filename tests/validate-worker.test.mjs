@@ -95,6 +95,12 @@ test('contains evaluates the items it matches, and those alone', async () => {
   for (const s of [c, { anyOf: [c] }, { allOf: [c] }, { $ref: '#/$defs/c', $defs: { c } }, { if: c }, { oneOf: [{ anyOf: [c] }, { type: 'object' }] }]) assert.deepEqual([await v(s, [2, 'a']), await v(s, [2, 3]), await v(s, ['a', 2])], [false, true, false], JSON.stringify(s));
   assert.deepEqual([await v({ contains: true }, [1]), await v({ ...c, minContains: 0 }, [1]), await v({ ...c, minContains: 0 }, ['a']), await v({ ...c, maxContains: 1 }, [1, 2]), await v({ ...c, prefixItems: [true] }, ['a', 2]), await v({ ...c, unevaluatedItems: { type: 'string' } }, [1, 'a']), await v({ ...c, unevaluatedItems: { type: 'string' } }, [1, null])], [true, true, false, false, true, true, false]);
 });
+test('contains: a property with the name an item is kept by', async () => {
+  for (const k of ['\u0000#0', '\u0000##0', '\u0000#']) for (const o of [{}, { 'x\u0000#': 1 }]) {
+    const r = await runValidate(JSON.stringify({ allOf: [{ properties: { [k]: true } }], dependentSchemas: {}, unevaluatedItems: false, $defs: { x: { contains: true, default: o } } }), [[]]);
+    assert.equal(r.valid, false, JSON.stringify(k));
+  }
+});
 test('contains beside additionalProperties, over objects and lists; two million items past the match', async () => {
   const v = async (s, d) => { const r = await runValidate(JSON.stringify(s), d); return r.unchecked ? 'unchecked' : r.valid; };
   const s = { items: { allOf: [{ additionalProperties: false }], contains: { type: 'number' }, unevaluatedItems: false } };
