@@ -149,14 +149,17 @@ let code = null;
 const mark = (name) => { performance.clearMarks(name); performance.mark(name); };
 // (a no-match said on its own timer, 750 ms after the last key -- the shared announce timer held every other message
 // with it, "copied value" 800 ms late -- and dropped by a move or another document: said after either, of neither)
+// (and by Escape, or the focus gone from the tree before it was said; said, it goes with the next move)
 let taTimer = 0, taSaid = '';
+const taDrop = () => { clearTimeout(taTimer); if (taSaid) hideTell(taSaid); taSaid = ''; };
+$('tree').addEventListener('keydown', (e) => { if (e.key === 'Escape') taDrop(); });
 let tellAt = 0; // (when the toast was last set: one older than a load or New is of what came before)
 // (a toast older than the action that starts a load or New is hidden: "the gzip file is cut short", "too large"
 // stood over the next document and the start page; one this action said just now -- "2 items dropped" -- stays)
 const hideOldTell = () => { const t = document.getElementById('tell'); if (t && !t.hidden && Date.now() - tellAt > 50) t.hidden = true; /* (50: what the action said in its own task; a failure 200 ms before stood over the next document) */ };
 // (as the messages say it: on touch the button's name, there being no Ctrl+Z to press)
 const UNDO = matchMedia('(pointer: coarse)').matches ? 'Undo' : MOD + '+Z';
-const tree = createTree($('tree'), { query, onSelect: (parts, desc, behind) => { clearTimeout(taTimer); if (behind) pickBehind(parts, desc, behind); else selectNode(parts, desc); }, onNoMatch: (w, unseen) => { clearTimeout(taTimer); if (w == null) { if (taSaid) hideTell(taSaid); taSaid = ''; return; } const n = tellCount; taTimer = setTimeout(() => { if (tellCount === n) tell(taSaid = `no key starting with “${w}”${unseen ? ' among the rows looked at — Search (' + MOD + '+F) finds any' : ''}`, 4000); }, 750); } }); // (on the screen too: only a screen reader was told) // (not over what was said since the key -- "copied value", "saved as", New's; and gone once a key is found)
+const tree = createTree($('tree'), { query, onSelect: (parts, desc, behind) => { taDrop(); if (behind) pickBehind(parts, desc, behind); else selectNode(parts, desc); }, onNoMatch: (w, unseen) => { if (w == null) { taDrop(); return; } clearTimeout(taTimer); const n = tellCount; taTimer = setTimeout(() => { if (tellCount === n && $('tree').contains(document.activeElement)) tell(taSaid = `no key starting with “${w}”${unseen ? ' among the rows looked at — Search (' + MOD + '+F) finds any' : ''}`, 4000); }, 750); } }); // (on the screen too: only a screen reader was told) // (not over what was said since the key -- "copied value", "saved as", New's; and gone once a key is found)
 // (a cell picked: the member, or its row when it holds a container or is none
 // -- the table kept on this array while the tree selects it)
 let tablePick = null;
@@ -1270,13 +1273,15 @@ function keepShown(keep = null) { // keep: the entry a Back or Forward goes to -
   const lost = [];
   while (held() > ENTRY_HELD_MAX) {
     let drop = null;
-    for (const id of entryDocs.keys()) if (id !== shownEntry && id !== keep) { drop = id; break; }
+    // (those without edits first, at the last the one just left too: kept, it cost the oldest its edits, which are nowhere else)
+    for (const [id, e] of entryDocs) if (!e.dirty && id !== keep) { drop = id; if (id !== shownEntry) break; }
+    if (drop == null) for (const id of entryDocs.keys()) if (id !== shownEntry && id !== keep) { drop = id; break; }
     if (drop == null) break;
     const e = entryDocs.get(drop); entryDocs.delete(drop); heldDropped.add(drop);
     if (e.dirty) lost.push(plainName(e.name) || 'an earlier document');
   }
   // (one message for all: two let go at once showed only the second's)
-  if (lost.length) { const msg = `the edits of ${lost.join(', ')} are no longer kept for Back and Forward — too much held (Download keeps edits; a shelf entry has only what was saved)`; if (navigating) droppedSay = msg; else tell(msg, 10000); }
+  if (lost.length) { const msg = `the edits of ${lost.join(', ')} are no longer kept for Back and Forward — too much held (Download keeps edits; a shelf entry has only what was saved)`; if (navigating) droppedSay = msg; else setTimeout(() => { const t = $('tell'), prev = !t.hidden && Date.now() - tellAt < 1000 ? t.textContent + '; ' : ''; tell(prev + msg, 10000, msg); }, 0); /* (after New's own word, not under it: "new document — Back brings back the one before" stood at once in its place) */ }
 }
 // (a web page pasted or opened -- an error page saved as .json -- said as one, as a fetched one is: it opened as "0 nodes · 2 problems", unsaid)
 const WEB_PAGE = /^\s*<(!doctype html|html[\s>])/i;

@@ -356,9 +356,9 @@ export async function createEditor(container, opts = {}) {
       if ((u.docChanged || u.viewportChanged) && u.view.viewportLineBlocks.some((b) => b.length > 2e4)) for (const w = document.createTreeWalker(u.view.contentDOM, 4 /* text */); w.nextNode();) { const tile = w.currentNode.cmTile; if (tile && typeof tile.text === 'string' && tile.ownText !== tile.text) tile.ownText = tile.text = ownString(tile.text); }
       if (u.docChanged || u.selectionSet) spotAt = -1;
       for (const tr of u.transactions) { if (tr.isUserEvent('select.search')) finds++; for (const e of tr.effects) if (e.value && typeof e.value.search === 'string' && 'wholeWord' in e.value) query = e.value; } // (see finds, below)
-      if (replacedAll && u.state.doc.length === replacedFrom && u.transactions.some((tr) => tr.isUserEvent('undo'))) { if (opts.onFind) opts.onFind(null, replacedAll); replacedAll = ''; } // (undone: "2 matches replaced" stood over the text put back; not at the Undo of what was typed after it)
+      if (replacedAll && u.state.doc.length === replacedFrom.length && u.state.sliceDoc(replacedFrom.at, replacedFrom.at + replacedFrom.was.length) === replacedFrom.was && u.transactions.some((tr) => tr.isUserEvent('undo'))) { if (opts.onFind) opts.onFind(null, replacedAll); replacedAll = ''; } // (undone: "2 matches replaced" stood over the text put back; not at the Undo of what was typed after it)
       // (Replace all: how many, on the screen too -- CodeMirror tells a screen reader alone, and the places may be out of view)
-      for (const tr of u.transactions) if (tr.isUserEvent('input.replace.all')) for (const e of tr.effects) { const n = typeof e.value === 'string' && /\d+/.exec(e.value); if (n) replacedFrom = tr.startState.doc.length, say(replacedAll = `${Number(n[0]).toLocaleString('en-US')} match${n[0] === '1' ? '' : 'es'} replaced`, ''); /* (not "replaced …" first: the page hides such a toast at the next edit, this one) */ }
+      for (const tr of u.transactions) if (tr.isUserEvent('input.replace.all')) for (const e of tr.effects) { const n = typeof e.value === 'string' && /\d+/.exec(e.value); if (n) replacedFrom = beforeReplace(tr), say(replacedAll = `${Number(n[0]).toLocaleString('en-US')} match${n[0] === '1' ? '' : 'es'} replaced`, ''); /* (not "replaced …" first: the page hides such a toast at the next edit, this one) */ }
       // (plain, and edited: the long line may be gone -- an undo of a Minify --
       // asked again after a pause; it stayed plain until the next load)
       // (and highlighted, grown past the cap -- a paste, an undo of a delete --
@@ -407,7 +407,8 @@ export async function createEditor(container, opts = {}) {
     }),
     ...look,
   ];
-  let query = null, finds = 0, nothing = null, replacedAll = '', replacedFrom = 0; // (the find box's search as last set, how many times it found something, the last it found nothing of, and Replace all's count as said, with the length of the text before it)
+  let query = null, finds = 0, nothing = null, replacedAll = '', replacedFrom = null; // (the find box's search as last set, how many times it found something, the last it found nothing of, and Replace all's count as said, with the text before it: its length and its first match that became another -- "foo" to "bar" leaves the length)
+  const beforeReplace = (tr) => { let at = 0, was = ''; tr.changes.iterChanges((a, b, c, d, ins) => { if (was) return; const w = tr.startState.sliceDoc(a, b); if (w !== ins.toString()) { at = a; was = w; } }); return { length: tr.startState.doc.length, at, was }; };
   const composeOver = () => { if (!composeWaiting || ended.signal.aborted) return; if (view.composing) { setTimeout(composeOver, 300); return; } composeWaiting = false; if (opts.onChange) opts.onChange(); };
   const view = new EditorView({ parent: container, state: EditorState.create({ doc: '', extensions: extensions() }) });
   // (Caps Lock on: with Shift the key is "z", which CodeMirror reads as Ctrl+Z -- one more Undo for a Redo -- and "m" as its
