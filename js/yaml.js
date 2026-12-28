@@ -58,7 +58,10 @@ export async function loadYaml(ms) {
 // beyond that, a `key:` line, a `- ` item line or a `---` document start.
 export function looksLikeYaml(text) {
   const s = lfForCR(text.replace(/^﻿/, '').trimStart());
-  if (!s || '{['.includes(s[0])) return false;
+  if (neverYaml(s)) return false; // (here, not in sniffYaml alone: the page asks this too before it says "this text reads as YAML")
+  // (a Helm template that begins with its "{{- if … }}", keys below it: a YAML with a problem, said as such -- it was a broken JSON)
+  const helm = s.startsWith('{{') && /^\{\{[-\s]*(?:\/\*|[\w.$"])[^\n]*\}\}[ \t]*\r?\n(?:[ \t]*(?:\{\{[^\n]*|#[^\n]*)?\r?\n)*[ \t]*["']?[\w./-]+["']?:(?:\s|$)/.test(s.slice(0, 8192));
+  if (!s || (!helm && '{['.includes(s[0]))) return false;
   // (JSON after comments -- "// config: prod" then {"a": 1}, a .jsonc's head -- is JSON: it was a YAML key "// config")
   if (s[0] === '/' && /^[{[]/.test(s.charAt(afterComments(s)))) return false;
   // (a quoted key -- the app's own YAML export of {"n": 1} is '"n": 1', n
@@ -113,6 +116,23 @@ export function mostlyJsonLines(text) {
   }
   return whole >= 3 && whole * 4 >= n * 3;
 }
+// (texts that are "valid" YAML and never meant: the members of an object without its braces -- "a: 1,"/"b: 2,", the values "1," and "2," --;
+// a style's or a type's lines, each ending in ";"; Python's def, class, if, for over a line of code; a stack trace; a log of lines that begin
+// with a date and time. The first lines only)
+const CODE_LINE = '[ \\t]+(?:(?:return|pass|raise|break|continue|import|from|yield|await|assert|del|global|self)\\b(?!:)|@\\w|"""|(?:async[ ]+)?def[ ]|[\\w.\\[\\]]+[ ]*(?::[^\\n=]*)?[-+*/|&]?=[ ]|[\\w.]+\\([^\\n]*\\)[ \\t]*(?:\\r?\\n|$))';
+const PYTHON = new RegExp(`^\\s*(?:(?:async[ ]+)?def[ ]+\\w+\\([^\\n]*\\)(?:[ ]*->[^\\n]+)?|class[ ]+\\w+(?:\\([^\\n]*\\))?|(?:for|while|if|with)[ ][^\\n]+|try):[ \\t]*\\r?\\n(?:[ \\t]*\\r?\\n)*${CODE_LINE}`);
+const TRACE = /^\s*(?:Traceback \(most recent call last\):|(?:Uncaught[ ]+|Exception in thread "[^"\n]*"[ ]+)?[\w.$]*(?:Error|Exception)\b[^\n]*\r?\n[ \t]+at[ ])/;
+const LOG_TIME = /^\[?(?:\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|[ ]?[+-]\d\d:?\d\d)?\]?|[A-Z][a-z]{2}[ ]{1,2}\d{1,2}[ ]\d\d:\d\d:\d\d)[ \t]+[\w[(<]/;
+const JS_VALUE = /:[ \t]+(?:-?[\d.]+|true|false|null|'[^'\n]*'|"[^"\n]*"|\[.*\]|\{.*\})[ \t]*,[ \t]*$/;
+function neverYaml(text) {
+  const head = text.slice(0, 8192);
+  if (TRACE.test(head) || PYTHON.test(head)) return true;
+  const ls = head.split(/\r\n?|\n/); if (text.length > head.length) ls.pop();
+  const l = ls.filter((x) => x.trim()).slice(0, 40); if (l.length < 2) return false;
+  if (LOG_TIME.test(l[0]) && LOG_TIME.test(l[1])) return true;
+  if (l.every((x) => /^[ \t]*[\w$-]+\??:[ \t].*;[ \t]*$/.test(x))) return true;
+  return l.some((x) => JS_VALUE.test(x)) && l.every((x, i) => /^[ \t]*[\w$]+:[ \t]+[^\s#]/.test(x) && (i === l.length - 1 || /,[ \t]*$/.test(x))); // ("greeting: Hello," over "name: Bob" is YAML)
+}
 export function sniffYaml(text) {
   // (a line of Python's logging, a defaultdict's repr: INFO:root:{'a': 1} was "valid" YAML, the key "INFO:root:{'a'" and the text
   // "1}", and Repair, for JSON only, did not run. With a space after its colon it is YAML: WARN:x: [1, 2])
@@ -126,7 +146,7 @@ export function sniffYaml(text) {
   const table = csvShape(text);
   if (table) {
     const lines = text.trimStart().slice(0, 65536).split(/\r\n?|\n/, 21), head = lines.shift();
-    if (!/^\s*(?:-\s|#|---|%|[?!&*|>])/.test(head) && (!head.includes(':') || (!yamlHead(table) && !lines.some((l) => /^\s|^[-#]|:(?:\s|$)/.test(l))))) return false;
+    if (!/^\s*(?:-\s|#|---|%|[?!&*|>])/.test(head) && (!head.includes(':') || (!yamlHead(table) && !lines.some((l) => /^\s+\S|^[-#]|:(?:\s|$)/.test(l) /* (\S: "Time: UTC,Value" over its rows and a last line of spaces was YAML) */)))) return false;
   }
   return looksLikeYaml(text);
 }
@@ -558,7 +578,9 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     if (Y.isAlias(k)) k = resolve(doc, k);
     if (k == null) return 'null';
     if (!Y.isScalar(k)) {
-      report('a map or list as a key has no JSON form (its text is the key here)', k.range ? k.range[0] : 0);
+      // ("path: {{ home }}/a", "name: {{ .Values.x }}": a map with a map for its key, to YAML -- said so, no one knew what to mend)
+      const at = k.range ? k.range[0] : 0, tpl = at > 0 && text[at] === '{' && text[at - 1] === '{';
+      report(tpl ? 'a template’s {{ … }}, which YAML reads as a map: put the whole value in quotes ("{{ … }}") — a Helm or Jinja template is YAML only once it is rendered' : 'a map or list as a key has no JSON form (its text is the key here)', at);
       // (the library's own text for it, or -- when making that throws, as a
       // bad merge in it does -- its text in the YAML)
       try { return String(k); } catch {

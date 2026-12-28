@@ -51,8 +51,17 @@ export function sniffDelimiter(text, pipe = false) {
   // (as many tabs as commas: a spreadsheet's paste -- "Name\tLast, First" -- was split at the comma, unsaid)
   if (n['\t'] > 0 && n['\t'] === n[','] && n['\t'] >= n[';']) { sniffTie = ',\t'; return tabTie(text); }
   const d = n['\t'] > n[','] && n['\t'] >= n[';'] ? '\t' : n[';'] > n[','] ? ';' : ',';
+  // ("1,5;2,5" over "3,5;4,5", a list of measures with no header: more , than ; in it, and read {"1":3,"5;2":"5;4","5":5}, unsaid. Where
+  // every field between the ; that holds a comma is one whole number with a decimal comma, in every row alike, it is ;)
+  if (d === ',' && n[';'] > 0 && n[','] > n[';'] && decimalCommas(text)) { sniffTie = false; return ';'; }
   sniffTie = d === ',' && n[','] > 0 && n[','] === n[';'] ? ',;' : false; // (the two of the tie, said)
   return sniffTie ? tieBreak(text) : d;
+}
+const DECIMAL_COMMA = /^\s*[-+]?\s*(?:[€$£¥]|[A-Z]{3})?\s*[-+]?(?:\d{1,3}(?:\.\d{3})+|\d+),\d+\s*(?:%|‰|[€$£¥]|[A-Za-z]{1,4}\.?)?\s*$/u;
+function decimalCommas(text) {
+  let rows; try { rows = readRows(text, ';', 51).filter((r) => !blankRow(r)); } catch { return false; }
+  // (the last of 51 may be any: a table's all; a row by itself says it too, "1,5;2,5" alone)
+  return rows.length > 0 && rows[0].length > 1 && rows.every((r) => r.length === rows[0].length && r.every((f) => f.q || !f.v.includes(',') || DECIMAL_COMMA.test(f.v)));
 }
 // (the one seen most in the header fits no row under it, and another fits them all: that one -- "id;Name (last, first, middle)"
 // over "1;Smith" was split at its commas. Of a text that is a table by its name or its other signs only: two lines of prose or
@@ -93,6 +102,9 @@ function tieBreak(text) {
   if (!sr || !cr) return ',';
   const split = (rows) => rows.slice(1).filter((r) => r.length > 1).length, ks = split(sr), kc = split(cr);
   if (ks !== kc) return ks > kc ? ';' : ',';
+  // ("Name, Vorname;Alter" over "Müller, Hans;44": a space and a letter after each comma, in every row, and after no ; -- a comma of the text)
+  const spaced = (rows) => rows.every((r) => r.slice(1).every((f) => !f.q && /^ \p{L}/u.test(f.v)));
+  if (spaced(cr) && !spaced(sr)) return ';';
   const has = (rows, re) => rows.slice(1).some((r) => r.some((f) => re.test(f.v)));
   return has(sr, /^\s*[-+]?\s*(?:[€$£¥]|[A-Z]{3})?\s*[-+]?(?:\d{1,3}(?:\.\d{3})+|\d+),\d+\s*(?:%|‰|[€$£¥]|[A-Za-z]{1,4}\.?)?\s*$/u) ? ';' : ',';
 }
@@ -134,6 +146,7 @@ function eachRow(text, delim, onRow, onBlank) {
       // (anything between the closing quote and the delimiter is kept)
       let e = i;
       while (e < n) { const c = text.charCodeAt(e); if (c === D || c === 10 || c === 13) break; e++; }
+      if (e > i && /\S/.test(text.slice(i, e))) pastQuote++;
       row.push({ v: v + text.slice(i, e), q: true });
       i = e; fieldStart = false;
       continue;
@@ -166,6 +179,7 @@ function lineOf(text, at) {
 // (a cell that may be a JSON object or array, by how it opens: "[INFO]" tried and thrown, a cell a row, took 4 times as long)
 export const MAYBE_JSON = /^(?:\[\s*(?:[[{"\-\d\]]|true|false|null)|\{\s*["}])/;
 // one cell as JSON text
+let pastQuote = 0; // (quoted cells with more text after their closing quote -- "x\"y", a quote written \" as MySQL and PHP do: a quote of it lost, unsaid)
 let jsonCells = 0; // (cells read as JSON: said)
 function cellJSON({ v, q }) {
   if (!q) {
@@ -201,7 +215,7 @@ export function csvToJson(text, delim, pipe = false, max = Infinity) {
   let guessed = false;
   if (delim === undefined) { delim = sniffDelimiter(text, pipe); guessed = sniffTie; if (!guessed) delim = outFit(text, delim); }
   let keys = null, oneCol = false, rows = 0, renamed = 0, extraCols = 0, shortRows = 0, numHeader = false, dateCols = null, named = 0, blankRows = 0, blankSkipped = 0; // (named: up to the header's last named column -- "a,b," a trailing comma: rows of 2 are not short) // (short rows: keys left out, said; a header of numbers only: likely data, said)
-  jsonCells = 0;
+  jsonCells = 0; pastQuote = 0;
   let spaceRows = 0; // (lines of spaces alone, in a table of 2 columns or more: blank ones, skipped -- those between rows said)
   const out = [];
   let size = 0, over = false;
@@ -258,7 +272,7 @@ export function csvToJson(text, delim, pipe = false, max = Infinity) {
   if (over) return { over: true, rows, size, delim };
   // (what was made of it, said: a header renamed, a column the header has
   // not, a cell of JSON text read as its value -- "2 rows, 4 columns" said none)
-  const notes = { renamed, extraCols, jsonCells, shortRows, numHeader, blankRows, blankSkipped, ...(guessed ? { guessed } : null) };
+  const notes = { renamed, extraCols, jsonCells, shortRows, numHeader, blankRows, blankSkipped, ...(pastQuote ? { pastQuote } : null), ...(guessed ? { guessed } : null) };
   if (!rows) return { text: '[]\n', rows: 0, columns: keys ? keys.length : 0, delim, ...notes };
   out.push('}\n]\n');
   return { text: out.join(''), rows, columns: keys.length, delim, ...notes };
@@ -310,6 +324,12 @@ const SIGN_OFF = /^\s*(?:thanks|thank you|many thanks|thx|regards|best|cheers|yo
 function noTable(rows, delim) {
   if (rows.every((r) => !r[0].q && /^\s*(?:export\s+)?[A-Za-z_][\w.]*=/.test(r[0].v))) return true;
   const h = rows[0];
+  if (/^\s*(?:async\s+)?(?:def\s+\w+\(|class\s+\w+\().*:\s*$/.test(h.map((f) => f.v).join(delim))) return true; // (Python's "def f(a, b):" over "return g(a, b)")
+  // (SQL's and JavaScript's statements, "INSERT INTO t (a, b) VALUES (1, 2);", "const a = 1, b = 2;": a word of theirs first and a ; last, in
+  // the first two rows. A log whose time has a comma before its milliseconds, "10:00:00,123 INFO started": two columns of every line)
+  const line = (r) => r.map((f) => f.v).join(delim);
+  if (rows.slice(0, 2).every((r) => /^\s*(?:(?:insert\s+into|select|update|delete\s+from|create|alter|drop)\s|(?:const|let|var|return|import)\s)/i.test(r[0].v) && /;\s*$/.test(line(r)))) return true;
+  if (delim === ',' && rows.every((r) => /^\[?\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d$/.test(r[0].v) && !r[1].q && /^\d{3}\]?\s+[\p{L}[(<]/u.test(r[1].v))) return true;
   const prose = () => (/\S\s+\S/.test(rows[1][0].v) || GREETING.test(h[0].v) || SIGN_OFF.test(rows[1][0].v)) && !rows[1].some((f) => /^\s*[-+]?\d[\d.,%]*\s*$/.test(f.v)) && h[h.length - 1].v.trim().split(/\s+/).length > (/[.!\u2026\u3002]\s*$/.test(rows[1][rows[1].length - 1].v) ? 2 : 3);
   return delim === ',' && rows.length === 2 && (h.every((f, i) => !i || /^\s+\p{Ll}/u.test(f.v)) || prose()) && rows.every((r) => r.every((f, i) => !f.q && (!i || /^\s/.test(f.v)))) && /\S\s+\S.*[.!\u2026\u3002]\s*$/.test(h[h.length - 1].v);
 }

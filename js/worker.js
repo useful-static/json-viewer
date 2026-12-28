@@ -23,6 +23,7 @@ import { PieceText, flatText, utf8Bytes } from './piece-text.js';
 import { loadWasm, parseFast, utf8Text, wasmParse, formatFast, wasmFormat } from './wasm-parse.js';
 import { loadYaml, yamlDocument, yamlEdit, yamlSplit, yamlLocate, pieceJob, runPieceJob, yamlJoin, formatYamlConverted, jsonToYaml, isYamlName, looksLikeYaml, sniffYaml } from './yaml.js';
 import { csvToJson, looksLikeCsv, startsAsJson, csvDelimiterOfName } from './csv-import.js';
+import { oddIndentNote } from './compact-query.js';
 import { valueEnd, lineWhole, isOpenLine, decodes } from './jsonl-lines.js';
 import { PIECES_MIN } from './yaml-helpers.js';
 import { loadLib } from './lib-load.js';
@@ -503,6 +504,7 @@ async function yamlResult(src, converted, res) {
   const jsonErr = (res.errors || []).find((e) => e.severity === 'error');
   const errors = jsonErr ? [{ message: `YAML: as JSON, ${jsonErr.message}`, line: 1, col: 1, offset: 0, severity: 'error' }, ...y.errors] : y.errors.slice();
   { const w = numberKeyNote(compact, src); if (w) { const i = errors.findIndex((e) => e.offset > w.offset); errors.splice(i < 0 ? errors.length : i, 0, w); } }
+  { const w = oddIndentNote(compact, src); if (w) { const i = errors.findIndex((e) => e.offset > w.offset); errors.splice(i < 0 ? errors.length : i, 0, w); } }
   return { ...res, kind: 'yaml', ok: !errors.some((e) => e.severity === 'error'), errors, errorsTotal: undefined, hasError: undefined, // (the YAML's problems: send counts them)
     stats: { ...res.stats, bytes: utf8Bytes(src) }, root: descC(compact, 0), documents: y.documents, yamlEditsInPlace: !!y.segs, ...(y.pieces ? { yamlPieces: y.pieces } : {}), yamlMs: { convert: Math.round(t1 - t0), tree: Math.round(t2 - t1), ...(y.ms || {}) } }; // (yamlMs: the perf probe)
 }
@@ -697,7 +699,7 @@ async function convertIn(data, t) {
     const c = csvToJson(t, typeof data.csv === 'string' ? data.csv : undefined, !!data.csvPipe, MAX_TEXT); // (| sniffed in an opened file only: a pasted markdown table or shell line was one)
     if (c.over) throw new Error(`${c.delim === '\t' ? 'TSV' : 'CSV'}: as JSON, past the ${MAX_TEXT / 1048576} MB limit by row ${c.rows.toLocaleString('en-US')} — JSON is larger (the keys on every row, quotes and line breaks escaped); open part of it`);
     if (c.text.length > MAX_TEXT) throw new Error(`${c.delim === '\t' ? 'TSV' : 'CSV'}: as JSON, ${tooLarge(c.text.length)}`);
-    return { text: c.text, from: { kind: c.delim === '\t' ? 'TSV' : 'CSV', rows: c.rows, columns: c.columns, renamed: c.renamed, extraCols: c.extraCols, jsonCells: c.jsonCells, shortRows: c.shortRows, numHeader: c.numHeader, blankRows: c.blankRows, blankSkipped: c.blankSkipped, delim: c.delim, guessed: c.guessed } };
+    return { text: c.text, from: { kind: c.delim === '\t' ? 'TSV' : 'CSV', rows: c.rows, columns: c.columns, renamed: c.renamed, extraCols: c.extraCols, jsonCells: c.jsonCells, shortRows: c.shortRows, numHeader: c.numHeader, blankRows: c.blankRows, blankSkipped: c.blankSkipped, pastQuote: c.pastQuote, delim: c.delim, guessed: c.guessed } };
   }
   return null;
 }

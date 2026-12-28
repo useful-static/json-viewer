@@ -792,6 +792,26 @@ export function graphModelC(c, parts, maxNodes = 200, sel = null, walk = graphWa
     },
   }, maxNodes);
 }
+// (a line of YAML that begins with a no-break space, as one copied from a web page, a chat or a word processor does: to YAML it is a
+// letter, no indentation -- "a:" over "<nbsp><nbsp>b: 1" is valid, a null and a key "<nbsp><nbsp>b" beside it. A warning, once: the first, and
+// how many. Keys and values that begin so at the start of a line only -- in a block text it is its text)
+const ODD_SPACE = /[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/, ODD_FIRST = /(?:^|[\r\n])[ \t]*[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/;
+export function oddIndentNote(c, src) {
+  if (!c.src || !ODD_FIRST.test(src)) return null;
+  const { key: K, start: S } = c.src, lineAt = (at) => (at === 0 ? 0 : Math.max(src.lastIndexOf('\n', at - 1), src.lastIndexOf('\r', at - 1)) + 1);
+  let n = 0, first = -1, prev = -1;
+  for (let id = 0; id < c.len; id++) {
+    for (const at of [K ? K[id] : -1, S ? S[id] : -1]) {
+      if (!(at >= 0) || at === prev || src.charCodeAt(at) < 160 || !ODD_SPACE.test(src[at])) continue;
+      prev = at; // (a map's first key and the map itself stand at one place)
+      let k = at - 1; while (k >= 0 && (src[k] === ' ' || src[k] === '\t')) k--; if (k >= 0 && src[k] !== '\n' && src[k] !== '\r') continue; // (at its line's start)
+      n++; if (first < 0 || at < first) first = at;
+    }
+  }
+  if (first < 0) return null;
+  const code = src.charCodeAt(first).toString(16).toUpperCase().padStart(4, '0');
+  return { message: `this line begins with ${code === '00A0' ? 'a no-break space (U+00A0)' : `a space of another kind (U+${code})`}, which YAML reads as text, not as indentation: what follows is not inside the key above it${n > 1 ? `, and ${(n - 1).toLocaleString('en-US')} more like it` : ''} — put ordinary spaces in its place`, line: (src.slice(0, first).match(/\r\n?|\n/g) || []).length + 1, col: first - lineAt(first) + 1, offset: first, severity: 'warning' };
+}
 
 // A plain YAML key that is a number has that number's text for its name in JSON: 3.10 is "3.1", 01234 "1234", 0x1F
 // "31" -- in the tree, the paths, search and every export, unsaid (a value keeps its digits). One warning, at the
