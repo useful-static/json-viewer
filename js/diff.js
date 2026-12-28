@@ -260,8 +260,10 @@ function gapPairs(a, x0, gx, b, y0, gy) {
     else if (i < gx && d === skip(la[i]) + D[(i + 1) * w + j]) like.push([i++, -1]);
     else like.push([-1, j++]);
   }
-  // (as many on both sides and none moved: each changed in place, however much of it)
-  if (gx === gy && like.every(([p, q]) => p < 0 || q < 0 || p === q)) return plain;
+  // (as many on both sides and none moved: each changed in place, however much of it -- but a row whose "id" gave way to
+  // another one is one out and one in: {"id":5,…} replaced by {"id":78,…} was its id and every value "changed")
+  const ids = (m) => { const l = []; for (const [id, k] of m) if (k >= 0 && id.startsWith('["id",')) l[k] = String(JSON.parse(id)[1]); return l; }, na = ids(ia), nb = ids(ib);
+  if (gx === gy && like.every(([p, q]) => (q < 0 ? na[p] === undefined || nb[p] === undefined || na[p] === nb[p] : p < 0 || p === q))) return plain;
   const said = (l) => l.reduce((n, [p, q]) => n + (p < 0 || q < 0 ? 1 : C[p * gy + q]), 0);
   return said(like) < said(plain) ? like : plain;
 }

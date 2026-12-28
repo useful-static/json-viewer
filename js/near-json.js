@@ -42,9 +42,16 @@ export function nearJson(t) {
   const g = byIndent(t); if (g || r) return g || r;
   // (a bracket that fits two ways: the one reading that comes out whole, or none)
   const all = two.seen ? ['kind', 'missing', 'extra'].map((m) => read(t, m, {})).filter((x) => x && !x.cut && !x.undone) : [];
-  if (!all.length) return two.put && oneBracket(t, two.put);
+  if (!all.length) return (two.put && oneBracket(t, two.put)) || (two.soft ? asBefore(t) : null);
   // ("dim":{"w":1},"h":2}} -- the } after 1, or the last: h beside dim or in it, no one can say. Said so)
   if (all.length === 1) all[0].did = all[0].did.map((s) => (/^a closing bracket (?:too many taken out|left out put in)$/.test(s) ? `${s} — check that what stands before it is where it belongs` : s));
+  return all.length === 1 ? all[0] : null;
+}
+// ([1[}]: the [ after a value taken for one too many, and the text not whole without it: a comma missing, as it was read before)
+function asBefore(t) {
+  const two = { seen: false, put: null }, r = read(t, 'soft', two);
+  if (r || !two.seen) return r;
+  const all = ['kind', 'missing', 'extra'].map((m) => read(t, m, {})).filter((x) => x && !x.cut && !x.undone);
   return all.length === 1 ? all[0] : null;
 }
 import { byIndent } from './near-indent.js';
@@ -60,6 +67,8 @@ function oneBracket(t, put) {
     try { JSON.parse(s); all.push({ text: s, cut: false, did: [did], undone: false }); continue; } catch { /* another slip in it */ }
     const q = read(s, null, {}); if (q && !q.cut && !q.undone && !q.brackets) all.push({ ...q, did: [did, ...q.did] });
   }
+  // (the one that needs no other slip: [{"id":1,}"n":2}] is a } too many, not a { and a comma missing)
+  const sure = all.filter((x) => x.brackets === undefined); if (sure.length === 1) return sure[0];
   return all.length === 1 ? all[0] : null;
 }
 const ITEM = /(?:"(?:[^"\\\n]|\\.){0,1000}"|-?\d[\d.eE+-]*|true|false|null)\s*[,\]]|[[{]/y, KEY2 = /"(?:[^"\\\n]|\\.){0,1000}"\s*:/y;
@@ -200,11 +209,14 @@ function read(t, mode, two) {
     if (d === '}' || d === ']') {
       // (a ] between a colon and its value closes nothing: {"a":]1} was refused, "could not read on")
       if (want === 'value' && top === '{' && d === ']') { const k = blank(i + 1); if (k < n && starts(k) && !dots(k)) { put(i, i + 1, ''); c.extra++; c.early = (c.early || 0) + 1; changed = true; i++; continue; } }
+      // (a } between a colon and its value, too: [{"id":}5,"n":2}] was [{"id":null},5,{"n":2}])
+      if (!mode && want === 'value' && top === '{' && d === '}') { const k = blank(i + 1); if (k < n && !'[{'.includes(t[k]) && starts(k) && !dots(k)) two.put ??= [[i, 1, '', 'a closing } too many taken out']]; }
       if (want === 'colon' || (want === 'value' && top === '{')) { if (d !== '}') return null; if (want === 'colon') return null; put(i, i, 'null'); c.keyNull++; changed = true; want = 'after'; continue; }
       const mine = own[stack.length] && d === (top === '{' ? ']' : '}'), open = mine ? top : d === '}' ? '{' : '[';
       if (top !== open) {
         // (another one's missing before it, or this one of the other kind, or one too many: each read to the end, by nearJson below)
         if (stack.includes(open)) {
+          if (mode === 'soft') { two.seen = true; return null; }
           two.seen = true; if (!mode) { if (d === '}' && /[^\s\]}]\s*$/.test(t.slice(past - 1, i))) two.put ??= [[i, 1, '', 'a closing } too many taken out']]; return null; } // (["a"},"b"]: no { it could be the end of)
           if (mode === 'missing') { put(i, i, top === '{' ? '}' : ']'); stack.pop(); c.missing++; changed = true; continue; }
           if (mode === 'extra') { if (t[i - 1] !== d) return null; put(i, i + 1, ''); c.extra++; changed = true; i++; continue; }
@@ -223,6 +235,7 @@ function read(t, mode, two) {
       if (d === ',' && c.pairs) { const k = blank(i + 1); if (t[k] === ']' || t[k] === '}') { put(i, i + 1, ''); changed = true; comma = -1; i++; continue; } }
       if (d === ',' || d === ';') { if (d === ';') { put(i, i + 1, ','); c.semi++; changed = true; comma = -1; } else comma = i; i++; space(); if (t[i] === ',' || t[i] === ';') return null; if (d === ';' && (t[i] === '}' || t[i] === ']')) return null; want = top === '{' ? 'key' : 'value'; continue; }
       // ("n":1{,"b":2 and "n":1{}} -- an opener that opens nothing; [1 []] is a comma missing)
+      if (top === '[' && (d === '{' || d === '[') && !mode) two.soft = true;
       if ((d === '{' || d === '[') && !mode) { const e = t[blank(i + 1)]; if (e === ',' || e === '}' || e === ']') { two.put ??= [[i, 1, '', `an opening ${d} too many taken out`]]; if (top === '{' || e !== (d === '{' ? '}' : ']')) return null; } }
       if (top === '{' ? !at(KEY, t, i) : !starts(i)) return null;
       if (last <= past) put(past, past, ','); else put(i, i, ','); comma = -1; changed = true; want = top === '{' ? 'key' : 'value'; continue; // (a comma missing)
@@ -257,6 +270,7 @@ function read(t, mode, two) {
       const v = vals[stack.length], own1 = at(KEY2, t, i)[0], put = [];
       if (t[k] !== ',' || t[v] !== '{' || t.startsWith(own1, blank(v + 1))) put.push([i, 0, '{', 'an opening { left out put in']);
       if (t[k] === ',' && stack[stack.length - 2] === '{') put.push([k, 0, ']', 'a closing ] left out put in']);
+      if (t[k] === '}' && t[v] === '{' && !t.startsWith(own1, blank(v + 1))) put.push([k, 1, '', 'a closing } too many taken out']);
       two.put ??= put; return null;
     }
     if (top === '{' && want === 'value' && d === '"' && at(KEY2, t, i)) { two.put ??= [[i, 0, '{', 'an opening { left out put in']]; return null; } // ("a":"b":1}, …)

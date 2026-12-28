@@ -19,6 +19,7 @@ test('rows of many values, all new, are changed in place: by their id, or none m
   assert.equal(kinds([row('w1', 0), row('w2', 100)], [row('w1', 200), row('w2', 300)]), 'changed');
   assert.equal(kinds([row(0, 0), row(0, 100)], [row(0, 200), row(0, 300)]), 'changed');
   const l = (id, f) => [id, ...Object.values(row(0, f))]; assert.equal(kinds([l('w1', 0), l('w2', 100)], [l('w1', 200), l('w2', 300)]), 'changed');
+  assert.deepEqual(diff([{ id: 1, a: 1, b: 2, c: 3, d: 4, e: 5 }, { id: 2, a: 1 }], [{ id: 78, a: 9, b: 8, c: 7, d: 6, e: 0 }, { id: 2, a: 5 }]).map((d) => d.kind).sort(), ['added', 'changed', 'removed']); // (a row replaced by another)
   const out = diff([row('w1', 0), row('w2', 100), row('w3', 400)], [row('w1', 200), row('w3', 300)]); // (w2 out, the others all new)
   assert.deepEqual(out.filter((d) => d.parts.length === 1).map((d) => [d.kind, d.parts[0].index]), [['removed', 1]]);
 });

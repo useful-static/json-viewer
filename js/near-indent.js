@@ -25,6 +25,8 @@ export function byIndent(t) {
     let key = false; if (c === '"') { let j = e; while (/\s/.test(t[j] || '')) j++; key = t[j] === ':'; }
     if (c === '}' || c === ']') {
       const same = c === other[top.k];
+      // (a [ put in for a line further in alone, its ] not in the text either: that line is only set further in)
+      if (first) for (let k = stack.length - 1; k >= 0 && stack[k].ind > w; k--) if (stack[k].mine) return null;
       if (first) {
         while (top && top.ind > w) { fix(...own(end, top.pad, other[top.k]), `a closing ${other[top.k]} left out put in`); stack.pop(); top = stack[stack.length - 1]; prev = 'v'; end = i; }
         if (!top || (top.ind === w && top.line === line)) return null;
@@ -41,6 +43,7 @@ export function byIndent(t) {
     }
     if (top && (c === '[' || c === '{')) { const x = next(i + 1); if ((x === '}' || x === ']') && x !== other[c]) { fix(i, 1, '', `an opening ${c} too many taken out`); i++; continue; } } // ("[}," where "}," stood)
     if (first && top) {
+      for (let k = stack.length - 1; k > 0 && stack[k].ind >= w; k--) if (stack[k].mine) return null;
       while (stack.length > 1 && w <= top.ind) { // (a line further out: what it stands beside is closed before it)
         const s = other[top.k];
         if (c === ',') fix(i, 0, s, `a closing ${s} left out put in`); else { const [a, d, x] = own(end, top.pad, s); fix(a, d, x + (prev === 'v' ? ',' : ''), `a closing ${s} left out put in`, line - 1); prev = ','; }
@@ -49,12 +52,15 @@ export function byIndent(t) {
       if (w <= top.ind) return null;
       if (c !== ',' && prev !== ':') {
         const kid = top.kid;
+        // (a key where a list's first item should be, and a } closes it: the [ was a {)
+        if (kid < 0 && top.k === '[' && key) { const z = new RegExp(`\\n[ \\t]{0,${top.ind}}([^ \\t\\r\\n])`, 'g'); z.lastIndex = i; if ((z.exec(t) || [])[1] === '}') { fix(end - 1, 1, '{', 'an opening [ put right, to {,', top.line); top.k = '{'; } }
         if (kid < 0 ? top.k === '[' && key : w > kid && prev === ',') { // (a line further in, or a key in a list: the opener before it)
           const s = key ? '{' : '[', at = kid < 0 ? end : comma, b = /\n([ \t]+)\r?\n[ \t]*$/.exec(t.slice(at, i)), pad = kid >= 0 ? top.kidPad : b ? b[1] : t.slice(from, from + (w + top.ind) / 2);
           if (pad.length <= top.ind || pad.length >= w) return null;
           fix(...own(at, pad, s), `an opening ${s} left out put in`, line - 1);
           if (kid < 0) { top.kid = pad.length; top.kidPad = pad; }
           stack.push(top = { k: s, ind: pad.length, pad, line: line - 1, kid: w, kidPad: t.slice(from, i) });
+          top.mine = kid >= 0 && s === '[';
         } else if (kid < 0) { top.kid = w; top.kidPad = t.slice(from, i); } else if (w !== kid) return null;
       } else if (prev === ':' && w > top.kid && c !== '{' && c !== '[') { // ("tags":⏎ its values below it, further in)
         const s = key ? '{' : '['; fix(end, 0, ' ' + s, `an opening ${s} left out put in`, line - 1);
@@ -73,6 +79,8 @@ export function byIndent(t) {
     first = false;
   }
   if (stack.length || !put.length || put.length > 3) return null;
+  // (a closer put in and one of its kind taken out: a line set too far out, not two brackets at fault -- it went to the object around)
+  if (['}', ']'].some((c) => did.some((m) => m.startsWith(`a closing ${c} left out`)) && did.some((m) => m.startsWith(`a closing ${c} too many`)))) return null;
   let s = '', last = 0; for (const [a, d, x] of put) { if (a < last) return null; s += t.slice(last, a) + x; last = a + d; } s += t.slice(last);
   try { JSON.parse(s); } catch { return null; }
   return { text: s, cut: false, did, undone: false };

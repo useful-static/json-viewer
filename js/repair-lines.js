@@ -46,6 +46,7 @@ export function repairLines(t, one, split) {
     let l = ls[i]; if (!l.trim()) continue;
     if (prev && l[0] === ',' && (prev.open || prev.k < 0)) l = l.slice(1);
     const it = { i, open: isOpenLine(l) && decodes(l), raw: l, body: l, k: -1 };
+    it.led = ls[i][0] === ','; // (the comma before it stands at its own start)
     if (it.open) it.body = JSON.parse(l + '"');
     else {
       const cr = l.endsWith('\r') ? 1 : 0, s = cr ? l.slice(0, -1) : l; it.k = separatorAt(s);
@@ -58,7 +59,8 @@ export function repairLines(t, one, split) {
   const raw = items.filter((x) => !x.open), keepCr = !raw.length || raw.some((x) => x.body.endsWith('\r'));
   const r = { total: items.length, broken: 0, mended: 0, comments: 0, split: 0, cut: 0, commas: 0, joined: 0, leftN: 0, left: [], did: [] }, did = new Map();
   // (the comma between two good lines taken out: place() puts it back, and "no line has a fault Repair can mend" was said)
-  items.forEach((x, k) => { const y = items[k + 1]; if (y && !x.open && x.k < 0 && y.raw[0] !== ',') r.commas++; });
+  // (not one at the next line's start, nor for a comment line: "a comma missing" was said of texts that lacked none)
+  items.filter((x) => !(x.bad && COMMENT.test(x.body))).forEach((x, k, l) => { const y = l[k + 1]; if (y && !y.led && !x.open && x.k < 0 && x.body.trim()) r.commas++; });
   const say = (m) => did.set(m, (did.get(m) || 0) + 1);
   const mend = (b) => { // one line's text -> its lines, or the reason why not
     const vals = split(b), parts = vals && vals.length > 1 ? vals : [b], out = [], notes = [];

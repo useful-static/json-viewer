@@ -31,9 +31,18 @@ test('by the indentation: each bracket of an indented text left out', () => {
   assert.equal(byIndent('{\n"a": 1\n"b": 2\n}'), null);
   assert.equal(byIndent('[\n  {\n    "a": 1\n  }'), null); // (cut off: nearJson's)
 });
+test('a line set too far in or out beside a bracket at fault: that line opens and closes nothing', () => {
+  assert.deepEqual(near('[\n  1,\n    2,\n  3\n}'), [1, 2, 3]);
+  assert.deepEqual(near('{\n  "a": {\n    "x": 1,\n  "b": 2\n  },\n  "c": 3\n]'), { a: { x: 1, b: 2 }, c: 3 });
+  assert.deepEqual(near('{\n  "a": [\n    "k": 1\n  },\n  "b": 2\n}'), { a: { k: 1 }, b: 2 }); // (a { typed as [)
+});
+test('a } too many inside a row; [1[}]', () => {
+  for (const [s, want] of [['[{"id":}5,"n":2}]', [{ id: 5, n: 2 }]], ['[{"id":1,}"n":2}]', [{ id: 1, n: 2 }]], ['[{}"id":1}]', [{ id: 1 }]], ['[{"id":1}"n":2}]', null], ['[1[}]', [1, []]]]) assert.deepEqual(near(s), want, s);
+});
 test('JSON Lines: commas between lines, a value over several lines, a row without its {', () => {
   const one = () => ({ error: 'no' }), split = () => null, go = (t) => repairLines(t, one, split);
   const r = go('[{"a":1}\n{"a":2},\n{"a":3}\n]'); assert.deepEqual(JSON.parse(r.text), [{ a: 1 }, { a: 2 }, { a: 3 }]); assert.match(linesSaid(r.lines), /a comma missing between lines put in/);
+  assert.doesNotMatch(linesSaid(repairLines('[\n{"a":1},\n// a note\n{"a":2}\n]', one, split).lines), /comma/);
   const kept = (s) => JSON.stringify(s).slice(0, -1);
   assert.deepEqual(JSON.parse(go(`[{"a":1},\n${kept('{"a":2,')}\n,"b":[1],,\n${kept('"c":3}')}\n,{"a":4}\n]`).text), [{ a: 1 }, { a: 2, b: [1], c: 3 }, { a: 4 }]);
   assert.deepEqual(JSON.parse(go(`[{"a":1},\n${kept('"a":2}')}\n,{"a":3}\n]`).text), [{ a: 1 }, { a: 2 }, { a: 3 }]);
