@@ -106,22 +106,26 @@ function* blocks(t, valid) {
 }
 // (a log's start before a whole value on every line -- docker compose's "web-1  | ", kubectl's "[pod/web-1/app] ", a time --
 // or an event stream's "data: ": a table of 2 columns, a YAML of times for keys. From two lines on; one alone is as it was)
-const NAME_BEFORE = /^(?:[\w.-]{1,100} *\| ?|\[pod\/[^\]\n]{1,200}\] )\s*(?=[[{])/;
+// (compose puts a space before its |, and a service has a letter in its name: psql -tA's 1001|{…} is a table, its ids no log's)
+const NAME_BEFORE = /^(?:(?=[\w.-]*[A-Za-z])[\w.-]{1,100} +\| ?|\[pod\/[^\]\n]{1,200}\] )\s*(?=[[{])/;
 function logLines(t) {
   if (t.length > 4 << 20) return null;
-  const out = [], sse = /^\s*(?:data|event|id|retry):/.test(t.slice(0, 200)); let said = '';
+  // (what each line had before it is said where it is not the same: "alice | {…}", "bob | {…}" said the first line's name only)
+  const out = [], sse = /^\s*(?:data|event|id|retry):/.test(t.slice(0, 200)), led = new Map(); let said = '';
+  const list = () => { const l = [...led.values()]; return `“${l.slice(0, 2).join('”, “')}”${l.length > 2 ? ` and ${(l.length - 2).toLocaleString('en-US')} more` : ''}`; };
   for (const l of t.split('\n')) {
     if (!l.trim()) continue;
-    if (sse) { const m = /^data: ?(?=[[{])/.exec(l); if (m && !/^data: ?\[DONE\]/.test(l)) out.push(l.slice(m[0].length).trimEnd()); else if (!/^(?:data: ?\[DONE\]\s*$|event:|id:|retry:|:)/.test(l)) return null; continue; }
+    if (sse) { const m = /^data: ?(?=[[{])/.exec(l); if (m && !/^data: ?\[DONE\]/.test(l)) out.push(l.slice(m[0].length).trimEnd()); else if (!/^(?:data: ?\[DONE\]\s*$|event:|id:|retry:|:)/.test(l)) return null; else if (l.startsWith('event:')) { const w = l.slice(6).trim(); if (!led.has(w)) led.set(w, short(w)); } continue; }
     const m = NAME_BEFORE.exec(l), s = m ? l.slice(m[0].length).trimEnd() : stamped(l)?.text; if (!s) return null;
-    said ||= short(l.slice(0, l.trimEnd().length - s.length)); out.push(s);
+    const lead = l.slice(0, l.trimEnd().length - s.length), w = lead.replace(STAMP, '').trim(); if (!led.has(w)) led.set(w, short(lead));
+    said ||= short(lead); out.push(s);
   }
-  return out.length > 1 && out.every(parses) ? { text: out.join('\n'), what: sse ? 'the event stream’s marks (“data:” and the like)' : `the log’s start (“${said}”) before each line`, lines: true } : null;
+  return out.length > 1 && out.every(parses) ? { text: out.join('\n'), what: sse ? `the event stream’s marks (“data:” and the like)${led.size ? `, with its events’ names (${list()}),` : ''}` : led.size > 1 ? `what stood before each line, not the same on all (${list()}),` : `the log’s start (“${said}”) before each line`, lines: true } : null;
 }
 // (JSON in quotes, in a line of code or a command: JSON.parse('{…}'), CONFIG='{…}' of an .env, curl … -d '{…}' -- the text in them, by a
 // shell's rules, or by JavaScript's. Its end is its own quote, with nothing but the code's end after it; a command goes on)
 const QUOTED = /^\s*(?:(?:export\s+|((?:const|let|var)\s+))?[A-Za-z_]\w*\s*=\s*|((?:(?:const|let|var)\s+)?(?:[\w$.]+\s*=\s*)?(?:JSON\.parse|json\.loads)\s*\(\s*)|(?:-d|--data(?:-raw|-binary)?|--json)\s+)(\$?)(['"`])(?=\s*[[{])/;
-const BODY = /\s(?:-d|--data(?:-raw|-binary|-ascii)?|--json)(?:\s+|=)()()(\$?)(['"])(?=\s*[[{])/, CURL = /^\s*(?:[$%>]\s+)?curl\s/;
+const BODY = /\s(?:-d|--data(?:-raw|-binary|-ascii)?|--json)(?:\s+|=)()()(\$?)(['"])(?=\s*[[{])/, CURL = /^\s*(?:[$%>]\s+)?curl\s/, DATA = /\s(?:-d|--data(?:-\w+)*|--json)(?=[\s=@'"$]|$)/;
 function quotedIn(t) {
   if (t.length > 4 << 20) return null;
   const curl = CURL.test(t.slice(0, 200)), m = (curl ? BODY : QUOTED).exec(t.slice(0, LEAD)); if (!m) return null;
@@ -134,7 +138,12 @@ function quotedIn(t) {
     const k = t.indexOf("'", i); if (k < 0) return null; s += t.slice(i, k); i = k;
     const n = t.startsWith("'\\''", k) ? 4 : t.startsWith("'\"'\"'", k) ? 5 : 0; if (!n) break; s += "'"; i = k + n;
   }
-  const rest = t.slice(i + 1); if (curl ? BODY.test(rest) || /^[ \t]*[[{]/m.test(rest) /* (its answer below it: that is what is read) */ : !(m[2] ? /^\s*\)\s*;?\s*$/ : /^\s*[;\\]?\s*$/).test(rest)) return null;
+  // (s = '{"a": "x\\ny"}' -- a space at the =, no shell's: a line end to Python, Ruby and JavaScript, a backslash and an n to TOML. Not said which)
+  if (!js && !curl && q === "'" && /\s=|=\s/.test(m[0]) && s.includes('\\\\')) return null;
+  // (of a command: its one body, whole -- not '{"a": "'"$X"'"}', nor beside -d b=2 -- and no line of anything else below it: an answer, a second
+  // command, a script's or a manual's other lines were gone, only the first 40 characters of all of it said)
+  const rest = t.slice(i + 1), z = curl ? rest.search(/(?<![\\^`][ \t]*\r?)\n/) : -1;
+  if (curl ? /^[^\s;|&)\\]/.test(rest) || DATA.test(t.slice(0, m.index)) || DATA.test(z < 0 ? rest : rest.slice(0, z)) || (z >= 0 && /\S/.test(rest.slice(z))) : !(m[2] ? /^\s*\)\s*;?\s*$/ : /^\s*[;\\]?\s*$/).test(rest)) return null;
   return { text: s, what: curl ? `the command “${short(t.slice(0, 200))}” around its body` : `“${short(m[0])}…” around it` };
 }
 function* readings(t, valid) {

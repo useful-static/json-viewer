@@ -20,6 +20,11 @@ test('YAML, tables and code of other kinds stay what they are', () => {
   for (const t of ['data: {"a": 1}\nid: 3', '%YAML 1.2\n---\na: 1', 'a: 1\nb: {"c": 2}', 'name | v\nx | {"a":1}', "x = JSON.parse('{\"a\":1}').a", "A='{\"a\":1}'\nB=2", 'web | {"a":1}\nplain line']) assert.equal(got(t), null, t);
   for (const t of ['%YAML 1.2\n---\na: 1\n', 'data: {"a": 1}\nid: 3\n', 'Out: 3\nMap: 2\n']) assert.equal(sniffYaml(t), true, t);
 });
+test('a command with more than its one body, tables of ids: as they were', () => {
+  const U = "curl http://127.0.0.1/x -d '";
+  for (const t of [U + '{"a": 1}\'\nUnauthorized', U + '{"a": 1}\' -d c=1', U + '{"a": "\'"$X"\'"}\'', '1001|{"a":1}\n1002|{"a":2}', "s = '{\"a\": \"x\\\\ny\"}'"]) assert.equal(got(t), null, t);
+  assert.match(jsonAround('api  | {"a":1}\ndb   | {"a":2}').what, /api.*db/); // (each name said)
+});
 test('words of other languages are said and read, a wrong one is not', () => {
   assert.deepEqual(near('{a:!0,b:!1,c:void 0}'), { a: true, b: false, c: null }); assert.match(nearJson('{a:!0}').did.join(), /!0 became true/);
   assert.deepEqual(near("{'a': np.int64(1), 'b': b'x\\'y\"'}"), { a: 1, b: 'x\'y"' });

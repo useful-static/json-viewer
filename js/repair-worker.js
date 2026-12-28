@@ -540,7 +540,7 @@ function pairsLost(before, after) {
 const opening = (s) => /^[[{]*/.exec(s.slice(0, 20000).replace(/^(?:\s|\/\/[^\n]*(?:\n|$)|\/\*[^]*?\*\/)+/, '').slice(0, 1000).replace(/\s+/g, ''))[0].length;
 // (the classes' names near-json.js left out and said, blank to the check: of User { id: 1 } it said "“id” had words before it that are gone" too)
 // (a quote written twice, read as one and said: \' to the check. A comment as it is: the ' of "don't" in one began a text)
-const noNames = (t, did) => { if (did && did.some((d) => d.includes('Python’s bytes'))) t = t.replace(/(?<![\w$'"])b(?=['"])/g, ' '); /* (the b of b'…', said) */ if (did && did.some((d) => d.includes('written twice in'))) { const two = (s) => s.replace(/(\p{L})''(?=(?:s|t|d|m|ll|re|ve)(?![\p{L}\d_]))/giu, "$1\\'"); try { t = t.replace(/\/\/[^\n]*|\/\*[^]*?\*\/|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.|'')*'/g, (m) => (m[0] === "'" ? two(m) : m)); /* (in '…' alone: "it''s" beside one is as it is written) */ } catch { t = two(t); /* (a text of many MB in it) */ } } if (!did || !did.some((d) => d.endsWith('before a bracket) left out'))) return t; try { return t.replace(new RegExp(`//[^\\n]*|/\\*[^]*?\\*/|"(?:[^"\\\\\\n]|\\\\.)*"|'(?:[^'\\\\\\n]|\\\\.)*'|(?<![\\w$.])(?:${NAMED.source})`, 'g'), (m) => (/^["'/]/.test(m) ? m : ' '.repeat(m.length))); } catch { return t; /* (a text of many MB in it: past the pattern's stack) */ } };
+const noNames = (t, did) => { if (did && did.some((d) => d.includes('Python’s bytes'))) { try { t = t.replace(/(?<![\w$])b('(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*")|'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/g, (m, x) => (x ? ' ' + x : m)); } catch { /* (a text of many MB in it) */ } } /* (the b of b'…', said -- not one within a text: of b'a, b' "is not in the original" was said) */ if (did && did.some((d) => d.includes('written twice in'))) { const two = (s) => s.replace(/(\p{L})''(?=(?:s|t|d|m|ll|re|ve)(?![\p{L}\d_]))/giu, "$1\\'"); try { t = t.replace(/\/\/[^\n]*|\/\*[^]*?\*\/|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.|'')*'/g, (m) => (m[0] === "'" ? two(m) : m)); /* (in '…' alone: "it''s" beside one is as it is written) */ } catch { t = two(t); /* (a text of many MB in it) */ } } if (!did || !did.some((d) => d.endsWith('before a bracket) left out'))) return t; try { return t.replace(new RegExp(`//[^\\n]*|/\\*[^]*?\\*/|"(?:[^"\\\\\\n]|\\\\.)*"|'(?:[^'\\\\\\n]|\\\\.)*'|(?<![\\w$.])(?:${NAMED.source})`, 'g'), (m) => (/^["'/]/.test(m) ? m : ' '.repeat(m.length))); } catch { return t; /* (a text of many MB in it: past the pattern's stack) */ } };
 // (a text another program prints that no reader here takes: its name and the way to JSON, or '')
 const printedBy = (t) => {
   const s = t.slice(0, 4000), ls = s.split('\n');
@@ -551,15 +551,22 @@ const printedBy = (t) => {
   if (/^\s*[[{]/.test(s) && /[{,]\s*:[A-Za-z_]\w*[?!]?\s*=>/.test(s.replace(/"(?:[^"\\\n]|\\.)*"/g, '""'))) return 'this is how Ruby prints a hash (:a=>1), not JSON: puts x.to_json in Ruby writes JSON';
   if (ls.some((l) => /^-(?!--)\s*["\]}[{]/.test(l)) && ls.some((l) => /^\+(?!\+\+)\s*["\]}[{]/.test(l)) && ls.slice(0, -1).every((l) => !l.trim() || /^(?:[ +\-\\]|@@|diff |index )/.test(l))) return 'this is a diff, not JSON: delete the lines that begin with - and the + of the others, then Repair';
   // (their texts in quotes set aside: a word in one names nothing)
-  const b = s.replace(/"(?:[^"\\\n]|\\.){0,1000}"|'(?:[^'\\\n]|\\.){0,1000}'/g, "''"); let m;
+  const b = s.replace(/"(?:[^"\\\n]|\\.){0,4000}"|'(?:[^'\\\n]|\\.){0,4000}'/g, "''"); let m;
   if (RECORD.test(s)) return 'this is how Java prints a record, not JSON: new ObjectMapper().writeValueAsString(x) (Jackson) writes JSON';
-  if (/^\s*\[?#</.test(s)) return 'this is how Ruby prints an object, not JSON: puts x.to_h.to_json writes JSON';
+  if (/^\s*\[?#</.test(s)) return 'this is how Ruby prints an object, not JSON: puts x.to_h.to_json writes JSON (of a Struct)';
+  // (a quote missing or too many: what is in a text and what is not is not known -- {"a": "x, "b": "range(3)", … was "Python's", its place unsaid)
+  if (/"/.test(t.length > 4000 ? b.replace(/"[^"\n]*$/, '') : b)) return '';
   if (/^\s*(?:return\s+|\$\w+\s*=\s*)?array\s*\(\s*(?:''|\d+)\s*=>/.test(b)) return 'this is what PHP’s var_export writes, not JSON: echo json_encode($x) in PHP writes JSON';
   if (/^\s*(?:\{:\w+, |%[\w.]*\{)/.test(b)) return 'this is how Elixir prints a value, not JSON: Jason.encode!(x) writes JSON';
   if (/^\s*\{\s*:[\w-]+\s+[^=\s]/.test(b)) return 'this is how Clojure prints a map, not JSON: (clojure.data.json/write-str x) writes JSON';
-  if (/^\s*\[\s*''\s*:/.test(b) && /\]\s*$/.test(t.slice(-100))) return 'keys stand in a list, ["key": value], as Swift prints a dictionary: write { } for those brackets, then Repair';
-  if (/^\s*[A-Za-z_]\w*\(\w+=/.test(b)) return 'this is how Python, Kotlin or Java prints an object, not JSON: write it with a JSON library there (json.dumps, Gson, Jackson)';
-  if (/^\s*[[{(]/.test(b) && (m = /(?<![\w.])(?:datetime\.\w+|defaultdict|frozenset|range|deque|array|[A-Z]\w*(?=\(\w+=))\(|<[\w.]+ object at 0x|<[\w.]+: [^>\n]{1,80}>|(?<!\w)b(?='')/.exec(b))) return `this is Python’s, with a value JSON cannot hold (“${m[0]}…”): json.dumps(x, default=str) in Python writes JSON`;
+  // (json.dumps' default= is for values alone: with such keys, Redis' {b'name': b'Ann'}, it raises TypeError)
+  if (/^\s*[[{(]/.test(b) && /[{,]\s*b''\s*:/.test(b)) return 'this is Python’s, its keys bytes (b\'…\'), which json.dumps refuses: json.dumps({k.decode(): v.decode() for k, v in x.items()}) writes JSON where the values are bytes too';
+  // (not where a } comes before any {: a row's own { is missing there, ["id": 1, "n": 2}, {…}])
+  if (/^\s*\[\s*''\s*:/.test(b) && !/^[^{}]*\}/.test(b) && /\]\s*$/.test(t.slice(-100))) return 'keys stand in a list, ["key": value], as Swift prints a dictionary: write { } for those brackets, then Repair';
+  if (/^\s*\{%/.test(s)) return ''; // (a template's: {% set x = range(3) %})
+  // (the whole text: a script or a YAML that only begins with foo(x=1) is none)
+  if (/^\s*[A-Za-z_]\w*\(\w+=/.test(b) && /\)\s*$/.test(t.slice(-100))) return 'this is how Python, Kotlin or Java prints an object, not JSON: write it with a JSON library there (json.dumps, Gson, Jackson)';
+  if (/^\s*[[{(]/.test(b) && (m = /(?<![\w.])(?:datetime\.\w+|defaultdict|frozenset|range|deque|array|[A-Z]\w*(?=\(\w+=))\(|<[\w.]+ object at 0x|<[\w.]+: [^>\n]{1,80}>|(?<![\w'])b(?='')/.exec(b))) return `this is Python’s, with a value JSON cannot hold (“${m[0] === 'b' ? "b'" : m[0]}…”): json.dumps(x, default=str) in Python writes JSON`;
   if (/^\s*[A-Z]\w* \{/.test(b) && /\b[A-Z]\w*\(/.test(b) && !/=/.test(b)) return 'this is how Rust prints a value ({:?}), not JSON: serde_json::to_string(&x) writes JSON';
   return '';
 };
