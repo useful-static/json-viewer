@@ -1,5 +1,5 @@
 import { loadLib } from './lib-load.js';
-import { keyLetter } from './keys.js';
+import { keyLetter, modKey } from './keys.js';
 import { yamlScalarClass, yamlIs11 } from './code-view.js';
 import { mapCaret, mapRepairedRange, insideEscape } from './caret-map.js';
 let look = null; // (the editor's theme and highlighting: one for every editor -- the library is one)
@@ -313,13 +313,17 @@ export async function createEditor(container, opts = {}) {
     lintGutter(),
     // (Replace all as one change, from the first match to the last, where that is less work: each change copies the line it is
     // in, so 95,888 in the one line of a 5 MB text froze the page for minutes. Not a few on short lines, far apart: the text between is copied)
+    // (and any edit at many carets, once it would copy 200 MB: a key at 999 of them in the one line of a 9 MB text took 4 s, its Undo as
+    // long. Below that each stays its own change: folds and underlines between them are kept. Not a composition: its text is the browser's)
     EditorState.transactionFilter.of((tr) => {
-      if (!tr.docChanged || !tr.isUserEvent('input.replace.all')) return tr;
+      if (!tr.docChanged) return tr;
+      const T = tr.constructor, ev = tr.annotation(T.userEvent), all = tr.isUserEvent('input.replace.all'), most = all ? 2e7 : 2e8; // (T: Transaction, not exported)
+      if (!all && (!ev || tr.startState.selection.ranges.length < 2 || tr.isUserEvent('input.type.compose'))) return tr;
       // (one for each line, not one for all: the folds between are gone with that, and the view, its top line inside it, went to the first match)
       const doc = tr.startState.doc, lines = []; let n = 0, copied = 0, l = null;
-      tr.changes.iterChanges((a) => { n++; if (copied < 2e7) copied += doc.lineAt(a).length; }); if (n < 2 || (copied < 2e7 && n < 20000)) return tr;
+      tr.changes.iterChanges((a) => { n++; if (copied < most) copied += doc.lineAt(a).length; }); if (n < 2 || (copied < most && !(all && n >= 20000))) return tr;
       tr.changes.iterChanges((a, b, c, d, ins) => { if (l && a <= l.end) l.out.push(doc.sliceString(l.to, a)); else lines.push(l = { from: a, to: b, end: -1, out: [] }); l.out.push(ins.toString()); l.to = b; if (b > l.end) l.end = doc.lineAt(b).to; });
-      return { changes: lines.map((x) => ({ from: x.from, to: x.to, insert: x.out.join('') })), selection: tr.newSelection, effects: tr.effects, userEvent: 'input.replace.all' };
+      return { changes: lines.map((x) => ({ from: x.from, to: x.to, insert: x.out.join('') })), selection: tr.newSelection, effects: tr.effects, scrollIntoView: tr.scrollIntoView, userEvent: ev };
     }),
     bidiIso,
     hidMarks,
@@ -345,6 +349,7 @@ export async function createEditor(container, opts = {}) {
       if (own && own.androidSelection > -1 && own.endAndroidSelection && (u.docChanged || u.transactions.some((tr) => tr.effects.length) || (u.selectionSet && astray()))) own.endAndroidSelection();
       if (u.docChanged) { wasMoved = moved; moved = false; } else if (u.selectionSet) moved = true;
       if (u.docChanged || u.selectionSet) spotAt = -1;
+      for (const tr of u.transactions) { if (tr.isUserEvent('select.search')) finds++; for (const e of tr.effects) if (e.value && typeof e.value.search === 'string' && 'wholeWord' in e.value) query = e.value; } // (see finds, below)
       // (plain, and edited: the long line may be gone -- an undo of a Minify --
       // asked again after a pause; it stayed plain until the next load)
       // (and highlighted, grown past the cap -- a paste, an undo of a delete --
@@ -393,6 +398,7 @@ export async function createEditor(container, opts = {}) {
     }),
     ...look,
   ];
+  let query = null, finds = 0, nothing = null; // (the find box's search as last set, how many times it found something, and the last it found nothing of)
   const composeOver = () => { if (!composeWaiting || ended.signal.aborted) return; if (view.composing) { setTimeout(composeOver, 300); return; } composeWaiting = false; if (opts.onChange) opts.onChange(); };
   const view = new EditorView({ parent: container, state: EditorState.create({ doc: '', extensions: extensions() }) });
   // (Caps Lock on: with Shift the key is "z", which CodeMirror reads as Ctrl+Z -- one more Undo for a Redo -- and "m" as its
@@ -402,6 +408,37 @@ export async function createEditor(container, opts = {}) {
     e.preventDefault(); e.stopImmediatePropagation();
     if (e.key === 'm') opts.onMinify(); else if (!redoAll(view) && opts.onRedoPast) opts.onRedoPast();
   }, true);
+  // (Find next with nothing to find reads the whole text at each press -- 1 s on 9 MB -- and F3 or Enter held, or pressed again,
+  // froze the page a second for each: a search that took a while and found nothing is not run again for the same words and text)
+  const findKey = (e) => !e.isComposing && !e.altKey && (e.key === 'F3' || (e.key === 'Enter' && e.target.name === 'search' && !!e.target.closest('.cm-search')) || (modKey(e) && keyLetter(e) === 'g'));
+  const findButton = (e) => !!e.target.closest('.cm-search button[name=next], .cm-search button[name=prev]');
+  // (and nothing said so: the box stood there as after a match. Nor that more than 1,000 are not selected at once)
+  const say = (m) => { if (opts.onFind) opts.onFind(m); };
+  const sayNone = () => { if (query && query.search && query.valid !== false) say(`no match for “${query.search.length > 40 ? query.search.slice(0, 40) + '…' : query.search}”`); };
+  for (const [type, is] of [['keydown', findKey], ['click', findButton]]) {
+    let at = 0, had = 0, was = null;
+    view.dom.addEventListener(type, (e) => {
+      at = 0; if (!is(e)) return;
+      const s = view.state.selection;
+      if (nothing && query && nothing.query === query && nothing.doc === view.state.doc && (!nothing.only || nothing.only.eq(s))) { e.preventDefault(); e.stopImmediatePropagation(); if (nothing.only) view.dispatch({ selection: s, scrollIntoView: true }); else if (!e.repeat) sayNone(); return; }
+      at = performance.now(); had = finds; was = s;
+    }, true);
+    // (only: the one match there is, marked already: the next one is itself, all the text read again to say so)
+    view.dom.addEventListener(type, (e) => { if (at && finds === had && !e.repeat) sayNone(); if (at && performance.now() - at > 50 && (finds === had || view.state.selection.eq(was))) nothing = { query, doc: view.state.doc, only: finds === had ? null : was }; at = 0; });
+  }
+  for (const type of ['keydown', 'click']) {
+    let had = -1, doc = null, l = false, name = '';
+    view.dom.addEventListener(type, (e) => {
+      had = -1; if (e.repeat || e.isComposing) return;
+      l = type === 'keydown' && modKey(e) && e.shiftKey && !e.altKey && keyLetter(e) === 'l' && view.state.selection.ranges.length === 1 && !view.state.selection.main.empty && !e.target.closest('.cm-search');
+      const b = type === 'click' && e.target.closest('.cm-search button[name=select], .cm-search button[name=replaceAll]'); name = b ? b.name : '';
+      if (l || b) { had = finds; doc = view.state.doc; }
+    }, true);
+    view.dom.addEventListener(type, () => {
+      if (had < 0 || finds !== had || view.state.doc !== doc || (name === 'replaceAll' && view.state.readOnly)) return; had = -1;
+      if (l || (name === 'select' && query && query.search && query.valid && !query.getCursor(view.state).next().done)) say('more than 1,000 places: too many to select at once — Replace all changes them all'); else sayNone();
+    });
+  }
   // (its pane made shorter -- the Problems bar opened over it, a phone's keyboard --
   // the caret kept in view: typing went on below the pane, unseen)
   // (only a caret that was in view: scrolled away from it, the pane shrinking took
