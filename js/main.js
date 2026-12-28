@@ -149,14 +149,14 @@ let code = null;
 const mark = (name) => { performance.clearMarks(name); performance.mark(name); };
 // (a no-match said on its own timer, 750 ms after the last key -- the shared announce timer held every other message
 // with it, "copied value" 800 ms late -- and dropped by a move or another document: said after either, of neither)
-let taTimer = 0;
+let taTimer = 0, taSaid = '';
 let tellAt = 0; // (when the toast was last set: one older than a load or New is of what came before)
 // (a toast older than the action that starts a load or New is hidden: "the gzip file is cut short", "too large"
 // stood over the next document and the start page; one this action said just now -- "2 items dropped" -- stays)
 const hideOldTell = () => { const t = document.getElementById('tell'); if (t && !t.hidden && Date.now() - tellAt > 50) t.hidden = true; /* (50: what the action said in its own task; a failure 200 ms before stood over the next document) */ };
 // (as the messages say it: on touch the button's name, there being no Ctrl+Z to press)
 const UNDO = matchMedia('(pointer: coarse)').matches ? 'Undo' : MOD + '+Z';
-const tree = createTree($('tree'), { query, onSelect: (parts, desc, behind) => { clearTimeout(taTimer); if (behind) pickBehind(parts, desc, behind); else selectNode(parts, desc); }, onNoMatch: (w, unseen) => { clearTimeout(taTimer); if (w == null) return; taTimer = setTimeout(() => tell(`no key starting with “${w}”${unseen ? ' among the rows looked at — Search (' + MOD + '+F) finds any' : ''}`, 4000), 750); } }); // (on the screen too: only a screen reader was told)
+const tree = createTree($('tree'), { query, onSelect: (parts, desc, behind) => { clearTimeout(taTimer); if (behind) pickBehind(parts, desc, behind); else selectNode(parts, desc); }, onNoMatch: (w, unseen) => { clearTimeout(taTimer); if (w == null) { if (taSaid) hideTell(taSaid); taSaid = ''; return; } const n = tellCount; taTimer = setTimeout(() => { if (tellCount === n) tell(taSaid = `no key starting with “${w}”${unseen ? ' among the rows looked at — Search (' + MOD + '+F) finds any' : ''}`, 4000); }, 750); } }); // (on the screen too: only a screen reader was told) // (not over what was said since the key -- "copied value", "saved as", New's; and gone once a key is found)
 // (a cell picked: the member, or its row when it holds a container or is none
 // -- the table kept on this array while the tree selects it)
 let tablePick = null;
@@ -887,7 +887,7 @@ function setKind(kind) {
 const toLF = (t) => t.replace(/\r\n?/g, '\n');
 // (a document open: no Stop beside the fetch -- Escape stops it, said in the toast; only New cancelled it, closing the document)
 // (on touch there is no Esc: New stops it, and Back then opens the document again)
-const FETCHING = matchMedia('(pointer: coarse)').matches ? 'fetching… (New stops it; Back then brings this document back)' : 'fetching… (Esc stops it, once no panel or table is open)'; // (those close first)
+const FETCHING = matchMedia('(pointer: coarse)').matches ? 'fetching… (New stops it; Back then brings this document back, if it is no more than 8 MB)' : 'fetching… (Esc stops it, once no panel or table is open)'; // (those close first)
 let loadStoppable = false;
 // (the encoding note as the load writes it, alone or after "— ": "2 items dropped: not UTF-8: n.json opened" was hidden)
 const ENC_NOTE = /(?:^|— )not (?:UTF-8: read as \S+ — Download saves it as UTF-8|valid UTF-8: \S+(?: \S+)? bad bytes? shown as �)/; // (any locale's count: de-CH writes 1'500)
@@ -2614,7 +2614,7 @@ function newDoc(asked = false) {
   shownParts = null;
   if (loadDone) loadDone();
   loadGen++; newGen++; transformSeq++; dropEdits(); if (jqStop) jqStop(); dropBigJq(); state.name = null; setPre(null); ranOn = null; state.orig = null; keptIn = new Kept(); state.jsonlAs = null; // (a 20 MB text was held past New)
-  searchSeq++; dropQueued(); clearTimeout(searchTimer); $('searchresults').replaceChildren(); $('searchresults').dataset.q = ''; $('searchinput').value = ''; $('search').hidden = true; // (the last document's matches -- its values -- were shown over New's empty page)
+  clearTimeout(taTimer); searchSeq++; dropQueued(); clearTimeout(searchTimer); $('searchresults').replaceChildren(); $('searchresults').dataset.q = ''; $('searchinput').value = ''; $('search').hidden = true; // (the last document's matches -- its values -- were shown over New's empty page)
   $('schematext').value = ''; $('schematext').placeholder = SCHEMA_PH; $('validateerrors').replaceChildren(); $('transformresults').replaceChildren(); $('diffresults').replaceChildren(); diffBusy = 0; // (dropped with the panel: not said on a later load)
   setDiffOther(null); if (asked || !$('difftext').value.trim() || typedIn.get('difftext') !== $('difftext').value) $('difftext').value = ''; // (typed by hand, it stays when a link that opened nothing or a Back cleared the page: nobody was asked)
   $('jpathinput').value = ''; $('jqinput').value = ''; // (the queries too: a select(.secret=="…") stayed past New) // (the second document too: the next one was diffed against it, a pasted secret kept)

@@ -350,8 +350,9 @@ export async function createEditor(container, opts = {}) {
       if (u.docChanged) { wasMoved = moved; moved = false; } else if (u.selectionSet) moved = true;
       if (u.docChanged || u.selectionSet) spotAt = -1;
       for (const tr of u.transactions) { if (tr.isUserEvent('select.search')) finds++; for (const e of tr.effects) if (e.value && typeof e.value.search === 'string' && 'wholeWord' in e.value) query = e.value; } // (see finds, below)
+      if (replacedAll && u.transactions.some((tr) => tr.isUserEvent('undo'))) { if (opts.onFind) opts.onFind(null, replacedAll); replacedAll = ''; } // (undone: "2 matches replaced" stood over the text put back)
       // (Replace all: how many, on the screen too -- CodeMirror tells a screen reader alone, and the places may be out of view)
-      for (const tr of u.transactions) if (tr.isUserEvent('input.replace.all')) for (const e of tr.effects) { const n = typeof e.value === 'string' && /\d+/.exec(e.value); if (n) say(`${Number(n[0]).toLocaleString('en-US')} match${n[0] === '1' ? '' : 'es'} replaced`, ''); /* (not "replaced …" first: the page hides such a toast at the next edit, this one) */ }
+      for (const tr of u.transactions) if (tr.isUserEvent('input.replace.all')) for (const e of tr.effects) { const n = typeof e.value === 'string' && /\d+/.exec(e.value); if (n) say(replacedAll = `${Number(n[0]).toLocaleString('en-US')} match${n[0] === '1' ? '' : 'es'} replaced`, ''); /* (not "replaced …" first: the page hides such a toast at the next edit, this one) */ }
       // (plain, and edited: the long line may be gone -- an undo of a Minify --
       // asked again after a pause; it stayed plain until the next load)
       // (and highlighted, grown past the cap -- a paste, an undo of a delete --
@@ -400,7 +401,7 @@ export async function createEditor(container, opts = {}) {
     }),
     ...look,
   ];
-  let query = null, finds = 0, nothing = null; // (the find box's search as last set, how many times it found something, and the last it found nothing of)
+  let query = null, finds = 0, nothing = null, replacedAll = ''; // (the find box's search as last set, how many times it found something, the last it found nothing of, and Replace all's count as said)
   const composeOver = () => { if (!composeWaiting || ended.signal.aborted) return; if (view.composing) { setTimeout(composeOver, 300); return; } composeWaiting = false; if (opts.onChange) opts.onChange(); };
   const view = new EditorView({ parent: container, state: EditorState.create({ doc: '', extensions: extensions() }) });
   // (Caps Lock on: with Shift the key is "z", which CodeMirror reads as Ctrl+Z -- one more Undo for a Redo -- and "m" as its
@@ -451,13 +452,15 @@ export async function createEditor(container, opts = {}) {
     }, true);
     view.dom.addEventListener(type, () => {
       if (had < 0 || finds !== had || view.state.doc !== doc || (/^replace/.test(name) && (view.state.readOnly || !view.state.selection.eq(sel)))) return; had = -1; // (Replace's first press marks the match)
-      if (l || (name === 'select' && query && query.search && query.valid && !query.getCursor(view.state).next().done)) say('more than 1,000 places: too many to select at once — Replace all changes them all'); else sayNone();
+      if (l || (name === 'select' && query && query.search && query.valid && !query.getCursor(view.state).next().done)) say('more than 1,000 places: too many to select at once — Replace all changes them all');
+      else if (!(name === 'replace' && query && query.regexp && query.valid && !query.getCursor(view.state).next().done)) sayNone(); // (a regexp's match the caret is in: not found by Replace either, as by the next)
     });
   }
   // (Go to a line: a text that is no line number closed the box, the caret where it was, unsaid; kept open, to be corrected)
   for (const type of ['keydown', 'submit']) {
     view.dom.addEventListener(type, (e) => {
       const form = (type === 'submit' || (e.key === 'Enter' && !e.isComposing && e.target.tagName === 'INPUT')) && e.target.closest('.cm-goto-line form'), box = form && form.elements.line;
+      if (box && /^\s|\s$/.test(box.value)) box.value = box.value.trim(); // (pasted with a space: "“12 ” is not a line number" was said)
       if (!box || /^([+-])?(\d+)?(:\d+)?(%)?$/.test(box.value)) return;
       e.preventDefault(); e.stopImmediatePropagation(); box.select();
       say(`“${box.value.length > 40 ? box.value.slice(0, 40) + '…' : box.value}” is not a line number — type 12, or 12:5 for a column too`);
