@@ -300,6 +300,8 @@ main > .empty:not([hidden]) ~ #doch, #doch:has(~ .empty:not([hidden])) { display
   .copyvalue { display: inline-block; flex: 0 0 auto; padding: 0 10px; min-height: 28px; font-size: inherit; }
   /* (a 44 px row, table-view.js ROW_H: its text centred -- it sat at the top, 20 px empty below) */
   .table-td { line-height: 40px; }
+  /* (the fields typed in: under 16 px an iPhone zooms the page in as one is tapped, and leaves it so -- 12 px and 15 px) */
+  #paste, #emptyurl, #searchinput, #shelfname, #jpathinput, #jqinput, #validatetext, #difftext, #code .cm-search .cm-textfield, #code .cm-dialog .cm-textfield { font-size: 16px; }
 }
 /* forced colours: a selection the system's own, not a background the mode drops */
 @media (forced-colors: active) {

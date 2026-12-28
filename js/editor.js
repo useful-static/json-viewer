@@ -803,6 +803,8 @@ export async function createEditor(container, opts = {}) {
     // true until the first setText, and while one is still splitting: the editor does not yet hold
     // the text the caller handed over, so the caller's copy is the document
     isFilling() { return filling; },
+    // (its find box, by the key that opens it: a finger has no Ctrl+F)
+    find() { view.focus(); view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', keyCode: 70, ctrlKey: !IS_MAC, metaKey: IS_MAC, bubbles: true, cancelable: true })); },
     // (keys typed while a Format's text goes in wait for it: finish() puts the text in now, and them after it -- the page
     // reads the document whole as it leaves it, by New, another file, Back or Done. A split under way counts for nothing)
     holdsKeys() { return !!(held && held.length); },

@@ -50,7 +50,8 @@ Undo goes back over the last 3 Formats or Minifies at most, and to the edits
 before them only when there were no more (each keeps the whole text: 2.9 GB
 after 100); the table shows
 the first 1,000
-columns (CSV export has all); nesting up to 1,000 levels (deeper is a parse
+columns (CSV export has all, or refuses and says so when the CSV is more than
+the browser holds in one text); nesting up to 1,000 levels (deeper is a parse
 error), in YAML up to 700 (deeper does not open). YAML is read as YAML 1.2: a
 `<<` merge key merges only under a
 `%YAML 1.1` line, otherwise it is an ordinary key. Back and Forward return to earlier

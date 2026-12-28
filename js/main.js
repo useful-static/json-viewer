@@ -568,6 +568,7 @@ async function toggleEdit(ev) {
 // aria-pressed on the toggle buttons reflecting their panel's visibility.
 const TOGGLES = { table: 'tablepane', graph: 'graphpane', insight: 'insightpanel', schema: 'schemapanel', transform: 'transformpanel', diff: 'diffpanel', shelf: 'shelfpanel', searchtoggle: 'search' };
 function syncPressed() {
+  $('searchreplace').hidden = !(state.editMode && code && code.isEditor); // (Replace is the editor's: Ctrl+F in it alone opened it, which a phone has not)
   for (const [btn, panel] of Object.entries(TOGGLES)) {
     const b = $(btn), p = $(panel);
     if (b && p) b.setAttribute('aria-pressed', String(!p.hidden));
@@ -4216,6 +4217,7 @@ $('helpclose').addEventListener('click', () => closePanel('helpbox'));
 const searchShown = () => $('searchinput').setAttribute('aria-expanded', String($('searchresults').dataset.q === $('searchinput').value.trim() && [...$('searchresults').children].some((li) => li.tagName === 'LI' && !li.classList.contains('sr-none'))));
 $('searchtoggle').addEventListener('click', () => { const p = $('search'); if (isCovered(p)) { focusPanel(p.id, true); return; } if (p.hidden && !state.rootDesc && !state.len && !loading) { tell(emptyOpen() ? 'the document is empty — nothing in it to search' : 'open a document first — Search looks through it'); return; } /* (an empty panel opened, as Ctrl+F does not) */ p.hidden = !p.hidden; if (!p.hidden) { if (matchMedia('(max-width: 700px)').matches && !$('shelfpanel').hidden) closePanel('shelfpanel'); /* (a phone: one panel, either way) */ searchShown(); $('searchinput').focus(); const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q); } syncPressed(); });
 $('searchclose').addEventListener('click', () => closePanel('search'));
+$('searchreplace').addEventListener('click', () => { closePanel('search'); if (state.editMode && code && code.isEditor) code.find(); });
 // (a repeated key's path reads its last member -- as JSON readers keep it --
 // said when the key is one the document repeats: the earlier one selected,
 // the copy named the other, unsaid)
