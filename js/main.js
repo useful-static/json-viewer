@@ -156,7 +156,7 @@ let tellAt = 0; // (when the toast was last set: one older than a load or New is
 const hideOldTell = () => { const t = document.getElementById('tell'); if (t && !t.hidden && Date.now() - tellAt > 50) t.hidden = true; /* (50: what the action said in its own task; a failure 200 ms before stood over the next document) */ };
 // (as the messages say it: on touch the button's name, there being no Ctrl+Z to press)
 const UNDO = matchMedia('(pointer: coarse)').matches ? 'Undo' : MOD + '+Z';
-const tree = createTree($('tree'), { query, onSelect: (parts, desc, behind) => { clearTimeout(taTimer); if (behind) pickBehind(parts, desc, behind); else selectNode(parts, desc); }, onNoMatch: (w, unseen) => { clearTimeout(taTimer); if (w == null) return; taTimer = setTimeout(() => announce(`no key starting with “${w}”${unseen ? ' among the rows looked at — Search (' + MOD + '+F) finds any' : ''}`), 750); } });
+const tree = createTree($('tree'), { query, onSelect: (parts, desc, behind) => { clearTimeout(taTimer); if (behind) pickBehind(parts, desc, behind); else selectNode(parts, desc); }, onNoMatch: (w, unseen) => { clearTimeout(taTimer); if (w == null) return; taTimer = setTimeout(() => tell(`no key starting with “${w}”${unseen ? ' among the rows looked at — Search (' + MOD + '+F) finds any' : ''}`, 4000), 750); } }); // (on the screen too: only a screen reader was told)
 // (a cell picked: the member, or its row when it holds a container or is none
 // -- the table kept on this array while the tree selects it)
 let tablePick = null;
@@ -476,7 +476,7 @@ async function toggleEdit(ev) {
     $('code').replaceChildren();
     let ed;
     let edErr = null;
-    try { ed = await createEditor($('code'), { language: state.kind, onLoadError: (err) => { edErr = err; }, onFind: (m) => tell(m), onChange: scheduleEdit, onCaret: () => onCaret(), onStep: () => onCaret(true), onTyped: () => onCaret('typed'), onMove: () => { caretMoves++; }, onBusy: (typed) => tell(typed ? 'the text is still going in — that was not taken; do it again once it is in' : editorBroke ? 'the editor could not take the text in — reload the page to edit again; Download and Copy still have all of it' : 'the text is still going in — Undo and Redo once it is in', 2500), onUndoPast: () => undoPast() || undoEnd(), onRedoPast: () => (doRedo(), true), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } catch (err) { edErr = err; $('code').replaceChildren(); /* (its file not what it was, or no memory: read-only, said -- the pane stood blank) */ } finally { entering = false; }
+    try { ed = await createEditor($('code'), { language: state.kind, onLoadError: (err) => { edErr = err; }, onFind: (m, heard) => { if (m === null) hideTell(heard); else tell(m, undefined, heard); }, onChange: scheduleEdit, onCaret: () => onCaret(), onStep: () => onCaret(true), onTyped: () => onCaret('typed'), onMove: () => { caretMoves++; }, onBusy: (typed) => tell(typed ? 'the text is still going in — that was not taken; do it again once it is in' : editorBroke ? 'the editor could not take the text in — reload the page to edit again; Download and Copy still have all of it' : 'the text is still going in — Undo and Redo once it is in', 2500), onUndoPast: () => undoPast() || undoEnd(), onRedoPast: () => (doRedo(), true), onMinify: () => { if (loading || haveDoc()) doFormat(true); } }); /* (the editor's Ctrl+Shift+M as the page's: an emptied editor said so) */ } catch (err) { edErr = err; $('code').replaceChildren(); /* (its file not what it was, or no memory: read-only, said -- the pane stood blank) */ } finally { entering = false; }
     if (!ed) { code = makeReadOnly(); code.setSource(state.text, state.errors); const keptEd = navigator.onLine === false && self.caches ? await caches.match(new URL('vendor/codemirror.mjs', location.href).href).catch(() => null) : null; /* (kept, and still failing: damaged -- "not kept" was untrue) */ tell(keptEd ? 'the editor\'s files kept for offline use did not run (damaged?) — online, a reload fetches them again; read-only here' : navigator.onLine === false ? 'the editor is not available offline — it was not kept from an online visit; read-only here' : edErr && /\(HTTP \d+|not a script/.test(edErr.message) ? `${edErr.message.replace(/ — try again$/, '')} — read-only here` : 'the editor could not be loaded — try Edit again'); editLoadFailed = true; return; } // (fetch-deps.sh: the developer's words, not a visitor's)
     hideTell('the editor is still loading — the text can be edited once it is in'); editLoadFailed = false; mark('jp:edit-created');
     // (New while the editor loaded: Done and Undo stood over the start page, and Done there made the next file open read-only)
@@ -886,7 +886,8 @@ function setKind(kind) {
 // keeps the file's own line endings.)
 const toLF = (t) => t.replace(/\r\n?/g, '\n');
 // (a document open: no Stop beside the fetch -- Escape stops it, said in the toast; only New cancelled it, closing the document)
-const FETCHING = 'fetching… (Esc stops it, once no panel or table is open)'; // (those close first)
+// (on touch there is no Esc: New stops it, and Back then opens the document again)
+const FETCHING = matchMedia('(pointer: coarse)').matches ? 'fetching… (New stops it; Back then brings this document back)' : 'fetching… (Esc stops it, once no panel or table is open)'; // (those close first)
 let loadStoppable = false;
 // (the encoding note as the load writes it, alone or after "— ": "2 items dropped: not UTF-8: n.json opened" was hidden)
 const ENC_NOTE = /(?:^|— )not (?:UTF-8: read as \S+ — Download saves it as UTF-8|valid UTF-8: \S+(?: \S+)? bad bytes? shown as �)/; // (any locale's count: de-CH writes 1'500)
@@ -2651,7 +2652,11 @@ function dropQueued() { if (searchNext) { const n = searchNext; searchNext = nul
 async function runSearch(q) {
   const box = $('searchresults');
   const seq = ++searchSeq;
-  if (!q || !state.rootDesc) { dropQueued(); box.replaceChildren(); box.dataset.q = q || ''; delete box.dataset.stale; return; }
+  if (!q || !state.rootDesc) {
+    dropQueued(); box.replaceChildren(); box.dataset.q = q || ''; delete box.dataset.stale;
+    if (q && state.len && !loading) { box.append(fineLi('nothing to search — the document holds no value: see the problems listed')); announce(box.lastChild.textContent, { key: 'search', ms: 800 }); } // (comments only: an empty list, unsaid)
+    return;
+  }
   if (searchBusy) {
     if (!searchNext) { let done; const p = new Promise((r) => { done = r; }); searchNext = { q, p, done }; } else searchNext.q = q;
     return searchNext.p;
@@ -2969,7 +2974,7 @@ async function inferSchema(asked) {
   // (a recovered tree's schema is a guess -- a key "]" made up, members lost)
   if (!p.hidden && state.rootDesc && state.hasError && !yamlValuesOnly()) { $('schematext').value = ''; $('schematext').placeholder = 'fix the syntax errors before inferring a schema'; if (asked) tell('fix the syntax errors before inferring a schema'); } /* (the box blank, nothing said, as the panel stood open) */
   else if (!p.hidden && state.rootDesc) { $('schematext').placeholder = ''; const gen = loadGen, seq = schemaSeq; try { const r = await work('inferring the schema…', 'schema', { parts: [] }, { quiet: !asked }); if (gen === loadGen && state.hasError && !yamlValuesOnly()) { inferSchema(asked); return; } /* (asked while it loaded: a guess's schema, with YAML's words) */ if (asked && state.hasError && gen === loadGen) tell(YAML_GUESS.slice(1, -1)); /* (a .inf: described as the null it is read as) */ /* (after a pause in typing: not said -- the bar is off while typing) */ if (gen === loadGen && seq === schemaSeq) { $('schematext').value = r.text; $('schematext').placeholder = SCHEMA_PH; } } catch (err) { if (gen === loadGen && seq === schemaSeq) { $('schematext').value = ''; $('schematext').placeholder = err.message; } tell(err.message); } } // (said in the box too: the toast went) // (refused: the last document's schema stayed in the box; an edit since: its own is coming)
-  else if (!p.hidden) { $('schematext').value = ''; $('schematext').placeholder = $('viewer').hidden || loading ? '' : state.len ? 'no schema — the document holds no value: see the problems listed' : 'no schema — the document is empty'; } // (blank, nothing said)
+  else if (!p.hidden) { $('schematext').value = ''; $('schematext').placeholder = loading ? '' : $('viewer').hidden ? 'no schema — no document open' : state.len ? 'no schema — the document holds no value: see the problems listed' : 'no schema — the document is empty'; } // (blank, nothing said)
 }
 async function downloadSchema() {
   await flushEdits(); // (an edit typed just before: its schema, not the one before it)
@@ -3353,9 +3358,9 @@ async function runJsonPath() {
   const typed = $('jpathinput').value, expr = typed.trim(); // (the query as typed to the parser: its places counted in the box, as the note's)
   const my = ++transformSeq; // (a later run's results only: two quick runs appended both lists)
   if (jqStop) jqStop();
-  if (!expr) return;
   if (emptyOpen()) { box.append(fineLi('the document is empty — nothing in it to query')); announce(box.lastChild.textContent); return; }
   if (!state.rootDesc && !loading) { box.append(fineLi(state.len ? 'nothing to query — the document open holds no value: see the problems listed' : 'open a document first — JSONPath queries the document shown')); announce(box.lastChild.textContent); return; } // (Enter did nothing, unsaid) // (comments only: "open a document first" was said of one open)
+  if (!expr) { box.append(fineLi('type a JSONPath query first')); announce(box.lastChild.textContent); return; } // (Query and Enter: the last result gone, nothing said)
   await flushEdits(); // (the worker queries its copy)
   if (!state.rootDesc || my !== transformSeq) return;
   // (a broken document's tree is a guess: "$.b = null" was invented, a comment read as a key -- refused, as Diff does)
@@ -3467,9 +3472,9 @@ async function runJq(retried = null) {
   ++transformSeq; // (a JSONPath query still answering: its list not put under this)
   const box = $('transformresults'); box.replaceChildren();
   const typed = retried ?? $('jqinput').value, filter = typed.trim(); // (a retry: the filter that failed, not what the box holds since; typed: the note's places in the box)
-  if (!filter) return;
   if (emptyOpen()) { box.append(fineLi('the document is empty — nothing in it to query')); announce(box.lastChild.textContent); return; }
   if (!state.rootDesc && !loading) { box.append(fineLi(state.len ? 'nothing to query — the document open holds no value: see the problems listed' : 'open a document first — jq reads the document shown')); announce(box.lastChild.textContent); return; } // (Enter did nothing, unsaid)
+  if (!filter) { box.append(fineLi('type a jq filter first')); announce(box.lastChild.textContent); return; } // (as JSONPath's)
   // (a document still opening: run once it is open, as JSONPath waits -- "run it again" was cleared by the load 250 ms later, unheard)
   if (loading) { const g = loadGen; box.append(fineLi('jq: runs once the document is open…')); announce('jq: runs once the document is open'); while (loading && g === loadGen) await new Promise((r) => setTimeout(r, 100)); if (!$('transformpanel') || $('transformpanel').hidden) return; if (g !== loadGen) { tell('jq: not run — the document changed while it waited (opened, failed or cleared); run it again'); return; } /* (a toast: a line in the list was cleared by the next load 200 ms later) */ return runJq(retried); } // (dropped unsaid: "runs once open" was the last word heard) // (it read the document being replaced)
   // (a YAML .inf or .nan went to jq as null, unsaid; a broken JSON one gave jq's parse error)
@@ -4046,7 +4051,7 @@ for (const id of ['undo', 'redo']) $(id).addEventListener('mousedown', (e) => e.
 $('edit').addEventListener('click', onEditClick);
 $('redo').addEventListener('click', doRedo);
 $('repair').addEventListener('click', doRepair);
-$('copyvalue').addEventListener('click', () => { if (!copyNode()) tell('nothing is selected — select a value first'); });
+$('copyvalue').addEventListener('click', () => { if (!copyNode()) tell(state.rootDesc || loading ? 'nothing is selected — select a value first' : emptyOpen() ? 'the document is empty — nothing in it to copy' : 'nothing to copy — the document holds no value: see the problems listed'); }); // (no value there to select)
 $('transform').addEventListener('click', toggleTransform);
 $('transformclose').addEventListener('click', () => closePanel('transformpanel'));
 $('jpathgo').addEventListener('click', runJsonPath);
@@ -4487,7 +4492,8 @@ window.addEventListener('keydown', (e) => {
   const mod = modKey(e), k = keyLetter(e); // (keys.js: Cmd on a Mac, Ctrl elsewhere, not AltGr; the letter by its place on a non-Latin layout)
   const inDialog = () => !!document.querySelector('body > .panel.dialog:not([hidden])'); // (Ctrl+O and Ctrl+S under Diff's dialog: the document behind it opened over, downloaded)
   if (mod && e.repeat && (k === 'o' || k === 's')) { e.preventDefault(); return; } // (held: one download, one picker -- 6 of each)
-  if (mod && k === 'o') { e.preventDefault(); if (!inDialog()) $('file').click(); }
+  if (mod && (k === 'o' || k === 's') && inDialog()) { e.preventDefault(); tell('a dialog is open — close it first'); return; } // (nothing, unsaid)
+  if (mod && k === 'o') { e.preventDefault(); $('file').click(); }
   // (no document open: the browser's own find -- the page's words, the
   // questions; ours searched an empty document and said nothing)
   // (in a modal dialog -- Diff's -- the browser's own find: ours opened outside it, both open)
@@ -4499,7 +4505,7 @@ window.addEventListener('keydown', (e) => {
     // (results left out while it was closed: this document's, now)
     const q = $('searchinput').value.trim(); if (q && $('searchresults').dataset.q !== q) runSearch(q);
   }
-  else if (mod && k === 's') { e.preventDefault(); if (!inDialog()) doDownload(); }
+  else if (mod && k === 's') { e.preventDefault(); doDownload(); }
   else if (mod && !e.shiftKey && k === 'z' && code && preRepair && (code.isEditor ? $('code').contains(document.activeElement) || (!isTextControl(document.activeElement) && currentText() === preRepair.after) : !isTextControl(document.activeElement))) { e.preventDefault(); undoRepair(); } // (a box's own Ctrl+Z is its typing's; the editor's, past its own history -- it undid nothing, and let the key by)
   // (the editor's own Undo/Redo from the tree or a panel -- as the buttons: a Repair's Ctrl+Z did nothing unless the editor had the focus)
   else if (mod && k === 'z' && code && code.isEditor && !$('code').contains(document.activeElement) && !isTextControl(document.activeElement)) { e.preventDefault(); if (e.shiftKey) doRedo(); else doUndo(); }

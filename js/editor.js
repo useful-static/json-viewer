@@ -313,11 +313,11 @@ export async function createEditor(container, opts = {}) {
     lintGutter(),
     // (Replace all as one change, from the first match to the last, where that is less work: each change copies the line it is
     // in, so 95,888 in the one line of a 5 MB text froze the page for minutes. Not a few on short lines, far apart: the text between is copied)
-    // (and any edit at many carets, once it would copy 200 MB: a key at 999 of them in the one line of a 9 MB text took 4 s, its Undo as
-    // long. Below that each stays its own change: folds and underlines between them are kept. Not a composition: its text is the browser's)
+    // (and any edit at many carets, once it would copy 1 GB: a key at 999 of them in the one line of a 9 MB text took 4 s, its Undo as
+    // long. Not below that: each of its Undo steps holds the line, 18 MB of that text, and 100 edits at 30 carets took 2 GB. Not a composition: its text is the browser's)
     EditorState.transactionFilter.of((tr) => {
       if (!tr.docChanged) return tr;
-      const T = tr.constructor, ev = tr.annotation(T.userEvent), all = tr.isUserEvent('input.replace.all'), most = all ? 2e7 : 2e8; // (T: Transaction, not exported)
+      const T = tr.constructor, ev = tr.annotation(T.userEvent), all = tr.isUserEvent('input.replace.all'), most = all ? 2e7 : 1e9; // (T: Transaction, not exported)
       if (!all && (!ev || tr.startState.selection.ranges.length < 2 || tr.isUserEvent('input.type.compose'))) return tr;
       // (one for each line, not one for all: the folds between are gone with that, and the view, its top line inside it, went to the first match)
       const doc = tr.startState.doc, lines = []; let n = 0, copied = 0, l = null;
@@ -350,6 +350,8 @@ export async function createEditor(container, opts = {}) {
       if (u.docChanged) { wasMoved = moved; moved = false; } else if (u.selectionSet) moved = true;
       if (u.docChanged || u.selectionSet) spotAt = -1;
       for (const tr of u.transactions) { if (tr.isUserEvent('select.search')) finds++; for (const e of tr.effects) if (e.value && typeof e.value.search === 'string' && 'wholeWord' in e.value) query = e.value; } // (see finds, below)
+      // (Replace all: how many, on the screen too -- CodeMirror tells a screen reader alone, and the places may be out of view)
+      for (const tr of u.transactions) if (tr.isUserEvent('input.replace.all')) for (const e of tr.effects) { const n = typeof e.value === 'string' && /\d+/.exec(e.value); if (n) say(`${Number(n[0]).toLocaleString('en-US')} match${n[0] === '1' ? '' : 'es'} replaced`, ''); /* (not "replaced …" first: the page hides such a toast at the next edit, this one) */ }
       // (plain, and edited: the long line may be gone -- an undo of a Minify --
       // asked again after a pause; it stayed plain until the next load)
       // (and highlighted, grown past the cap -- a paste, an undo of a delete --
@@ -410,35 +412,65 @@ export async function createEditor(container, opts = {}) {
   }, true);
   // (Find next with nothing to find reads the whole text at each press -- 1 s on 9 MB -- and F3 or Enter held, or pressed again,
   // froze the page a second for each: a search that took a while and found nothing is not run again for the same words and text)
-  const findKey = (e) => !e.isComposing && !e.altKey && (e.key === 'F3' || (e.key === 'Enter' && e.target.name === 'search' && !!e.target.closest('.cm-search')) || (modKey(e) && keyLetter(e) === 'g'));
+  // (its keys are the text's and the box's alone: not those in "Go to line", nor Ctrl+F3)
+  const inFind = (e) => view.contentDOM.contains(e.target) || !!e.target.closest('.cm-search'), box = () => view.dom.querySelector('.cm-search');
+  // (the box's words as they stand in it -- pasted by the menu, or Enter pressed before the last key was up, they are not the search's
+  // yet: "no match" was said of the words before. And a box just opened has its search from the mark, told to nobody: set anew, by a change)
+  const asked = () => { const b = box(); if (!b) return; const f = (n) => { const el = b.querySelector(`[name=${n}]`); el.dispatchEvent(new Event('change')); return el; }; if (f('search').value !== (query ? query.search : null)) for (let i = 0; i < 2; i++) { const c = b.querySelector('[name=case]'); c.checked = !c.checked; f('case'); } };
+  const findKey = (e) => !e.isComposing && !e.altKey && inFind(e) && ((e.key === 'F3' && !e.ctrlKey && !e.metaKey) || (e.key === 'Enter' && e.target.name === 'search' && !!e.target.closest('.cm-search')) || (modKey(e) && keyLetter(e) === 'g'));
   const findButton = (e) => !!e.target.closest('.cm-search button[name=next], .cm-search button[name=prev]');
   // (and nothing said so: the box stood there as after a match. Nor that more than 1,000 are not selected at once)
-  const say = (m) => { if (opts.onFind) opts.onFind(m); };
-  const sayNone = () => { if (query && query.search && query.valid !== false) say(`no match for “${query.search.length > 40 ? query.search.slice(0, 40) + '…' : query.search}”`); };
+  // (gone at the next key or press here: "no match" stood seconds over the match found next. Not a count, heard '')
+  let said = null;
+  const say = (m, heard) => { said = heard === '' ? null : m; if (opts.onFind) opts.onFind(m, heard); };
+  for (const type of ['keydown', 'click']) view.dom.addEventListener(type, (e) => { if (said === null || e.repeat || /^(Shift|Control|Alt|Meta|AltGraph)$/.test(e.key)) return; const m = said; said = null; if (opts.onFind) opts.onFind(null, m); }, true);
+  const sayNone = () => { if (!query || !query.search) return; const q = query.search.length > 40 ? query.search.slice(0, 40).replace(/[\ud800-\udbff]$/, '') + '…' : query.search; say(query.valid === false ? `“${q}” is not a regular expression — correct it, or clear “regexp”` : `no match for “${q}”`); }; // (one that cannot be read: every button did nothing, unsaid)
   for (const [type, is] of [['keydown', findKey], ['click', findButton]]) {
-    let at = 0, had = 0, was = null;
+    let at = 0, had = 0, was = null, open = false;
     view.dom.addEventListener(type, (e) => {
-      at = 0; if (!is(e)) return;
+      at = 0; if (!is(e)) return; asked(); open = !!box();
       const s = view.state.selection;
       if (nothing && query && nothing.query === query && nothing.doc === view.state.doc && (!nothing.only || nothing.only.eq(s))) { e.preventDefault(); e.stopImmediatePropagation(); if (nothing.only) view.dispatch({ selection: s, scrollIntoView: true }); else if (!e.repeat) sayNone(); return; }
       at = performance.now(); had = finds; was = s;
     }, true);
     // (only: the one match there is, marked already: the next one is itself, all the text read again to say so)
-    view.dom.addEventListener(type, (e) => { if (at && finds === had && !e.repeat) sayNone(); if (at && performance.now() - at > 50 && (finds === had || view.state.selection.eq(was))) nothing = { query, doc: view.state.doc, only: finds === had ? null : was }; at = 0; });
+    view.dom.addEventListener(type, (e) => {
+      // (a regexp's match the caret is in is not found, by the next or the previous: "no match" was said of it, and kept for every other caret)
+      if (at && finds === had && query && query.regexp && query.valid && !query.getCursor(view.state).next().done) at = 0;
+      if (!open && box()) at = 0; // (the key opened the box, in another document's text: nothing was looked for)
+      if (at && finds === had && !e.repeat) sayNone(); if (at && performance.now() - at > 50 && (finds === had || view.state.selection.eq(was))) nothing = { query, doc: view.state.doc, only: finds === had ? null : was }; at = 0; });
   }
   for (const type of ['keydown', 'click']) {
-    let had = -1, doc = null, l = false, name = '';
+    let had = -1, doc = null, sel = null, l = false, name = '';
     view.dom.addEventListener(type, (e) => {
       had = -1; if (e.repeat || e.isComposing) return;
-      l = type === 'keydown' && modKey(e) && e.shiftKey && !e.altKey && keyLetter(e) === 'l' && view.state.selection.ranges.length === 1 && !view.state.selection.main.empty && !e.target.closest('.cm-search');
-      const b = type === 'click' && e.target.closest('.cm-search button[name=select], .cm-search button[name=replaceAll]'); name = b ? b.name : '';
-      if (l || b) { had = finds; doc = view.state.doc; }
+      l = type === 'keydown' && modKey(e) && e.shiftKey && !e.altKey && keyLetter(e) === 'l' && view.state.selection.ranges.length === 1 && !view.state.selection.main.empty && view.contentDOM.contains(e.target);
+      // (Replace, and Enter in its field, too: with no match they did nothing, unsaid. Not Enter on the button: its click comes next)
+      const b = type === 'click' ? e.target.closest('.cm-search button[name=select], .cm-search button[name=replaceAll], .cm-search button[name=replace]') : e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.name === 'replace' && !!e.target.closest('.cm-search'); name = b ? b.name || 'replace' : '';
+      if (b) asked(); if (l || b) { had = finds; doc = view.state.doc; sel = view.state.selection; }
     }, true);
     view.dom.addEventListener(type, () => {
-      if (had < 0 || finds !== had || view.state.doc !== doc || (name === 'replaceAll' && view.state.readOnly)) return; had = -1;
+      if (had < 0 || finds !== had || view.state.doc !== doc || (/^replace/.test(name) && (view.state.readOnly || !view.state.selection.eq(sel)))) return; had = -1; // (Replace's first press marks the match)
       if (l || (name === 'select' && query && query.search && query.valid && !query.getCursor(view.state).next().done)) say('more than 1,000 places: too many to select at once — Replace all changes them all'); else sayNone();
     });
   }
+  // (Go to a line: a text that is no line number closed the box, the caret where it was, unsaid; kept open, to be corrected)
+  for (const type of ['keydown', 'submit']) {
+    view.dom.addEventListener(type, (e) => {
+      const form = (type === 'submit' || (e.key === 'Enter' && !e.isComposing && e.target.tagName === 'INPUT')) && e.target.closest('.cm-goto-line form'), box = form && form.elements.line;
+      if (!box || /^([+-])?(\d+)?(:\d+)?(%)?$/.test(box.value)) return;
+      e.preventDefault(); e.stopImmediatePropagation(); box.select();
+      say(`“${box.value.length > 40 ? box.value.slice(0, 40) + '…' : box.value}” is not a line number — type 12, or 12:5 for a column too`);
+    }, true);
+  }
+  // (Fold and Unfold with nothing to fold, and in a plain text, which has no folding: nothing, unsaid. After CodeMirror's own
+  // handler, which marks taken a key that did something; AltGr+[ is a letter typed)
+  view.dom.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.repeat || e.isComposing || (e.keyCode !== 219 && e.keyCode !== 221) || !e.target.closest('.cm-content') || e.getModifierState('AltGraph')) return;
+    const all = e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey, un = e.keyCode === 221;
+    if (!all && !(IS_MAC ? e.metaKey && e.altKey && !e.ctrlKey : e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey)) return;
+    say(plain ? 'no folding in a text past 2 MB, or with a line past 50,000 characters' : un ? `nothing is folded${all ? '' : ' on the caret’s line'}` : `nothing to fold${all ? '' : ' on the caret’s line'}${view.state.doc.length > 1e5 ? ' — in a text past 100 KB, only what ends near the lines on screen folds' : ''}`);
+  });
   // (its pane made shorter -- the Problems bar opened over it, a phone's keyboard --
   // the caret kept in view: typing went on below the pane, unseen)
   // (only a caret that was in view: scrolled away from it, the pane shrinking took
