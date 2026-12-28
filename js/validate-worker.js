@@ -473,7 +473,7 @@ export async function runValidate(schemaText, doc, ready) {
     // unevaluatedItems is used, what a branch evaluated: the library makes its run-time record of it inside the first
     // branch that holds, so with another branch what $ref or allOf had evaluated before was lost, and an "if"'s own
     // names were counted when it failed and not when it held -- the record made first, EVAL, and "if" written again)
-    const EVAL = 'x-json-place-evaluated', branches = (o) => ['anyOf', 'oneOf', 'if', 'dependentSchemas', 'contains'].some((k) => Object.hasOwn(o, k));
+    const EVAL = 'x-json-place-evaluated', branches = (o) => ['anyOf', 'oneOf', 'if', 'dependentSchemas', 'contains', ...(hasContains ? ['additionalProperties', 'unevaluatedProperties'] : [])].some((k) => Object.hasOwn(o, k)); // (those two: their record, made in the code for an object alone, was still the last item's at the next, a list -- [{}, [2]])
     const uneval = JSON.stringify(s).includes('"unevaluated'), hasContains = uneval && JSON.stringify(s).includes('"contains"');
     // (used nowhere, no record at all: made for nothing, it threw -- "Cannot set properties of undefined" -- for every schema with
     // "if" and "then" beside "patternProperties" once a document did not take the branch)
@@ -505,7 +505,7 @@ export async function runValidate(schemaText, doc, ready) {
         ajv.getKeyword('contains').code = (cxt) => {
           const { gen, it, data, parentSchema: p } = cxt, min = p.minContains ?? 1, max = p.maxContains, n = gen.let('count', 0), held = gen.name('_valid'), rec = isName(it.props) ? it.props : null;
           cxt.setParams({ min, max }); if (rec) gen.assign(rec, _`${rec} || {}`);
-          gen.forRange('i', 0, _`${data}.length`, (i) => { cxt.subschema({ keyword: 'contains', dataProp: i, dataPropType: 0, compositeRule: true }, held); gen.if(held, () => { gen.code(_`${n}++`); if (rec) gen.assign(_`${rec}[${mark(i)}]`, true); }); });
+          gen.forRange('i', 0, _`${data}.length`, (i) => { cxt.subschema({ keyword: 'contains', dataProp: i, dataPropType: 0, compositeRule: true }, held); gen.if(held, () => { gen.code(_`${n}++`); if (rec) gen.assign(_`${rec}[${mark(i)}]`, true); else if (max === undefined) gen.if(_`${n} >= ${min}`, () => gen.break()); }); gen.if(_`${n} >= ${min}`, () => cxt.reset()); }); // (enough matched: no more items looked at than are asked for, and the others' errors dropped as they come -- 2,000,000 items after the match stopped the validator, no verdict)
           cxt.result(max === undefined ? _`${n} >= ${min}` : _`${n} >= ${min} && ${n} <= ${max}`, () => cxt.reset());
         };
         { const def = ajv.getKeyword('unevaluatedItems'); def.error = { ...def.error, message: 'must NOT have unevaluated items' };

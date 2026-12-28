@@ -885,7 +885,7 @@ function setKind(kind) {
 // keeps the file's own line endings.)
 const toLF = (t) => t.replace(/\r\n?/g, '\n');
 // (a document open: no Stop beside the fetch -- Escape stops it, said in the toast; only New cancelled it, closing the document)
-const FETCHING = 'fetching… (Esc stops it)';
+const FETCHING = 'fetching… (Esc stops it, once no panel or table is open)'; // (those close first)
 let loadStoppable = false;
 // (the encoding note as the load writes it, alone or after "— ": "2 items dropped: not UTF-8: n.json opened" was hidden)
 const ENC_NOTE = /(?:^|— )not (?:UTF-8: read as \S+ — Download saves it as UTF-8|valid UTF-8: \S+(?: \S+)? bad bytes? shown as �)/; // (any locale's count: de-CH writes 1'500)
@@ -3220,9 +3220,12 @@ async function doRepair() {
   // (the worker holds the repaired text only now, taken: a repair given up
   // finished later and swapped it for the one shown)
   // (an empty element: pointed at, not repaired -- jsonrepair made [1,2,3,,4] [[1,2,3],4])
-  try { res = await work('repairing…', 'parse', { text: rep.text, yaml: false }); } catch (err) { tell('repair failed: ' + err.message); return; }
+  // (a stop pressed as the repairer's answer came, while the worker reads it: Esc did nothing, the menu's Repair began a second
+  // run, and the text came out repaired -- the worker is given the page's own text back, as after typing)
+  let stopped = false; const stop = () => { stopped = true; }; repairStop = stop;
+  try { res = await work('repairing…', 'parse', { text: rep.text, yaml: false }); } catch (err) { tell('repair failed: ' + err.message); return; } finally { if (repairStop === stop) repairStop = null; }
   if (gen !== loadGen) return;
-  if ((code.isEditor && !code.isFilling() && code.hasChanges()) || editsSent !== sent0 || doneTyped !== done0) {
+  if (stopped || (code.isEditor && !code.isFilling() && code.hasChanges()) || editsSent !== sent0 || doneTyped !== done0) {
     // (typed while it repaired -- still in the editor, or sent behind it: the repair is of the text before, and the
     // typing was dropped. The worker holds the repaired text: given the
     // editor's back, whole, and the repair asked again)
@@ -3230,7 +3233,7 @@ async function doRepair() {
     if (code.isEditor) code.takeChanges();
     const whole = currentText();
     try { const r = await reparse(whole); if (gen !== loadGen) return; const ro = !code.isEditor; if (!ro || state.text === whole) applyParsed(r, ro ? whole : null, { fromEdit: true, keepTree: true, len: whole.length }); } catch (err) { tell(err.message); }
-    tell('the text changed while repairing; repair again');
+    tell(stopped ? 'repair stopped — the document is as it was' : 'the text changed while repairing; repair again');
     return;
   }
   const before = code.isEditor ? null : docBefore(); // (its line ends as it came) (as it is now: Done pressed meanwhile, the editor's Undo is gone)
@@ -3396,7 +3399,7 @@ new MutationObserver(() => { const bar = $('jpathcopy'); if (bar && ![...$('tran
 // stopping ends the worker (a new one starts with the next run). jqStop ends
 // the current run AND undoes its busy state at once, so a run replacing it
 // starts clean; the ended run then writes nothing.
-let jqWorker = null, jqSeq = 0, jqStop = null, transformSeq = 0;
+let jqWorker = null, jqSeq = 0, jqStop = null, jqEnded = 0, transformSeq = 0;
 // (a jq worker that ran on a document over 1 MB ended when another opens: its
 // wasm memory never shrinks -- 86 MB held for the rest of the session, a 1 MB
 // document's runs after a 5 MB one's; idle, its next run starts it again)
@@ -3465,7 +3468,7 @@ async function runJq(retried = null) {
   const finish = (r) => {
     if (jqStop !== stop) return; // (already ended)
     limit(); unwait();
-    jqStop = null; btn.textContent = 'jq'; done(); settle(r);
+    jqStop = null; btn.textContent = 'jq'; if (!r.stopped && performance.now() - began > 600) jqEnded = performance.now(); done(); settle(r);
   };
   // (a run past JQ_MS ended, said: repeat(1) ran on, 1.1 to 1.7 GB, until Stop.
   // A worker that never answered may still be loading jq: said as either)
@@ -3473,7 +3476,7 @@ async function runJq(retried = null) {
   const limit = awakeLimit(() => { if (jqStop === stop) { end(); finish({ error: w && (w.answered || w.loaded) ? `stopped after ${JQ_MS / 60000} minutes — the filter may not end (repeat, a recursion with no base case); a run that long is ended` : `stopped after ${JQ_MS / 60000} minutes — jq may still have been loading (a slow or hung network), or the filter may not end; try again` }); } }, JQ_MS);
   const end = () => { if (!w) return; w.terminate(); if (jqWorker === w) jqWorker = null; };
   const stop = () => { end(); finish({ stopped: true }); };
-  jqStop = stop;
+  jqStop = stop; const began = performance.now();
   const noStart = (m) => finish({ error: m || (navigator.onLine === false ? 'jq is not available offline — it was not kept from an earlier visit' : 'jq did not load') });
   const listen = () => {
   w.onmessage = (e) => { if (e.data.loaded) w.loaded = true; if (e.data.hello || e.data.loaded || e.data.id !== id) return; w.answered = true; if (e.data.loadFailed) end(); finish(e.data); }; // (jq not loaded: a fresh worker next time -- this one keeps the failure)
@@ -4031,7 +4034,7 @@ $('copyvalue').addEventListener('click', () => { if (!copyNode()) tell('nothing 
 $('transform').addEventListener('click', toggleTransform);
 $('transformclose').addEventListener('click', () => closePanel('transformpanel'));
 $('jpathgo').addEventListener('click', runJsonPath);
-$('jqgo').addEventListener('click', () => { if (jqStop) { jqStop(); return; } runJq(); });
+$('jqgo').addEventListener('click', () => { if (jqStop) { jqStop(); return; } if (performance.now() - jqEnded < 300) return; /* (Stop, pressed as the answer came: it ran the filter again) */ runJq(); });
 $('diff').addEventListener('click', toggleDiff);
 $('diffclose').addEventListener('click', () => closePanel('diffpanel'));
 $('diffgo').addEventListener('click', runDiff);

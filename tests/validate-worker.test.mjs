@@ -95,6 +95,12 @@ test('contains evaluates the items it matches, and those alone', async () => {
   for (const s of [c, { anyOf: [c] }, { allOf: [c] }, { $ref: '#/$defs/c', $defs: { c } }, { if: c }, { oneOf: [{ anyOf: [c] }, { type: 'object' }] }]) assert.deepEqual([await v(s, [2, 'a']), await v(s, [2, 3]), await v(s, ['a', 2])], [false, true, false], JSON.stringify(s));
   assert.deepEqual([await v({ contains: true }, [1]), await v({ ...c, minContains: 0 }, [1]), await v({ ...c, minContains: 0 }, ['a']), await v({ ...c, maxContains: 1 }, [1, 2]), await v({ ...c, prefixItems: [true] }, ['a', 2]), await v({ ...c, unevaluatedItems: { type: 'string' } }, [1, 'a']), await v({ ...c, unevaluatedItems: { type: 'string' } }, [1, null])], [true, true, false, false, true, true, false]);
 });
+test('contains beside additionalProperties, over objects and lists; two million items past the match', async () => {
+  const v = async (s, d) => { const r = await runValidate(JSON.stringify(s), d); return r.unchecked ? 'unchecked' : r.valid; };
+  const s = { items: { allOf: [{ additionalProperties: false }], contains: { type: 'number' }, unevaluatedItems: false } };
+  assert.deepEqual([await v(s, [{}, [2]]), await v(s, [[2], {}]), await v(s, [{}, [2, 'a']]), await v(s, [{ a: 1 }, [2]])], [true, true, false, false]);
+  assert.equal(await v({ contains: { type: 'string' }, unevaluatedItems: { type: 'number' } }, ['a', ...Array(2100000).fill(0)]), true);
+});
 test('a union on a key name: the nearest choice is one of a text', async () => {
   assert.match((await runValidate(JSON.stringify({ propertyNames: { anyOf: [{ enum: ['name', 'version'] }, { type: 'string', pattern: '^x-' }] } }), { nam: 1 })).errors[0].message, /must be one of/);
 });
