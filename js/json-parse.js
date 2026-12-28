@@ -95,6 +95,10 @@ export function slipValue(t, p) {
   return { message: `a text without quotes: write ${quoted(w)}`, end };
 }
 // a key not in double quotes, as it stands (bare: up to its ":")
+// where a single-quoted key ends, its ":" after it -- else 0: {'http://x': 1} was cut at its first ":", the key "http", the value lost
+const SQ_KEY = /'(?:\\.|[^'\\\n])*'(?=\s*:)/y;
+export function quotedKeyEnd(t, p) { SQ_KEY.lastIndex = p; return SQ_KEY.test(t) ? SQ_KEY.lastIndex : 0; }
+export const unquoteKey = (k) => k.replace(/^'|'$/g, '').replace(/\\(['\\])/g, '$1'); // (\' and \\ as in a value)
 export function slipKey(bare) {
   const k = bare.trim();
   if (!k) return 'object key must be a double-quoted string';
@@ -374,10 +378,11 @@ class Parser {
         const sq = this.peek() === "'"; // (named, as a single-quoted value is -- as json-compact.js)
         // read a bare key up to ':' so recovery can continue
         let bare = '';
+        for (const e = sq ? quotedKeyEnd(this.text, this.pos) : 0; this.pos < e;) bare += this.advance();
         while (!this.eof() && !':,{}'.includes(this.peek())) bare += this.advance();
         this.error(slipKey(bare), keyStart); // (one problem a key: it was an error and an "unquoted key" warning both)
         key = bare.trim() || null;
-        if (sq && key !== null) key = key.replace(/^'|'$/g, '');
+        if (sq && key !== null) key = unquoteKey(key);
       }
       this.skipWs();
       // (no ":" and no value -- {a,b}: the colon's error says it; a second,
@@ -481,7 +486,8 @@ class Parser {
   parseSingleQuoted(start) {
     this.advance(); // opening '
     let out = '';
-    while (!this.eof() && this.peek() !== "'" && this.peek() !== '\n') out += this.advance();
+    // (\' and \\ read as the character, as json-compact.js)
+    while (!this.eof() && this.peek() !== "'" && this.peek() !== '\n') { if (this.peek() === '\\' && (this.text[this.pos + 1] === "'" || this.text[this.pos + 1] === '\\')) this.advance(); out += this.advance(); }
     if (this.peek() === "'") this.advance();
     return this.node('string', start, { value: out });
   }

@@ -3981,7 +3981,7 @@ function tell(msg, ms0 = /^(could not|fix |bad |no |the |not |wait |repair faile
 }
 $('tell').addEventListener('pointerenter', (e) => { if (e.pointerType === 'touch') return; /* (a tap: no hover to hold for) */ tellHeld = true; clearTimeout(tellTimer); });
 $('tell').addEventListener('pointerleave', () => { tellHeld = false; if (tellMs && !$('tell').hidden) tellTimer = setTimeout(() => { if (workerDead && $('tell').textContent !== WORKER_DEAD) tell(WORKER_DEAD, 0); else $('tell').hidden = true; }, 2000); }); // (the worker failed: that comes back)
-function hideTell(msg) { const el = $('tell'), t = el.textContent; if (t === msg) el.hidden = true; else if (t.startsWith(msg + '; ')) el.textContent = t.slice(msg.length + 2); } // (another said with it: that stays)
+function hideTell(msg) { const el = $('tell'), t = el.textContent; if (t === msg) el.hidden = true; else if (t.startsWith(msg + '; ')) el.textContent = t.slice(msg.length + 2); else if (t.endsWith(' — ' + msg)) el.textContent = t.slice(0, -(msg.length + 3)); } // (another said with it: that stays -- "converted from CSV … — … opens read-only" stood over the editor after Edit)
 // (in the digits of the counts beside it -- en-US, the page's -- as one: once "67.0 KB · ١٢٬٥٢٠
 // nodes" mixed two digit systems in one line under ar-EG)
 const ONE_PLACE = { minimumFractionDigits: 1, maximumFractionDigits: 1 };
@@ -4452,9 +4452,10 @@ window.addEventListener('keydown', (e) => {
   // (a menu's own Escape only when the focus is in it or on its button: the
   // site switcher's, left open with the focus gone, held Escape everywhere)
   if (e.key === 'Escape') { const m = document.querySelector('[role="menu"]:not([hidden])'); escMenu = !!m && !!e.target && (m.contains(e.target) || (!!m.parentElement && m.parentElement.contains(e.target)) || (!!m.id && !!e.target.getAttribute && e.target.getAttribute('aria-controls') === m.id)); }
-  if ((e.key === 'Enter' || e.key === 'Escape' || e.keyCode === 229) && (e.isComposing || e.keyCode === 229) && !(e.target && e.target.closest && e.target.closest('.cm-editor'))) e.stopImmediatePropagation();
+  if ((e.key === 'Enter' || e.key === 'Escape' || e.keyCode === 229) && (e.isComposing || e.keyCode === 229) && !(e.target && e.target.closest && e.target.closest('.cm-content'))) { if (e.key === 'Escape' && e.target.type === 'search') e.preventDefault(); /* (the box's own Escape emptied it: the words before the composition gone) */ e.stopImmediatePropagation(); } // (.cm-content: the editor's find box is a box as any other)
 }, true);
 window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && (e.isComposing || e.keyCode === 229)) return; // (an IME's, in the editor -- a Mac names the key: the open panels closed as a word was cancelled)
   // a shortcut the editor (or any control) already took is its own: Ctrl+F in
   // the editor is the editor's find, not this page's search. (Escape below
   // still closes the page's panels whoever saw it first.)

@@ -80,6 +80,7 @@ export function repairLines(t, one, split) {
   const why = new Map(); for (const x of r.left) { const k = x.why.replace(/ at column \d+/g, ''); (why.get(k) || why.set(k, []).get(k)).push(x); }
   const named = [...why.values()].map((l) => (l.length === 1 ? `line ${l[0].line.toLocaleString('en-US')} (${l[0].why})` : `lines ${l.map((x) => x.line.toLocaleString('en-US')).join(', ')} (${l[0].why.replace(/ at column \d+/g, '')})`)).join(', ') + (r.leftN > r.left.length ? ` and ${(r.leftN - r.left.length).toLocaleString('en-US')} more` : '');
   r.named = named;
+  if (!r.broken) return { error: 'no line has a fault Repair can mend — see the problems listed' }; // (a line nested past the limit: "none of the 0 broken lines could be mended — ")
   if (!r.mended) return { error: `${r.broken === 1 ? 'the broken line' : `none of the ${r.broken.toLocaleString('en-US')} broken lines`} could${r.broken === 1 ? ' not' : ''} be mended — ${named}` };
   if (!last) return { error: 'no line holds a JSON value' };
   for (; from <= lastLine; from++) out.push(ls[from]);

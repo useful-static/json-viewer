@@ -532,7 +532,9 @@ export function createCode(container, opts = {}) {
         // (right of the text: the line's own value -- past its comma was the object around it, and Copy value then took all of
         // that, the whole document from a top line)
         // (a comment after it too: "a": 1, // note -- it was the whole document still)
-        if (idx === line.length) idx = line.slice(0, valueEnd(line, highlight === highlightYamlLine)).replace(/,?\s*$/, '').length || line.length;
+        // (and one before its comma: "a": 1 /* note */, -- the last such taken off, then the comma before it)
+        if (idx === line.length) { const yaml = highlight === highlightYamlLine, cut = (s) => s.replace(/,?\s*$/, ''); let v = cut(line.slice(0, valueEnd(line, yaml))), k;
+          while (!yaml && v.endsWith('*/') && (k = v.lastIndexOf('/*')) >= 0) v = cut(v.slice(0, k)); idx = v.length || line.length; }
         cursorLine = i; // (the keyboard goes on from the line clicked)
         // (clicked inside what was marked, the browser leaves no caret: Shift+click after it marked and copied nothing)
         // (it takes the mark away after this event: looked at then)

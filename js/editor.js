@@ -1,4 +1,5 @@
 import { loadLib } from './lib-load.js';
+import { keyLetter } from './keys.js';
 import { yamlScalarClass, yamlIs11 } from './code-view.js';
 import { mapCaret, mapRepairedRange, insideEscape } from './caret-map.js';
 let look = null; // (the editor's theme and highlighting: one for every editor -- the library is one)
@@ -231,7 +232,9 @@ export async function createEditor(container, opts = {}) {
       { tag: t.string, color: 'var(--tk-str)' },
       { tag: t.number, color: 'var(--tk-num)' },
       { tag: [t.bool, t.null], color: 'var(--tk-lit)' },
-      { tag: [t.punctuation, t.separator, t.brace, t.squareBracket], color: 'var(--tk-punc)' },
+      // (not where CodeMirror types by EditContext, Chrome on Android: a "," and the "]" after it are one coloured piece there, split by the
+      // quotes typed between them, and the browser's caret went to its end -- [1] and ,"Jo" typed became [1,""]Jo")
+      ...(window.EditContext && /Android/.test(navigator.userAgent) ? [] : [{ tag: [t.punctuation, t.separator, t.brace, t.squareBracket], color: 'var(--tk-punc)' }]),
       // (YAML's comments, anchors, aliases and tags)
       { tag: [t.comment, t.lineComment], color: 'var(--tk-punc)', fontStyle: 'italic' },
       { tag: [t.labelName, t.meta, t.typeName], color: 'var(--tk-punc)' },
@@ -343,15 +346,32 @@ export async function createEditor(container, opts = {}) {
       else { bigRedo = []; redoN = 0; redoFloor = 0; }
       pending = pending ? pending.compose(u.changes) : u.changes;
       // (not mid-composition: an IME's uncommitted "にほ" was parsed; at its end, once)
-      if (opts.onChange) { if (u.view.composing) composeWaiting = true; else opts.onChange(); }
+      // (looked for too, not by its event alone: Chrome on Android composes every word, and CodeMirror's EditContext there takes
+      // the event -- a word typed last was never read again: "valid" over a broken text, the tree the old one)
+      if (opts.onChange) { if (u.view.composing) { if (!composeWaiting) setTimeout(composeOver, 300); composeWaiting = true; } else opts.onChange(); }
     }),
     ...look,
   ];
+  const composeOver = () => { if (!composeWaiting || ended.signal.aborted) return; if (view.composing) { setTimeout(composeOver, 300); return; } composeWaiting = false; if (opts.onChange) opts.onChange(); };
   const view = new EditorView({ parent: container, state: EditorState.create({ doc: '', extensions: extensions() }) });
+  // (Caps Lock on: with Shift the key is "z", which CodeMirror reads as Ctrl+Z -- one more Undo for a Redo -- and "m" as its
+  // own Ctrl+M: Tab's focus mode turned, nothing minified, unsaid)
+  view.contentDOM.addEventListener('keydown', (e) => {
+    if (IS_MAC || !e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey || e.isComposing || !(e.key === 'z' || (e.key === 'm' && opts.onMinify))) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (e.key === 'm') opts.onMinify(); else if (!redoAll(view) && opts.onRedoPast) opts.onRedoPast();
+  }, true);
   // (its pane made shorter -- the Problems bar opened over it, a phone's keyboard --
   // the caret kept in view: typing went on below the pane, unseen)
   // (only a caret that was in view: scrolled away from it, the pane shrinking took
   // the reader back to it -- 4,000 px up)
+  // (a layout of another script: Firefox and WebKit on Linux may give its letters no key code, by which CodeMirror finds the
+  // Latin one -- Ctrl+Z undid nothing on a Russian layout, Ctrl+F opened the page's search: asked again by the key's place)
+  view.contentDOM.addEventListener('keydown', (e) => {
+    const k = e.isTrusted && !e.keyCode && !e.isComposing && !e.altKey && (e.ctrlKey || e.metaKey) && !/^[\x21-\x7e]$/.test(e.key) ? keyLetter(e) : '';
+    if (!/^[a-z]$/.test(k)) return;
+    if (!e.target.dispatchEvent(new KeyboardEvent('keydown', { key: e.shiftKey ? k.toUpperCase() : k, code: e.code, keyCode: k.toUpperCase().charCodeAt(0), ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, repeat: e.repeat, bubbles: true, cancelable: true }))) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
   // (disconnected on destroy: it held each old view -- 20 New cycles of a 2 MB document kept 45 MB)
   let resizeObs = null;
   if (typeof ResizeObserver === 'function') { let lastH = 0; resizeObs = new ResizeObserver(() => { const h = container.clientHeight; if (h < lastH && view.hasFocus) { const c = view.coordsAtPos(view.state.selection.main.head), top = view.scrollDOM.getBoundingClientRect().top; if (c && c.bottom > top && c.top < top + lastH) view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: 'nearest' }) }); } lastH = h; }); resizeObs.observe(container); }
@@ -383,6 +403,9 @@ export async function createEditor(container, opts = {}) {
     e.preventDefault(); e.stopPropagation();
     view.dispatch(view.state.replaceSelection(e.data), { userEvent: 'input.type', scrollIntoView: true });
   }, true);
+  // (Windows: Ctrl+Alt stands for AltGr. A German "[" folded everything and "\" indented the text anew, neither typed. On the
+  // key a US keyboard has them on, they stay the commands)
+  view.contentDOM.addEventListener('keydown', (e) => { const at = { '[': 'BracketLeft', ']': 'BracketRight', '\\': 'Backslash' }[e.key]; if (at && e.ctrlKey && e.altKey && e.code !== at && /Win/.test(navigator.platform || '')) e.stopImmediatePropagation(); }, true);
   // (a NUL cut or copied here goes out as U+FFFD -- main.js: WebKit's clipboard ends at one, Firefox's leaves it out. Pasted back
   // here, the text is as it was; a line copied with nothing marked goes in above the caret's, as CodeMirror puts it)
   const ended = new AbortController();
@@ -584,6 +607,7 @@ export async function createEditor(container, opts = {}) {
     // once the text is in, false if a newer setText overtook it.
     // (caret: a Format's, or 'repair' -- the caret kept at its place in the text)
     async setText(text, { undoable = false, caret = false } = {}) {
+      endCompose();
       const my = ++gen;
       if (!undoable || bad) held = null; // (a Format's text overtaken by another document: its keys are not this one's -- kept waiting, the editor took no typing at all, unsaid)
       if (bad) undoable = false; // (a fresh start: what the view holds -- nothing, or the first 64 KB -- was never the document, and Undo went back to it)
@@ -716,13 +740,17 @@ export async function createEditor(container, opts = {}) {
     around(at) { return view.state.sliceDoc(Math.max(0, at - 1), at + 1); },
     valueSpot() { const m = view.state.selection.main; if (!filling && m.empty) spotAt = m.from; },
     selectionTo() { return view.state.selection.main.to; }, // (a node's selection starts at it; its end is past it)
-    undo() { return undo(view) || undoBig(); }, // (false: nothing to undo)
-    redo() { return redoAll(view); },
+    undo() { endCompose(); return undo(view) || undoBig(); }, // (false: nothing to undo)
+    redo() { endCompose(); return redoAll(view); },
     focus() { view.focus(); },
     clear() { this.setText(''); },
     destroy() { gen++; finishing = null; nulOut = null; ended.abort(); if (resizeObs) resizeObs.disconnect(); view.destroy(); },
   };
 
+  // (a composition still open as the page changes the text under it -- its Undo button, a load: ended first, by the focus, as
+  // CodeMirror itself does. Left open, the page never read the undone text, and on Android the next word went in by the
+  // old text's places, over what stood there)
+  function endCompose() { if (view.compositionStarted && view.hasFocus) { view.contentDOM.blur(); view.contentDOM.focus({ preventScroll: true }); } }
   // text -> CodeMirror Text. Small texts, and any with '\r' (CodeMirror's own
   // split treats \r\n and a lone \r as line breaks; keep its exact behaviour),
   // go through Text.of(split) at once; a large '\n' text is split in slices.
