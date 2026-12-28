@@ -22,7 +22,7 @@ import { createMenus } from './menus.js';
 import { looksLikeYaml, sniffYaml, isYamlName } from './yaml.js';
 import { jsonAround, holdsJson, jsonIn } from './json-around.js';
 import { maybeStartYamlHelpers } from './yaml-helpers.js';
-import { looksLikeCsv, looksLikeCsvLoosely, csvDelimiterOfName, startsAsJson } from './csv-import.js';
+import { looksLikeCsv, looksLikeCsvLoosely, csvDelimiterOfName, startsAsJson, valuesByLine } from './csv-import.js';
 import { modKey, keyLetter, MOD } from './keys.js';
 import { separatorAt, isOpenLine, decodes } from './jsonl-lines.js';
 import { linesSaid, SAID as REPAIR_SAID } from './repair-lines.js';
@@ -3188,10 +3188,8 @@ async function doRepair() {
   const orig0 = currentText();
   // (a large table under a .json name: the repairer copies all it has written at each row -- 400 KB 6 s, 10 MB given up after
   // 2 minutes -- and what it makes is one flat list of the cells, no rows. The page's own CSV reader takes 10 MB in seconds)
-  // (not with a ":", a "{" or a "[" in its first line: "a: 1, b: 2," is an object's inside; nor one that
-  // whose first line is a Python tuple with a comma after it, or values -- quoted, numbers, None -- with one after the last, a
-  // list's inside: repaired in 1 to 3 s. "id,name,city," is a table's: Excel's, made one flat list; "Report,,\nid,name" ran on)
-  if (state.jsonlAs == null && orig0.length > BIG_PASTE && !/^\s*(?:[^\r\n]*[:{[]|\([^\r\n]*\)[ \t]*,[ \t]*[\r\n]|(?:[ \t]*(?:'[^'\r\n]*'|"[^"\r\n]*"|-?\d[\d.eE+-]*|None|True|False|null|true|false)[ \t]*,)+[ \t]*[\r\n])/.test(orig0.slice(0, 4096)) && (looksLikeCsv(orig0) || looksLikeCsvLoosely(orig0))) { tell('not repaired: this reads like a table (CSV), and one this large does not get through Repair — save it as a .csv file and open that to read it as rows', 12000); return; }
+  // (not a list's inside, tuples or an object's inside, repaired in 1 to 3 s: valuesByLine)
+  if (state.jsonlAs == null && orig0.length > BIG_PASTE && !valuesByLine(orig0) && (looksLikeCsv(orig0) || looksLikeCsvLoosely(orig0))) { tell('not repaired: this reads like a table (CSV), and one this large does not get through Repair — save it as a .csv file and open that to read it as rows', 12000); return; }
   const sent0 = editsSent, done0 = doneTyped, inEditor = code.isEditor;
   let res, rep;
   if (repairStop) return; // (two presses at once: the first's runs)
@@ -4069,6 +4067,9 @@ $('shelf').addEventListener('click', toggleShelf);
 $('shelfclose').addEventListener('click', () => closePanel('shelfpanel'));
 $('saveshelf').addEventListener('click', doSaveShelf);
 $('shelfsave').addEventListener('click', doShelfSave);
+// (a double click on a ×: the list is drawn again between its two presses, the Undo row put in at the top, and the second one
+// was on the × of the document above -- deleted too, and its Undo alone shown. On Undo: the delete before put back as well)
+$('shelflist').addEventListener('click', (e) => { if (e.detail > 1 && e.target.closest('button:not(.shelf-open)')) { e.preventDefault(); e.stopPropagation(); } }, true);
 // (the list by keys: Up/Down, Home/End between its documents, Delete deletes one -- Tab through every × was the only way)
 $('shelflist').addEventListener('keydown', (e) => {
   const opens = [...$('shelflist').querySelectorAll('button:not(.x)')], a = document.activeElement, row = a && a.closest && a.closest('li'), i = row ? opens.findIndex((b) => row.contains(b)) : -1; // (from a row's x: that row -- it went to the first)
@@ -4214,7 +4215,7 @@ $('paste').addEventListener('paste', (e) => { const t = e.clipboardData.getData(
 // tree label -- is the editor's or nothing: the overlay took it, and the
 // dragged piece replaced the whole document)
 let dragInside = false, dragText = false; // (dragText: a piece of the document's own text)
-window.addEventListener('dragstart', (e) => { dragInside = true; const s = getSelection(), n = s && s.anchorNode; dragText = !!n && $('code').contains(n) && $('code').contains(e.target); });
+window.addEventListener('dragstart', (e) => { dragInside = true; const s = getSelection(), n = s && s.anchorNode; dragText = !!n && $('code').contains(n) && $('code').contains(e.target) && !(e.target instanceof Element && e.target.closest('input, textarea')); }); // (not a word of the editor's Find box)
 window.addEventListener('dragend', () => { dragInside = false; });
 // (the on-screen keyboard opening, the page shortened: a focused box in a
 // panel was left under it -- the jq box on a landscape phone -- the panel
@@ -4254,9 +4255,11 @@ function textIntoBox(e) {
   e.preventDefault();
   const max = box.tagName === 'INPUT' ? INPUT_MAX : box.id === 'validatetext' ? 5 * 1048576 : BIG_PASTE;
   if (box.value.length + s.length > max) { tell(`not put in: ${fmtBytes(s.length)} is too much for this box (${max === INPUT_MAX ? '512 KB' : max > BIG_PASTE ? '5 MB' : '1 MB'} at most)`, 8000); return; }
-  box.focus();
+  // (where it is let go, as the browser's own drop, and in place of nothing: a half-written filter marked in the box was gone)
+  const cp = document.caretPositionFromPoint ? document.caretPositionFromPoint(e.clientX, e.clientY) : null, at = cp && cp.offsetNode === box ? Math.min(cp.offset, box.value.length) : box.selectionEnd;
+  box.focus(); box.setSelectionRange(at, at);
   if (s.length > 1 << 14 || !document.execCommand('insertText', false, s)) { // (a long one line by line by the browser's command: 590 KB held Chromium for a minute)
-     box.setRangeText(s, box.selectionStart, box.selectionEnd, 'end'); box.dispatchEvent(new Event('input', { bubbles: true })); }
+     box.setRangeText(box.tagName === 'INPUT' ? s.replace(/\r\n?|\n/g, ' ') : s, at, at, 'end'); box.dispatchEvent(new Event('input', { bubbles: true })); }
 }
 window.addEventListener('drop', (e) => {
   if (fromPage(e)) { dragInside = false; if (dragText) textIntoBox(e); return; }
@@ -4359,6 +4362,9 @@ window.addEventListener('paste', (e) => {
   const el = document.activeElement, tag = el && el.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || (el && el.isContentEditable)) return;
   if (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])')) return;
+  // (Linux: a middle click pastes what is marked, anywhere on the desk -- on a row, a cell or a line it took the place of the
+  // document open. Not asked for: a Ctrl+V is. On the start page it opens, as before)
+  if (midPress && docOpen()) { e.preventDefault(); return; }
   // (a file copied, its name beside it as the text: the file -- its name opened as the document)
   const file0 = e.clipboardData.files && e.clipboardData.files[0], text0 = e.clipboardData.getData('text'), text = file0 && text0.trim().split(/[\\/]/).pop() === file0.name ? '' : text0;
   // (a link alone: fetched, as a dropped one is -- its address opened as a document)
@@ -4408,12 +4414,22 @@ window.addEventListener('paste', (e) => {
   }
   if (e.clipboardData.types && e.clipboardData.types.length) tell('nothing to open in what was pasted — copy the text itself');
 });
+let midPress = false; // (the last thing pressed was the middle button: its paste comes at the release)
+for (const t of ['pointerdown', 'mousedown', 'keydown']) window.addEventListener(t, (e) => { midPress = e.button === 1; }, true);
 // (an IME's Enter or Escape -- committing or cancelling a composition -- is
 // the IME's: it saved the shelf entry, ran jq, closed the panel mid-word.
 // Caught first, for every box; the editor's own handling left to it)
 // (a menu open when Escape came -- ours or the site switcher's -- takes it:
 // one Escape closed the menu and the panel under it)
 let escMenu = false;
+// (Enter or Space held on a control that moves the focus -- Edit to the editor, a menu's button to its first item: the key's
+// own repeats went on where the focus had gone -- 21 line breaks typed at the document's start, unsaid; Format's menu opened
+// and Pretty-print run)
+let keyAt = null;
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  if (!e.repeat) keyAt = e.target; else if (keyAt && keyAt !== e.target) { e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
 window.addEventListener('keydown', (e) => {
   // (a menu's own Escape only when the focus is in it or on its button: the
   // site switcher's, left open with the focus gone, held Escape everywhere)

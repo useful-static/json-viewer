@@ -230,6 +230,9 @@ export function createGraph(container, opts = {}) {
       { const pl = links.find((l) => l.target === n.id), par = pl && byId.get(pl.source), sib = pl ? children.get(pl.source) || [] : [n.id], last = n.parts.length ? n.parts[n.parts.length - 1] : null;
         g.setAttribute('aria-setsize', String(par && typeof par.size === 'number' ? par.size : sib.length)); g.setAttribute('aria-posinset', String(typeof n.pos === 'number' ? n.pos + 1 : last && last.index !== undefined ? last.index + 1 : sib.indexOf(n.id) + 1)); }
       g.addEventListener('click', () => onSelect(n.parts)); g.jpParts = n.parts; // (its path, for a copy of the node in focus)
+      // (a node clicked: its value is what Ctrl+C takes. What the press marked on its way -- a double click's word, one letter
+      // under a hand's tremble -- was copied in its place, unsaid: "zed" for 99. Text marked over several nodes is no click)
+      g.addEventListener('click', () => { const s = getSelection(); if (s && !s.isCollapsed && container.contains(s.anchorNode)) s.removeAllRanges(); });
       // (by keyboard too: one Tab stop for the graph -- every node was one,
       // 200 for a large graph -- and the arrows move between nodes; Enter
       // or Space selects one)

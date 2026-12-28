@@ -81,19 +81,28 @@ export function createTree(container, opts = {}) {
   // element pressed is gone from under the pointer, and the browser gives its click to nobody -- the row stayed unselected, and
   // Copy value took the whole document. The pointer held still, the same document: the click goes to that node's row. Not a
   // finger's: its click is looked for after the release)
-  let down = null;
+  let down = null, slip = null; // (slip: the row whose arrow was pressed, the pointer let go a hair beside it: the browser clicks the row then, not the arrow)
   container.addEventListener('pointerdown', (e) => {
     const el = e.button === 0 && e.pointerType !== 'touch' && e.target instanceof Element ? e.target.closest('.tree-row') : null;
     down = el && el.jpPath != null ? { el, path: el.jpPath, docs, toggle: !!e.target.closest('.tree-toggle'), x: e.clientX, y: e.clientY, top: container.scrollTop } : null;
   });
   addEventListener('pointerup', (e) => {
     const d = down; down = null;
+    far = false; if (d && (Math.abs(e.clientX - d.x) > 4 || Math.abs(e.clientY - d.y) > 4)) { const at = document.elementFromPoint(e.clientX, e.clientY), r = at && at.closest('.tree-row'); far = !r || r.jpPath !== d.path; }
+    slip = d && d.toggle && e.target instanceof Element && d.el.contains(e.target) && !e.target.closest('.tree-toggle') && Math.abs(e.clientX - d.x) <= 4 && Math.abs(e.clientY - d.y) <= 4 ? d.path : null;
     if (!d || d.docs !== docs || (e.target instanceof Node && d.el.contains(e.target)) || Math.abs(e.clientX - d.x) > 4 || Math.abs(e.clientY - d.y) > 4) return;
     if (container.scrollTop !== d.top) return; // (scrolled meanwhile, by the wheel: let go over another row -- an arrow out of sight folded its node)
     const el = [...layer.children].find((r) => r.jpPath === d.path);
     if (el) (d.toggle ? el.querySelector('.tree-toggle') : el).click();
   }, true);
   addEventListener('pointercancel', () => { down = null; }, true);
+  // (Firefox: a drag that marks text keeps the pointer for the row pressed -- the release and the click are that row's, wherever
+  // it is let go. It was selected and drawn again, the mark gone, and Ctrl+C copied its value: no click, as in the others)
+  let far = false;
+  container.addEventListener('click', (e) => { if (far && e.detail) { far = false; e.stopPropagation(); } }, true);
+  // (a row clicked: its value is what Ctrl+C takes. A mark the press made on its way -- 4 px down, into the next row; Shift held
+  // -- stood, and WebKit copied it: "zed\n99" for 99, unsaid. One drawn over several rows is no click, and stays)
+  const dropMark = () => { const s = getSelection(); if (s && !s.isCollapsed && (container.contains(s.anchorNode) || container.contains(s.focusNode))) s.removeAllRanges(); };
 
   const entryFor = (parts, desc, index, parentPath) => ({
     parts, path: partsKey(parts), type: desc.type, size: desc.size ?? 0, index, parentPath, desc,
@@ -222,13 +231,17 @@ export function createTree(container, opts = {}) {
       // a collapsed object says which one it is (its name, id...: hint.js)
       // (shown as keys and values are: a U+202E drew "gnp.exe" as "exe.png")
       if (desc && desc.hint && !isOpen) { const h = document.createElement('span'); h.className = 'tree-hint'; h.textContent = showHidden(String(desc.hint).replace(/\r\n|[\n\r\u2028\u2029]/g, '⏎')); rtlOnly(h); el.append(h); }
-      if (hasChildren) toggle.addEventListener('click', (ev) => { ev.stopPropagation(); toggleRow(parts, desc, childIndex, seg); });
+      if (hasChildren) toggle.addEventListener('click', (ev) => { ev.stopPropagation(); dropMark(); toggleRow(parts, desc, childIndex, seg); });
       const drawn = generation; // (an edit read since, this row not yet: its place is an older text's -- by how many readings, said to onSelect)
+      if (hasChildren) el.addEventListener('click', (ev) => { const s = slip; slip = null; if (s === null || s !== path) return; ev.stopImmediatePropagation(); dropMark(); toggleRow(parts, desc, childIndex, seg); });
       el.addEventListener('click', () => { if (parts && desc) { moves++; pendingRow = null; cursorRow = row; selectedPath = partsKey(parts); const r = rowInfo(row); selAt = r ? placeOf(r) : null; onSelect(parts, desc, generation - (seg.single ? drawnAt : drawn)); render(); } });
+      el.addEventListener('click', dropMark);
       // (not on the toggle -- its two clicks toggled it already: two quick taps
       // of ▾ ended folded; the row itself is always re-rendered by then -- each
       // click renders -- so its target is checked, not whether it is in the page)
-      el.addEventListener('dblclick', (ev) => { if (ev.target instanceof Element && ev.target.closest('.tree-toggle')) return; if (hasChildren) toggleRow(parts, desc, childIndex, seg); });
+      // (by the second click, not a dblclick: Firefox gives none to a row no longer in the page -- nothing opened or closed
+      // there. A click on the toggle does not come here)
+      el.addEventListener('click', (ev) => { if (ev.detail === 2 && hasChildren) toggleRow(parts, desc, childIndex, seg); });
       frag.append(el);
     }
     layer.replaceChildren(frag);
@@ -368,6 +381,7 @@ export function createTree(container, opts = {}) {
     // (letters and digits only: "?" is the page's help, taken here it never opened)
     if ((/^[\p{L}\p{N}_$@.#:~+-]$/u.test(e.key) || (e.key === ' ' && typed && Date.now() - typedAt <= 700)) && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); typeAhead(e.key); return; } // (a space inside a word typed: "key w" reaches "key with space" -- alone it is no letter)
     // (Enter opens or closes the row, as a click on its toggle; * opens its siblings is not had here)
+    if (e.key === 'Enter' && e.repeat) { e.preventDefault(); return; } // (held: once -- it opened and closed over and over, left as the last repeat had it)
     if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey) { const r0 = rowInfo(cursorRow); if (r0 && r0.desc && r0.parts && isOpenable(r0.desc)) { e.preventDefault(); toggleRow(r0.parts, r0.desc, r0.childIndex, r0.seg); } return; }
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
     const r = rowInfo(cursorRow);

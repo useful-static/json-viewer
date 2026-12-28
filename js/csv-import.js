@@ -381,3 +381,11 @@ export function csvShape(text, pipe = false) {
   rows = rows.filter((r) => !blankRow(r));
   return evenRows(rows) && !noTable(rows, delim) && { delim, rows };
 }
+// JSON's or Python's values one line after another, no table: a ":", a "{" or a "[" in the first line ("a: 1, b: 2," is an
+// object's inside), or its first two lines each a tuple with a comma after it, or values -- quoted, numbers, None -- with one
+// after the last. ("id,name,city," is a table's: Excel's, made one flat list by Repair, its rows gone; so is a quoted head over plain words)
+const VALUES = /^[ \t]*(?:\([^\r\n]*\)[ \t]*,|(?:[ \t]*(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|[+-]?(?:\.?\d[\d.eE+-]*|Infinity|inf)|NaN|nan|None|True|False|null|true|false)[ \t]*,)+)[ \t]*(?:(?:#|\/\/).*)?$/;
+export function valuesByLine(text) {
+  const lines = text.slice(0, 8192).split(/[\r\n]+/).filter((l) => l.trim());
+  return lines.length > 0 && (/[:{[]/.test(lines[0]) || (VALUES.test(lines[0]) && (lines.length === 1 || VALUES.test(lines[1]))));
+}

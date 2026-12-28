@@ -18,6 +18,16 @@ export function createMenus(root) {
   const menus = [...root.querySelectorAll('.menu')];
   let openMenu = null;
   let hovered = null; // the menu the pointer's coming onto its button opened
+  // (an item double clicked: the menu is gone at the first click, and the second landed on what was under it -- another node
+  // selected, the table then of that one, the caret and a word marked in the editor, the shelf's name box left)
+  let chosen = null, eat = false;
+  for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick']) window.addEventListener(t, (e) => {
+    if (t === 'pointerdown') {
+      eat = !!chosen && !e.button && performance.now() - chosen.t < 500 && Math.hypot(e.clientX - chosen.x, e.clientY - chosen.y) <= 5;
+      chosen = null;
+    }
+    if (eat && !(t === 'click' && !e.detail)) { e.preventDefault(); e.stopImmediatePropagation(); } // (a click by a key or a script: its own)
+  }, true);
 
   const parts = (m) => ({ btn: m.querySelector('.menu-btn'), panel: m.querySelector('.menu-panel') });
   const folded = (m) => !!m.closest('.morepanel');
@@ -76,6 +86,7 @@ export function createMenus(root) {
       const stranded = panel.contains(document.activeElement);
       close();
       if (stranded) btn.focus({ preventScroll: true });
+      chosen = e.detail ? { x: e.clientX, y: e.clientY, t: performance.now() } : null;
     });
     panel.addEventListener('keydown', (e) => {
       if (folded(m)) return;

@@ -205,6 +205,7 @@ export async function createEditor(container, opts = {}) {
   let stepSels = []; // (the texts Undo and Redo went to, and the selection each had)
   let moved = false, wasMoved = false; // (the selection moved since the last change; as it was at this one)
   const noStep = () => view.state.update({}).constructor.addToHistory.of(false); // (Transaction, which the vendored file does not export)
+  let putBack = null; // (what the paste or drop under way brings, as it was marked here)
   let spotAt = -1; // (valueSpot's caret, until it moves or the text changes)
   const lock = (on) => { held = on ? held || [] : null; view.dispatch({ effects: lockC.reconfigure(on ? locked : []) }); };
   // (what is typed, pasted or erased while it is locked -- a fifth of a second and more on a few MB -- put in once the
@@ -283,6 +284,7 @@ export async function createEditor(container, opts = {}) {
     lang.of(langExt()),
     labelC.of(label()),
     lockC.of([]),
+    EditorView.clipboardInputFilter.of((text) => { const s = putBack; putBack = null; return s ?? text; }), // (putBack: see nulOut)
     lintGutter(),
     bidiIso,
     hidMarks,
@@ -389,15 +391,23 @@ export async function createEditor(container, opts = {}) {
   // marked from the press to there -- `ne two",` moved for "one". Moves are kept from it until the drag begins, 100 ms at most, and
   // during it: WebKit brings a few of them late)
   let press = null;
-  view.contentDOM.addEventListener('mousedown', (e) => { const at = e.button === 0 && e.detail === 1 ? view.posAtCoords({ x: e.clientX, y: e.clientY }) : null; press = at != null && view.state.selection.ranges.some((r) => !r.empty && r.from <= at && r.to >= at) ? { x: e.clientX, y: e.clientY, till: 0, drag: false } : null; }, true);
+  view.contentDOM.addEventListener('mousedown', (e) => { gave = null; const at = e.button === 0 && e.detail === 1 ? view.posAtCoords({ x: e.clientX, y: e.clientY }) : null; press = at != null && view.state.selection.ranges.some((r) => !r.empty && r.from <= at && r.to >= at) ? { x: e.clientX, y: e.clientY, till: 0, drag: false } : null; }, true);
   addEventListener('mousemove', (e) => {
     if (!press) return;
     if (!e.buttons) { press = null; return; }
     if (!press.till && Math.max(Math.abs(e.clientX - press.x), Math.abs(e.clientY - press.y)) < 10) return;
-    if (!press.till) press.till = performance.now() + 100;
-    if (press.drag || performance.now() < press.till) e.stopPropagation(); else press = null;
+    if (!press.till) { press.till = performance.now() + 100; press.timer = setTimeout(kept, 100); }
+    if (press.drag || performance.now() < press.till) { press.last = e; e.stopPropagation(); } else press = null;
   }, { capture: true, signal: ended.signal });
-  view.contentDOM.addEventListener('dragstart', () => { if (press) press.drag = true; });
+  // (no drag began -- the press past the end of a marked line, on its edge, Shift held: the last move kept goes to CodeMirror
+  // after all, once the time is over or the button let go. A word marked in 100 ms was not marked)
+  let gave = null; // (WebKit begins some drags later still: the mark as it was before the move handed on)
+  const kept = () => { if (press && press.drag) return; const m = press && press.last; if (m) gave = { sel: view.state.selection, doc: view.state.doc, till: performance.now() + 1000 }; if (press) clearTimeout(press.timer); press = null; if (m && !ended.signal.aborted) view.contentDOM.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, view: window, clientX: m.clientX, clientY: m.clientY, screenX: m.screenX, screenY: m.screenY, buttons: 1, ctrlKey: m.ctrlKey, shiftKey: m.shiftKey, altKey: m.altKey, metaKey: m.metaKey })); };
+  addEventListener('mouseup', (e) => { if (e.button === 0) kept(); }, { capture: true, signal: ended.signal });
+  view.contentDOM.addEventListener('dragstart', () => {
+    if (gave && gave.doc === view.state.doc && performance.now() < gave.till) { view.dispatch({ selection: gave.sel }); press = { drag: true, till: Infinity }; }
+    gave = null; if (press) press.drag = true;
+  }, true);
   addEventListener('dragend', () => { press = null; }, { capture: true, signal: ended.signal });
   // (another text of the page copied since: its own U+FFFD stays one)
   addEventListener('copy', (e) => { if (!view.contentDOM.contains(e.target)) nulOut = null; }, { capture: true, signal: ended.signal }); addEventListener('cut', (e) => { if (!view.contentDOM.contains(e.target)) nulOut = null; }, { capture: true, signal: ended.signal });
@@ -415,12 +425,18 @@ export async function createEditor(container, opts = {}) {
     view.contentDOM.addEventListener(type, () => { bareOut = view.state.selection.ranges.every((r) => r.empty); }, true);
     view.contentDOM.addEventListener(type, (e) => { const s = e.clipboardData ? e.clipboardData.getData('text/plain') : ''; nulOut = s.includes('\0') || (NBSP_LOST && s.includes('\xa0')) ? { s, sent: s.replaceAll('\0', '\ufffd'), bare: bareOut } : null; });
   }
+  // (dragged within the editor, the same: WebKit's drag brings U+00A0 as a space and ends at a NUL -- `a\0b` moved left "a")
+  let dragOut = null;
+  view.contentDOM.addEventListener('dragstart', () => { const r = view.state.selection.main, s = NBSP_LOST ? view.state.sliceDoc(r.from, r.to) : ''; dragOut = /[\0\xa0]/.test(s) ? s : null; }, true);
+  view.contentDOM.addEventListener('drop', () => { if (dragOut !== null) { putBack = dragOut; setTimeout(() => { putBack = null; }, 0); } dragOut = null; }, true);
+  addEventListener('dragend', () => { dragOut = null; }, { capture: true, signal: ended.signal });
   view.contentDOM.addEventListener('paste', (e) => {
     const sel = view.state.selection;
-    if (!nulOut || view.state.readOnly || sel.ranges.length > 1 || !e.clipboardData) return;
+    if (!nulOut || view.state.readOnly || !e.clipboardData) return;
     // (WebKitGTK puts U+00A0 on the clipboard as a plain space: a value cut and pasted back was another, unseen)
     const got = e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
     if (got !== nulOut.sent && !(NBSP_LOST && got === nulOut.sent.replaceAll('\xa0', ' '))) return;
+    if (sel.ranges.length > 1) { putBack = nulOut.s; setTimeout(() => { putBack = null; }, 0); return; } // (at several carets: CodeMirror deals the lines out)
     e.preventDefault(); e.stopImmediatePropagation();
     const { s, bare } = nulOut, at = sel.main.head, o = { userEvent: 'input.paste', scrollIntoView: true };
     if (bare && sel.main.empty) view.dispatch({ ...o, changes: { from: view.state.doc.lineAt(at).from, insert: s + '\n' }, selection: { anchor: at + s.length + 1 } });
