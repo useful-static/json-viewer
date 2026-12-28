@@ -4,7 +4,7 @@
 // demand (a string's range; a binary search of the line-start index). Any
 // syntax error throws BAIL and the caller uses the full parser (json-parse.js),
 // which recovers and reports every error. Stats and warnings match parse().
-import { oddEnd, oddMsg, hashText, slipValue, slipKey, quotedKeyEnd, unquoteKey, slipAfter, slipCloser, slipEnd, keyAhead, COLON_MSG, COMMA_MSG, EQUALS_MSG, NEWLINE_MSG, OPEN_OBJECT, OPEN_ARRAY } from './json-parse.js';
+import { oddEnd, oddMsg, hashText, slipValue, slipKey, quotedKeyEnd, quotedValueEnd, sqLook, unquoteKey, unquoteValue, slipAfter, slipCloser, slipEnd, keyAhead, COLON_MSG, COMMA_MSG, EQUALS_MSG, NEWLINE_MSG, OPEN_OBJECT, OPEN_ARRAY } from './json-parse.js';
 // (a character the eye does not see -- a no-break space, a zero-width one, a
 // BOM mid-text -- named by its code point: the message showed '" "' or '""b""')
 const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}   -   　ᅟᅠㅤﾠ]/u;
@@ -919,7 +919,7 @@ export function parseLoose(text, range = null) {
       pos++;
       let out = '';
       // (\' and \\ read as the character: 'don\'t' ended at its \', and Copy value gave 'don\' -- as json-parse.js)
-      while (pos < n && text.charCodeAt(pos) !== 39 && text.charCodeAt(pos) !== 10) { if (text.charCodeAt(pos) === 92 && (text.charCodeAt(pos + 1) === 39 || text.charCodeAt(pos + 1) === 92)) pos++; out += text[pos++]; }
+      { const e = quotedValueEnd(text, pos); out = unquoteValue(text.slice(pos, e)); pos = e; if (sqLook) { if (!range && wides.length < 1000) wides.push([s, sqLook]); else frail = true; } }
       if (text.charCodeAt(pos) === 39) pos++;
       const id = alloc(STR, s); end[id] = pos; nodes++;
       vals.set(id, out);
@@ -983,7 +983,7 @@ export function parseLoose(text, range = null) {
     } else {
       const sq = text.charCodeAt(pos) === 39; // (named, as a single-quoted value is: a key error and an "unquoted key" warning both)
       let bare = '';
-      { const e = sq ? quotedKeyEnd(text, pos) : 0; if (e) { bare = text.slice(pos, e); pos = e; } }
+      { const e = sq ? quotedKeyEnd(text, pos) : 0; if (e) { bare = text.slice(pos, e); pos = e; } else if (sq && sqLook) { if (!range && wides.length < 1000) wides.push([ks, sqLook]); else frail = true; } }
       for (;;) { const ch = text.charCodeAt(pos); if (pos >= n || ch === 58 || ch === 44 || ch === 123 || ch === 125) break; bare += text[pos++]; }
       error(slipKey(bare), ks);
       key = bare.trim() || null;

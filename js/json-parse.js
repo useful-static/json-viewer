@@ -96,8 +96,39 @@ export function slipValue(t, p) {
 }
 // a key not in double quotes, as it stands (bare: up to its ":")
 // where a single-quoted key ends, its ":" after it -- else 0: {'http://x': 1} was cut at its first ":", the key "http", the value lost
-const SQ_KEY = /'(?:\\.|[^'\\\n])*'(?=\s*:)/y;
-export function quotedKeyEnd(t, p) { SQ_KEY.lastIndex = p; return SQ_KEY.test(t) ? SQ_KEY.lastIndex : 0; }
+// (read by hand: as a pattern, a key never closed in 8 MB on one line was past the stack, and the document not read at all)
+const SPACE_COLON = /\s*:/y;
+// (sqLook: none found, how far it looked, where that was past a "}" -- its object may end before: an edit up to there may close it)
+export let sqLook = 0;
+export function quotedKeyEnd(t, p) {
+  let i = p + 1, past = false; sqLook = 0;
+  for (let c; (c = t.charCodeAt(i)) !== 39; i++) { if (c === 92) c = t.charCodeAt(++i); if (c !== c || c === 10) { if (past) sqLook = i; return 0; } if (c === 125) past = true; }
+  SPACE_COLON.lastIndex = ++i; if (SPACE_COLON.test(t)) return i;
+  if (past) { while (/\s/.test(t.charAt(i))) i++; sqLook = i; }
+  return 0;
+}
+// where a single-quoted value's text ends: its closing quote, or the line's end. A \' is an apostrophe ('don\'t'), but before a
+// "," "}" "]" or the line's end only if the string then closes with one of them after it: in {'p': 'C:\', 'q': 1} it does not,
+// the quote there is the closing one, and "q" was lost in it
+const SQ_AFTER = /[^\S\n]*(?:[,}\]\n]|$)/y, SQ_CLOSED = /[^\S\n]*(?:[,}\]:\n#]|\/[/*]|$)/y;
+export function quotedValueEnd(t, p) {
+  sqLook = 0;
+  for (let i = p, c; ; i++) {
+    if ((c = t.charCodeAt(i)) !== c || c === 39 || c === 10) return i;
+    if (c !== 92) continue;
+    const d = t.charCodeAt(i + 1); if (d !== 39 && d !== 92) continue;
+    if (d === 39 && !sqLook) {
+      SQ_AFTER.lastIndex = i + 2;
+      if (SQ_AFTER.test(t)) {
+        let k = i + 2; for (let e; (e = t.charCodeAt(k)) === e && e !== 39 && e !== 10; k++) if (e === 92 && t.charCodeAt(k + 1) !== 10) k++;
+        SQ_CLOSED.lastIndex = k + 1; const ok = t.charCodeAt(k) === 39 && SQ_CLOSED.test(t); sqLook = ok ? SQ_CLOSED.lastIndex : k + 2;
+        if (!ok) { while (/[^\S\n]/.test(t.charAt(sqLook - 1))) sqLook++; return i + 1; }
+      }
+    }
+    i++;
+  }
+}
+export const unquoteValue = (s) => s.replace(/\\(['\\])/g, '$1');
 export const unquoteKey = (k) => k.replace(/^'|'$/g, '').replace(/\\(['\\])/g, '$1'); // (\' and \\ as in a value)
 export function slipKey(bare) {
   const k = bare.trim();
@@ -487,7 +518,8 @@ class Parser {
     this.advance(); // opening '
     let out = '';
     // (\' and \\ read as the character, as json-compact.js)
-    while (!this.eof() && this.peek() !== "'" && this.peek() !== '\n') { if (this.peek() === '\\' && (this.text[this.pos + 1] === "'" || this.text[this.pos + 1] === '\\')) this.advance(); out += this.advance(); }
+    for (const e = quotedValueEnd(this.text, this.pos); this.pos < e;) out += this.advance();
+    out = unquoteValue(out);
     if (this.peek() === "'") this.advance();
     return this.node('string', start, { value: out });
   }
