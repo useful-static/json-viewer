@@ -36,7 +36,7 @@ A document opened from the device, from a URL, or from a share fragment is read 
 - Transform: a JSONPath query (RFC 9535: filters, unions, slices, descendants, and the length, count, match, search and value functions) or a jq filter (jq 1.7: an integer or decimal it passes through stays exactly as written, but for an exponent, which may be re-spelled -- 1E5 as 1E+5 -- or put to a very small decimal -- 0.0000001 as 1E-7 --, the same value; arithmetic on one is in doubles).
 - Diff against a second document, JSON or YAML. If that one has a fault, "Repair it and diff" compares with it as Repair puts it right; its own text stays as it is.
 - Repair malformed JSON. Pretty-print and minify.
-- JSON with other text around it (a log with JSON on each line, HTTP headers before an answer): a paste opens the JSON in it; for a file, Repair leaves the rest out.
+- JSON with other text around it (a log with JSON on each line, HTTP headers before an answer): a paste opens the JSON in it; for a file, or JSON in the middle of a line, Repair leaves the rest out (with JSON on some lines only, it keeps the other lines as strings).
 - YAML: open, edit, format and share YAML as YAML; its tree, table, search, JSONPath, jq, schema and diff work as for JSON. Export converts YAML to JSON and JSON to YAML. Numbers, including big integers, are kept exactly. YAML is read as YAML 1.2 (`yes` and `no` are strings, `012` is 12); a text that begins with `%YAML 1.1` and `---` is read as 1.1.
 - Edit, with undo and redo. Search; while editing, find and replace too, also by regular expression. A problems list of every syntax error at once (the count is all of them; the list, the first 200).
 - A shelf of documents saved in this browser only.

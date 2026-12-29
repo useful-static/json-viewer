@@ -41,7 +41,8 @@ out. Besides its own files, the page loads the site list of its sibling sites
 from known.name (no cookies, no referrer, no document data), and a remote
 image preview loads only when asked, contacting that image's host. The app
 works offline after one online visit (installable PWA; an installed app opens
-`.json`, `.yaml`, `.csv` and `.tsv` files).
+`.json`, `.geojson`, `.jsonl`, `.ndjson`, `.jsonc`, `.json5`, `.yaml`, `.yml`,
+`.csv`, `.tsv` and `.gz` files).
 
 Limits: a document up to 100 MiB (of YAML or CSV, the JSON it makes too); a
 share link up to 2 MiB (Firefox: 1 MiB; a warning past

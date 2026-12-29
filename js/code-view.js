@@ -140,14 +140,18 @@ export const yamlScalarClass = (word, v11 = false) => (v11 && (TRUE11.has(word) 
 // (the reader's own numbers, yaml-fast.js CORE_NUM: 012 a number, 1_000 and 0x1_F strings -- coloured the other way round)
 const YNUM = /^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+|[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
 const YLIT = /^(?:true|True|TRUE|false|False|FALSE|null|Null|NULL|~)$/;
-export function highlightYamlLine(line, top = true) {
+// (a YAML row past its coloured characters: plain, its right-to-left words in a box each as past the 300 boxes -- they have
+// no quotes for plainTail to find; read from the brackets open where the coloured part, drawn just before, ended)
+let flowOpen = 0;
+export const yamlTail = (s) => (RTL.test(s) ? highlightYamlLine(s, false, true) : esc(s));
+export function highlightYamlLine(line, top = true, tail = false) {
   if (top) hidLeft = HID_MAX;
-  if (line.length > 20000) return highlightYamlLine(line.slice(0, 20000), false) + esc(line.slice(20000));
+  if (line.length > 20000) return highlightYamlLine(line.slice(0, 20000), false, tail) + esc(line.slice(20000));
   // (as highlightLine's: a flow list on one line; past them a word with right-to-left text still in a box, the first 64, as plainTail's: {…, שלום: 1, עולם: 2} drew its keys from the last to the first)
-  let boxes = 0, rtlLeft = 64; const span = (cls, s) => (++boxes <= SPAN_MAX ? `<span class="${cls}">${esc(s)}</span>` : RTL.test(s) && --rtlLeft >= 0 ? `<span>${esc(s)}</span>` : esc(s));
+  let boxes = tail ? SPAN_MAX : 0, rtlLeft = 64; const span = (cls, s) => (++boxes <= SPAN_MAX ? `<span class="${cls}">${esc(s)}</span>` : RTL.test(s) && --rtlLeft >= 0 ? `<span>${esc(s)}</span>` : esc(s));
   const n = line.length;
   const sep = (k) => k >= n || line[k] === ' ' || line[k] === '\t';
-  let out = '', i = 0, flow = 0;
+  let out = '', i = 0, flow = tail ? flowOpen : 0;
   // a scalar followed by ": " (or ":" at the end, or in a flow ":," etc.) is a key
   const keyAfter = (k) => { let j = k; while (j < n && (line[j] === ' ' || line[j] === '\t')) j++; return line[j] === ':' && (sep(j + 1) || (flow && ',]}'.includes(line[j + 1]))); };
   if (/^(---|\.\.\.)(\s|$)/.test(line)) { out += span('tk-punc', line.slice(0, 3)); i = 3; }
@@ -185,6 +189,7 @@ export function highlightYamlLine(line, top = true) {
     const cls = keyAfter(e) ? 'tk-key' : yamlScalarClass(word, yaml11);
     out += span(cls, word) + line.slice(e, j); i = j;
   }
+  flowOpen = flow;
   return out;
 }
 
@@ -518,7 +523,7 @@ export function createCode(container, opts = {}) {
       code.className = 'code-text';
       const cut = line.length > HL_CAP ? capAt(line) : line.length;
       code.innerHTML = highlight(line.slice(0, cut)) || '&nbsp;';
-      if (line.length > HL_CAP) code.insertAdjacentHTML('beforeend', plainTail(line.slice(cut, LINE_CAP))); // (escaped and marked too: an RLO past the colouring turned the rest of the row around)
+      if (line.length > HL_CAP) code.insertAdjacentHTML('beforeend', (highlight === highlightYamlLine ? yamlTail : plainTail)(line.slice(cut, LINE_CAP))); // (escaped and marked too: an RLO past the colouring turned the rest of the row around)
       el.append(gut, code);
       if (line.length > LINE_CAP) {
         const more = document.createElement('span');
