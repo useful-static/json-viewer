@@ -37,7 +37,7 @@ function cutCells(s, max) {
 // breaks and tabs as marks (U+202E drew "pay\u202Eusd" as "paydsu"; SVG
 // folds spaces: "a  b" was "a b"); a key of spaces or none quoted
 const HIDDEN = hiddenRe(); // (hidden.js: the one list)
-const shown = (s) => String(s).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
+const shown = (s) => String(s).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
 // (a string as the tree shows it: its text, quoted only when it reads as
 // another type -- "10", "null"; it was its JSON, "line1\nline2" and
 // "a\u0001b<U+007F>", two notations in one label)

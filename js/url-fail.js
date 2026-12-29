@@ -28,7 +28,8 @@ function privateName(h) {
     // link-local, fec0::/10 the old site-local)
     return a === '::1' || a === '::' || /^f[cd][0-9a-f]{2}:/.test(a) || /^fe[89a-f][0-9a-f]:/.test(a);
   }
-  return !h.includes('.') || /(?:^|\.)(?:localhost|localdomain|local|internal|lan|home\.arpa)$/.test(h);
+  // (.corp, .home, .intranet, .private: no such public domains, an office's or a home router's own names -- RFC 6762, appendix G)
+  return !h.includes('.') || /(?:^|\.)(?:localhost|localdomain|local|internal|intranet|private|corp|home|lan|home\.arpa)$/.test(h);
 }
 // an address as a message shows it: its password masked, cut to n
 // (and its direction controls as %-escapes: a link's U+202E turned the page's own words around in its card)

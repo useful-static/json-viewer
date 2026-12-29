@@ -15,7 +15,7 @@ import { fold } from './fuzzy.js';
 const LOOKS_TYPED = /^(?:|null|true|false|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?(?:NaN|Infinity)|\{\d+\}|\[\d+\])$/;
 const QUOTED = /^"[^]*"$/; // (a text that is itself in quotes: quoted again, told from the quotes put round "10" and " x")
 const HIDDEN = new RegExp(`${hiddenRe().source}|[\\ud800-\\udbff](?![\\udc00-\\udfff])|(?<![\\ud800-\\udbff])[\\udc00-\\udfff]`, 'g'); // (hidden.js: the one list; and half a surrogate pair -- "\ud800" and "\ud801" were one �)
-export const showHidden = (t) => (HIDDEN.test(t) ? (HIDDEN.lastIndex = 0, t.replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>')) : t);
+export const showHidden = (t) => (HIDDEN.test(t) ? (HIDDEN.lastIndex = 0, t.replace(HIDDEN, (c) => '<U+' + c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0') + '>')) : t);
 
 // (a text all right-to-left -- Arabic, Hebrew, no left-to-right letter -- laid out as one: cut at its own end, its
 // first words kept. A mixed one stays in the row's direction: "שלום https://…" so cut lost the address's start)

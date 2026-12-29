@@ -735,7 +735,7 @@ const cellString = (v) => {
   if (/\s/.test(v[0] || '') || /\s/.test(v[v.length - 1] || '') || LOOKS_TYPED.test(t.trim()) || LOOKS_TYPED.test(t.replace(HIDDEN, '').trim())) { /* (its breaks and tabs as the other cells and the headers show them: "\"\t\"" was an escape beside ⇥) */ const q = '"' + t.replace(/[\\"]/g, '\\$&').replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>') + '"'; return long ? q.slice(0, -1) + '…' : q; }
   // (the code points counted in the cut: 120 NULs drew 961 characters)
   // (line breaks and tabs shown, as the tree shows them: "a\nb", "a\tb" and "a b" were one)
-  const r = t.replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
+  const r = t.replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
   if (r.length <= 120) return r + (long ? '…' : '');
   let cut = r.slice(0, 120); const lt = cut.lastIndexOf('<U+'); if (lt >= 0 && lt > cut.length - 9 && cut.indexOf('>', lt) < 0) cut = cut.slice(0, lt); // (a cut token only: the text's own "<U+" kept)
   return cutText(cut, cut.length) + '…';

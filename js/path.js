@@ -1,4 +1,4 @@
-import { hiddenRe } from './hidden.js';
+import { hiddenRe, jsonEscaped } from './hidden.js';
 // json.place paths: a dot/bracket path into the document, the deep-link and
 // selection address. Accepts `a.b[0].c` and Hero-style `a.0.b`; keys that are
 // not bare identifiers are bracket-quoted. No dependencies.
@@ -10,7 +10,7 @@ const BARE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // another path -- written as escapes, which parsePath reads back)
 // (and the invisible ones: "a\u200Bb", "a\u2060b" and "ab" were three rows of $["ab"]; ZWJ/ZWNJ kept, in emoji and scripts)
 const BIDI = hiddenRe(); // (hidden.js: the one list -- the C0 controls in it are JSON's escapes already)
-const quoteKey = (k) => JSON.stringify(k).replace(BIDI, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
+const quoteKey = (k) => JSON.stringify(k).replace(BIDI, jsonEscaped);
 
 // parsePath('a.b[0]["x y"]') -> [{key:'a'},{key:'b'},{index:0},{key:'x y'}]
 export function parsePath(str) {

@@ -1135,7 +1135,7 @@ $('emptystop').addEventListener('click', () => { worker.postMessage({ cmd: 'abor
 async function work(label, cmd, data, { quiet = false } = {}) {
   checkVersion(true).catch(() => {});
   if (!quiet) $('status').setAttribute('aria-live', 'polite'); // (said again: typing left the bar silent, and "writing YAML…" after it unsaid)
-  const done = busyAfter($('status'), label, 150, $('loadbar'));
+  const done = label == null ? () => {} : busyAfter($('status'), label, 150, $('loadbar')); // (no label: a check the user does not wait on -- past 150 ms it left the status line empty, till the next edit)
   try { return await ask(cmd, data); } finally { done(); }
 }
 // opts.yaml: the text is YAML (held as YAML); opts.csv: a table, which the

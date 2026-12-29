@@ -1,3 +1,4 @@
+import { TAG_CHARS } from './hidden.js';
 import { loadLib } from './lib-load.js';
 import { keyLetter, modKey } from './keys.js';
 import { yamlScalarClass, yamlIs11 } from './code-view.js';
@@ -150,7 +151,7 @@ export async function createEditor(container, opts = {}) {
   // U+2060-2064, the isolates' U+2068, U+202A-202C, the Hangul fillers: keys
   // that looked the same as plain ones -- marked by code point as the
   // read-only view does; its own: the rest)
-  const EXTRA_HID = /[\u034f\u115f\u1160\u17b4\u17b5\u180e\u202a-\u202c\u2060-\u2065\u2068\u206a-\u206f\u3164\uffa0]/g;
+  const EXTRA_HID = new RegExp(`[\\u034f\\u115f\\u1160\\u17b4\\u17b5\\u180e\\u202a-\\u202c\\u2060-\\u2065\\u2068\\u206a-\\u206f\\u3164\\uffa0]|${TAG_CHARS}`, 'g');
   // (each drawn in place of its character, as the editor's own special
   // characters are: as a mark around it -- its label in a box of no text --
   // the caret before it was drawn after the label, one arrow press moved
@@ -189,7 +190,7 @@ export async function createEditor(container, opts = {}) {
         const t = doc.sliceString(from, to);
         for (const m of t.matchAll(EXTRA_HID)) {
           if (marks.length >= 6000) { this.cover = [vf, vt]; break; } // (three screens' worth: past it, the viewport alone kept)
-          marks.push(hidOf(m[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')).range(from + m.index, from + m.index + 1));
+          marks.push(hidOf(m[0].codePointAt(0).toString(16).toUpperCase().padStart(4, '0')).range(from + m.index, from + m.index + m[0].length));
         }
       }
       return Decoration.set(marks, true);

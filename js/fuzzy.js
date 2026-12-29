@@ -3,7 +3,7 @@
 // is not a subsequence of the text.
 import { keyPart } from './path.js';
 import { cutText } from './limits.js';
-import { hiddenRe, HIDDEN_CHARS } from './hidden.js';
+import { hiddenRe, HIDDEN_CHARS, jsonEscaped } from './hidden.js';
 
 export function fuzzyScore(query, text) {
   return fuzzyScorer(query)(text);
@@ -228,8 +228,8 @@ function walkTo(text, at) {
 // and line breaks as ⏎, as the tree shows them (a U+202E in a preview turned
 // "abc‮def" around)
 const HIDDEN = hiddenRe(); // (hidden.js: the one list)
-const PLAIN_NOT = new RegExp(`[\\n\\r\\t${HIDDEN_CHARS}]`); // (a tab too: shown as ⇥, as the tree and graph show it)
-export const shownText = (s) => s.replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
+const PLAIN_NOT = new RegExp(`[\\n\\r\\t${HIDDEN_CHARS}\\udb40]`); // (a tab too: shown as ⇥, as the tree and graph show it; U+DB40: half of a tag character)
+export const shownText = (s) => s.replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
 // (shown first, then cut: 200 NULs made a 961-character preview)
 export function matchPreview(text, at) {
   if (text.length <= 120 && !PLAIN_NOT.test(text)) return text; // (most: short, nothing to show differently -- 77% of a search's time was this)
@@ -247,7 +247,7 @@ export function matchPreview(text, at) {
 }
 // (a JSON preview's hidden characters as JSON escapes: valid JSON still, and
 // not the same as a text "<U+2028>")
-export const jsonShown = (s) => s.replace(HIDDEN, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+export const jsonShown = (s) => s.replace(HIDDEN, jsonEscaped);
 
 // Search the tree for query over keys and primitive values. Returns the cap
 // best matches by score (ties: in document order) -- the whole tree read, the

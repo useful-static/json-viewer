@@ -51,7 +51,7 @@ const quoted = (k, strict) => {
   if (strict && k.normalize('NFC') !== k) { let at = 0; for (const { segment: g } of new Intl.Segmenter().segment(k)) { const cs = [...g]; if (g.normalize('NFC') !== g) for (let j = 0; j < cs.length; j++) if (j > 0 || cs.length === 1 || cs[0].normalize('NFC') !== cs[0]) esc.add(at + j); at += cs.length; } }
   return '"' + [...k].map((ch, ci) => (/[\n\r\t]/.test(ch) ? (strict ? null : ch) : hid.test(ch) ? ch : null) ?? ( ch === '"' || ch === '\\' ? '\\' + ch : one.test(ch) || esc.has(ci) ? ch.split('').map((u) => SHORT[u] || '\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join('') : ch)).join('') + '"';
 };
-const shownKey = (k0, strict) => ((k) => (k.length > 200 ? cutText(String(k), 200) + '…' : String(k)).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '>'))(quoted(String(k0), strict));
+const shownKey = (k0, strict) => ((k) => (k.length > 200 ? cutText(String(k), 200) + '…' : String(k)).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0') + '>'))(quoted(String(k0), strict));
 const NOT_ARRAY = 'Not an array. Close the table, select an array in the tree or the code, then open the table again.'; // (the table covers the tree: "select one in the tree" pointed at what it hid)
 let tableSeq = 0;
 

@@ -53,7 +53,7 @@ const HID_MAX = 64;
 // (a line's budget, not a call's: highlight escapes token by token -- 564 boxes a row)
 let hidLeft = HID_MAX;
 function esc(s) {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(HID, (c) => (--hidLeft < 0 ? '\u00b7' : `<span class="code-hid" data-u="${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}">${c === '\0' ? '\ufffd' : c}</span>`));
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(HID, (c) => (--hidLeft < 0 ? '\u00b7' : `<span class="code-hid" data-u="${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}">${c === '\0' ? '\ufffd' : c}</span>`));
 }
 
 // (Format's advice only where it moves what is cut off to lines of its own:
