@@ -1309,7 +1309,9 @@ const webPageSaid = (text, res, enc = null) => {
   const un = enc !== null && !res.from && text.length < (1 << 20) ? unwrapPasted(text) : null, inside = un ? insideSaid(un, state.kind === 'yaml', !yamlValuesOnly()) : '';
   if (inside) { yamlHinted = linesHinted = loadGen; tell(inside + (enc ? ` — ${enc}` : ''), 12000); return true; }
   // (code, a log, a stack trace, a style: opened as JSON with problems, "unexpected character "d"", and nothing said why. After a load only, never while typing)
-  const mine = state.kind === 'json' && !res.from, like = mine ? readsLike(text) : '', not = mine && !like ? notJson(text) : ''; if (!like && !not) return false;
+  const mine = state.kind === 'json' && !res.from, like = mine ? readsLike(text) : '';
+  // (a table or a YAML named .json: said as one already, and how to open it -- "there is no JSON in this text" took that hint's place)
+  const no = mine && !like && linesHinted !== loadGen ? notJson(text) : '', not = no && !sniffYaml(text) ? no : ''; if (!like && !not) return false;
   const also = [unwrapNote, enc].filter(Boolean).map((s) => ` — ${s}`).join(''); unwrapNote = null;
   if (not) { tell(not + also, 10000); return true; }
   tell(`this reads like ${like}, not JSON — to open it as YAML, save it as a .yaml file and open that${also}`, 10000);

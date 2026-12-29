@@ -63,14 +63,18 @@ const KEY_HERE = /"[^"\\\n]{0,1000}"\s{0,100}:/y;
 export function problemWords(m, t = '', at = 0) {
   let x;
   // (a download cut short: "line 1, col 1: unterminated object" -- the place is where the bracket opens, the fault where the text ends)
-  if ((x = /^unterminated (object|array): missing (.)$/.exec(m))) return `the text ends before the "${x[2]}" that closes this "${x[1] === 'object' ? '{' : '['}" — a file cut short, or a "${x[2]}" left out`;
-  if (m === 'unterminated string') return 'the text ends inside this string: its closing quote is missing — a file cut short?';
+  // ("{{": no JSON has two at once -- a "{" typed twice, not a file cut short)
+  if ((x = /^unterminated (object|array): missing (.)$/.exec(m))) return x[2] === '}' && /^\{\s{0,100}\{/.test(t.slice(at, at + 102)) ? 'one "{" too many: a key belongs after it, not another "{"' : `the text ends before the "${x[2]}" that closes this "${x[1] === 'object' ? '{' : '['}" — ${t.slice(-100).trimEnd().endsWith(x[2]) ? `a "${x[2]}" left out, or a quote above (the last "${x[2]}" then stands inside a text)` : `a file cut short, or a "${x[2]}" left out`}`; // ({"a": "x}: it does end in one)
+  if (m === 'unterminated string') return `the text ends inside this string: its closing quote is missing${/[\]}]$/.test(t.slice(-100).trimEnd()) ? '' : ' — a file cut short?'}`;
   if (m === JSON_END) {
-    if (t[at] === '}' || t[at] === ']') return `one "${t[at]}" too many: all that was open is closed before it`;
-    // (an object's members without its brackets: "a": 1, "b": 2)
-    if (t[at] === ':' && /^\s*"[^"\\\n]{0,200}"\s*$/.test(t.slice(0, Math.min(at, 300)))) return 'the "{" before this key is missing (and the "}" at the end)';
-    // (a letter, a web page: its first character was no JSON, and this only the rest of it)
-    if (at < 200 && /^\s*[^\s[\]{}"\d-]{1,2}\s*$/.test(t.slice(0, at))) return 'nor is what follows JSON';
+    if (t[at] === '}' || t[at] === ']') return `one "${t[at]}" too many, or its "${t[at] === '}' ? '{' : '['}" is missing above: all that was open is closed before it`;
+    // (an object's members without its brackets: "a": 1, "b": 2 -- or without the first alone)
+    if (t[at] === ':' && /^\s*"[^"\\\n]{0,200}"\s*$/.test(t.slice(0, Math.min(at, 300)))) return `the "{" before this key is missing${t.slice(-100).trimEnd().endsWith('}') ? '' : ' (and the "}" at the end)'}`;
+    // (a letter, a web page: its first character was no JSON, and this only the rest of it; x{"a": 1}, ({"a": 1}): the rest may well be)
+    if (at < 200 && /^\s*[^\s[\]{}"\d-]{1,2}\s*$/.test(t.slice(0, at))) return '[{'.includes(t[at] || ' ') ? 'the JSON should begin here: delete what stands before it' : 'nor is what follows JSON';
+    // ({"a": 1}, {"b": 2}: a list without its brackets; {"a": 1}, "b": 2}: closed too early)
+    if (t[at] === ',') return 'the JSON has ended before this comma: a list needs a "[" at its start and a "]" at its end — or a bracket above closes too early';
+    KEY_HERE.lastIndex = at; if (KEY_HERE.test(t)) return 'the JSON has ended before this key: a bracket above closes too early';
     return 'the JSON has ended before this: what follows is no part of it — words after it, or two files in one';
   }
   if (/^unterminated string: a raw newline/.test(m)) {
@@ -79,11 +83,14 @@ export function problemWords(m, t = '', at = 0) {
   }
   if (/^raw control character \(0x9\) in string/.test(m)) return 'a tab inside a string: JSON writes it \\t';
   if (m === 'expected "," or "}" after object value' || m === 'expected "," or "]" after array value') {
-    KEY_HERE.lastIndex = at;
-    return (m.includes('}') ? KEY_HERE.test(t) : '{["'.includes(t[at] || ' ')) ? `a comma is missing before this: ${m}` : m;
+    KEY_HERE.lastIndex = at; const key = KEY_HERE.test(t);
+    // ({"a": [1, 2 "b": 3}: no comma would mend it)
+    if (key && m.includes(']')) return 'a "key": value stands here inside a list: a "]" is missing before it, or a "{"';
+    // (nor of [7", 8]: a quote that opens no text)
+    return (m.includes('}') ? key : '{["'.includes(t[at] || ' ') && !/^"\s{0,20}(?:[,\]}\n]|$)/.test(t.slice(at, at + 24))) ? `a comma is missing before this: ${m}` : m;
   }
-  // ("age": 41,5 -- "unquoted key "5"" was said)
-  if (/^unquoted key "\d+"/.test(m) && /\d,$/.test(t.slice(Math.max(0, at - 2), at))) return 'a comma inside a number: JSON takes none — 41,5 is written 41.5, and 4,100 is written 4100';
+  // ("age": 41,5 -- "unquoted key "5"" was said. Not of {1:10,2:20}, whose 2 is a key)
+  if (/^unquoted key "\d+"/.test(m) && /\d,$/.test(t.slice(Math.max(0, at - 2), at)) && !/^\d{1,100}\s{0,20}:/.test(t.slice(at, at + 122))) return 'a comma inside a number: JSON takes none — 41,5 is written 41.5, and 4,100 is written 4100';
   if (m === NO_COLON) {
     const b = t.slice(Math.max(0, at - 100), at);
     if (/\d,\d+$/.test(b)) return `${m} (after the comma inside the number)`;
@@ -93,7 +100,8 @@ export function problemWords(m, t = '', at = 0) {
   // YAML's, in its library's words
   if (m === 'Map keys must be unique') return 'this key stands twice in the same map: rename one of them, or delete it';
   if ((x = /^Missing closing (["'])quote/.exec(m))) return `a quote ${x[1]} is opened here and never closed${m.slice(x[0].length)}`;
-  if (/^Unexpected block-seq-ind\b/.test(m)) return 'a "- " item where a "key: value" belongs: put the list under a key of its own';
+  // (tags: - a -- it has a key of its own, and stands on its line)
+  if (/^Unexpected block-seq-ind\b/.test(m)) return /[^\s:]:[ \t]{1,20}$/.test(t.slice(Math.max(0, at - 24), at)) ? 'a list cannot begin on the line of its key: put this "- " on the line below' : 'a "- " item where a "key: value" belongs: put the list under a key of its own';
   return m;
 }
 
@@ -102,9 +110,13 @@ export function problemWords(m, t = '', at = 0) {
 const OPENS = 'json.place opens JSON, YAML, CSV and JSON Lines';
 export function notJson(text) {
   const s = text.slice(0, 65536).replace(/^\ufeff/, '').trimStart();
-  if (/^<(?:\?xml[\s?]|[A-Za-z][\w:.-]{0,60}[\s/>])/.test(s)) return `this is XML or HTML, not JSON — ${OPENS}`;
+  // (<https://example.com/a>, a link as mails and Markdown write it, is no tag)
+  if (/^<(?:\?xml[\s?]|(?!https?:\/)[A-Za-z][\w:.-]{0,60}[\s/>])/.test(s)) return `this is XML or HTML, not JSON — ${OPENS}`;
   if (s.startsWith('{\\rtf')) return `this is a formatted text (RTF), not JSON — ${OPENS}`;
+  if (/^(?:true|false|null)\s*[,\n]/.test(s)) return ''; // (true, false: values, their brackets missing -- Repair makes a list of them)
   const l = s.split('\n', 60).map((x) => x.trim()).filter((x) => x && !/^[#;]/.test(x)); if (s.length === 65536 || text.length > 65536) l.pop();
+  // (a program's log -- level=info msg="started" port=8080 --, several to each line, is no settings file)
+  if (l.length > 1 && l.every((x) => /^[\w.-]{1,80}=(?:"[^"]*"|[^\s"]+)[ \t]+[\w.-]{1,80}=/.test(x))) return `this is a log (key=value), not JSON — ${OPENS}`;
   if (l.length > 1 && l.some((x) => x.includes('=')) && l.every((x) => /^(?:\[{1,2}[\w .:"-]{1,80}\]{1,2}$|(?:export )?[\w.-]{1,80}\s{0,9}=(?!=|.*;$))/.test(x))) return `this is a settings file (INI, TOML or .env), not JSON — ${OPENS}`;
   // (words, no bracket in them: not "a: 1," over "b: 2,", an object's members without their braces, which Repair reads)
   if (text.length <= 65536 && /^\p{L}/u.test(s) && /\S\s+\S/.test(s) && !/[[\]{}]/.test(s) && !/^[\w$]+\s*[:=]/.test(s)) return `there is no JSON in this text: no { and no [ — ${OPENS}`;
