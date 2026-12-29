@@ -143,7 +143,8 @@ const YLIT = /^(?:true|True|TRUE|false|False|FALSE|null|Null|NULL|~)$/;
 export function highlightYamlLine(line, top = true) {
   if (top) hidLeft = HID_MAX;
   if (line.length > 20000) return highlightYamlLine(line.slice(0, 20000), false) + esc(line.slice(20000));
-  let boxes = 0; const span = (cls, s) => (++boxes > SPAN_MAX ? esc(s) : `<span class="${cls}">${esc(s)}</span>`); // (as highlightLine's: a flow list on one line)
+  // (as highlightLine's: a flow list on one line; past them a word with right-to-left text still in a box, the first 64, as plainTail's: {…, שלום: 1, עולם: 2} drew its keys from the last to the first)
+  let boxes = 0, rtlLeft = 64; const span = (cls, s) => (++boxes <= SPAN_MAX ? `<span class="${cls}">${esc(s)}</span>` : RTL.test(s) && --rtlLeft >= 0 ? `<span>${esc(s)}</span>` : esc(s));
   const n = line.length;
   const sep = (k) => k >= n || line[k] === ' ' || line[k] === '\t';
   let out = '', i = 0, flow = 0;

@@ -539,7 +539,7 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
     self.postMessage({ ...r, id });
   } catch (err) {
     self.postMessage({ id, error: String(err && err.message || err) });
-  }
+  } finally { /^/.test(''); } // (the text let go, as worker.js does: kept in RegExp.$_ past New, until the next Repair)
 };
 // Pairs the repairer read as texts, unsaid: [1, 'a' => 2] as [1, "a", "=> 2"], {⏎ a = 1⏎ b = x y⏎} as {"a = 1": "b = x y"}.
 // (counted before and after: a text that holds "=> 2" itself is no such)

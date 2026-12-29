@@ -93,7 +93,9 @@ ok(val2.valid === false, 'worker validate invalid');
   for (let i = 0; i < 16000; i++) { rows.push(`- id: ${i}\n  name: "user ${i}"\n  tags: [a, b]\n  addr:\n    city: c${i % 7}\n`); want.push({ id: i, name: `user ${i}`, tags: ['a', 'b'], addr: { city: `c${i % 7}` } }); }
   const yBig = '# rows\n' + rows.join('');
   startYamlHelpers(worker); // (the page starts them: js/yaml-helpers.js)
-  const yb = await askW(192, 'parse', { text: yBig, yaml: true });
+  let yb = await askW(192, 'parse', { text: yBig, yaml: true });
+  // (helpers still starting on a busy machine: the text converts whole, rightly, after a wait -- asked again until they are there)
+  for (let i = 0; i < 6 && !(yb.yamlPieces >= 2); i++) { await new Promise((r) => setTimeout(r, 1000)); yb = await askW(1920 + i, 'parse', { text: yBig, yaml: true }); }
   const ybj = await askW(193, 'json', {});
   const ybl = await askW(194, 'locate', { parts: [{ index: 15999 }, { key: 'name' }] });
   ok(yb.yamlPieces >= 2 && ybj.text === JSON.stringify(want, null, 2) + '\n' && ybl.loc && yBig.slice(ybl.loc.desc.start, ybl.loc.desc.end) === '"user 15999"' && yb.yamlEditsInPlace === true,

@@ -463,10 +463,12 @@ async function yamlInPieces(Y, src) {
   let subs;
   // (a helper that died answers nothing -- closed, its port still open: the
   // conversion waited 40 s, every command behind it. The pieces have the
-  // time this one's took, four times over, then the text converts whole and
-  // the helpers that did not answer are not asked again)
+  // time this one's took, eight times over, and 3 s at least for 1 MB, 10 s from
+  // 8 MB on (10 s for any: a 1 MB text that converts whole in 0.5 s waited them all),
+  // then the text converts whole; the helpers that did not answer are not asked
+  // again until they do)
   let late;
-  const wait = new Promise((_, rej) => { late = setTimeout(() => rej(new Error('late')), Math.max(10000, 8 * (tc - tb))); });
+  const wait = new Promise((_, rej) => { late = setTimeout(() => rej(new Error('late')), Math.max(Math.min(10000, 2000 + src.length / 1000), 8 * (tc - tb))); });
   try { subs = [sub0, ...(await Promise.race([Promise.all(asks), wait]))]; }
   catch (err) {
     clearTimeout(late);

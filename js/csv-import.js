@@ -358,6 +358,8 @@ function noTable(rows, delim) {
   // (JSON behind words in every row, cut at its own commas: `2026-12-28T10:00:00Z {"level":"info","n":1}`, `INFO:root:{'a': 1, 'b': 2}` -- its
   // brace opened in the first cell and not closed there, and closed at the row's end. `Ann {"a":1},{"b":2}` is a table)
   if (rows.every((r) => { const c = r[0].v; return !r[0].q && /^\s*[^\s{][^{]*\{\s*["'][^"'{}]*["']\s*:/.test(c) && c.split('{').length > c.split('}').length && /[}\]]\s*$/.test(r[r.length - 1].v); })) return true;
+  // (calls, one a line -- "plot(x, y)", `printf("%d, %d", a, b);`, `@app.get("/a", tags=["x"])`: a name and its ( in every row's first cell, closed in a later one)
+  if (delim !== '\t' && rows.every((r) => !r[0].q && /^[^"'(]*[\w$\]]\([^()]*$/.test(r[0].v) && r.some((f, i) => i && f.v.includes(')')))) return true;
   const prose = () => (/\S\s+\S/.test(rows[1][0].v) || GREETING.test(h[0].v) || SIGN_OFF.test(rows[1][0].v)) && !rows[1].some((f) => /^\s*[-+]?\d[\d.,%]*\s*$/.test(f.v)) && h[h.length - 1].v.trim().split(/\s+/).length > (/[.!\u2026\u3002]\s*$/.test(rows[1][rows[1].length - 1].v) ? 2 : 3);
   return delim === ',' && rows.length === 2 && (h.every((f, i) => !i || /^\s+\p{Ll}/u.test(f.v)) || prose()) && rows.every((r) => r.every((f, i) => !f.q && (!i || /^\s/.test(f.v)))) && endsSentence(h[h.length - 1].v);
 }
