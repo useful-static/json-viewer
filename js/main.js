@@ -1074,7 +1074,7 @@ function applyParsed(res, text, opts = {}) {
       if (!r.loc && parts.length && code && code.cursorOffset) {
         ask('atOffset', { offset: code.selectionFrom ? code.selectionFrom() : code.cursorOffset() }).then((h) => {
           if (state.selectedParts !== parts) return;
-          caretNode(h, true);
+          caretNode(h, true, !!(h && h.hit) && h.hit.parts.length === parts.length); // (as deep: a table's last row deleted, or one before it -- the table stays, as over any other row's; it went to the neighbour's own array)
         }, () => {});
         // (the array shown read again now -- rows deleted before the caret stayed shown; which array, the caret's node decides when it is followed)
         if (state.tableView && table.target) table.refresh(table.target);

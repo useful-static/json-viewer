@@ -209,6 +209,9 @@ async function allKept() {
   const app = w.filter((c) => { try { const u = new URL(c.url); return isApp(u) && keyOf(u) === PAGE; } catch { return false; } }); // (the app's page: a help page starts no worker either; a srcdoc frame or a same-origin text file is none -- served by the network, they held a kept tab's Validate 12 s)
   return app.length > 0 && app.every((c) => s.has(c.id));
 }
+// (the kept copy of a file, or none -- the browser refusing its cache, a damaged one's "Unexpected internal error", is none:
+// thrown, it ended every page in "This site can't be reached" with the server up, a reload too)
+const copyOf = async (key) => { try { return await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); } catch { return undefined; } };
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
@@ -228,8 +231,8 @@ self.addEventListener('fetch', (e) => {
       // (a worker such a page starts -- jq's, the parser's: its own files from the copy too)
       // (a worker started by a worker -- Validate's: Chromium gives its own files no clientId. From the copy when
       // every open page is: on a hung network Validate waited 52 s for lib-load.js, saying nothing)
-      if (!nav && !e.clientId && (await keptSet()).size && await allKept()) { const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); if (hit) return hit; }
-      if (!nav && e.clientId && (await keptSet()).has(e.clientId)) { if (e.resultingClientId) await keepClient(e.resultingClientId); const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); if (hit) return hit; }
+      if (!nav && !e.clientId && (await keptSet()).size && await allKept()) { const hit = await copyOf(key); if (hit) return hit; }
+      if (!nav && e.clientId && (await keptSet()).has(e.clientId)) { if (e.resultingClientId) await keepClient(e.resultingClientId); const hit = await copyOf(key); if (hit) return hit; }
       // (Back, a tab reopened: the browser asks its own cache, however old
       // ('force-cache') -- the page of /?src=… there from before a deploy, its
       // modules, another address's too, from after it: it did not start. The
@@ -239,7 +242,7 @@ self.addEventListener('fetch', (e) => {
         : fetch(req, { cache: 'no-cache' });
       let res = null;
       if (nav) {
-        const kept = (await caches.open(CACHE)).match(key, { ignoreSearch: true });
+        const kept = copyOf(key);
         let timer;
         let ms = old ? BACK_MS : WAIT_MS; for (const [id, t] of asked) { asked.delete(id); if (Date.now() - t < 60000) { ms = ASKED_MS; break; } } // (one page load for each: which tab's is not told)
         res = await Promise.race([net, new Promise((r) => { timer = setTimeout(() => r(null), ms); })]);
@@ -254,13 +257,13 @@ self.addEventListener('fetch', (e) => {
       // (an error answer -- a 5xx, a captive portal, a deploy missing a
       // module: the kept copy, as with no network; the server's "down" was
       // the page, and one module's 404 left the app dead online)
-      else if (res.status >= 500 || res.status === 404 || wrongType(res, req.url)) { const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); /* (the live copy only, never an install's staging) */ if (hit) { if (!nav) e.waitUntil(tellKept(e.clientId)); return hit; } }
+      else if (res.status >= 500 || res.status === 404 || wrongType(res, req.url)) { const hit = await copyOf(key); /* (the live copy only, never an install's staging) */ if (hit) { if (!nav) e.waitUntil(tellKept(e.clientId)); return hit; } }
       return res;
     } catch (err) {
-      const hit = await (await caches.open(CACHE)).match(key, { ignoreSearch: true }); /* (the live copy only, never an install's staging) */
+      const hit = await copyOf(key); /* (the live copy only, never an install's staging) */
       if (hit) { if (req.mode !== 'navigate') e.waitUntil(tellKept(e.clientId)); return hit; }
       // (a help page not kept, offline: the help index -- the browser's network-error page was all there was)
-      if (req.mode === 'navigate' && /\/help\//.test(new URL(req.url).pathname)) { const idx = await (await caches.open(CACHE)).match(keyOf(new URL('help/index.html', self.location.href))); if (idx) return idx; }
+      if (req.mode === 'navigate' && /\/help\//.test(new URL(req.url).pathname)) { const idx = await copyOf(keyOf(new URL('help/index.html', self.location.href))); if (idx) return idx; }
       return Response.error(); // (the page's own fetch fails as before; rethrown, an uncaught TypeError in the worker's console each time)
     }
   })());

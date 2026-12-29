@@ -243,7 +243,11 @@ export function shareUrl(base, payload, kind = 'json') {
 // (and path: the fragment's path=, before the data -- or null)
 export function readShareFragment(hash) {
   // (or after it, as a hand-made link puts it: "#data=…&path=a" was a damaged link)
-  const m = /^#?(?:path=([^&]*)&)?(data|yaml)=(.*?)(?:&path=([^&]*))?$/i.exec(hash || ''); // (#DATA= too: typed or changed in case, an empty page, unsaid) // ("#data=" too: a link cut short, said -- an empty page, unsaid)
+  // (its = and & coded on the way -- "#data%3D…", "&amp;data=" -- by a mail program or a redirect: the same link, tried as
+  // written first; it was the start page, unsaid)
+  const read = (s) => /^#?(?:path=([^&]*)&)?(data|yaml)=(.*?)(?:&path=([^&]*))?$/i.exec(s), h = hash || '';
+  let m = read(h);
+  if (!m && /^#?(?:path|data|yaml)(?:=|%(?:25)?3D)/i.test(h)) { m = read(h.replace(/&amp;/g, '&')); for (let s = h, n = 0; !m && n < 2; n++) { try { s = decodeURIComponent(s); } catch { break; } m = read(s); } } // (#DATA= too: typed or changed in case, an empty page, unsaid) // ("#data=" too: a link cut short, said -- an empty page, unsaid)
   if (!m) return null;
   let path = null;
   const p = m[1] != null ? m[1] : m[4];
@@ -260,7 +264,7 @@ export function readShareFragment(hash) {
 // A key that names a secret: a strong word (password, secret, an API, access or private key,
 // a credential) always; "token" or "auth" only where they are not a page token, a tokenizer, a
 // count or a flag -- prevPageToken, tokenizer_config, max_tokens, isAuth were named
-const STRONG_KEY = /pass(?:word|wd)|secret|api[-_]?key|access[-_]?key|private[-_]?key|credential/i;
+const STRONG_KEY = /pass(?:word|wd|phrase)|secret|api[-_]?key|access[-_]?key|private[-_]?key|credential/i;
 const TOKEN_KEY = /token|authorization|(?:^|[_.-])auth(?:[_.-]?(?:token|key))?(?:$|[_.-])|auth(?:Token|Key)\b|^o?auth$/i;
 const AUTH_CAMEL = /[a-z0-9]Auth(?:$|[A-Z_.-])|^auth(?:Header|Secret)$/; // (basicAuth, proxyAuth, bearerAuth; not authDomain)
 const NOT_SECRET_KEY = /tokeni[sz]|tokens?[_-]?(?:count|type|limit|usage|ids?)|max[_-]?(?:new[_-]?)?tokens|^(?:is|has|needs?|requires?|use|skip|no|with|enable|disable)[_-]?auth/i;
@@ -289,6 +293,7 @@ const REQUIRED = /^\$\{[A-Za-z_]\w*:?\?/;
 // "my_secret_password_12" are passwords)
 const PART = /^(?:(?:[a-z]{1,24}(?:[A-Z][a-z]{1,24}){0,6}|[A-Z]{1,24})\d{0,2}|[vV]?\d{1,3}|\d{12})$/;
 const isName = (v) => { if (v.length > 256 || !/password|passwd|secret/i.test(v)) return false; const p = v.split(/[._/:#@$-]+/); return (/^(?:arn|npm):|^[A-Z]+(?:_[A-Z0-9]+)+$|^\$[A-Za-z]+_|^aws[-:]secretsmanager\b|@\d+\.\d+\.\d+$|\.v\d+(?:\.\d+)*$/.test(v) || (p.length > 2 && /[^/]\/[^/]/.test(v)) || (/\w\.\w/.test(v) && /[A-Za-z]\d{0,2}$/.test(v))) && p.every((w) => !w || PART.test(w)); };
+const DATE_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:[.,]\d{1,9})?)?(?:Z|[+-]\d\d:?\d\d)?$/i; // (when, not what: AWS's "PasswordLastUsed": "2024-05-01T10:00:00Z", tokenExpiresAt)
 const BARE_WORD = /^(?:my|your|the)?[_-]?(?:password|passwd|secret)[_-]?\d{0,4}$/i;
 const secretKey = (k) => !NAMES_SECRET.test(k.replace(/[_.-]+$/, '')) && (STRONG_KEY.test(k) || ((TOKEN_KEY.test(k) || AUTH_CAMEL.test(k)) && !NOT_SECRET_KEY.test(k) && !PAGE_TOKEN.test(k)));
 // (a JWT: found at ".eyJ", where its payload starts, then checked out from there -- "\beyJ" left
@@ -316,7 +321,13 @@ export function secretHints(t, max = 4) {
   const add = (s) => { if (found.length < max && !found.includes(s)) found.push(s); };
   if (hasJwt(t)) add('a JWT');
   if (/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/.test(t)) add('an AWS access key');
-  if (/-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/.test(t)) add('a private key');
+  if (/-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----/.test(t)) add('a private key');
+  // (tokens told by how they begin, whatever their key is called, in a text or an address too)
+  if (/\b(?:gh[oprsu]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60})/.test(t)) add('a GitHub token');
+  if (/\bglpat-[A-Za-z0-9_-]{20}/.test(t)) add('a GitLab token');
+  if (/\bxox[abeoprs]-\d{8,}-[A-Za-z0-9-]{10}/.test(t)) add('a Slack token');
+  if (/\b[rs]k_live_[A-Za-z0-9]{16}/.test(t)) add('a Stripe key');
+  if (/\bAIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])/.test(t)) add('a Google API key');
   // (\/ too: PHP's json_encode writes a URL's slashes so)
   if (/:\\?\/\\?\/[^/\s:@"'\\]{1,256}:[^/\s@"'\\]{1,256}@/.test(t)) add('a password in a URL');
   // (a value with its JSON escapes -- "Xk29dk3kd93kd\/k3k" was passed over; 8 characters where the key is a password's or a
@@ -333,7 +344,7 @@ export function secretHints(t, max = 4) {
     if (m[2] && v.includes('\\')) { try { v = JSON.parse('"' + v + '"'); } catch { /* as written */ } }
     for (let d, n = 0; n < 3 && (d = WITH_DEFAULT.exec(v)); n++) v = d[1];
     if (each === pair && !/pass(?:word|wd|phrase)|pwd/i.test(key) && /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?::\d+)?$/.test(v) && (HOST_END.test(v) || !v.split('.').some((p) => p.length > 9 && /\d.*[a-z].*\d/.test(p)))) continue; // (a host's name -- not "9f8e7d6c5b4a.3f2e1d"; a dotted key, spring.datasource.password, warned of)
-    if (PLACEHOLDER.test(v) || BARE_WORD.test(v) || REQUIRED.test(v) || isName(v)) continue;
+    if (PLACEHOLDER.test(v) || BARE_WORD.test(v) || REQUIRED.test(v) || DATE_TIME.test(v) || isName(v)) continue;
     if (secretKey(key) && v.length >= (STRONG_KEY.test(key) ? 8 : 16) && /[A-Za-z]/.test(v) && /\d/.test(v) && !/:\\?\/\\?\//.test(v)) add(JSON.stringify(key.length > 40 ? key.slice(0, 40) + '…' : key));
   }
   return found;
