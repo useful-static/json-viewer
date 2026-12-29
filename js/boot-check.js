@@ -60,11 +60,25 @@
     p.textContent = 'json.place is starting — its files are still loading';
     document.body.appendChild(p);
     // (a press while it loaded did nothing -- the app started with no document, unsaid: said, to press again)
-    var t = setInterval(function () { if (window.__jpStarted || document.getElementById('bootfail')) { clearInterval(t); if (pressed && window.__jpStarted && !document.getElementById('bootfail')) { p.textContent = 'json.place is ready — press the button again'; setTimeout(function () { p.remove(); }, 5000); } else p.remove(); } }, 250);
+    var t = setInterval(function () { if (window.__jpStarted || document.getElementById('bootfail')) { clearInterval(t); if (pressed && window.__jpStarted && !document.getElementById('bootfail')) { p.textContent = 'json.place is ready — ' + pressed + ' again'; setTimeout(function () { p.remove(); }, 5000); } else p.remove(); } }, 250);
   }
-  var pressed = false;
+  var pressed = ''; // (what was done too early, in the note's words)
   setTimeout(waiting, 1500);
-  document.addEventListener('click', function (e) { if (!window.__jpStarted && e.target && e.target.closest && e.target.closest('button, [role="button"], a[href], select')) { pressed = true; waiting(); } }, true);
+  document.addEventListener('click', function (e) { if (!window.__jpStarted && e.target && e.target.closest && e.target.closest('button, [role="button"], a[href], select')) { pressed = 'press the button'; waiting(); } }, true);
+  // (the same press by key -- Ctrl/Cmd+Enter in the box, Enter in the address box -- was not said)
+  document.addEventListener('keydown', function (e) {
+    if (window.__jpStarted || e.key !== 'Enter' || !e.target) return;
+    var keys = e.target.id === 'emptyurl' ? 'press Enter' : e.target.id === 'paste' && (e.ctrlKey || e.metaKey) ? 'press Ctrl/Cmd+Enter' : '';
+    if (keys) { pressed = keys; waiting(); }
+  }, true);
+  // (a file dropped before the app took drops was the browser's: held, and said. Not once the start failed)
+  ['dragover', 'drop'].forEach(function (n) {
+    document.addEventListener(n, function (e) {
+      if (window.__jpStarted || document.getElementById('bootfail') || !e.dataTransfer || [].indexOf.call(e.dataTransfer.types, 'Files') < 0) return;
+      e.preventDefault();
+      if (n === 'drop') { pressed = 'drop the file'; waiting(); }
+    });
+  });
   // (typed into the box before the app ran: no other copy of it -- a reload, the failure note's too, dropped it unasked.
   // main.js takes __jpTyped as its own from its start on; pasted, the clipboard has it still, as there)
   document.addEventListener('input', function (e) {

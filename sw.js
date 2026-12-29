@@ -141,9 +141,22 @@ self.addEventListener('message', (e) => {
     } catch { return; } // (offline, or a file failing: the cache as it was)
     // (a put failing -- the quota -- puts back the ones before it: 51 new
     // beside an old one, and every refresh after failing at the same file)
+    // (only what changed is written, compared before the first put: this
+    // worker ended among the puts -- the browser closed -- left a copy of two
+    // versions that did not start offline, and all 77 files were put for the
+    // few a deploy changes)
+    const differs = async ([u, r]) => {
+      const old = await c.match(u);
+      if (!r || !old) return !!(r || old);
+      if (['content-type', 'content-security-policy'].some((k) => old.headers.get(k) !== r.headers.get(k))) return true;
+      const [a, b] = (await Promise.all([old.arrayBuffer(), r.clone().arrayBuffer()])).map((x) => new Uint8Array(x));
+      return a.length !== b.length || a.some((x, i) => x !== b[i]);
+    };
     const done = [];
     try {
-      for (const [u, r] of fresh) { const old = await c.match(u); done.push([u, old ? new Response(await old.blob(), { status: old.status, statusText: old.statusText, headers: old.headers }) : null]); if (r) await c.put(u, r); else await c.delete(u); }
+      const changed = [];
+      for (const f of fresh) if (await differs(f)) changed.push(f);
+      for (const [u, r] of changed) { const old = await c.match(u); done.push([u, old ? new Response(await old.blob(), { status: old.status, statusText: old.statusText, headers: old.headers }) : null]); if (r) await c.put(u, r); else await c.delete(u); }
     } catch {
       for (const [u, old] of done.reverse()) { try { if (old) await c.put(u, old); else await c.delete(u); } catch { /* (as far as it goes) */ } }
     }
