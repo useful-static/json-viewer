@@ -870,7 +870,8 @@ const handle = async (e) => {
       // (an address that answers with nothing, 204 or 0 bytes: an empty document took the place of the one open, and nothing said why.
       // A gzip of nothing and a byte order mark alone too, and empty JSON Lines: those opened as "0 nodes · 1 problem".
       // Empty YAML is null, an empty table [], by its name or its type: those open)
-      if (!e.data.file && !t && !e.data.yaml && !e.data.csv && !/yaml|csv|tab-separated/i.test(fetchType)) { send({ id, error: sent ? 'the document at this address is empty' : 'the server answered with nothing: no document at this address, or an empty one' }); return; }
+      // (and spaces or line breaks alone: a script's echo of nothing is one line break)
+      if (!e.data.file && !/\S/.test(t) && !e.data.yaml && !e.data.csv && !/yaml|csv|tab-separated/i.test(fetchType)) { send({ id, error: sent ? 'the document at this address is empty' : 'the server answered with nothing: no document at this address, or an empty one' }); return; }
       // (a web page -- a login, an error page served 200 -- said as one: it opened as "0 nodes · 2 problems")
       if (!e.data.file && (/^(text\/html|application\/xhtml\+xml)$/.test(fetchType) ? /^\s*</.test(t.slice(0, 1024)) : !e.data.yaml && !/yaml/i.test(fetchType) && /^\s*<(!doctype html|html[\s>])/i.test(t.slice(0, 1024)))) /* (an error page served as application/json too: by its own first tag) */ { send({ id, error: `the server sent a web page${fetchType ? ` (${fetchType})` : ''}, not JSON — the address may need a sign-in, or lead to a page about the file rather than the file` }); return; }
       // (bytes no encoding reads as text -- random, or a format with no known

@@ -3,7 +3,7 @@
 // is not a subsequence of the text.
 import { keyPart } from './path.js';
 import { cutText } from './limits.js';
-import { hiddenRe, HIDDEN_CHARS, jsonEscaped } from './hidden.js';
+import { shownRe, HIDDEN_CHARS, jsonEscaped } from './hidden.js';
 
 export function fuzzyScore(query, text) {
   return fuzzyScorer(query)(text);
@@ -227,8 +227,8 @@ function walkTo(text, at) {
 // "NEEDLE" after 5,000 z's showed z's only), hidden characters by code point
 // and line breaks as ⏎, as the tree shows them (a U+202E in a preview turned
 // "abc‮def" around)
-const HIDDEN = hiddenRe(); // (hidden.js: the one list)
-const PLAIN_NOT = new RegExp(`[\\n\\r\\t${HIDDEN_CHARS}\\udb40]`); // (a tab too: shown as ⇥, as the tree and graph show it; U+DB40: half of a tag character)
+const HIDDEN = shownRe(); // (hidden.js: the one list; half a surrogate pair too: "\ud800" to "\ud801" was "� → �" in Diff, two hits alike in Search)
+const PLAIN_NOT = new RegExp(`[\\n\\r\\t${HIDDEN_CHARS}\\ud800-\\udfff]`); // (a tab too: shown as ⇥, as the tree and graph show it; half a pair, a tag character's among them)
 export const shownText = (s) => s.replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
 // (shown first, then cut: 200 NULs made a 961-character preview)
 export function matchPreview(text, at) {
@@ -237,7 +237,7 @@ export function matchPreview(text, at) {
   // "needle" were 20 characters, 160 shown, and the cut at 120 dropped it)
   let from = 0;
   // (past 60 as written, or as shown -- a CRLF shows as one ⏎: "x"*1000 + CRLF + "needle" kept from 0, the match cut off)
-  if (at > 60 || shownText(text.slice(0, at)).length > 60) { from = at; for (let w = 0; from > 0 && w < 20;) { from -= text[from - 1] === '\n' && text[from - 2] === '\r' ? 2 : 1; w += shownText(text[from]).length; } } // (a CRLF one ⏎, as shown)
+  if (at > 60 || shownText(text.slice(0, at)).length > 60) { from = at; for (let w = 0; from > 0 && w < 20;) { from -= text[from - 1] === '\n' && text[from - 2] === '\r' ? 2 : 1; w += (text.charCodeAt(from) & 0xf800) === 0xd800 ? 1 : shownText(text[from]).length; } } // (a CRLF one ⏎, as shown; an emoji's halves one each)
   if (from && (text.charCodeAt(from) & 0xfc00) === 0xdc00) from--;
   const s = shownText((from ? text.slice(from, from + 240) : text.slice(0, 240)));
   const long = s.length > 120 || text.length - from > 240;

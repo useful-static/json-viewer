@@ -573,7 +573,11 @@ export async function runValidate(schemaText, doc, ready) {
     // (a key under properties with half a surrogate pair: "URI malformed" was all it said)
     if (err instanceof URIError) { const k = loneKey(schema); throw new Error(`the validator here cannot compile a property name with half of a surrogate pair${k != null ? ` — ${shownName(k)}` : ''}: describe it under "patternProperties", or leave it out`); }
     // (a definition named "$id", read by the library as the keyword on the way to another: "t.replace is not a function")
-    if (err instanceof TypeError && subschemas(schema, false, (o) => ['$defs', 'dependentSchemas'].some((k) => isObj(o[k]) && Object.hasOwn(o[k], '$id')), true)) throw new Error('the validator here cannot read a schema that has a definition named "$id": give it another name');
+    if (err instanceof TypeError) {
+      const has = (k) => subschemas(schema, false, (o) => isObj(o[k]) && Object.hasOwn(o[k], '$id'), true);
+      if (has('$defs')) throw new Error('the validator here cannot read a schema that has a definition named "$id": give it another name');
+      if (has('dependentSchemas')) throw new Error('the validator here cannot read a schema that has "$id" under "dependentSchemas": say it with "if": {"required": ["$id"]} and "then" instead'); // (the data's own name, not one to change)
+    }
     // (a $ref elsewhere: not fetched, said so)
     // (a local one, "#/$defs/missing", is not there: no fetching to speak of)
     const ref = /can't resolve reference (\S+)/.exec(String(err && err.message));

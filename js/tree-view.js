@@ -6,7 +6,7 @@
 import { partsKey } from './path.js';
 import { tallScroll } from './tall-scroll.js';
 import { buildModel, segmentAt, rowIndexForPath, parentPathOf } from './tree-model.js';
-import { hiddenRe } from './hidden.js';
+import { shownRe } from './hidden.js';
 import { fold } from './fuzzy.js';
 // (a character that draws nothing -- NUL, a zero-width space, a BOM, a bidi
 // control -- by its code point, <U+0000> (a \\u0000 was the same as the text \\u0000): keys "k", "k\u0000" and "k\u200b" were three rows
@@ -14,7 +14,7 @@ import { fold } from './fuzzy.js';
 // ("{3}" and "[2]" too, as the table and graph have it: unquoted they read as an object's and an array's sizes)
 const LOOKS_TYPED = /^(?:|null|true|false|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?(?:NaN|Infinity)|\{\d+\}|\[\d+\])$/;
 const QUOTED = /^"[^]*"$/; // (a text that is itself in quotes: quoted again, told from the quotes put round "10" and " x")
-const HIDDEN = new RegExp(`${hiddenRe().source}|[\\ud800-\\udbff](?![\\udc00-\\udfff])|(?<![\\ud800-\\udbff])[\\udc00-\\udfff]`, 'g'); // (hidden.js: the one list; and half a surrogate pair -- "\ud800" and "\ud801" were one �)
+const HIDDEN = shownRe(); // (hidden.js: the one list; and half a surrogate pair -- "\ud800" and "\ud801" were one �)
 export const showHidden = (t) => (HIDDEN.test(t) ? (HIDDEN.lastIndex = 0, t.replace(HIDDEN, (c) => '<U+' + c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0') + '>')) : t);
 
 // (a text all right-to-left -- Arabic, Hebrew, no left-to-right letter -- laid out as one: cut at its own end, its

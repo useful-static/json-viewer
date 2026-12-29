@@ -5,6 +5,8 @@ import { runValidate } from '../js/validate-worker.js';
 
 test('a definition named "$id"', async () => {
   await assert.rejects(runValidate('{"$defs":{"$id":{"type":"string"},"a":{"type":"number"}},"properties":{"x":{"$ref":"#/$defs/a"}}}', { x: 1 }), /a definition named "\$id": give it another name/);
+  await assert.rejects(runValidate('{"$defs":{"a":{"type":"number"}},"dependentSchemas":{"$id":{"type":"object"}},"properties":{"x":{"$ref":"#/$defs/a"},"y":{"$ref":"#/dependentSchemas/$id"}}}', { x: 1 }), /under "dependentSchemas": say it with "if"/);
+  assert.equal((await runValidate('{"if":{"required":["$id"]},"then":{"required":["b"]}}', { $id: 1 })).valid, false);
 });
 test('an "$id" that is no text; a "$dynamicRef" to an anchor that is not there', async () => {
   await assert.rejects(runValidate('{"$id":5}', 1), /"\$id" must be a string; it is 5/);

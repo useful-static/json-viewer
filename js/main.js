@@ -329,7 +329,7 @@ async function flushOnce() {
       // (asked before any later edit, so of this edit's text: typing queued meanwhile goes after it, waiting on it)
       followP = nodeAt(want, selD.end + shift, at.length).then((n) => {
         if (gen !== newGen || e0 !== editsSent || partsKey(state.selectedParts || []) !== partsKey(at) || !n) return;
-        if (partsKey(n.parts) !== partsKey(at)) caretNode({ hit: n });
+        if (partsKey(n.parts) !== partsKey(at)) caretNode({ hit: n }, false, true);
       }, () => {}).finally(() => { followP = null; });
     }
   }
@@ -1449,16 +1449,19 @@ function toldFrom(f, enc = '') {
 
 // the node at the editor's caret, selected as a click in the read-only view
 // selects it -- quietly, the caret and the typing left where they are
-function caretNode(h, renamed = false) {
+// (moved: the same node, its place another since an edit before it)
+function caretNode(h, renamed = false, moved = false) {
   const np = h && h.hit ? h.hit.parts : [];
   if (!renamed && partsKey(np) === partsKey(state.selectedParts || [])) return;
+  // (a row that is an array, pressed in the table, and a row typed before it: the table still the one it is a row of, as over an edit after it)
+  const row = moved && state.tableView && np.length && np[np.length - 1].index !== undefined && tableOver(state.selectedParts || []) ? np[np.length - 1].index : -1;
   // (no node there -- past the text's end: the root, its place with it -- without, Ctrl+C in the tree did nothing, unsaid)
   state.selectedParts = np; state.selectedPath = formatPath(np); state.selectedDesc = (h && h.hit ? h.hit.desc : state.rootDesc) || null;
   showPath(np);
   // (the tree too, quietly -- the caret stays: the bar said $.bb, the tree had none selected and its keyboard row elsewhere)
   tree.select(np, { quiet: true }).catch(() => {});
   if (state.graphView && !graph.select(np)) refreshGraph(); // (not drawn: drawn again, with it -- as selectNode)
-  if (state.tableView) { if (renamed) table.refresh(tableArr(np)); tableTo(np); } // (the renamed array's: the old path read "Not an array") (its row marked, as a tree click marks it: the caret on item 2 left the last clicked row marked)
+  if (state.tableView) { if (renamed) table.refresh(tableArr(np)); if (row >= 0) table.setTarget(np.slice(0, -1), row); else tableTo(np); } // (the renamed array's: the old path read "Not an array") (its row marked, as a tree click marks it: the caret on item 2 left the last clicked row marked)
   if (!renamed && !$('insightpanel').hidden) updateInsight(np); // (a rename's: insightFollows reads it)
   saveView(); // (in the entry, as a tree click's: a reload went back to $)
 }
@@ -3994,7 +3997,7 @@ async function refreshShelf() {
       if (await openShelfEntry(it.id)) { $('shelfpanel').hidden = true; syncPressed(); focusShownView(); }
     });
     const del = document.createElement('button'); del.dataset.id = it.id; del.textContent = '×'; del.className = 'x'; del.setAttribute('aria-label', 'Delete ' + (plainName(it.name) || 'document'));
-    del.addEventListener('click', async () => { const sib = (el) => el && el.querySelector('button.shelf-open') && el.querySelector('button.shelf-open').dataset.id, nextId = sib(li.nextElementSibling) || '', prevId = sib(li.previousElementSibling) || ''; const said = plainName(it.name) ? saidName(it.name) : 'document'; try { let rec = null; try { rec = await shelfLoad(it.id); } catch { /* (not read, so no Undo to offer: deleted all the same, unsaid) */ /* (and "again" once the words could be read: Enter held, or pressed twice at once, deleted it for good) */ const now = performance.now(), was = Number(del.dataset.sure || -1); del.dataset.sure = String(now); if (was < 0) { tell(`not deleted: ${said} could not be read just now, so the delete could not be undone — press × again to delete it for good`); return; } if (now - was < 700) return; } await shelfDelete(it.id); const ok = rec && typeof rec.text === 'string'; let dropped = 0, big = false; if (ok) { shelfUndos.push(rec); let held = 0; for (const r of shelfUndos) held += r.text.length; while (shelfUndos.length > 1 && (shelfUndos.length > 20 || held > UNDO_CHARS)) { big = big || shelfUndos.length <= 20; held -= shelfUndos.splice(Math.max(0, shelfUndos.findIndex((r, i) => !r.stuck && i < shelfUndos.length - 1)), 1)[0].text.length; dropped++; } } tell(`deleted ${said} from the shelf${ok ? ' — Undo at the top of the list' : ''}${dropped ? ` (the oldest ${dropped === 1 ? 'delete' : dropped + ' deletes'} can no longer be undone: ${big ? 'too much to hold' : 'the last 20 are kept'})` : ''}`); /* (an Undo dropped was not said: a large document lost with no word) */ } catch (err) { tell('shelf: not deleted: ' + ((err && err.message) || 'the browser refused it')); } await refreshShelf(); const box = $('shelflist'); box.dataset.next = nextId; box.dataset.prev = prevId; /* (set after the list is redrawn: any other redraw clears them) */ if (box.querySelector('button')) { box.tabIndex = -1; box.focus(); } else $('shelfname').focus(); }); // (none left: the name field, not an empty list; the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
+    del.addEventListener('click', async () => { const pressed = performance.now(), sib = (el) => el && el.querySelector('button.shelf-open') && el.querySelector('button.shelf-open').dataset.id, nextId = sib(li.nextElementSibling) || '', prevId = sib(li.previousElementSibling) || ''; const said = plainName(it.name) ? saidName(it.name) : 'document'; try { let rec = null; try { rec = await shelfLoad(it.id); } catch { /* (not read, so no Undo to offer: deleted all the same, unsaid) */ /* (and "again" once the words could be read: Enter held, or pressed twice at once, deleted it for good. By the press, not by when its read failed: a slow disk's second failure came 800 ms after the first) */ const was = Number(del.dataset.sure || -1); del.dataset.sure = String(performance.now()); if (was < 0 || pressed - was > 30000) /* (long after: the words are gone, a first press again) */ { tell(`not deleted: ${said} could not be read just now, so the delete could not be undone — press × again to delete it for good`); return; } if (pressed - was < 700) return; } await shelfDelete(it.id); const ok = rec && typeof rec.text === 'string'; let dropped = 0, big = false; if (ok) { shelfUndos.push(rec); let held = 0; for (const r of shelfUndos) held += r.text.length; while (shelfUndos.length > 1 && (shelfUndos.length > 20 || held > UNDO_CHARS)) { big = big || shelfUndos.length <= 20; held -= shelfUndos.splice(Math.max(0, shelfUndos.findIndex((r, i) => !r.stuck && i < shelfUndos.length - 1)), 1)[0].text.length; dropped++; } } tell(`deleted ${said} from the shelf${ok ? ' — Undo at the top of the list' : ''}${dropped ? ` (the oldest ${dropped === 1 ? 'delete' : dropped + ' deletes'} can no longer be undone: ${big ? 'too much to hold' : 'the last 20 are kept'})` : ''}`); /* (an Undo dropped was not said: a large document lost with no word) */ } catch (err) { tell('shelf: not deleted: ' + ((err && err.message) || 'the browser refused it')); } await refreshShelf(); const box = $('shelflist'); box.dataset.next = nextId; box.dataset.prev = prevId; /* (set after the list is redrawn: any other redraw clears them) */ if (box.querySelector('button')) { box.tabIndex = -1; box.focus(); } else $('shelfname').focus(); }); // (none left: the name field, not an empty list; the list itself: on the next row's button, a second Enter opened another document over the shown one) // (the focus was on the row deleted)
     li.append(load, del); box.append(li);
   }
 }
