@@ -67,7 +67,7 @@
   document.addEventListener('click', function (e) { if (!window.__jpStarted && e.target && e.target.closest && e.target.closest('button, [role="button"], a[href], select')) { pressed = 'press the button'; waiting(); } }, true);
   // (the same press by key -- Ctrl/Cmd+Enter in the box, Enter in the address box -- was not said)
   document.addEventListener('keydown', function (e) {
-    if (window.__jpStarted || e.key !== 'Enter' || !e.target) return;
+    if (window.__jpStarted || e.key !== 'Enter' || e.isComposing || !e.target) return;
     var keys = e.target.id === 'emptyurl' ? 'press Enter' : e.target.id === 'paste' && (e.ctrlKey || e.metaKey) ? 'press Ctrl/Cmd+Enter' : '';
     if (keys) { pressed = keys; waiting(); }
   }, true);

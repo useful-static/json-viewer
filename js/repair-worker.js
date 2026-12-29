@@ -488,6 +488,20 @@ export function repairSideBySide(jsonrepair, text) {
   }
 }
 
+// Two readings of the repairer's that took a good character out, put right before it. null: neither in the text
+// - an empty [ or { shut by the other's closer, {"a": 1, "b": [}}: finding no item in it, it takes out the last comma written,
+//   the one between "a" and "b" -- or one in a text: {"Lee, Ann": [}} became {"Lee Ann": []}. Its own closer put in
+// - a text ending in + whose closing quote is missing, "A+,⏎ "name": …: the + read as the one between "a" + "b", and "A+"
+//   became "A", unsaid. The quote put in, where a key and its colon follow, or on the next line a closer
+const EMPTY_SHUT = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\[(?=\s*\})|\{(?=\s*\])/g;
+const PLUS_LAST = /[:,[{]\s*"[^"\\\n]*\+(?=\s*,\s*"[^"\n]*"\s*:|[ \t]*,?[ \t]*\r?\n\s*(?:"[^"\n]*"\s*:|[}\]]))/g;
+export function keepGood(text) {
+  try {
+    const t = text.replace(PLUS_LAST, '$&"').replace(EMPTY_SHUT, (m) => (m === '[' ? '[]' : m === '{' ? '{}' : m));
+    return t === text ? null : t;
+  } catch { return null; } // (a text of many MB, past the pattern's stack)
+}
+
 if (typeof WorkerGlobalScope !== 'undefined') self.postMessage({ ready: true });
 // in, for a JSON Lines document: { id, text, lines: true }   out: { id, text, lines } | { id, notLines } | { id, error }
 if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
@@ -495,7 +509,8 @@ if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async (e) => {
   try {
     const lib = await loadLib(new URL('../vendor/jsonrepair.mjs', import.meta.url), 'Repair (jsonrepair)', undefined, 'jsonrepair');
     // (a failure is the text's own, at its own places)
-    const jsonrepair = (t) => { const w = wholeTexts(t); if (w !== null) try { return lib.jsonrepair(w); } catch { /* the text as it was */ } return lib.jsonrepair(t); };
+    const plainly = (t) => { const w = wholeTexts(t); if (w !== null) try { return lib.jsonrepair(w); } catch { /* the text as it was */ } return lib.jsonrepair(t); };
+    const jsonrepair = (t) => { const g = keepGood(t); if (g !== null) try { return plainly(g); } catch { /* the text as it was */ } return plainly(t); };
     const one = (t) => {
       const x = { cut: false, did: [] }; let r = null; repairDoc(jsonrepair, t, x, (m) => { r = m; });
       // (every reader's result, beside the text it was given: where a text may hold several values, said -- repair-check.js)

@@ -194,7 +194,7 @@ function changedNumbers(before, after) {
   }
 }
 function scanRepair(t) {
-  let odd = 0, nulls = 0, undef = false;
+  let odd = 0, nulls = 0, undef = false, gaps = 0; // (gaps: a colon with no value after it)
   const word = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36 || (c >= 0x80 && !/\s/.test(String.fromCharCode(c))); // (é before NaN: one word; a no-break space is none)
   for (let i = 0; i < t.length; i++) {
     const c = t.charCodeAt(i), q = CLOSE[c];
@@ -207,6 +207,7 @@ function scanRepair(t) {
     }
     if (c === 47 && t.charCodeAt(i + 1) === 47) { const e = t.indexOf('\n', i); i = e < 0 ? t.length : e; continue; }
     if (c === 47 && t.charCodeAt(i + 1) === 42) { const e = t.indexOf('*/', i + 2); i = e < 0 ? t.length : e + 1; continue; }
+    if (c === 58) { let k = i + 1; while (k < t.length && t.charCodeAt(k) <= 32) k++; const d = t.charCodeAt(k); if (d === 44 || d === 125) gaps++; i = k - 1; continue; }
     if (!word(c) || (i > 0 && word(t.charCodeAt(i - 1)))) continue;
     let e = i; while (e < t.length && word(t.charCodeAt(e))) e++;
     const n = e - i;
@@ -214,8 +215,10 @@ function scanRepair(t) {
     else if (n === 9 && t.startsWith('undefined', i)) undef = true;
     i = e - 1;
   }
-  return { odd, nulls, undef };
+  return { odd, nulls, undef, gaps };
 }
+// ({"a": , "b": 1}: null put in, unsaid -- {"a": } was said, by near-json.js: not twice)
+export const gapsSaid = (note, did) => (note.gaps && !(did || []).some((d) => /given null/.test(d)) ? (note.gaps === 1 ? 'a key with no value given null' : `${note.gaps.toLocaleString('en-US')} keys with no value given null`) : '');
 export function repairNote(before, after) {
   const a = scanRepair(before), b = scanRepair(after), e = endScan(before);
   // (MongoDB's shell types -- ObjectId("…"), ISODate("…"), NumberLong(5) -- the repairer writes as their plain values: a type changed, unsaid)
@@ -236,7 +239,7 @@ export function repairNote(before, after) {
   const jsonp = CALL.test(before) && !CALL.test(after) && !/^\s*(?:ObjectId|ISODate|NumberLong|NumberInt|NumberDecimal|Timestamp|BinData|UUID|DBRef|MinKey|MaxKey)\s*\(/.test(before);
   const python = count(bare, /\b(?:True|False|None)\b/g) > count(after, /\b(?:True|False|None)\b/g) && count(after, LIT) > count(bare, LIT); // (the text without the comments taken out: "// or null" hid True's note)
   const ellipsis = count(bare, /\.\.\./g) > count(after, /\.\.\./g);
-  return { jsonp, python, ellipsis, mongo, badNums: changedNumbers(before, after), nan: b.odd > a.odd, undef: a.undef && b.nulls > a.nulls, cut: (e.openDq && quoteAdded(before, after)) || closedMore(tail, after, closers), comments: e.comments && dropped }; // (a "…" string still open at the end: cut, whatever it ends in -- {"a":"x} read as closed)
+  return { jsonp, python, ellipsis, mongo, badNums: changedNumbers(before, after), nan: b.odd > a.odd, undef: a.undef && b.nulls > a.nulls, cut: (e.openDq && quoteAdded(before, after)) || closedMore(tail, after, closers), comments: e.comments && dropped, ...(a.gaps && b.nulls > a.nulls ? { gaps: Math.min(a.gaps, b.nulls - a.nulls) } : null) }; // (a "…" string still open at the end: cut, whatever it ends in -- {"a":"x} read as closed)
 }
 // (cut off: Repair's text ends in more ] and } than the text did (its
 // comments after the value left out) -- from what it did, not a scan of what

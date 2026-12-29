@@ -245,17 +245,24 @@ function byIds(a, x0, gx, b, y0, gy, how, plain) {
   const run = inOrder(an);
   if (run.length * 2 < Math.min(gx, gy)) {
     const held = (l, from, n) => { for (let i = from; i < from + n; i++) if (l[i] !== null && typeof l[i] === 'object') return true; return false; };
-    if (gx !== gy && held(a, x0, gx) && held(b, y0, gy)) how.pos = true; // (scalars alone: by position is the fewest)
+    // (as many on both sides, but their ids in another order -- the rows sorted the other way: not in step, and "aligned by their items" stood over 1,346 changes of 300)
+    if ((gx !== gy || an.length * 2 >= gx) && held(a, x0, gx) && held(b, y0, gy)) how.pos = true; // (scalars alone: by position is the fewest)
     return plain;
   }
   how.ids = true;
   if (run.every(([i, j]) => i === j)) return plain;
-  const like = []; let i0 = 0, j0 = 0;
+  const like = [], sub = {}; let i0 = 0, j0 = 0;
   for (const [i, j] of [...run, [gx, gy]]) {
-    for (const [p, q] of gapPairs(a, x0 + i0, i - i0, b, y0 + j0, j - j0, how)) like.push([p < 0 ? -1 : i0 + p, q < 0 ? -1 : j0 + q]);
+    for (const [p, q] of gapPairs(a, x0 + i0, i - i0, b, y0 + j0, j - j0, sub)) like.push([p < 0 ? -1 : i0 + p, q < 0 ? -1 : j0 + q]);
     if (i < gx) like.push([i, j]);
     i0 = i + 1; j0 = j + 1;
   }
+  // (taken only where the list is then shorter, as below: rows numbered from 1 where they were from 0, or each dated a day on, and
+  // nothing else changed, were each compared with their neighbour -- 1,040 changes for 300. Counted until it is the longer)
+  const said = (l, most) => { let n = 0; for (const [p, q] of l) { if (p < 0 || q < 0) n++; else { const o = [], d = costLeft > 0 ? 1 : 2; flat += d; try { walk(a[x0 + p], b[y0 + q], [], o, 1e5); } finally { flat -= d; } n += o.length; } if (n > most) break; } return n; };
+  const most = said(like, Infinity);
+  if (said(plain, most) <= most) return plain;
+  if (sub.pos) how.pos = true;
   return like;
 }
 function gapPairs(a, x0, gx, b, y0, gy, how) {
