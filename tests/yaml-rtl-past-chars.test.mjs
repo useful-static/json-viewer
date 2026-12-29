@@ -12,6 +12,21 @@ test('the rest of a long YAML line: right-to-left words in a box each', () => {
   assert.equal(boxes(yamlTail(Array.from({ length: 100 }, (_, i) => `שלום${i}: 1`).join(', '))).length, 64);
 });
 
+test('a comment or a quoted text the coloured part ended in goes on as one text', () => {
+  highlightYamlLine('a: {b: 1} # note ');
+  assert.deepEqual(boxes(yamlTail('שלום: עולם, מים "אחד" #7')), ['שלום: עולם, מים "אחד" #7']);
+  highlightYamlLine("a: {k: 'text ");
+  assert.deepEqual(boxes(yamlTail("שלום: עולם, מים', אחד: 1, שתיים: 2}")), ["שלום: עולם, מים'", 'אחד', 'שתיים']);
+  highlightYamlLine("a: {k: 'text");
+  assert.deepEqual(boxes(yamlTail("', אחד: 1, שתיים: 2}")), ['אחד', 'שתיים']);
+  highlightYamlLine('a: text ');
+  assert.deepEqual(boxes(yamlTail('"שלום" עולם # מים: אחד')), ['"שלום" עולם', '# מים: אחד']);
+  highlightYamlLine('a: text ');
+  assert.deepEqual(boxes(yamlTail('# מים: אחד')), ['# מים: אחד']);
+  highlightYamlLine('a: {שלום');
+  assert.deepEqual(boxes(yamlTail(': 1, עולם: 2}')), ['עולם']);
+});
+
 test('a paragraph outside brackets stays one: its commas part nothing', () => {
   highlightYamlLine('a: text');
   assert.deepEqual(boxes(yamlTail('שלום, עולם, מים')), ['שלום, עולם, מים']);

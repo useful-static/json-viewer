@@ -170,6 +170,22 @@ function quotedIn(t) {
   if (curl ? /^[^\s;|&)>\\]/.test(rest) || DATA.test(bare(t.slice(0, m.index))) || DATA.test(z < 0 ? rest : rest.slice(0, z)) || (z >= 0 && /\S/.test(rest.slice(z))) : !(m[2] ? /^\s*\)\s*(?:;\s*)?$/ : /^\s*(?:[;\\]\s*)?$/).test(rest)) return null;
   return { text: s, what: curl ? `the command “${short(t.slice(0, 200))}” around its body` : `“${short(m[0])}…” around it` };
 }
+// (Repair's only: one whole value on every line with words before it, and after it or not: `web1 got {"a":1} ok` -- "could not
+// read on at line 1, column 10" was all it said. Not of a line with two, nor a call's)
+function midLines(t) {
+  if (t.length > 4 << 20) return null;
+  const out = []; let said = '';
+  for (const l of t.split('\n')) {
+    if (!l.trim()) continue;
+    const k = l.search(/\{\s*["}]|\[\s*[{"]/), lead = l.slice(0, Math.max(k, 0)); if (k < 1 || !/\p{L}/u.test(lead) || /["}\]]|[(=]\s*$/.test(lead)) return null;
+    let i = k, deep = 0; const re = /"(?:[^"\\]|\\.)*"|[[{}\]]/y;
+    for (; i < l.length; i++) { re.lastIndex = i; const m = re.exec(l); if (!m) { if (l[i] === '"') return null; continue; } if (m[0][0] === '"') { i = re.lastIndex - 1; continue; } deep += '[{'.includes(m[0]) ? 1 : -1; if (!deep) break; }
+    const v = l.slice(k, i + 1), after = l.slice(i + 1); if (deep || /["{}[\]]/.test(after) || !parses(v)) return null;
+    said ||= short(`${lead.trim()} …${after.trim() ? ` ${after.trim()}` : ''}`); out.push(v);
+  }
+  if (out.length === 1) return { text: out[0], what: `the words around it (“${said}”)` };
+  return out.length ? { text: out.join('\n'), what: `the words around the value on each line (“${said}”)`, lines: true } : null;
+}
 function* readings(t, valid) {
   const at = t.search(/\S/); if (at < 0) return;
   const c = t[at], first = t.slice(at, at + 400).split('\n', 1)[0];
@@ -205,6 +221,7 @@ function* readings(t, valid) {
     if (f && s.endsWith('})')) yield { text: s.slice(at + f[0].length, -1), what: `the ${short(f[0])} … ) around it` };
   }
   yield* blocks(t, valid);
+  if (!valid) { const l = midLines(t); if (l) yield l; }
 }
 // a pasted text: { text, what } where JSON as it stands is left, else null
 export function jsonAround(t) {

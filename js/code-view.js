@@ -142,7 +142,9 @@ const YNUM = /^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+|[-+]?(?:\.[0-9]+|[0-9]+(?:
 const YLIT = /^(?:true|True|TRUE|false|False|FALSE|null|Null|NULL|~)$/;
 // (a YAML row past its coloured characters: plain, its right-to-left words in a box each as past the 300 boxes -- they have
 // no quotes for plainTail to find; read from the brackets open where the coloured part, drawn just before, ended)
-let flowOpen = 0;
+// (and from what it ended in -- a comment '#', a quoted text its quote, a plain one 'p', 'P' after a space: its rest is one
+// text; read afresh, a comment's ": " and quotes parted it, its right-to-left words in another order than before 1,500)
+let flowOpen = 0, textOpen = '';
 export const yamlTail = (s) => (RTL.test(s) ? highlightYamlLine(s, false, true) : esc(s));
 export function highlightYamlLine(line, top = true, tail = false) {
   if (top) hidLeft = HID_MAX;
@@ -154,16 +156,17 @@ export function highlightYamlLine(line, top = true, tail = false) {
   let out = '', i = 0, flow = tail ? flowOpen : 0;
   // a scalar followed by ": " (or ":" at the end, or in a flow ":," etc.) is a key
   const keyAfter = (k) => { let j = k; while (j < n && (line[j] === ' ' || line[j] === '\t')) j++; return line[j] === ':' && (sep(j + 1) || (flow && ',]}'.includes(line[j + 1]))); };
-  if (/^(---|\.\.\.)(\s|$)/.test(line)) { out += span('tk-punc', line.slice(0, 3)); i = 3; }
+  let on = tail ? textOpen : '', end = ''; if (on === 'P' && line[0] === '#') on = '#';
+  if (!tail && /^(---|\.\.\.)(\s|$)/.test(line)) { out += span('tk-punc', line.slice(0, 3)); i = 3; }
   while (i < n) {
-    const ch = line[i];
+    const ch = on || line[i], j0 = on ? i : i + 1; on = ''; // (on: inside a text already, its first character none)
     if (ch === ' ' || ch === '\t') { let j = i; while (j < n && (line[j] === ' ' || line[j] === '\t')) j++; out += line.slice(i, j); i = j; continue; }
-    if (ch === '#' && (i === 0 || line[i - 1] === ' ' || line[i - 1] === '\t')) { out += span('tk-com', line.slice(i)); break; }
+    if (ch === '#' && (i === 0 || line[i - 1] === ' ' || line[i - 1] === '\t')) { out += span('tk-com', line.slice(i)); end = '#'; break; }
     if (ch === '"' || ch === "'") {
-      let j = i + 1;
+      let j = j0; end = ch;
       while (j < n) {
         if (ch === '"' && line[j] === '\\') { j += 2; continue; }
-        if (line[j] === ch) { if (ch === "'" && line[j + 1] === "'") { j += 2; continue; } j++; break; }
+        if (line[j] === ch) { if (ch === "'" && line[j + 1] === "'") { j += 2; continue; } j++; end = ''; break; }
         j++;
       }
       out += span(keyAfter(j) ? 'tk-key' : 'tk-str', line.slice(i, j)); i = j; continue;
@@ -187,9 +190,9 @@ export function highlightYamlLine(line, top = true, tail = false) {
     let e = j; while (e > i && (line[e - 1] === ' ' || line[e - 1] === '\t')) e--;
     const word = line.slice(i, e);
     const cls = keyAfter(e) ? 'tk-key' : yamlScalarClass(word, yaml11);
-    out += span(cls, word) + line.slice(e, j); i = j;
+    out += span(cls, word) + line.slice(e, j); i = j; if (j === n) end = e < j ? 'P' : 'p';
   }
-  flowOpen = flow;
+  flowOpen = flow; textOpen = end;
   return out;
 }
 

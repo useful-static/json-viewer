@@ -1544,6 +1544,9 @@ function formatYamlOnce(Y, text, indent, before, maxLen, folded = true, openEnd 
     if (out && s.startsWith('%') && !/(^|\n)\.\.\.\n$/.test(out)) out += '...\n';
     out += s;
   }
+  // (a DEL, a BOM, U+FFFE/F written as an escape: the library writes the character itself, which YAML may not hold -- the check
+  // below refused the Format, of our own export too. None in the text itself: each one here stood as an escape in "...")
+  if (!/[\x7f-\x84\x86-\x9f\ufeff\ufffe\uffff]/.test(text)) out = out.replace(/[\x7f-\x84\x86-\x9f\ufeff\ufffe\uffff]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
   if (open && out.endsWith('\n')) out = out.slice(0, -1);
   // (the library's writing, checked: a key !!null "" it wrote "!!null :", the
   // map under it lost on the next read. A Format that changes a value is none)
