@@ -464,7 +464,7 @@ export function createTree(container, opts = {}) {
       // array showed, the load's selection of the top came after and undid it:
       // theirs stands)
       if (moves !== moves0) return loc.desc;
-      if (!expanded.has('') && rootDesc) expanded.set('', entryFor([], rootDesc, 0, null));
+      if (parts.length && !expanded.has('') && rootDesc) expanded.set('', entryFor([], rootDesc, 0, null)); // (the root itself chosen: folded, it stays so -- a Format opened it again)
       // (an ancestor's own place in its parent: the step before it -- a.index
       // is the next step's place inside it)
       loc.ancestors.forEach((a, i) => {
