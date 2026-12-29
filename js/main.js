@@ -1653,7 +1653,7 @@ function openFile(file, { rest = [], said = null, first = null, lost = '' } = {}
   // (a name that says nothing of its kind -- no extension, .txt: its text tells, as a paste's)
   const sniff = !yaml && !csv && !/\.(json|jsonc|json5|geojson)$/i.test(nm);
   let failed = null;
-  loadBytes({ file, yaml, csv, sniff }, { name: file.name }, (err) => { failed = err.message === WORKER_DEAD || /^(YAML|CSV|TSV|JSON Lines|not a text file)|too large|gzip|could not be loaded|nests too deeply/.test(err.message) ? err.message : NO_MEMORY.test(err.message) ? 'this browser tab has too little memory left for it — close other tabs, or reload the page and open it first' : 'could not read the file'; return ''; })
+  loadBytes({ file, yaml, csv, sniff }, { name: file.name }, (err) => { failed = err.message === WORKER_DEAD || /^(YAML|CSV|TSV|JSON Lines|not a text file|the file could not be read)|too large|gzip|could not be loaded|nests too deeply/.test(err.message) ? err.message : NO_MEMORY.test(err.message) ? 'this browser tab has too little memory left for it — close other tabs, or reload the page and open it first' : 'could not read the file'; return ''; })
     // (no document open: the failure on the start page's card, as a link's is -- an earlier card, "opened before the page was
     // reloaded", stood as the alert, this one a passing toast. The card or the toast: both, it was heard twice)
     .then((ok) => {

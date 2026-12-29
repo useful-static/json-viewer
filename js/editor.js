@@ -40,6 +40,14 @@ function mendRegexp(query) {
 // A backslash at a line's end too -- a shell command's in a YAML block -- its line break is written "\n" next: "\\n" was a backslash and an "n")
 export const findText = (s, re) => (re ? s.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&') : s.replace(/\\(?=[nrt\\\n])/g, '\\\\')).replace(/\n/g, '\\n');
 
+// (the quote after the caret ends a string that began with one: not the apostrophe of it's, an inch sign, a quote in a block of YAML or
+// the first of a '' there -- one typed before those at several carets was not put in, unsaid. Past what is parsed: taken for the end)
+export function closesHere(tree, at, slice) {
+  if (tree.length <= at) return true;
+  const n = tree.resolveInner(at, 1);
+  return n.from < at && n.to === at + 1 && slice(n.from, n.from + 1) === slice(at, at + 1);
+}
+
 // (kept once by name, the last: main.js mark)
 const mark = (name) => { performance.clearMarks(name); performance.mark(name); };
 // json.place editor (M3): a CodeMirror 6 editor for the code pane, lazy-loaded
@@ -347,7 +355,7 @@ export async function createEditor(container, opts = {}) {
       const st = v.state, m = st.selection.main, rs = st.selection.ranges, C = st.selection.constructor; // (C: EditorSelection, not exported)
       if ((s !== '"' && s !== "'") || rs.length < 2 || st.readOnly || v.composing || from !== m.from || to !== m.to) return false;
       // (not after a backslash: \\" is typed into the text, the closing one stays)
-      if (!rs.every((r) => r.empty && st.sliceDoc(r.head, r.head + 1) === s && !(s === '"' && /(?:^|[^\\])(?:\\\\)*\\$/.test(st.sliceDoc(Math.max(0, r.head - 64), r.head))) && syntaxTree(st).resolveInner(r.head, 1).from < r.head)) return false;
+      if (!rs.every((r) => r.empty && st.sliceDoc(r.head, r.head + 1) === s && !(s === '"' && /(?:^|[^\\])(?:\\\\)*\\$/.test(st.sliceDoc(Math.max(0, r.head - 64), r.head))) && closesHere(syntaxTree(st), r.head, st.sliceDoc.bind(st)))) return false;
       v.dispatch(st.update(st.changeByRange((r) => ({ changes: { from: r.head, to: r.head + 1, insert: s }, range: C.cursor(r.head + 1) })), { scrollIntoView: true, userEvent: 'input.type' }));
       return true;
     }),
