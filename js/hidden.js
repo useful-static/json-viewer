@@ -12,6 +12,7 @@ export const HIDDEN_CHARS = '\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f
 // them after it were one row twice in the tree, the path bar, Insight and the editor. A flag emoji's own -- England's: a black
 // flag, 3 to 6 of them and the end mark -- are kept)
 const TAG = '\\udb40[\\udc30-\\udc39\\udc61-\\udc7a]', FLAG = '\\ud83c\\udff4';
-export const TAG_CHARS = `\\udb40[\\udc00-\\udc7f](?<!${FLAG}(?:${TAG}){1,6}(?=(?:${TAG}){0,5}\\udb40\\udc7f))(?<!${FLAG}(?:${TAG}){3,6}\\udb40\\udc7f)`;
+// (each of a flag's by how many stand before it and after: 3 to 6 in all -- 1 to 6 before and up to 5 after kept two of a flag of 2, five of one of 7)
+export const TAG_CHARS = `\\udb40[\\udc00-\\udc7f]${[1, 2, 3, 4, 5, 6].map((k) => `(?<!${FLAG}(?:${TAG}){${k}}(?=(?:${TAG}){${Math.max(0, 3 - k)},${6 - k}}\\udb40\\udc7f))`).join('')}(?<!${FLAG}(?:${TAG}){3,6}\\udb40\\udc7f)`;
 export const hiddenRe = (flags = 'g') => new RegExp(`[${HIDDEN_CHARS}]|${TAG_CHARS}`, flags);
 export const jsonEscaped = (c) => c.split('').map((u) => '\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join(''); // (a pair: two escapes)

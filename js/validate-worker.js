@@ -557,6 +557,13 @@ export async function runValidate(schemaText, doc, ready) {
     });
     return c;
   };
+  // (two the validator does not name: an "$id" that is no text -- "t.replace is not a function" was all it said --, and a
+  // "$dynamicRef" to an anchor the schema has not -- "ran out of stack on this document")
+  subschemas(schema, true, (o, res) => {
+    if (Object.hasOwn(o, '$id') && typeof o.$id !== 'string') throw new Error(`schema is invalid: "$id" must be a string; it is ${shownValue(o.$id)}`);
+    if (typeof o.$dynamicRef === 'string' && /^#[^/]/.test(o.$dynamicRef) && !refAt(schema, o.$dynamicRef, res)) throw new Error(`"$dynamicRef": ${JSON.stringify(o.$dynamicRef)} is not in the schema — no "$dynamicAnchor" or "$anchor" by that name`);
+    return false;
+  });
   try {
     // (its choices not marked when the marks are what is too much: 5,000 $defs of unions compiled without them)
     try { const read = readable(schema); tellApart(read); validateFn = ajv.compile(read); } catch (err) { if (!outOfStack(err) || refLoop(schema)) throw err; ajv = makeAjv(false); validateFn = ajv.compile(readable(schema)); }

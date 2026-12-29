@@ -149,7 +149,7 @@ export async function shelfList() {
   for (const r of all || []) {
     if (!r || typeof r !== 'object' || r.id == null) continue;
     const name = rowName(r.name);
-    const savedAt = typeof r.savedAt === 'number' && Number.isFinite(r.savedAt) ? r.savedAt : 0;
+    const savedAt = typeof r.savedAt === 'number' && Math.abs(r.savedAt) <= 8.64e15 ? r.savedAt : 0; // (past what a Date holds, 9e99: "Invalid Date" too)
     const size = typeof r.size === 'number' && Number.isFinite(r.size) && r.size >= 0 && r.size < 2 ** 53 ? r.size : undefined;
     rows.push({ ...r, name, savedAt, size });
   }
