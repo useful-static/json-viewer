@@ -126,7 +126,7 @@ export function utf8Text(bytes, charset = null) {
   try {
     // (valid UTF-8 where the server named another charset -- \xc3\xa9 as é, "iso-8859-1" said: read as UTF-8, said so)
     let other = null;
-    if (charset && !bom) { try { const l = new TextDecoder(charset).encoding; if (l !== 'utf-8') other = l; } catch { /* (unknown label) */ } }
+    if (charset && !bom) { try { const l = new TextDecoder(charset).encoding; if (l !== 'utf-8') other = String(charset).slice(0, 40); /* (the header's own word: iso-8859-1 was said as windows-1252, the decoder's name for it) */ } catch { /* (unknown label) */ } }
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     return { text, utf8: bom ? bytes.subarray(3) : bytes, encoding: null, bom, ...(other && /[^\x00-\x7f]/.test(text.slice(0, 1 << 20)) ? { notNamed: other } : null) }; // (the decoder drops it: said, so Download writes it back)
   } catch {

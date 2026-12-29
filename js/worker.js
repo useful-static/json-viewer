@@ -226,6 +226,7 @@ async function fetchBytes(url) {
         const enc = (res.headers.get('Content-Encoding') || '').trim().toLowerCase();
         // (another site's that does not show its Content-Encoding to the page: what failed is unknown -- the likeliest said as such)
         if (!enc && !total && !ac.signal.aborted && err && err.name === 'TypeError' && new URL(res.url || url).origin !== self.location.origin) throw refuse('what the server sent could not be read as it began — the connection dropped, or its gzip or br compression is broken (the server does not let the page see which it used)');
+        if (!enc && !total && !ac.signal.aborted && err && err.name === 'TypeError') throw refuse('the connection dropped before anything of the document came: try again'); // (the page's own site, whose headers all show: "network error" alone)
         if (enc && enc !== 'identity' && !total && !ac.signal.aborted && err && err.name === 'TypeError') throw refuse(`the server's ${enc} compression is broken — the browser could not unpack what it sent`); // (at the start only: a connection dropped midway is that, not the compression)
         // (cut off partway: "network error" said nothing of the part that came)
         if (total && !ac.signal.aborted && err && err.name === 'TypeError') { const len = +res.headers.get('Content-Length'); throw refuse(`the connection dropped partway — ${total.toLocaleString('en-US')} byte${total === 1 ? '' : 's'}${len > total && !(res.headers.get('Content-Encoding') || '').trim() && (res.headers.has('Content-Encoding') || new URL(res.url || url).origin === self.location.origin) ? ` of ${len.toLocaleString('en-US')}` : ''} came, then it closed: try again`); }
@@ -851,6 +852,9 @@ const handle = async (e) => {
       const lname = e.data.file ? e.data.file.name : (() => { try { return new URL(e.data.url).pathname; } catch { return ''; } })();
       e.data.jsonlHint = /\.(jsonl|ndjson)(\.gz)?$/i.test(lname) || /ndjson|jsonl|json-seq/.test(e.data.file ? e.data.file.type || '' : fetchType); // (a dropped file's type too)
       if (/json/.test(fetchType)) e.data.sniff = false; // (served as JSON: JSON, broken or not)
+      // (an address that answers with nothing, 204 or 0 bytes: an empty document took the place of the one open, and nothing said why.
+      // Empty JSON Lines are [], empty YAML null: those open)
+      if (!e.data.file && !bytes.length && !e.data.jsonlHint && !e.data.yaml && !/yaml|csv|tab-separated/i.test(fetchType)) { send({ id, error: 'the server answered with nothing: no document at this address, or an empty one' }); return; }
       // (a binary file -- an image, an archive -- said as that: read as
       // windows-1252 it offered "Download saves it as UTF-8" over a PNG)
       { const kind = binaryKind(bytes); if (kind) { send({ id, error: `not a text file — it looks like ${kind}, not JSON` }); return; } }
@@ -866,7 +870,7 @@ const handle = async (e) => {
       let { text: t, utf8, encoding, badBytes, bom, maybe, notNamed } = utf8Text(bytes, fetchCharset);
       if (t.length > MAX_TEXT) { send({ id, error: tooLarge(t.length) }); return; }
       // (a web page -- a login, an error page served 200 -- said as one: it opened as "0 nodes · 2 problems")
-      if (!e.data.file && (/^(text\/html|application\/xhtml\+xml)$/.test(fetchType) ? /^\s*</.test(t.slice(0, 1024)) : !e.data.yaml && !/yaml/i.test(fetchType) && /^\s*<(!doctype html|html[\s>])/i.test(t.slice(0, 1024)))) /* (an error page served as application/json too: by its own first tag) */ { send({ id, error: `the server sent a web page (${fetchType}), not JSON — the address may need a sign-in, or lead to a page about the file rather than the file` }); return; }
+      if (!e.data.file && (/^(text\/html|application\/xhtml\+xml)$/.test(fetchType) ? /^\s*</.test(t.slice(0, 1024)) : !e.data.yaml && !/yaml/i.test(fetchType) && /^\s*<(!doctype html|html[\s>])/i.test(t.slice(0, 1024)))) /* (an error page served as application/json too: by its own first tag) */ { send({ id, error: `the server sent a web page${fetchType ? ` (${fetchType})` : ''}, not JSON — the address may need a sign-in, or lead to a page about the file rather than the file` }); return; }
       // (bytes no encoding reads as text -- random, or a format with no known
       // signature: control characters throughout. Read as windows-1252 they
       // were "0 nodes", and Download offered to save them as UTF-8)

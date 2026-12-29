@@ -239,7 +239,19 @@ function idsOnce(list, from, n) {
 // the front were 600 changes, every row "changed" into its neighbour, and "aligned by their items" said over them. Only where
 // they are half of the shorter side or more: a chance likeness of first items is not an id. how.ids: aligned so;
 // how.pos: by position after all, whether the rows are in step not known)
+// (the same id at every place, half of them or more found once: in step, no maps of ids made -- 5 changes in 40,000 rows took 2.5x the time)
+function inStep(a, x0, b, y0, n) {
+  const seen = new Set(), more = new Set(); let k0;
+  for (let i = 0; i < n; i++) {
+    const v = a[x0 + i], w = b[y0 + i], t = kind(v); if (t !== kind(w) || (t !== 'object' && (t !== 'array' || !v.length || !w.length))) return false;
+    const keyOf = (o) => (t === 'array' ? 0 : Object.hasOwn(o, 'id') ? 'id' : Object.keys(o)[0]), k = keyOf(v); if (i === 0) k0 = k;
+    const x = k === undefined ? null : v[k]; if (k !== k0 || k !== keyOf(w) || x !== w[k] || (typeof x !== 'string' && !Number.isFinite(x))) return false;
+    if (seen.has(x)) more.add(x); else seen.add(x);
+  }
+  return (seen.size - more.size) * 2 >= n;
+}
 function byIds(a, x0, gx, b, y0, gy, how, plain) {
+  if (gx === gy && inStep(a, x0, b, y0, gx)) { how.ids = true; return plain; }
   const ib = idsOnce(b, y0, gy), an = [];
   for (const [id, i] of idsOnce(a, x0, gx)) { const j = ib.get(id); if (i >= 0 && j >= 0) an.push([i, j]); }
   const run = inOrder(an);

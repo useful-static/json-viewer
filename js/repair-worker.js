@@ -495,9 +495,10 @@ export function repairSideBySide(jsonrepair, text) {
 //   became "A", unsaid. The quote put in, where a key and its colon follow, or on the next line a closer
 //   (after a quote that ends no text -- one missing before it, {"g": "A, "t": "[}"} -- what is a text and what is not is the wrong
 //   way round: the rest of that line is left as it is. "[}" became "[]}", the regex "[^{]+" "[^{}]+". But for one right after a
-//   key's quote and colon, no text's: {"a": 0, b": [}} and {"a": "x" "b": [}} lost the comma before "b")
+//   key's quote and colon, no text's: {"a": 0, b": [}} and {"a": "x" "b": [}} lost the comma before "b". A quote after a
+//   space, a colon or another quote opens a text, it ends no key: "t": ": [}" became ": []}")
 const EMPTY_SHUT = /"(?:[^"\\\n]|\\.)*"(?=\s*(?:[,:}\]+/;]|$))|'(?:[^'\\\n]|\\.)*'(?=\s*(?:[,:}\]+/;]|$))|(["'][^\n]*(?:\n\s*[}\]])?)|\[(?=\s*\})|\{(?=\s*\])/g;
-const KEY_SHUT = /(?<!\\)"[ \t]*:[ \t]*(?:\[(?=\s*\})|\{(?=\s*\]))/g;
+const KEY_SHUT = /(?<![\\\s:,{[('"])"[ \t]*:[ \t]*(?:\[(?=\s*\})|\{(?=\s*\]))/g;
 const PLUS_LAST = /[:,[{]\s*"[^"\\\n]*\+(?=\s*,\s*"[^"\n]*"\s*:|[ \t]*(?:,[ \t]*)?\r?\n\s*(?:"[^"\n]*"\s*:|[}\]]))/g;
 export function keepGood(text) {
   try {
