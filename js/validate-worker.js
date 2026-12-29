@@ -572,6 +572,8 @@ export async function runValidate(schemaText, doc, ready) {
     if (outOfStack(err)) { const loop = refLoop(schema); throw new Error(loop ? `the schema's "$ref" leads back to itself with nothing between (${loop}): it cannot be compiled` : 'the schema is too large or nests too deeply for the validator here to compile (it ran out of stack)' + recNote(schema)); }
     // (a key under properties with half a surrogate pair: "URI malformed" was all it said)
     if (err instanceof URIError) { const k = loneKey(schema); throw new Error(`the validator here cannot compile a property name with half of a surrogate pair${k != null ? ` — ${shownName(k)}` : ''}: describe it under "patternProperties", or leave it out`); }
+    // (a definition named "$id", read by the library as the keyword on the way to another: "t.replace is not a function")
+    if (err instanceof TypeError && subschemas(schema, false, (o) => ['$defs', 'dependentSchemas'].some((k) => isObj(o[k]) && Object.hasOwn(o[k], '$id')), true)) throw new Error('the validator here cannot read a schema that has a definition named "$id": give it another name');
     // (a $ref elsewhere: not fetched, said so)
     // (a local one, "#/$defs/missing", is not there: no fetching to speak of)
     const ref = /can't resolve reference (\S+)/.exec(String(err && err.message));

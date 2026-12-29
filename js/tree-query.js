@@ -6,7 +6,7 @@ import { resolvePath, formatPath, partsKey, keyPart, memberAt, lastMember } from
 import { parse } from './json-parse.js';
 import { pickHint, HINT_SCAN } from './hint.js';
 import { cutText, TABLE_MAX_COLS, SEL_KIDS } from './limits.js';
-import { hiddenRe } from './hidden.js';
+import { shownRe } from './hidden.js';
 
 const PREVIEW = 200;
 
@@ -288,7 +288,7 @@ function tableCell(el, col) {
 // tested, so 200 digits are quoted as the tree quotes them)
 // (and "{3}", "[2]": a nested object's and array's own marks)
 const LOOKS_TYPED = /^(?:|"[^]*"|null|true|false|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?(?:NaN|Infinity)|\{\d+\}|\[\d+\])$/;
-const HIDDEN = hiddenRe(); // (hidden.js: the one list)
+const HIDDEN = shownRe(); // (hidden.js: the one list)
 const cellString = (v) => {
   const long = v.length > 120, t = long ? cutText(v, 120) : v;
   // (quoted as it is: a string in quotes itself -- "\"\"" beside "" -- and its hidden characters by code point, a BOM alone was "")

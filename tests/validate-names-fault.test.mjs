@@ -3,6 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runValidate } from '../js/validate-worker.js';
 
+test('a definition named "$id"', async () => {
+  await assert.rejects(runValidate('{"$defs":{"$id":{"type":"string"},"a":{"type":"number"}},"properties":{"x":{"$ref":"#/$defs/a"}}}', { x: 1 }), /a definition named "\$id": give it another name/);
+});
 test('an "$id" that is no text; a "$dynamicRef" to an anchor that is not there', async () => {
   await assert.rejects(runValidate('{"$id":5}', 1), /"\$id" must be a string; it is 5/);
   await assert.rejects(runValidate('{"properties":{"a":{"$id":null}}}', {}), /"\$id" must be a string; it is null/);

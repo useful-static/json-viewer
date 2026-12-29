@@ -2,7 +2,7 @@
 // the worker's bounded graph model. x is depth, y is a tidy leaf-order layout.
 // Clicking a node selects its path. The pane scrolls for a large graph.
 import { cutText, SEL_KIDS } from './limits.js';
-import { hiddenRe } from './hidden.js';
+import { shownRe } from './hidden.js';
 const X_GAP = 190, Y_GAP = 34, NODE_W = 150, NODE_H = 26, PAD = 24;
 // (in cells: a wide character -- CJK, Hangul, fullwidth, an emoji -- two;
 // counted as one, a CJK label ran 154-197 px in the 150 px box)
@@ -36,7 +36,7 @@ function cutCells(s, max) {
 // a label as the tree shows text: hidden characters by code point, line
 // breaks and tabs as marks (U+202E drew "pay\u202Eusd" as "paydsu"; SVG
 // folds spaces: "a  b" was "a b"); a key of spaces or none quoted
-const HIDDEN = hiddenRe(); // (hidden.js: the one list)
+const HIDDEN = shownRe(); // (hidden.js: the one list)
 const shown = (s) => String(s).replace(/\r\n|[\n\r]/g, '⏎').replace(/\t/g, '⇥').replace(HIDDEN, (c) => '<U+' + c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0') + '>');
 // (a string as the tree shows it: its text, quoted only when it reads as
 // another type -- "10", "null"; it was its JSON, "line1\nline2" and
