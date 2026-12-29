@@ -323,6 +323,13 @@ export function matchOutsideStrings(t, re) {
   return null;
 }
 
+// jq 1.7's index(","), rindex and indices of a text give its place in bytes: "añb,c" | .[:index(",")] was "añb,", a newer
+// jq's "añb". Only where the filter asks one -- not a key, .index, nor in a string or a comment -- and a character past
+// ASCII is there to count so
+export function countsBytes(f, text) {
+  return /(?<![.$\w])(?:r?index|indices)\s*\(/.test(f.replace(/"(?:[^"\\]|\\.)*"|#[^\n]*/g, '""')) && /[^\x00-\x7f]|\\u(?!00[0-7])/.test(f + text);
+}
+
 // jq's env, $ENV, input_filename used as builtins: the filter's code read --
 // comments out, a string's text out but its \( ) code kept ("\(env.HOME)"
 // printed the stand-in) -- and not a field (.env), a key ({env: 1}) or an

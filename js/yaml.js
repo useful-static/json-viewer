@@ -128,7 +128,7 @@ const PYTHON = new RegExp(`^\\s*(?:(?:async[ ]+)?def[ ]+\\w+\\([^\\n]*\\)(?:[ ]*
 // or a name alone over an "at" with one, React's "at div")
 const TRACE = /^\s*(?:Traceback \(most recent call last\):|(?:Uncaught[ ]+|Exception in thread "[^"\n]*"[ ]+)?[\w.$]*(?:Error|Exception)\b[^\n]*\r?\n[ \t]+at[ ](?:[^\n]*(?:\(|<anonymous>|(?<![ \t]\d{1,2}):\d+:\d+)|[\w.$]+[ \t]*(?:\r?\n[ \t]+at[ ][\w.$]+[ \t]*)*\r?\n[ \t]+at[ ][^\n]*(?:\(|<anonymous>|(?<![ \t]\d{1,2}):\d+:\d+)))/;
 // (" - app - INFO - start", the format of Python's own manual: csv-import.js noTable knew its dash, this did not, and it opened as neither, unsaid. Not " - 2024-…", a span)
-const LOG_TIME = /^\[?(?:\d{4}[-/]\d\d[-/]\d\d[ T]\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|[ ]?[+-]\d\d:?\d\d)?\]?|[A-Z][a-z]{2}[ ]{1,2}\d{1,2}[ ]\d\d:\d\d:\d\d)[ \t]+(?!(?:[AP]M|UTC|GMT|[CEW]ES?T|[ECMP][SD]T|BST|[IJK]ST|AE[SD]T):(?:[ ]|$))(?:[\w[(<]|-[ ]+[A-Za-z[(<])/;
+export const LOG_TIME = /^\[?(?:\d{4}[-/]\d\d[-/]\d\d[ T]\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|[ ]?[+-]\d\d:?\d\d)?\]?|[A-Z][a-z]{2}[ ]{1,2}\d{1,2}[ ]\d\d:\d\d:\d\d)[ \t]+(?!(?:[AP]M|UTC|GMT|[CEW]ES?T|[ECMP][SD]T|BST|[IJK]ST|AE[SD]T):(?:[ ]|$))(?:[\w[(<]|-[ ]+[A-Za-z[(<])/;
 const JS_VALUE = /:[ \t]+(?:-?[\d.]+|true|false|null|'[^'\n]*'|"[^"\n]*"|\[.*\]|\{.*\})[ \t]*,[ \t]*$/;
 const STYLE_OR_TYPE = /^[ \t]*(?:--[\w-]+|-(?:webkit|moz|ms)-[\w-]+|(?:color|background|margin|padding|border|font|display|position|width|height|(?:min|max)-(?:width|height)|top|left|right|bottom|flex|grid|gap|overflow|opacity|cursor|transition|transform|animation|float|z-index|line-height|letter-spacing|text-(?:align|decoration|transform|overflow)|white-space|box-(?:shadow|sizing)|outline|visibility|align-\w+|justify-\w+)(?:-[\w-]+)?:|[\w$]+\?:|[\w$]+:[ \t]+(?:(?:string|number|boolean|bigint|any|unknown|never|void|undefined|Date)\b|(?:Array|Record|Promise|Map|Set|Partial)<|[\w.]+\[\]))/;
 // (more of a style's names -- none that is a word of its own, "content", "order", "filter" -- SCSS's variables, a type's => and "| null")
@@ -137,8 +137,8 @@ function neverYaml(text) {
   const head = text.slice(0, 8192);
   if (TRACE.test(head)) return 'an error with its stack trace'; if (PYTHON.test(head)) return 'Python code'; // (the page's words: readsLike)
   // (its "following actions:" a key, all below it one folded text, the "# … will be created" lines gone as comments: valid, and nothing said)
-  // (the plan's own next line with it, "  # a_b.c will be created": a runbook's key of these words over a list is YAML)
-  if (/^(?:Terraform|OpenTofu) (?:will perform the following actions:\s*\n(?:[ \t]|\x1b\[[\d;]*m)*#|used the selected providers to generate the following )/m.test(head)) return 'Terraform’s plan';
+  // (the plan's own next line with it, "  # a_b.c will be created", an older one's "  + a_b.c": a runbook's key of these words over a list is YAML)
+  if (/^(?:Terraform|OpenTofu) (?:will perform the following actions:\s*\n(?:[ \t]|\x1b\[[\d;]*m)*(?:#|(?:[+~]|-\/\+|<=)[ ])|used the selected providers to generate the following )/m.test(head)) return 'Terraform’s plan';
   const ls = head.split(/\r\n?|\n/); if (text.length > head.length) ls.pop();
   const l = ls.filter((x) => x.trim()).slice(0, 40); if (l.length < 2) return false;
   if (LOG_TIME.test(l[0]) && LOG_TIME.test(l[1])) return l.slice(0, 2).some((x) => /^\S+(?:[ ]+[\d:.,]+\S*|[ ]+\d+[ ][\d:]+)?(?:\t|[ ]+\w+[,;])/.test(x)) ? true : 'a log'; // (no YAML; but a tab, or a word and a comma, after the time: a table's cells more likely, not said)

@@ -7,6 +7,7 @@
 // than it, is no YAML -- a flow value stands deeper than its key -- but after
 // "---", comments, a tag or an anchor alone, which are left as they are.
 // Repair takes one also when the rest needs repair. What was left out is said.
+import { LOG_TIME } from './yaml.js';
 import { linePrefix, assigned, short, strays } from './json-wraps.js';
 import { csvShape } from './csv-import.js';
 
@@ -81,12 +82,13 @@ function linesSaid(text, yamlToo) {
 // (a log line's time, then its level and names, then the value)
 const STAMP = /^\s*\[?(?:\d{4}[-/]\d\d[-/]\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:[.,]\d+)?)?)?(?:\s?Z|\s?[+-]\d\d:?\d\d)?|\d\d:\d\d:\d\d(?:[.,]\d+)?|[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d)\]?(?=[\s{])/;
 const LEVEL = /\b(?:trace|debug|info|notice|warn(?:ing)?|err(?:or)?|fatal|crit(?:ical)?)\b/i;
-function stamped(t) {
+// (many: one of several such lines. A time yaml.js reads as a log's, never YAML, leaves no key to keep: "… 10:00:00 myapp: {…}" opened as neither)
+function stamped(t, many = false) {
   const m = STAMP.exec(t.slice(0, 256)); if (!m) return null;
   const j = t.slice(m[0].length, m[0].length + 300).search(/\{|\[(?=\s*[{"])/); if (j < 0) return null;
   const lead = t.slice(0, m[0].length + j), more = lead.slice(m[0].length).trim();
   // ("2026-12-27 10:00:00: {"a": 1}" is a YAML key -- "INFO app:" and "app[42]:" after the time are a log's, as are Go's "main.go:20:" and Heroku's "app[web.1]:")
-  if (/["\n]/.test(lead) || (/:$/.test(lead.trim()) && !/(?:\[(?:\w+\.)?\d+\]|\.(?:go|py|rb|rs|[cm]?[jt]sx?|java|kt|scala|swift|cs|c|cc|cpp|cxx|h|hpp|php|lua|exs?|erl|dart|zig|pl|sh):\d+):$/.test(more) && !LEVEL.test(more))) return null;
+  if (/["\n]/.test(lead) || (/:$/.test(lead.trim()) && !/(?:\[(?:\w+\.)?\d+\]|\.(?:go|py|rb|rs|[cm]?[jt]sx?|java|kt|scala|swift|cs|c|cc|cpp|cxx|h|hpp|php|lua|exs?|erl|dart|zig|pl|sh):\d+):$/.test(more) && !LEVEL.test(more) && !(many && LOG_TIME.test(t)))) return null;
   return { text: t.slice(lead.length).trimEnd(), what: `“${short(lead)}” before it` };
 }
 // (a value on lines of its own, from a { or [ at the margin to the last line that ends in one)
@@ -120,7 +122,7 @@ function logLines(t) {
   for (const l of t.split('\n')) {
     if (!l.trim()) continue;
     if (sse) { const m = /^data: ?(?=[[{])/.exec(l); if (m && !/^data: ?\[DONE\]/.test(l)) out.push(l.slice(m[0].length).trimEnd()); else if (!/^(?:data: ?\[DONE\]\s*$|event:|id:|retry:|:)/.test(l)) return null; else if (l.startsWith('event:')) { const w = l.slice(6).trim(); if (!led.has(w)) led.set(w, short(w)); } continue; }
-    const m = NAME_BEFORE.exec(l), s = m ? l.slice(m[0].length).trimEnd() : stamped(l)?.text; if (!s) return null;
+    const m = NAME_BEFORE.exec(l), s = m ? l.slice(m[0].length).trimEnd() : stamped(l, true)?.text; if (!s) return null;
     const lead = l.slice(0, l.trimEnd().length - s.length), w = lead.replace(STAMP, '').replace(/ \d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d)\s*$/, '').trim(); if (!led.has(w)) led.set(w, short(lead));
     said ||= short(lead); out.push(s);
   }

@@ -6,7 +6,7 @@ import { parsePath, formatPath, jsonPath, partsKey } from './path.js';
 import { placeAfter, grownBy } from './caret-map.js';
 import { shownText, jsonShown, noMatchHint } from './fuzzy.js';
 import { shareUrl, readShareFragment, SHARE_SOFT_CAP, secretHints } from './share.js';
-import { afterComments, MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_VALUE_ERR, tooLarge, firstProblems, cutText, repairNote, usesEnv } from './limits.js';
+import { afterComments, MAX_TEXT, SHARE_HARD_CAP, URL_MAX, EDIT_DEFAULT_MAX, YAML_EDIT_DEFAULT_MAX, YAML_VALUE_ERR, tooLarge, firstProblems, cutText, repairNote, usesEnv, countsBytes } from './limits.js';
 import { createTree, showHidden } from './tree-view.js';
 import { createCode, LINE_CAP as CODE_LINE_CAP } from './code-view.js';
 import { createTable, gridText } from './table-view.js';
@@ -3601,6 +3601,7 @@ async function runJq(retried = null) {
   // (env, $ENV, input_filename: the engine's own stand-ins -- USER web_user, HOME /home/web_user -- read as real, unsaid)
   // (the builtins only: strings and comments out, and not a key -- .env, {env: 1}, "env" were said)
   { const h = queryHiddenLi(typed); if (h) box.append(h); }
+  if (countsBytes(filter, ranOn || '')) box.append(fineLi('index, rindex and indices count a text’s place in bytes in the jq here: after a letter past a–z (é, ñ, 中) it is too high — split(…) or match(…).offset count characters'));
   if (usesEnv(filter)) box.append(fineLi('env, $ENV and input_filename are stand-ins here: the page has no environment and no file name'));
   // (a repeated key: jq's input has its last member only -- a result of the whole document, copied or downloaded, lost the others unsaid, as Export YAML and CSV say it)
   if ((state.errors || []).some((e) => /^duplicate key/.test(e.message))) box.append(fineLi('the document repeats keys — jq reads each key’s last member; the earlier ones are not in its input'));
