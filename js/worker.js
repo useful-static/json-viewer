@@ -665,10 +665,25 @@ function looksRandom(t) {
 }
 // (a spreadsheet or a document, by the names its ZIP lists at its end, or a .ods's own type at its start: "a ZIP archive" was
 // said of a workbook, to somebody who knows it as Excel's)
-const OFFICE = [['xl/', 'an Excel workbook'], ['word/', 'a Word document'], ['ppt/', 'a PowerPoint presentation'], ['opendocument.spreadsheet', 'a spreadsheet (ODS)'], ['opendocument.text', 'a text document (ODT)']];
+const OFFICE = [['xl/', 'an Excel workbook'], ['word/', 'a Word document'], ['ppt/', 'a PowerPoint presentation'], ['opendocument.spreadsheet', 'a spreadsheet (ODS)'], ['opendocument.text', 'a text document (ODT)'], ['opendocument.presentation', 'a presentation (ODP)']];
+// (the names in the ZIP's own list, where its end record says; null with none: cut off, or past 4 GB)
+function zipNames(b) {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  for (let e = b.length - 22; e >= 0 && e >= b.length - 65558; e--) {
+    if (v.getUint32(e, true) !== 0x06054b50 || e + 22 + v.getUint16(e + 20, true) !== b.length) continue;
+    const names = []; let p = e - v.getUint32(e + 12, true); if (p < 0) return null;
+    while (names.length < 20000 && p + 46 <= e && v.getUint32(p, true) === 0x02014b50) { const n = v.getUint16(p + 28, true); names.push(String.fromCharCode(...b.subarray(p + 46, p + 46 + Math.min(n, 40)))); p += 46 + n + v.getUint16(p + 30, true) + v.getUint16(p + 32, true); }
+    return names.length ? names : null;
+  }
+  return null;
+}
 function zipKind(b) {
   const latin = (x) => new TextDecoder('windows-1252').decode(x), head = latin(b.subarray(0, 4096)), tail = latin(b.subarray(Math.max(0, b.length - 65536)));
   if (head.includes('mimetypeapplication/vnd.oasis.')) return (OFFICE.slice(3).find(([n]) => head.includes(n)) || [])[1];
+  // (each name by its start: a Word or PowerPoint file with a chart holds a workbook whole, "xl/" in it, as a ZIP of one does,
+  // and three packed bytes are "xl/" by chance -- each was "an Excel workbook"; one of 1,500 parts was "a ZIP archive")
+  const names = zipNames(b);
+  if (names) return names.includes('[Content_Types].xml') ? (OFFICE.slice(0, 3).find(([n]) => names.some((x) => x.startsWith(n))) || [])[1] : undefined;
   return (head + tail).includes('[Content_Types].xml') ? (OFFICE.slice(0, 3).find(([n]) => tail.includes(n)) || [])[1] : undefined;
 }
 // (what helps, for the message)

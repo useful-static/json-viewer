@@ -20,6 +20,7 @@ import { shelfSave, shelfSaveReplacing, shelfList, shelfLoad, shelfDelete, shelf
 import { createFold } from './fold.js';
 import { createMenus } from './menus.js';
 import { looksLikeYaml, sniffYaml, isYamlName, readsLike, mostlyJsonLines } from './yaml.js';
+import { listInRow, notJson, problemWords } from './limits.js';
 import { jsonAround, holdsJson, jsonIn, insideSaid } from './json-around.js';
 import { maybeStartYamlHelpers } from './yaml-helpers.js';
 import { looksLikeCsv, looksLikeCsvLoosely, csvDelimiterOfName, startsAsJson, valuesByLine } from './csv-import.js';
@@ -1308,8 +1309,9 @@ const webPageSaid = (text, res, enc = null) => {
   const un = enc !== null && !res.from && text.length < (1 << 20) ? unwrapPasted(text) : null, inside = un ? insideSaid(un, state.kind === 'yaml', !yamlValuesOnly()) : '';
   if (inside) { yamlHinted = linesHinted = loadGen; tell(inside + (enc ? ` — ${enc}` : ''), 12000); return true; }
   // (code, a log, a stack trace, a style: opened as JSON with problems, "unexpected character "d"", and nothing said why. After a load only, never while typing)
-  const like = state.kind === 'json' && !res.from ? readsLike(text) : ''; if (!like) return false;
+  const mine = state.kind === 'json' && !res.from, like = mine ? readsLike(text) : '', not = mine && !like ? notJson(text) : ''; if (!like && !not) return false;
   const also = [unwrapNote, enc].filter(Boolean).map((s) => ` — ${s}`).join(''); unwrapNote = null;
+  if (not) { tell(not + also, 10000); return true; }
   tell(`this reads like ${like}, not JSON — to open it as YAML, save it as a .yaml file and open that${also}`, 10000);
   return true;
 };
@@ -1512,6 +1514,7 @@ function caretNow() {
 let lintSaid = -1;
 function renderLint() {
   const errs = state.errors, n = state.errorsTotal ?? errs.length;
+  let whole = null; const words = (e) => problemWords(e.message, state.len < 4 << 20 ? (whole ??= currentText()) : '', e.offset ?? 0); // (the text asked for once, and only with a problem to show)
   const at = [...$('lintlist').children].indexOf(document.activeElement); // (the row in focus, by its place: drawn again, it fell to the page -- Ctrl+Z on a problem)
   // (editing: a change of the count said, quietly -- a comma typed that broke the document said nothing; the status is silent while typing)
   if (state.editMode && n !== lintSaid && lintSaid >= 0) announce(n ? `${n.toLocaleString('en-US')} problem${n === 1 ? '' : 's'}` : 'no problems', { key: 'lint', ms: 1200 });
@@ -1532,7 +1535,7 @@ function renderLint() {
     const lc = !code.isEditor && code.lineCol && e.offset != null ? code.lineCol(e.offset) : e;
     // (shown, not as raised: a key's U+202E in "duplicate key …" turned the message around)
     // (a long message -- a duplicate key of 200,000 characters -- cut, as the tree cuts the key: the bar scrolled 1.5 million pixels)
-    const why = e.said || e.message, msg = why.length > 300 ? cutText(why, 300) + '…' : why; // (said: a JSON Lines line's own fault)
+    const why = e.said || words(e), msg = why.length > 300 ? cutText(why, 300) + '…' : why; // (said: a JSON Lines line's own fault)
     li.textContent = `${e.severity === 'warning' ? '⚠' : '✕'} line ${lc.line}, col ${lc.col}: ${shownText(msg)}`;
     li.setAttribute('aria-label', `${e.severity === 'warning' ? 'warning' : 'error'}, line ${lc.line}, column ${lc.col}: ${shownText(msg)}`); // (the glyph and colour alone said which)
     // (typed since the list: its place there -- the edit sent and read first, the
@@ -2537,8 +2540,10 @@ function asLines(t) {
 }
 // (a file that others may refuse, said as it is saved: "saved as contacts.json" was all a broken one said)
 // (not of a .jsonc or .json5: its comments are its own)
-const stillBroken = (name) => (state.errorsTotal && state.hasError && !/\.json[c5]$/i.test(name) ? `saved as ${name} — still with ${state.errorsTotal.toLocaleString('en-US')} problem${state.errorsTotal === 1 ? '' : 's'}: other programs may refuse it` : undefined);
-const saveDoc = (text, type, name, note, ms) => { const still = note ? undefined : stillBroken(name); saveAs(text, type, name, note || still, still ? 8000 : ms); };
+// (nor of a YAML with a .inf or a list for a key: good YAML, only no JSON. A repeated key is refused by many)
+const goodYaml = () => state.kind === 'yaml' && yamlValuesOnly() && !state.errors.some((e) => /^Map keys must be unique/.test(e.message));
+const stillBroken = (name) => (state.errorsTotal && state.hasError && !/\.json[c5]$/i.test(name) && !goodYaml() ? `saved as ${name} — still with ${state.errorsTotal.toLocaleString('en-US')} problem${state.errorsTotal === 1 ? '' : 's'}: other programs may refuse it` : undefined);
+const saveDoc = (text, type, name, note, ms) => { const still = stillBroken(name); saveAs(text, type, name, note ? note + (still || '').slice(`saved as ${name}`.length) : still, still ? 8000 : ms); };
 function doDownload() { if (!haveDoc()) return; keptIn.add(currentText()); /* (the document itself: an export -- a CSV of one array -- is not it) */ if (state.jsonlAs != null && state.kind !== 'yaml' && (currentText() === state.jsonlAs || sameButCR(currentText(), state.jsonlAs))) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveDoc((state.jsonlFrom.bom ? '\ufeff' : '') + jsonlBack(state.jsonlAs, state.jsonlFrom.endNl, state.jsonlFrom.marks), 'application/x-ndjson', `${docBase()}.${ext}`); return; } { const l = state.jsonlAs != null && state.kind !== 'yaml' ? editedLines(currentText()) : null; if (l != null) { const ext = (/\.(jsonl|ndjson)(?:\.gz)?$/i.exec(docName() || '') || [, 'jsonl'])[1]; saveDoc((state.jsonlFrom.bom ? '\ufeff' : '') + l, 'application/x-ndjson', `${docBase()}.${ext}`); return; } } if (state.kind === 'yaml') saveDoc(asLoaded(currentText(), { bom: true }), 'application/yaml', docBase() + (/\.yml(?:\.gz)?$/i.test(docName() || '') ? '.yml' : '.yaml')); else if (/\.geojson(\.gz)?$/i.test(docName() || '')) saveDoc(asLoaded(currentText(), { bom: true }), 'application/geo+json', docBase() + '.geojson'); /* (a .geojson kept as one: it came back .json) */ else if (state.jsonlAs == null && JSON_NAMES.test((docName() || '').replace(/\.gz$/i, ''))) saveDoc(asLoaded(currentText(), { bom: true }), 'application/json', docBase()); else { const ext = (/\.(jsonc|json5|jsonl|ndjson)(\.gz)?$/i.exec(docName() || '') || [])[1]; /* (a .jsonl not read as lines -- too many broken -- its own text: as .json it was misnamed; one read as lines is an array here, .json) */ if (ext && /^(jsonl|ndjson)$/i.test(ext) && state.jsonlAs != null) { saveDoc(asLoaded(currentText(), { bom: true }), 'application/json', docBase() + '.json'); return; } { const keep = ext && state.hasError, name = docBase() + '.' + (keep ? ext.toLowerCase() : 'json'), seq = state.jsonlFrom && state.jsonlFrom.kind === 'JSON text sequence' && /^\s*\[/.test(currentText()); /* (still the array: edited into an object, said of it all the same) */ /* (a JSON text sequence read as an array: written as the array, said -- "saved as s1.json-seq.json" alone, its records' marks gone unsaid) */ saveDoc(asLoaded(currentText(), { bom: true }), keep && /^json[c5]$/i.test(ext) ? 'text/plain' : 'application/json', name, seq ? `saved as ${name} — the JSON text sequence as the JSON array it was read as (its record marks left out)` : undefined, seq ? 8000 : undefined, true); } /* (a .jsonc kept with its comments is no JSON: not typed as it) */ } } /* (a .jsonc with its comments kept as one: as .json it was invalid) */
 // the document in the other language: a JSON one as YAML (worker: yaml.js
 // jsonToYaml; numbers as written, an exponent as YAML 1.1 reads it too), a YAML one as the JSON it converts to
@@ -3161,7 +3166,7 @@ async function doCSV() {
   const csvNote2 = r.sheet ? `${csvNote1 || `saved as ${csvName}`} — a spreadsheet may change ${r.sheet.toLocaleString('en-US')} cell${r.sheet === 1 ? '' : 's'} (007 to 7, digits past the 15th to 0, 3/4 to a date, 12E3 to 12000): import ${r.sheet === 1 ? 'its column' : 'their columns'} as text to keep ${r.sheet === 1 ? 'it' : 'them'}` : csvNote1;
   const csvNote3 = at.length ? `saved as ${csvName} — only the array ${cutLabel(jsonPath(at), 80)}, where the selection is${(csvNote2 || '').slice(`saved as ${csvName}`.length)}` : csvNote2;
   // (an object whose rows are in a list of it, {"contacts": [{…}, …]}: one row, the list in one cell, "saved as contacts.csv" all that was said)
-  const inCell = !at.length && state.rootDesc && state.rootDesc.type === 'object' && /(?:^|,)"?\[(?:\{|\[|""|-?\d)/.test(r.text.slice(r.text.indexOf('\n') + 1));
+  const inCell = !at.length && state.rootDesc && state.rootDesc.type === 'object' && listInRow(r.text);
   const csvNote4 = inCell ? `saved as ${csvName} — one row, each list in it in a single cell; for a list’s items as rows, select the list, then Export CSV${(csvNote3 || '').slice(`saved as ${csvName}`.length)}` : csvNote3;
   saveAs('\uFEFF' + r.text, 'text/csv;charset=utf-8', csvName, csvNote4, 8000); /* (data.csv.json: data.csv, not data.csv.csv) */ // (one message: two tells at once were said joined, "saved as x.csv — saved as x.csv — 6 cells…")
 }

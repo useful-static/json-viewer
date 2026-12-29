@@ -38,6 +38,79 @@ export function afterComments(s) {
 // JSON cannot hold -- not of its syntax: read as the converter reads it, said)
 export const YAML_VALUE_ERR = /^(?:Map keys must be unique|\.(?:inf|nan)\b|.* has no JSON form|a merge source|merges too many|a node JSON cannot hold|an alias to no anchor|a recursive alias|a map or list as a key)/i;
 
+// Whether the first row under a CSV's header holds a list in one of its cells, itself or inside an object -- as the export
+// writes them. (A pattern over the row took "[1] see below" for one, and missed [true] and {"data": {"items": […]}})
+export function listInRow(csv) {
+  for (let i = 0, row = 0; i < csv.length;) {
+    let s = i, e;
+    if (csv[i] === '"') {
+      let j = csv.indexOf('"', ++s); while (j >= 0 && csv[j + 1] === '"') j = csv.indexOf('"', j + 2);
+      if (j < 0) return false;
+      e = j; i = j + 1;
+    } else { while (i < csv.length && csv[i] !== ',' && csv[i] !== '\n') i++; e = i; }
+    if (row && ((csv[s] === '[' && csv[e - 1] === ']' && /^\[(?:[[{\d-]|""|true|false|null)/.test(csv.slice(s, s + 8))) || (csv[s] === '{' && csv[e - 1] === '}' && /"":\[[^\]]/.test(csv.slice(s, e))))) return true;
+    while (i < csv.length && csv[i] !== ',' && csv[i] !== '\n') i++;
+    if (csv[i] === '\n' && row++) return false;
+    i++;
+  }
+  return false;
+}
+
+// A problem in words for somebody who did not write the file, as the Problems list shows it. The parsers' own messages stay
+// as they are: other code and the tests know them. t: the text ('' when it is too long to look into), at: the problem's place
+const JSON_END = 'unexpected trailing content after the top-level value', NO_COLON = 'expected ":" after object key';
+const KEY_HERE = /"[^"\\\n]{0,1000}"\s{0,100}:/y;
+export function problemWords(m, t = '', at = 0) {
+  let x;
+  // (a download cut short: "line 1, col 1: unterminated object" -- the place is where the bracket opens, the fault where the text ends)
+  if ((x = /^unterminated (object|array): missing (.)$/.exec(m))) return `the text ends before the "${x[2]}" that closes this "${x[1] === 'object' ? '{' : '['}" — a file cut short, or a "${x[2]}" left out`;
+  if (m === 'unterminated string') return 'the text ends inside this string: its closing quote is missing — a file cut short?';
+  if (m === JSON_END) {
+    if (t[at] === '}' || t[at] === ']') return `one "${t[at]}" too many: all that was open is closed before it`;
+    // (an object's members without its brackets: "a": 1, "b": 2)
+    if (t[at] === ':' && /^\s*"[^"\\\n]{0,200}"\s*$/.test(t.slice(0, Math.min(at, 300)))) return 'the "{" before this key is missing (and the "}" at the end)';
+    // (a letter, a web page: its first character was no JSON, and this only the rest of it)
+    if (at < 200 && /^\s*[^\s[\]{}"\d-]{1,2}\s*$/.test(t.slice(0, at))) return 'nor is what follows JSON';
+    return 'the JSON has ended before this: what follows is no part of it — words after it, or two files in one';
+  }
+  if (/^unterminated string: a raw newline/.test(m)) {
+    const q = /([\u201c-\u201f])[\s,]{0,8}$/.exec(t.slice(Math.max(0, at - 10), at)); // (its place is where the line ends)
+    return q ? `this string ends in a curly quote ${q[1]} — JSON takes only the straight double quote, "` : m;
+  }
+  if (/^raw control character \(0x9\) in string/.test(m)) return 'a tab inside a string: JSON writes it \\t';
+  if (m === 'expected "," or "}" after object value' || m === 'expected "," or "]" after array value') {
+    KEY_HERE.lastIndex = at;
+    return (m.includes('}') ? KEY_HERE.test(t) : '{["'.includes(t[at] || ' ')) ? `a comma is missing before this: ${m}` : m;
+  }
+  // ("age": 41,5 -- "unquoted key "5"" was said)
+  if (/^unquoted key "\d+"/.test(m) && /\d,$/.test(t.slice(Math.max(0, at - 2), at))) return 'a comma inside a number: JSON takes none — 41,5 is written 41.5, and 4,100 is written 4100';
+  if (m === NO_COLON) {
+    const b = t.slice(Math.max(0, at - 100), at);
+    if (/\d,\d+$/.test(b)) return `${m} (after the comma inside the number)`;
+    // ("city: "Rome": the key took the value's first quote for its last)
+    if ((x = /"([\w$ .-]{1,60}):[ \t]{0,20}"$/.exec(b))) return `the key before this has no closing quote: write "${x[1]}":`;
+  }
+  // YAML's, in its library's words
+  if (m === 'Map keys must be unique') return 'this key stands twice in the same map: rename one of them, or delete it';
+  if ((x = /^Missing closing (["'])quote/.exec(m))) return `a quote ${x[1]} is opened here and never closed${m.slice(x[0].length)}`;
+  if (/^Unexpected block-seq-ind\b/.test(m)) return 'a "- " item where a "key: value" belongs: put the list under a key of its own';
+  return m;
+}
+
+// What a text that is no JSON at all is, for the page to say once it is opened, or '': of a letter, an .xml, a settings file
+// "unexpected character "D": a value was expected" was all that was said, to somebody who had only picked the wrong file
+const OPENS = 'json.place opens JSON, YAML, CSV and JSON Lines';
+export function notJson(text) {
+  const s = text.slice(0, 65536).replace(/^\ufeff/, '').trimStart();
+  if (/^<(?:\?xml[\s?]|[A-Za-z][\w:.-]{0,60}[\s/>])/.test(s)) return `this is XML or HTML, not JSON — ${OPENS}`;
+  if (s.startsWith('{\\rtf')) return `this is a formatted text (RTF), not JSON — ${OPENS}`;
+  const l = s.split('\n', 60).map((x) => x.trim()).filter((x) => x && !/^[#;]/.test(x)); if (s.length === 65536 || text.length > 65536) l.pop();
+  if (l.length > 1 && l.some((x) => x.includes('=')) && l.every((x) => /^(?:\[{1,2}[\w .:"-]{1,80}\]{1,2}$|(?:export )?[\w.-]{1,80}\s{0,9}=(?!=|.*;$))/.test(x))) return `this is a settings file (INI, TOML or .env), not JSON — ${OPENS}`;
+  // (words, no bracket in them: not "a: 1," over "b: 2,", an object's members without their braces, which Repair reads)
+  if (text.length <= 65536 && /^\p{L}/u.test(s) && /\S\s+\S/.test(s) && !/[[\]{}]/.test(s) && !/^[\w$]+\s*[:=]/.test(s)) return `there is no JSON in this text: no { and no [ — ${OPENS}`;
+  return '';
+}
+
 export function tooLarge(bytes) {
   // (rounded up, and to more places near the limit: 1 byte over read "100.0 MB")
   const mb = bytes / 1048576;
