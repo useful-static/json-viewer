@@ -360,6 +360,7 @@ main > .empty:not([hidden]) ~ #doch, #doch:has(~ .empty:not([hidden])) { display
 .preview { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .swatch { width: 24px; height: 24px; border-radius: 4px; border: 1px solid var(--line); display: inline-block; forced-color-adjust: none; } /* (its colour is the content: forced colours made it white) */
 .preview-img { max-width: 100%; max-height: 160px; border-radius: 6px; border: 1px solid var(--line); }
+:where(a:active) { color: LinkText; } /* (held down, a link with no colour of its own was the browser's red: 3.7:1) */
 .preview a { color: var(--accent-text); word-break: break-all; } /* (--accent: 3.9-4.4:1) */
 
 /* M2: schema panel */

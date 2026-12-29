@@ -327,7 +327,9 @@ export async function createEditor(container, opts = {}) {
       '.cm-panel.cm-search label, .cm-panel.cm-search [name=close]': { color: 'var(--fg)' },
       // (CodeMirror's 70% and 80% sizes: 9 px buttons, an 8x20 px close)
       // (12px on a phone: at 13 its fields wrapped to nine rows, 159 of 278 px)
-      '.cm-panel.cm-search': { fontSize: 'clamp(12px, 3.3vw, 13px)' }, '.cm-panel.cm-search .cm-button, .cm-panel.cm-search .cm-textfield, .cm-panel.cm-search label': { fontSize: 'clamp(12px, 3.3vw, 13px)', margin: '2px 3px' },
+      // (paddingRight: the ×, 28 px wide and 4 from the edge, is laid over the box: where a row ended there it covered the
+      // end of "previous", "all" or "by word" -- at 768, 860 and 1366 px, at every fourth width -- and a click there closed the box)
+      '.cm-panel.cm-search': { fontSize: 'clamp(12px, 3.3vw, 13px)', paddingRight: '32px' }, '.cm-panel.cm-search .cm-button, .cm-panel.cm-search .cm-textfield, .cm-panel.cm-search label': { fontSize: 'clamp(12px, 3.3vw, 13px)', margin: '2px 3px' },
       // (go to line, Ctrl+Alt+G: its box in 7 px text, 16 px high)
       '.cm-dialog': { fontSize: 'clamp(12px, 3.3vw, 13px)' }, '.cm-dialog label, .cm-dialog .cm-button, .cm-dialog .cm-textfield': { fontSize: 'clamp(12px, 3.3vw, 13px)' }, '.cm-dialog .cm-button, .cm-dialog .cm-textfield': { minHeight: '24px' },
       '.cm-panel.cm-search [name=close]': { fontSize: '18px', minWidth: '28px', minHeight: '28px', lineHeight: '1' },

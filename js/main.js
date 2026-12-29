@@ -3967,7 +3967,7 @@ async function refreshShelf() {
   const last = shelfUndos[shelfUndos.length - 1];
   for (const rec of shelfUndos.filter((r) => r === last || r.stuck).reverse()) {
     const li = document.createElement('li'), u = document.createElement('button');
-    u.textContent = `Undo delete of ${plainName(rec.name) || 'document'}`; u.dataset.id = rec === last ? 'undo' : 'undo ' + rec.id;
+    u.textContent = `Undo delete of ${plainName(rec.name) || 'document'}`; u.title = u.textContent.length > 220 ? cutText(u.textContent, 220) + '…' : u.textContent; /* (a long name cut: the rows have theirs) */ u.dataset.id = rec === last ? 'undo' : 'undo ' + rec.id;
     u.addEventListener('click', async () => {
       const at = shelfUndos.indexOf(rec); if (at < 0) return; // (a second click while the first is under way)
       shelfUndos.splice(at, 1);
