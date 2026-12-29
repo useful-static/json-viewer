@@ -825,7 +825,9 @@ self.onmessage = (e) => {
   // (New: the document let go -- a 100 MB one stayed held, 300 MB, until the
   // next load. In the queue: out of it, a load still running set it again)
   if (e.data.cmd === 'drop') { queue = queue.then(() => { compact = null; root = null; text = ''; ysrc = null; ylast = null; dropCaches(); }); return; }
-  queue = queue.then(() => handle(e));
+  // (a last match on an empty text: the browser holds the text of the last one that matched -- RegExp.$_ --, a whole document
+  // read to see whether it is JSON Lines: 65 MB held past New, until another one matched)
+  queue = queue.then(() => handle(e)).then(() => { /^/.test(''); });
 };
 const handle = async (e) => {
   const { id, cmd } = e.data;

@@ -17,8 +17,9 @@ export const LINE_CAP = 10000;
 // (highlighted: the first HL_CAP of them, the rest plain text -- a span a
 // token over 10,000 chars of 1500-key rows was a second a frame)
 const HL_CAP = 1500;
+const SPAN_MAX = 300; // (one-digit numbers and their commas: 300 characters, some 2,100 px)
 
-const TOKEN = /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|\b(true|false|null)\b|([{}\[\],:])|(\/\/.*|\/\*.*?(?:\*\/|$))/g; // (6: a JSONC comment on its line -- its words were keys and numbers)
+const TOKEN = /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|\b(true|false|null)\b|([{}\[\],:]+)|(\/\/.*|\/\*.*?(?:\*\/|$))/g; // (6: a JSONC comment on its line -- its words were keys and numbers)
 // (the colouring's end not inside a string: a string cut there went plain, the numbers in it coloured)
 function capAt(line) { let q = -1; for (let i = 0; i < HL_CAP; i++) { const c = line.charCodeAt(i); if (q >= 0) { if (c === 92) i++; else if (c === 34) q = -1; } else if (c === 34) q = i; } return q >= 0 ? q : HL_CAP; } /* (a string from col 0 too) */
 // (where a line's text ends before the comment that ends it -- "//", "/*", YAML's " #" -- none inside a string)
@@ -108,9 +109,11 @@ export function highlightLine(line, top = true) {
   // A pathological single line (a whole compact document on one line) must not
   // run the token regex over megabytes: highlight a prefix, escape the rest.
   if (line.length > 20000) return highlightLine(line.slice(0, 20000), false) + esc(line.slice(20000));
-  let out = '', last = 0, m;
+  let out = '', last = 0, m, n = 0;
   TOKEN.lastIndex = 0;
+  // (SPAN_MAX boxes a line, the rest plain: {"k":[{"k":[ 800 deep was 750 a line, 34,000 in the pane, each screen of a scroll 0.9 s)
   while ((m = TOKEN.exec(line))) {
+    if (++n > SPAN_MAX) return out + plainTail(line.slice(last));
     out += esc(line.slice(last, m.index));
     if (m[1] !== undefined) out += `<span class="${m[2] ? 'tk-key' : 'tk-str'}">${esc(m[1])}</span>` + (m[2] ? esc(m[2]) : '');
     else if (m[3] !== undefined) out += `<span class="tk-num">${esc(m[3])}</span>`;
@@ -140,7 +143,7 @@ const YLIT = /^(?:true|True|TRUE|false|False|FALSE|null|Null|NULL|~)$/;
 export function highlightYamlLine(line, top = true) {
   if (top) hidLeft = HID_MAX;
   if (line.length > 20000) return highlightYamlLine(line.slice(0, 20000), false) + esc(line.slice(20000));
-  const span = (cls, s) => `<span class="${cls}">${esc(s)}</span>`;
+  let boxes = 0; const span = (cls, s) => (++boxes > SPAN_MAX ? esc(s) : `<span class="${cls}">${esc(s)}</span>`); // (as highlightLine's: a flow list on one line)
   const n = line.length;
   const sep = (k) => k >= n || line[k] === ' ' || line[k] === '\t';
   let out = '', i = 0, flow = 0;
