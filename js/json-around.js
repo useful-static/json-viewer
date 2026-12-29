@@ -86,7 +86,7 @@ function stamped(t) {
   const j = t.slice(m[0].length, m[0].length + 300).search(/\{|\[(?=\s*[{"])/); if (j < 0) return null;
   const lead = t.slice(0, m[0].length + j), more = lead.slice(m[0].length).trim();
   // ("2026-12-27 10:00:00: {"a": 1}" is a YAML key -- "INFO app:" and "app[42]:" after the time are a log's, as are Go's "main.go:20:" and Heroku's "app[web.1]:")
-  if (/["\n]/.test(lead) || (/:$/.test(lead.trim()) && !/(?:\[(?:\w+\.)?\d+\]|\.[a-z]+:\d+):$/.test(more) && !LEVEL.test(more))) return null;
+  if (/["\n]/.test(lead) || (/:$/.test(lead.trim()) && !/(?:\[(?:\w+\.)?\d+\]|\.(?:go|py|rb|rs|[cm]?[jt]sx?|java|kt|scala|swift|cs|c|cc|cpp|cxx|h|hpp|php|lua|exs?|erl|dart|zig|pl|sh):\d+):$/.test(more) && !LEVEL.test(more))) return null;
   return { text: t.slice(lead.length).trimEnd(), what: `“${short(lead)}” before it` };
 }
 // (a value on lines of its own, from a { or [ at the margin to the last line that ends in one)

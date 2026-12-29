@@ -137,7 +137,8 @@ function neverYaml(text) {
   const head = text.slice(0, 8192);
   if (TRACE.test(head)) return 'an error with its stack trace'; if (PYTHON.test(head)) return 'Python code'; // (the page's words: readsLike)
   // (its "following actions:" a key, all below it one folded text, the "# … will be created" lines gone as comments: valid, and nothing said)
-  if (/^(?:Terraform|OpenTofu) (?:will perform the following actions:|used the selected providers )/m.test(head)) return 'Terraform’s plan';
+  // (the plan's own next line with it, "  # a_b.c will be created": a runbook's key of these words over a list is YAML)
+  if (/^(?:Terraform|OpenTofu) (?:will perform the following actions:\s*\n(?:[ \t]|\x1b\[[\d;]*m)*#|used the selected providers to generate the following )/m.test(head)) return 'Terraform’s plan';
   const ls = head.split(/\r\n?|\n/); if (text.length > head.length) ls.pop();
   const l = ls.filter((x) => x.trim()).slice(0, 40); if (l.length < 2) return false;
   if (LOG_TIME.test(l[0]) && LOG_TIME.test(l[1])) return l.slice(0, 2).some((x) => /^\S+(?:[ ]+[\d:.,]+\S*|[ ]+\d+[ ][\d:]+)?(?:\t|[ ]+\w+[,;])/.test(x)) ? true : 'a log'; // (no YAML; but a tab, or a word and a comma, after the time: a table's cells more likely, not said)
