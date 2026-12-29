@@ -373,6 +373,9 @@ export function createTree(container, opts = {}) {
     onNoMatch(/^(.)\1+$/u.test(said) ? [...said][0] : said, unseen); // (a key held: "qqqqqqqqqq" named as "q")
   }
   container.addEventListener('keydown', (e) => {
+    // (Alt+Left and Alt+Right are the browser's Back and Forward, a Mac's Cmd+Left and Right too, Alt+Home its home page, Ctrl+PgUp and
+    // PgDn its tabs: they moved in the tree instead. The code, the table and the graph leave them already)
+    if (e.altKey || e.metaKey || (e.ctrlKey && /^Page/.test(e.key))) return;
     const page = Math.max(1, Math.floor(container.clientHeight / ROW_H) - 1);
     const step = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page }[e.key];
     if (step !== undefined) { e.preventDefault(); goTo(cursorRow + step); return; }

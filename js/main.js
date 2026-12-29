@@ -4581,6 +4581,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && e.target instanceof Element && (e.target.closest('.cm-panel') || ($('code').contains(e.target) && e.defaultPrevented))) return;
   const mod = modKey(e), k = keyLetter(e); // (keys.js: Cmd on a Mac, Ctrl elsewhere, not AltGr; the letter by its place on a non-Latin layout)
   const inDialog = () => !!document.querySelector('body > .panel.dialog:not([hidden])'); // (Ctrl+O and Ctrl+S under Diff's dialog: the document behind it opened over, downloaded)
+  if (mod && e.shiftKey && (k === 'o' || k === 's')) return; // (the browser's own: Chrome's bookmarks, Firefox's screenshot and Edge's -- the file picker opened, the document was downloaded)
   if (mod && e.repeat && (k === 'o' || k === 's')) { e.preventDefault(); return; } // (held: one download, one picker -- 6 of each)
   if (mod && (k === 'o' || k === 's') && inDialog()) { e.preventDefault(); tell('a dialog is open — close it first'); return; } // (nothing, unsaid)
   if (mod && k === 'o') { e.preventDefault(); $('file').click(); }

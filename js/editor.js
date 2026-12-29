@@ -5,12 +5,14 @@ import { mapCaret, mapRepairedRange, insideEscape } from './caret-map.js';
 let look = null; // (the editor's theme and highlighting: one for every editor -- the library is one)
 // (CodeMirror's own regexp Replace wrote "undefined" for a group that took no part: "(\d)(\d)?" to "$1.$2" made 3 "3.undefined".
 // Its query's class is not exported: reached by the first query set in the find box)
-let mended = false;
+let mended = false, replacing = false; // (replacing: the key or press under way is Replace's, and nothing is replaced yet)
 function mendRegexp(query) {
   if (mended) return; mended = true;
   const P = Object.getPrototypeOf(new query.constructor({ search: '.', regexp: true }).create()), put = P.getReplacement;
   if (!put || !P.nextMatch || !P.prevMatch) return; // (another version of the library: left as it is)
-  P.getReplacement = function (found) { return put.call(this, { match: Array.from(found.match, (s) => s ?? '') }); };
+  P.getReplacement = function (found) { replacing = false; return put.call(this, { match: Array.from(found.match, (s) => s ?? '') }); };
+  // (a match of no characters where the caret stands -- "^", "$" -- was found again at each press: the next is the one after it. Replace's own first)
+  const here = (state, m) => m.from === m.to && state.selection.main.empty && m.from === state.selection.main.head;
   // (and its next and previous read the text from the caret on, or up to it, as if it began or ended there: "^\s+" found a space inside
   // a line, "\d$" each digit of 12345 backwards, and "(?<=:\s)\d+" was no match where it stood marked -- Replace went on and
   // replaced nothing. Read from the line before, and to the end of the line after)
@@ -20,20 +22,24 @@ function mendRegexp(query) {
     c.matchPos = at; return c;
   };
   P.nextMatch = function (state, from, to) {
-    const end = state.doc.length, c = cursor(this.spec, state, to, end).next(); if (!c.done) return c.value;
+    const end = state.doc.length, c = cursor(this.spec, state, to, end).next(); if (!c.done && !replacing && here(state, c.value)) c.next(); if (!c.done) return c.value;
     const w = cursor(this.spec, state, 0, end).next(); return w.done || w.value.from >= from ? null : w.value;
   };
   const before = (spec, state, from, to) => {
     const d = state.doc, end = d.lineAt(Math.min(d.length, d.lineAt(to).to + 1)).to;
     for (let size = 1; ; size *= 2) { // (doubled: a line of 2 MB is read from its start each time)
       const start = Math.max(from, to - size * 1e4), c = cursor(spec, state, start, end); let was = null;
-      while (!c.next().done && c.value.from <= to) if (c.value.to <= to) was = c.value;
+      while (!c.next().done && c.value.from <= to) if (c.value.to <= to && !here(state, c.value)) was = c.value;
       if (was && (start === from || was.from > start + 10)) return was;
       if (start === from) return null;
     }
   };
   P.prevMatch = function (state, from, to) { return before(this.spec, state, 0, from) || before(this.spec, state, to, state.doc.length); };
 }
+// (a marked text as the find box takes it to find itself: there "\n" "\t" "\r" "\\" stand for a line break, a tab, a return, a backslash.
+// A backslash at a line's end too -- a shell command's in a YAML block -- its line break is written "\n" next: "\\n" was a backslash and an "n")
+export const findText = (s, re) => (re ? s.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&') : s.replace(/\\(?=[nrt\\\n])/g, '\\\\')).replace(/\n/g, '\\n');
+
 // (kept once by name, the last: main.js mark)
 const mark = (name) => { performance.clearMarks(name); performance.mark(name); };
 // json.place editor (M3): a CodeMirror 6 editor for the code pane, lazy-loaded
@@ -335,6 +341,16 @@ export async function createEditor(container, opts = {}) {
     // panel, not Minify; Ctrl+Shift+Z redid on Linux and Mac only -- Windows
     // had Ctrl+Y alone, the help saying Ctrl+Shift+Z)
     ...(keymap ? [keymap.of([{ key: 'Mod-Shift-z', run: (v) => redoAll(v) || (opts.onRedoPast ? opts.onRedoPast() : false) }, { key: 'Mod-y', run: (v) => redoAll(v) || (opts.onRedoPast ? opts.onRedoPast() : false) }, /* (past the editor's: the page's word -- a Replace undone said nothing) */ ...(opts.onMinify ? [{ key: 'Mod-Shift-m', run: () => (opts.onMinify(), true) }] : [])])] : []),
+    // (carets on several lines: CodeMirror keeps in mind the closing quotes it put in on the main one's line alone, so the quote typed at
+    // the end of each string went in beside them -- "x" typed at three carets was "x"" at each. Typed over, where every caret has one next)
+    EditorView.inputHandler.of((v, from, to, s) => {
+      const st = v.state, m = st.selection.main, rs = st.selection.ranges, C = st.selection.constructor; // (C: EditorSelection, not exported)
+      if ((s !== '"' && s !== "'") || rs.length < 2 || st.readOnly || v.composing || from !== m.from || to !== m.to) return false;
+      // (not after a backslash: \\" is typed into the text, the closing one stays)
+      if (!rs.every((r) => r.empty && st.sliceDoc(r.head, r.head + 1) === s && !(s === '"' && /(?:^|[^\\])(?:\\\\)*\\$/.test(st.sliceDoc(Math.max(0, r.head - 64), r.head))) && syntaxTree(st).resolveInner(r.head, 1).from < r.head)) return false;
+      v.dispatch(st.update(st.changeByRange((r) => ({ changes: { from: r.head, to: r.head + 1, insert: s }, range: C.cursor(r.head + 1) })), { scrollIntoView: true, userEvent: 'input.type' }));
+      return true;
+    }),
     basicSetup,
     // (JSON has no comments to put in: the key went on to GTK, which marks everything -- the next letter replaced the document)
     ...(keymap ? [keymap.of([{ key: 'Mod-/', run: () => true }])] : []),
@@ -462,7 +478,7 @@ export async function createEditor(container, opts = {}) {
   view.dom.addEventListener('keydown', (e) => {
     const b = box(), m = view.state.selection.main; if (!b || m.empty || m.to - m.from > 100 || !modKey(e) || e.altKey || e.shiftKey || keyLetter(e) !== 'f' || !view.contentDOM.contains(e.target)) return;
     const f = b.querySelector('[name=search]'), s = view.state.sliceDoc(m.from, m.to); if (f.value !== s.replace(/\n/g, '\\n')) return;
-    const q = (b.querySelector('[name=re]').checked ? s.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&') : s.replace(/\\(?=[nrt\\])/g, '\\\\')).replace(/\n/g, '\\n');
+    const q = findText(s, b.querySelector('[name=re]').checked);
     if (q !== f.value) { f.value = q; f.dispatchEvent(new Event('change')); f.select(); }
   });
   const findButton = (e) => !!e.target.closest('.cm-search button[name=next], .cm-search button[name=prev]');
@@ -490,6 +506,7 @@ export async function createEditor(container, opts = {}) {
   for (const type of ['keydown', 'click']) {
     let had = -1, doc = null, sel = null, l = false, name = '';
     view.dom.addEventListener(type, (e) => {
+      replacing = !!e.target.closest('.cm-search') && (type === 'click' ? !!e.target.closest('button[name=replace]') : e.key === 'Enter' && e.target.name === 'replace');
       had = -1; if (e.repeat || e.isComposing) return;
       l = type === 'keydown' && modKey(e) && e.shiftKey && !e.altKey && keyLetter(e) === 'l' && view.state.selection.ranges.length === 1 && !view.state.selection.main.empty && view.contentDOM.contains(e.target);
       // (Replace, and Enter in its field, too: with no match they did nothing, unsaid. Not Enter on the button: its click comes next)
