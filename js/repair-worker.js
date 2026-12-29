@@ -493,8 +493,10 @@ export function repairSideBySide(jsonrepair, text) {
 //   the one between "a" and "b" -- or one in a text: {"Lee, Ann": [}} became {"Lee Ann": []}. Its own closer put in
 // - a text ending in + whose closing quote is missing, "A+,⏎ "name": …: the + read as the one between "a" + "b", and "A+"
 //   became "A", unsaid. The quote put in, where a key and its colon follow, or on the next line a closer
-const EMPTY_SHUT = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\[(?=\s*\})|\{(?=\s*\])/g;
-const PLUS_LAST = /[:,[{]\s*"[^"\\\n]*\+(?=\s*,\s*"[^"\n]*"\s*:|[ \t]*,?[ \t]*\r?\n\s*(?:"[^"\n]*"\s*:|[}\]]))/g;
+//   (after a quote that ends no text -- one missing before it, {"g": "A, "t": "[}"} -- what is a text and what is not is the wrong
+//   way round: the rest of that line is left as it is. "[}" became "[]}", the regex "[^{]+" "[^{}]+")
+const EMPTY_SHUT = /"(?:[^"\\\n]|\\.)*"(?=\s*(?:[,:}\]+/;]|$))|'(?:[^'\\\n]|\\.)*'(?=\s*(?:[,:}\]+/;]|$))|["'][^\n]*|\[(?=\s*\})|\{(?=\s*\])/g;
+const PLUS_LAST = /[:,[{]\s*"[^"\\\n]*\+(?=\s*,\s*"[^"\n]*"\s*:|[ \t]*(?:,[ \t]*)?\r?\n\s*(?:"[^"\n]*"\s*:|[}\]]))/g;
 export function keepGood(text) {
   try {
     const t = text.replace(PLUS_LAST, '$&"').replace(EMPTY_SHUT, (m) => (m === '[' ? '[]' : m === '{' ? '{}' : m));

@@ -183,6 +183,7 @@ export const isYamlName = (name) => namesOf(name).some((n) => /\.ya?ml$/i.test(n
 // have the alias's range. Several documents are one array (range: the text).
 // opts.pad: the root's JSON indent (yamlEdit's pieces); opts.minSpan: the
 // least YAML a nested block map or list spans to keep its entries (segs)
+const TEMPLATE_LINE = 'a template’s {{ … }} or {% … %} on a line of its own, which is no YAML: a Helm or Jinja template is YAML only once it is rendered (if it is a value, put it in quotes: "{{ … }}")';
 const DEFAULT_MIN_SPAN = 16384;
 // opts.fast: false, the library's conversion even where js/yaml-fast.js
 // reads the text itself (the tests compare the two)
@@ -455,6 +456,14 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     const p = linePos(offset);
     errors.push({ message, line: p.line, col: p.col, offset, severity });
   };
+  // (a template's line of its own -- Helm's "{{- if .Values.on }}", "{{- end }}", Jinja's "{% if x %}" --: five problems each, of
+  // keys over more than one line and flow map items, and none said what it is. One, at its start; -1: o is on no such line)
+  let tplLine = -1, tplAt = -1;
+  const templateLine = (o) => {
+    const { line } = linePos(o); if (line === tplLine) return tplAt;
+    tplLine = line; const from = starts[line - 1], to = line < starts.length ? starts[line] : text.length;
+    return tplAt = to - from < 2000 && /^[ \t]*(?:\{\{(?:-?[ \t]|[.$])[^\n]*\}\}|\{%[^\n]*%\})[ \t\r]*\n?$/.test(text.slice(from, to)) ? from + /^[ \t]*/.exec(text.slice(from, to))[0].length : -1;
+  };
   // (the library's message without its "at line L, column C": each problem
   // has its own line and column)
   const said = (m) => plainWords(m.split('\n')[0].replace(/:$/, '').replace(/ at line \d+, column \d+$/, ''));
@@ -490,7 +499,7 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
       return o === undefined ? [e.pos[0], said(e.message)] : [o, said(e.message) + (linePos(o).line === linePos(e.pos[0]).line ? '' : `: this string runs on to line ${linePos(e.pos[0]).line}`), e.pos[0]];
     }), ...dups[x].map((o) => [o, 'Map keys must be unique'])];
     parseErrors += at.length;
-    for (const [o, msg, o2 = o] of at) { report(msg, o); parseStart = Math.min(parseStart, o); parseEnd = Math.max(parseEnd, o2 + 1); }
+    for (const [o, msg, o2 = o] of at) { const tl = templateLine(o); if (tl < 0) report(msg, o); else report(TEMPLATE_LINE, tl); parseStart = Math.min(parseStart, o); parseEnd = Math.max(parseEnd, o2 + 1); }
     for (const w of d.warnings) report(said(w.message), w.pos[0], 'warning');
   }
   // Characters YAML has no place for (it reads printable text only), and a
@@ -599,7 +608,8 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
     if (!Y.isScalar(k)) {
       // ("path: {{ home }}/a", "name: {{ .Values.x }}": a map with a map for its key, to YAML -- said so, no one knew what to mend)
       const at = k.range ? k.range[0] : 0, tpl = at > 0 && text[at] === '{' && text[at - 1] === '{';
-      report(tpl ? 'a template’s {{ … }}, which YAML reads as a map: put the whole value in quotes ("{{ … }}") — a Helm or Jinja template is YAML only once it is rendered' : 'a map or list as a key has no JSON form (its text is the key here)', at);
+      const tl = k.range ? templateLine(at) : -1;
+      if (tl >= 0) report(TEMPLATE_LINE, tl); else report(tpl ? 'a template’s {{ … }}, which YAML reads as a map: put the whole value in quotes ("{{ … }}") — a Helm or Jinja template is YAML only once it is rendered' : 'a map or list as a key has no JSON form (its text is the key here)', at);
       // (the library's own text for it, or -- when making that throws, as a
       // bad merge in it does -- its text in the YAML)
       try { return String(k); } catch {

@@ -205,7 +205,7 @@ export function differs11(s) {
   if (s.charCodeAt(0) <= 57 && !ANY_NUM.test(s)) return null;
   const a = read12(s), b = read11(s);
   if (a === b || (a !== null && b !== null && !(INT_TEXT.test(a) && INT_TEXT.test(b)) && !/[a-z]/.test(a + b) && Number(a) === Number(b))) return null;
-  return [a ?? JSON.stringify(s), b ?? JSON.stringify(s)];
+  return [a === null ? JSON.stringify(s) : /^-?Inf/.test(a) && !/inf/i.test(s) ? s : a, b ?? JSON.stringify(s)]; // (1e400 is held as written: "is Infinity here" was untrue)
 }
 export const msg11 = (s, [v12, v11]) => `plain ${s.length > 40 ? s.slice(0, 39) + '…' : s} is ${v12} here, as YAML 1.2 reads it — YAML 1.1 tools (PyYAML, many Kubernetes and Ansible ones) read ${v11}, and so other plain yes, no, on, off, 0644, 1_000 and 22:30; quote such a value to mean the same to both, or begin the text with the lines "%YAML 1.1" and "---" to read it as 1.1 here`;
 export const TRUE11 = new Set(['y', 'Y', 'yes', 'Yes', 'YES', 'on', 'On', 'ON', ...TRUES]);

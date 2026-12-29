@@ -207,6 +207,7 @@ function scanRepair(t) {
     }
     if (c === 47 && t.charCodeAt(i + 1) === 47) { const e = t.indexOf('\n', i); i = e < 0 ? t.length : e; continue; }
     if (c === 47 && t.charCodeAt(i + 1) === 42) { const e = t.indexOf('*/', i + 2); i = e < 0 ? t.length : e + 1; continue; }
+    if (c === 35 && (i === 0 || t.charCodeAt(i - 1) <= 32)) { const e = t.indexOf('\n', i); i = e < 0 ? t.length : e; continue; } // (a "# say:, x" over {"a": None}: a key with no value was said)
     if (c === 58) { let k = i + 1; while (k < t.length && t.charCodeAt(k) <= 32) k++; const d = t.charCodeAt(k); if (d === 44 || d === 125) gaps++; i = k - 1; continue; }
     if (!word(c) || (i > 0 && word(t.charCodeAt(i - 1)))) continue;
     let e = i; while (e < t.length && word(t.charCodeAt(e))) e++;

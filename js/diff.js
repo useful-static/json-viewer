@@ -259,7 +259,8 @@ function byIds(a, x0, gx, b, y0, gy, how, plain) {
   }
   // (taken only where the list is then shorter, as below: rows numbered from 1 where they were from 0, or each dated a day on, and
   // nothing else changed, were each compared with their neighbour -- 1,040 changes for 300. Counted until it is the longer)
-  const said = (l, most) => { let n = 0; for (const [p, q] of l) { if (p < 0 || q < 0) n++; else { const o = [], d = costLeft > 0 ? 1 : 2; flat += d; try { walk(a[x0 + p], b[y0 + q], [], o, 1e5); } finally { flat -= d; } n += o.length; } if (n > most) break; } return n; };
+  // (the rows' own lists aligned for the first SAID_WORK steps of each count, then by position: 5,000 rows of 40 objects each took 5x the time)
+  const said = (l, most) => { let n = 0; const until = Math.max(0, costLeft - SAID_WORK); for (const [p, q] of l) { if (p < 0 || q < 0) n++; else { const o = [], d = costLeft > until ? 1 : 2; flat += d; try { walk(a[x0 + p], b[y0 + q], [], o, 1e5); } finally { flat -= d; } n += o.length; } if (n > most) break; } return n; };
   const most = said(like, Infinity);
   if (said(plain, most) <= most) return plain;
   if (sub.pos) how.pos = true;
@@ -381,7 +382,7 @@ const FAR_MAX = 1e6; // (300,000 against 304,500 aligned: 4,502 changes in 1.1 s
 // Myers' O((N+M)D) shortest edit: the matched index pairs, or null past
 // ALIGN_WORK steps or MAX_D edits (its trace is D^2 numbers)
 const MAX_D = 4000;
-const COST_WORK = 6e7; let costLeft = 0;
+const COST_WORK = 6e7, SAID_WORK = 2e6; let costLeft = 0;
 function myers(N, M, eq) {
   const MAX = N + M, off = MAX + 1;
   const v = new Int32Array(2 * MAX + 3);
