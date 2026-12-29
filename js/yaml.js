@@ -462,7 +462,8 @@ function yamlDocument0(Y, text, maxLen = Infinity, { pad: rootPad = 0, minSpan =
   const templateLine = (o) => {
     const { line } = linePos(o); if (line === tplLine) return tplAt;
     tplLine = line; const from = starts[line - 1], to = line < starts.length ? starts[line] : text.length;
-    return tplAt = to - from < 2000 && /^[ \t]*(?:\{\{(?:-?[ \t]|[.$])[^\n]*\}\}|\{%[^\n]*%\})[ \t\r]*\n?$/.test(text.slice(from, to)) ? from + /^[ \t]*/.exec(text.slice(from, to))[0].length : -1;
+    // (Helm's own words with no space before them, "{{if .x}}", "{{end}}", and its "{{/* a note */}}", too: looksLikeYaml's helm takes them)
+    return tplAt = to - from < 2000 && /^[ \t]*(?:\{\{(?:-?[ \t]|[.$]|\/\*|(?:if|else|end|range|with|include|template|define|block)\b(?![ \t]*[:,]))[^\n]*\}\}|\{%[^\n]*%\})[ \t\r]*\n?$/.test(text.slice(from, to)) ? from + /^[ \t]*/.exec(text.slice(from, to))[0].length : -1;
   };
   // (the library's message without its "at line L, column C": each problem
   // has its own line and column)

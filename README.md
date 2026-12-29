@@ -7,8 +7,11 @@ and all-errors-at-once validation (the count is every problem; the list shows
 the first 200). Numbers are kept losslessly, so big integers
 survive a round trip. Insight tools: smart value previews (image, color, date,
 URL, JWT), an inferred JSON Schema with validation, a per-field related-values
-census, and CSV/JSON export. Workbench: edit with undo/redo, repair malformed
-JSON, transform with JSONPath or jq, diff two documents, and keep a local shelf
+census, and CSV/JSON export. Workbench: edit with undo/redo and find and
+replace, repair malformed JSON (and take JSON out of a log or other text around
+it: a paste does so at once, a file with Repair), transform with JSONPath or jq,
+diff two documents (a second one with a fault is repaired there), and keep a
+local shelf
 of saved documents. YAML is a document of its own (a `.yaml`/`.yml` file or
 URL, one served as `application/yaml`, a pasted text -- or a file or URL whose
 name says nothing of its kind -- that reads as YAML, a `#yaml=` link): shown, edited,

@@ -494,12 +494,14 @@ export function repairSideBySide(jsonrepair, text) {
 // - a text ending in + whose closing quote is missing, "A+,⏎ "name": …: the + read as the one between "a" + "b", and "A+"
 //   became "A", unsaid. The quote put in, where a key and its colon follow, or on the next line a closer
 //   (after a quote that ends no text -- one missing before it, {"g": "A, "t": "[}"} -- what is a text and what is not is the wrong
-//   way round: the rest of that line is left as it is. "[}" became "[]}", the regex "[^{]+" "[^{}]+")
-const EMPTY_SHUT = /"(?:[^"\\\n]|\\.)*"(?=\s*(?:[,:}\]+/;]|$))|'(?:[^'\\\n]|\\.)*'(?=\s*(?:[,:}\]+/;]|$))|["'][^\n]*|\[(?=\s*\})|\{(?=\s*\])/g;
+//   way round: the rest of that line is left as it is. "[}" became "[]}", the regex "[^{]+" "[^{}]+". But for one right after a
+//   key's quote and colon, no text's: {"a": 0, b": [}} and {"a": "x" "b": [}} lost the comma before "b")
+const EMPTY_SHUT = /"(?:[^"\\\n]|\\.)*"(?=\s*(?:[,:}\]+/;]|$))|'(?:[^'\\\n]|\\.)*'(?=\s*(?:[,:}\]+/;]|$))|(["'][^\n]*(?:\n\s*[}\]])?)|\[(?=\s*\})|\{(?=\s*\])/g;
+const KEY_SHUT = /(?<!\\)"[ \t]*:[ \t]*(?:\[(?=\s*\})|\{(?=\s*\]))/g;
 const PLUS_LAST = /[:,[{]\s*"[^"\\\n]*\+(?=\s*,\s*"[^"\n]*"\s*:|[ \t]*(?:,[ \t]*)?\r?\n\s*(?:"[^"\n]*"\s*:|[}\]]))/g;
 export function keepGood(text) {
   try {
-    const t = text.replace(PLUS_LAST, '$&"').replace(EMPTY_SHUT, (m) => (m === '[' ? '[]' : m === '{' ? '{}' : m));
+    const t = text.replace(PLUS_LAST, '$&"').replace(EMPTY_SHUT, (m, rest) => (m === '[' ? '[]' : m === '{' ? '{}' : rest ? m.replace(KEY_SHUT, (k) => k + (k.endsWith('[') ? ']' : '}')) : m));
     return t === text ? null : t;
   } catch { return null; } // (a text of many MB, past the pattern's stack)
 }

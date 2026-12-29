@@ -34,10 +34,11 @@ A document opened from the device, from a URL, or from a share fragment is read 
 - Insight: a value preview, related values, and the shape of the selected node.
 - An inferred JSON Schema, and validation against it.
 - Transform: a JSONPath query (RFC 9535: filters, unions, slices, descendants, and the length, count, match, search and value functions) or a jq filter (jq 1.7: an integer or decimal it passes through stays exactly as written, but for an exponent, which may be re-spelled -- 1E5 as 1E+5 -- or put to a very small decimal -- 0.0000001 as 1E-7 --, the same value; arithmetic on one is in doubles).
-- Diff against a second document.
+- Diff against a second document, JSON or YAML. If that one has a fault, "Repair it and diff" compares with it as Repair puts it right; its own text stays as it is.
 - Repair malformed JSON. Pretty-print and minify.
+- JSON with other text around it (a log with JSON on each line, HTTP headers before an answer): a paste opens the JSON in it; for a file, Repair leaves the rest out.
 - YAML: open, edit, format and share YAML as YAML; its tree, table, search, JSONPath, jq, schema and diff work as for JSON. Export converts YAML to JSON and JSON to YAML. Numbers, including big integers, are kept exactly. YAML is read as YAML 1.2 (`yes` and `no` are strings, `012` is 12); a text that begins with `%YAML 1.1` and `---` is read as 1.1.
-- Edit, with undo and redo. Search. A problems list of every syntax error at once (the count is all of them; the list, the first 200).
+- Edit, with undo and redo. Search; while editing, find and replace too, also by regular expression. A problems list of every syntax error at once (the count is all of them; the list, the first 200).
 - A shelf of documents saved in this browser only.
 - Numbers stay lossless, including big integers. The app works offline after one online visit; installed, it opens .json, .geojson, .jsonl, .ndjson, .jsonc, .json5 (read as JSON, comments and extensions listed as problems), .yaml, .yml, .csv, .tsv and gzip-compressed (.gz) files.
 - Opens .gz files (gzip, several members too), and a file or URL whose name says nothing of its kind by its text or its served type (YAML, CSV).

@@ -8,6 +8,8 @@ test('Helm and Jinja lines: one problem each, at the line', () => {
   assert.deepEqual(errs('kind: X\n{{- if .Values.on }}\nspec: 1\n{{- end }}\n'), [[2, 1, true], [4, 1, true]]);
   assert.deepEqual(errs('a: 1\r\n{% if x %}\r\nb: 2\r\n{% endif %}\r\n'), [[2, 1, true], [4, 1, true]]);
   assert.deepEqual(errs('m:\n  l:\n    {{- include "x" . | nindent 4 }}\nb: 2\n'), [[3, 5, true]]);
+  assert.deepEqual(errs('a: 1\n{{/* a note */}}\n{{if .x}}\nb: 2\n{{else}}\nc: 3\n{{end}}\n'), [[2, 1, true], [3, 1, true], [5, 1, true], [7, 1, true]]);
+  assert.ok(errs('{{end: 1}: {a: 2}}\n').every((e) => !e[2])); // (a flow map)
 });
 test('a value and a real flow map keep their own words', () => {
   assert.match(yamlDocument(Y, 'a: {{ .x }}\n').errors[0].message, /put the whole value in quotes/);
