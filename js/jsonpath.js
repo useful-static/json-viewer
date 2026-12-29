@@ -81,7 +81,11 @@ function parseQuery(expr) {
     const jq = /(?:^|[^|])\|(?!\|)|\b(?:map|select|sort_by|group_by|del|to_entries)\s*\(/.test(bare);
     if (jq) throw new Syntax(e.message + ' — this reads as a jq filter: type it in the jq box below' + (t[0] !== '$' ? '' : /^\$\.(?!\.)/.test(t) ? ', without the $' : ', with a . for the $')); // (with it, that box says it is a JSONPath; $[] and $ | keys without it are no filter either)
     // (jq's dot before the [ goes too: .[*] is no JSONPath)
-    if (/\[\]/.test(bare)) throw new Syntax(e.message + ' — each item is [*] here, not []' + (t === bare && t.length <= 200 ? `: ${t.replace(/(?<!\.)\.\[\]|\[\]/g, '[*]')}` : ''));
+    // (compared with [] or {}, which no JSONPath can be: "each item is [*] here: $[?@.a==[*]]" was refused in its turn)
+    if (/[!=]=\s*(?:\[\s*\]|\{\s*\})/.test(bare)) throw new Syntax(e.message + ' — an array or object cannot be written in a filter; for an empty one: length(…) == 0');
+    if (/\[\]/.test(bare)) { const fix = t === bare && t.length <= 200 ? t.replace(/(?<!\.)\.\[\]|\[\]/g, '[*]') : ''; let ok = false; try { if (fix) { parse(fix); ok = true; } } catch { /* (another fault besides: not offered) */ } throw new Syntax(e.message + ' — each item is [*] here, not []' + (ok ? `: ${fix}` : '')); }
+    // (the older spelling of "counted from the end", a script: $..book[(@.length-1)])
+    { const m = /\[\s*\(\s*@\.length\s*-\s*([1-9]\d{0,8})\s*\)\s*\]/.exec(bare); if (m) throw new Syntax(`${e.message} — counted from the end it is [-${m[1]}] here`); }
     throw e;
   }
 }

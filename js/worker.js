@@ -852,9 +852,7 @@ const handle = async (e) => {
       const lname = e.data.file ? e.data.file.name : (() => { try { return new URL(e.data.url).pathname; } catch { return ''; } })();
       e.data.jsonlHint = /\.(jsonl|ndjson)(\.gz)?$/i.test(lname) || /ndjson|jsonl|json-seq/.test(e.data.file ? e.data.file.type || '' : fetchType); // (a dropped file's type too)
       if (/json/.test(fetchType)) e.data.sniff = false; // (served as JSON: JSON, broken or not)
-      // (an address that answers with nothing, 204 or 0 bytes: an empty document took the place of the one open, and nothing said why.
-      // Empty JSON Lines are [], empty YAML null: those open)
-      if (!e.data.file && !bytes.length && !e.data.jsonlHint && !e.data.yaml && !/yaml|csv|tab-separated/i.test(fetchType)) { send({ id, error: 'the server answered with nothing: no document at this address, or an empty one' }); return; }
+      const sent = bytes.length;
       // (a binary file -- an image, an archive -- said as that: read as
       // windows-1252 it offered "Download saves it as UTF-8" over a PNG)
       { const kind = binaryKind(bytes); if (kind) { send({ id, error: `not a text file — it looks like ${kind}, not JSON` }); return; } }
@@ -869,6 +867,10 @@ const handle = async (e) => {
       }
       let { text: t, utf8, encoding, badBytes, bom, maybe, notNamed } = utf8Text(bytes, fetchCharset);
       if (t.length > MAX_TEXT) { send({ id, error: tooLarge(t.length) }); return; }
+      // (an address that answers with nothing, 204 or 0 bytes: an empty document took the place of the one open, and nothing said why.
+      // A gzip of nothing and a byte order mark alone too, and empty JSON Lines: those opened as "0 nodes · 1 problem".
+      // Empty YAML is null, an empty table [], by its name or its type: those open)
+      if (!e.data.file && !t && !e.data.yaml && !e.data.csv && !/yaml|csv|tab-separated/i.test(fetchType)) { send({ id, error: sent ? 'the document at this address is empty' : 'the server answered with nothing: no document at this address, or an empty one' }); return; }
       // (a web page -- a login, an error page served 200 -- said as one: it opened as "0 nodes · 2 problems")
       if (!e.data.file && (/^(text\/html|application\/xhtml\+xml)$/.test(fetchType) ? /^\s*</.test(t.slice(0, 1024)) : !e.data.yaml && !/yaml/i.test(fetchType) && /^\s*<(!doctype html|html[\s>])/i.test(t.slice(0, 1024)))) /* (an error page served as application/json too: by its own first tag) */ { send({ id, error: `the server sent a web page${fetchType ? ` (${fetchType})` : ''}, not JSON — the address may need a sign-in, or lead to a page about the file rather than the file` }); return; }
       // (bytes no encoding reads as text -- random, or a format with no known
