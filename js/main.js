@@ -3821,6 +3821,7 @@ async function runDiff() {
   // (repaired by its button: the same text again, as Repair left it)
   const broken = r.otherOk ? null : req.otherText, mended = broken && diffMended && diffMended.from === broken ? diffMended : null;
   if (mended && !(await again(mended.text))) return;
+  noDiffRepair(); // (its button and its refusal were of the comparison before: "Repair it and diff" stood beside the repaired one's changes)
   box.replaceChildren();
   // (its tree a guess, as this document's is refused: "~ $.b: 2 → null" was in neither)
   if (!r.otherOk) {

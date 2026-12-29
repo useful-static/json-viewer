@@ -12,7 +12,7 @@ const PREVIEW = 60;
 // (past cap: the first cap, and out.truncated -- there are more)
 export function diff(a, b, cap = CAP) {
   const out = [];
-  costAligned = new Map(); eqKnown = new Map(); eqSteps = 0; gapLeft = GAP_WORK;
+  costAligned = new Map(); eqKnown = new Map(); eqSteps = 0; gapLeft = GAP_WORK; costLeft = COST_WORK;
   try { walk(a, b, [], out, cap + 1); } finally { costAligned = null; eqKnown = null; }
   if (out.length > cap) { const pos = out.positional; out.length = cap; out.truncated = true; if (pos) out.positional = true; }
   return out;
@@ -168,7 +168,7 @@ function align(a, b, out) {
   while (ea > s && eb > s && deepEqual(a[ea - 1], b[eb - 1])) { ea--; eb--; }
   const pairs = [];
   const n = ea - s, m = eb - s;
-  let script = null, n0 = false;
+  let script = null, n0 = false; const how = {}; // (how: said of the pairing, byIds)
   // (as long, and only a few items unalike by position: those are the changes -- no alignment,
   // whose canonical forms of every item doubled the time of a 50 MB diff of 5 changes)
   // (and few by position against their number: 100 changed of 50 MB took 10x as long aligned, to the same answer)
@@ -191,7 +191,7 @@ function align(a, b, out) {
     let fell = false;
     if (!script) { script = patience(n, m, A, B); fell = true; }
     if (script && fewerByPosition(script, n, m, A, B, a, b, s, !fell)) script = null;
-    if (!script && fell) out.positional = true; // (the fallback no better: said by position, as before)
+    if (!script && fell) how.pos = true; // (the fallback no better: said by position, as before)
   }
   // (far apart in length: anchored too, while small enough -- every item's form made: 300,000 took 1.4 s and
   // 218 MB where by position answered at once; past it, by position, said)
@@ -199,18 +199,21 @@ function align(a, b, out) {
     const ha = new Array(n), hb = new Array(m), A = (i) => ha[i] ??= canon(a[s + i]), B = (j) => hb[j] ??= canon(b[s + j]);
     script = n + m <= FAR_MAX ? patience(n, m, A, B) : null;
     if (script && fewerByPosition(script, n, m, A, B, a, b, s, false)) script = null;
-    if (!script) out.positional = true;
+    if (!script) how.pos = true;
   }
-  if (!script) { // (by position)
-    for (const [i, j] of gapPairs(a, s, n, b, s, m)) pairs.push([i < 0 ? -1 : s + i, j < 0 ? -1 : s + j]);
+  if (!script) { // (by position, or by the rows' ids: not said as by position then)
+    const own = {};
+    for (const [i, j] of gapPairs(a, s, n, b, s, m, own)) pairs.push([i < 0 ? -1 : s + i, j < 0 ? -1 : s + j]);
+    if (own.pos || (how.pos && !own.ids)) out.positional = true;
     return pairs;
   }
   // (script: the matched [x, y] pairs, in order; between two, the gap's items paired by position, or by likeness where that says less)
   let x0 = 0, y0 = 0;
   for (const [x1, y1] of [...script, [n, m]]) {
-    for (const [i, j] of gapPairs(a, s + x0, x1 - x0, b, s + y0, y1 - y0)) pairs.push([i < 0 ? -1 : s + x0 + i, j < 0 ? -1 : s + y0 + j]);
+    for (const [i, j] of gapPairs(a, s + x0, x1 - x0, b, s + y0, y1 - y0, how)) pairs.push([i < 0 ? -1 : s + x0 + i, j < 0 ? -1 : s + y0 + j]);
     x0 = x1 + 1; y0 = y1 + 1;
   }
+  if (how.pos) out.positional = true;
   return pairs;
 }
 // (a gap's items, none equal: by position, one taken out of three changed ones paired each with its neighbour --
@@ -232,15 +235,40 @@ function idsOnce(list, from, n) {
   for (let i = 0; i < n; i++) { const v = list[from + i]; if (kind(v) !== 'object' && (kind(v) !== 'array' || !v.length)) continue; const k = kind(v) === 'array' ? 0 : Object.hasOwn(v, 'id') ? 'id' : Object.keys(v)[0], x = k === undefined ? null : v[k]; if (typeof x !== 'string' && typeof x !== 'number') continue; const id = JSON.stringify([k, x]); m.set(id, m.has(id) ? -1 : i); }
   return m;
 }
-function gapPairs(a, x0, gx, b, y0, gy) {
+// (past the bounds: by the rows' ids, those in the same order on both sides -- 100 rows each with a new time and one more at
+// the front were 600 changes, every row "changed" into its neighbour, and "aligned by their items" said over them. Only where
+// they are half of the shorter side or more: a chance likeness of first items is not an id. how.ids: aligned so;
+// how.pos: by position after all, whether the rows are in step not known)
+function byIds(a, x0, gx, b, y0, gy, how, plain) {
+  const ib = idsOnce(b, y0, gy), an = [];
+  for (const [id, i] of idsOnce(a, x0, gx)) { const j = ib.get(id); if (i >= 0 && j >= 0) an.push([i, j]); }
+  const run = inOrder(an);
+  if (run.length * 2 < Math.min(gx, gy)) {
+    const held = (l, from, n) => { for (let i = from; i < from + n; i++) if (l[i] !== null && typeof l[i] === 'object') return true; return false; };
+    if (gx !== gy && held(a, x0, gx) && held(b, y0, gy)) how.pos = true; // (scalars alone: by position is the fewest)
+    return plain;
+  }
+  how.ids = true;
+  if (run.every(([i, j]) => i === j)) return plain;
+  const like = []; let i0 = 0, j0 = 0;
+  for (const [i, j] of [...run, [gx, gy]]) {
+    for (const [p, q] of gapPairs(a, x0 + i0, i - i0, b, y0 + j0, j - j0, how)) like.push([p < 0 ? -1 : i0 + p, q < 0 ? -1 : j0 + q]);
+    if (i < gx) like.push([i, j]);
+    i0 = i + 1; j0 = j + 1;
+  }
+  return like;
+}
+function gapPairs(a, x0, gx, b, y0, gy, how) {
   const plain = byPosition(gx, gy);
-  if (flat || !gx || !gy || gx * gy < 2 || gx * gy > GAP_CELLS) return plain;
+  if (flat || !gx || !gy || gx * gy < 2) return plain;
+  if (gx * gy > GAP_CELLS) return byIds(a, x0, gx, b, y0, gy, how, plain);
   const la = [], lb = []; let sa = 0, sb = 0; squares = 0;
   for (let i = 0; i < gx; i++) { la.push(leaves(a[x0 + i])); sa += la[i]; }
   const qa = squares; squares = 0;
   for (let j = 0; j < gy; j++) { lb.push(leaves(b[y0 + j])); sb += lb[j]; }
   const work = gx * sb + gy * sa + (gx * squares + gy * qa) / 20;
-  if ((sa === gx && sb === gy) || work > gapLeft) return plain; // (scalars alone: by position is the fewest)
+  if (sa === gx && sb === gy) return plain; // (scalars alone: by position is the fewest)
+  if (work > gapLeft) return byIds(a, x0, gx, b, y0, gy, how, plain);
   gapLeft -= work;
   const w = gy + 1, C = new Float64Array(gx * gy), D = new Float64Array((gx + 1) * w), skip = (n) => 1 + n / 4;
   flat++; gapForms = new Map();
@@ -282,6 +310,17 @@ function canon(v) {
   if (k === 'number') return Object.is(v, -0) ? 'N0' : 'N' + String(v);
   return k[0] + JSON.stringify(v);
 }
+// (of pairs [i, j], i rising: the longest run whose j rise too -- tails and links, n log n)
+function inOrder(an) {
+  const tails = [], prev = new Int32Array(an.length);
+  for (let k = 0; k < an.length; k++) {
+    let lo = 0, hi = tails.length; const j = an[k][1];
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (an[tails[mid]][1] < j) lo = mid + 1; else hi = mid; }
+    prev[k] = lo ? tails[lo - 1] : -1; tails[lo] = k;
+  }
+  const run = []; for (let k = tails.length ? tails[tails.length - 1] : -1; k >= 0; k = prev[k]) run.push(an[k]);
+  return run.reverse();
+}
 // (past Myers' bounds -- 1,500 taken out and 1,500 changed among 300,000: every item after the first taken out
 // was "changed", by position -- anchored: the items found once on each side, the longest run of them in
 // order (patience), each anchor's equal neighbours added; between two, by position. Not the shortest
@@ -295,14 +334,7 @@ function patience(n, m, A, B) {
   const an = [];
   for (let i = 0; i < n; i++) { const ia = ca.get(A(i)); if (ia !== i) continue; const j = cb.get(A(i)); if (j !== undefined && j >= 0) an.push([i, j]); }
   if (!an.length) return null;
-  // (the longest increasing run of j: tails and links, n log n)
-  const tails = [], prev = new Int32Array(an.length);
-  for (let k = 0; k < an.length; k++) {
-    let lo = 0, hi = tails.length; const j = an[k][1];
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (an[tails[mid]][1] < j) lo = mid + 1; else hi = mid; }
-    prev[k] = lo ? tails[lo - 1] : -1; tails[lo] = k;
-  }
-  const lis = []; for (let k = tails[tails.length - 1]; k >= 0; k = prev[k]) lis.push(an[k]); lis.reverse();
+  const lis = inOrder(an);
   // (equal neighbours after and before each anchor, up to the next one's)
   const script = []; let px = -1, py = -1;
   for (let q = 0; q <= lis.length; q++) {
@@ -342,13 +374,17 @@ const FAR_MAX = 1e6; // (300,000 against 304,500 aligned: 4,502 changes in 1.1 s
 // Myers' O((N+M)D) shortest edit: the matched index pairs, or null past
 // ALIGN_WORK steps or MAX_D edits (its trace is D^2 numbers)
 const MAX_D = 4000;
+const COST_WORK = 6e7; let costLeft = 0;
 function myers(N, M, eq) {
   const MAX = N + M, off = MAX + 1;
   const v = new Int32Array(2 * MAX + 3);
   const trace = [];
   let work = 0;
+  // (in a pair's cost, a thirtieth: arrays of 20,000 shared nothing, each weighed pair ran to the whole -- and COST_WORK for all
+  // of a diff's together, a little each past it: 1,000 lists of 1,000 numbers, each number other, took 17 s for 2 MB)
+  const most = flat ? Math.max(1e4, Math.min(ALIGN_WORK / 30, costLeft)) : ALIGN_WORK;
   for (let d = 0; d <= MAX; d++) {
-    if (d > MAX_D || work > (flat ? ALIGN_WORK / 30 : ALIGN_WORK)) return null; // (in a pair's cost, a thirtieth: arrays of 20,000 shared nothing, each weighed pair ran to the whole)
+    if (d > MAX_D || work > most) { if (flat) costLeft -= work; return null; }
     trace.push(v.slice(off - d - 1, off + d + 2)); // (v before round d, k = -d-1 .. d+1)
     for (let k = -d; k <= d; k += 2) {
       let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1;
@@ -357,7 +393,7 @@ function myers(N, M, eq) {
       while (x < N && y < M && eq(x, y)) { x++; y++; }
       work += 1 + x - x0; // (the steps taken: a diagonal first reached counted all of x, and 30 inserts in 3,000,000 gave up)
       v[off + k] = x;
-      if (x >= N && y >= M) return back(trace, d, N, M);
+      if (x >= N && y >= M) { if (flat) costLeft -= work; return back(trace, d, N, M); }
     }
   }
   return null;
