@@ -253,14 +253,16 @@ self.addEventListener('fetch', (e) => {
       // (kept only when the cache has none: a file replaced as the page used
       // it left the offline copy of two versions -- the refresh replaces them,
       // all or none)
-      if (keepable(res, req.url)) { const copy = res.clone(); e.waitUntil(caches.open(CACHE).then(async (c) => { if (!(await c.match(key))) await c.put(key, await plain(copy)); })); }
+      if (keepable(res, req.url)) { const copy = res.clone(); e.waitUntil(caches.open(CACHE).then(async (c) => { if (!(await c.match(key))) await c.put(key, await plain(copy)); }).catch(() => {})); } // (not kept: the cache refused, no room -- an uncaught error in the worker's console for each file)
       // (an error answer -- a 5xx, a captive portal, a deploy missing a
       // module: the kept copy, as with no network; the server's "down" was
       // the page, and one module's 404 left the app dead online)
-      else if (res.status >= 500 || res.status === 404 || wrongType(res, req.url)) { const hit = await copyOf(key); /* (the live copy only, never an install's staging) */ if (hit) { if (!nav) e.waitUntil(tellKept(e.clientId)); return hit; } }
+      else if (res.status >= 500 || res.status === 404 || wrongType(res, req.url)) { const hit = await copyOf(key); /* (the live copy only, never an install's staging) */ if (hit) { if (nav) await keepClient(e.resultingClientId); else e.waitUntil(tellKept(e.clientId)); return hit; } }
       return res;
     } catch (err) {
       const hit = await copyOf(key); /* (the live copy only, never an install's staging) */
+      // (its files from the copy too, as after WAIT_MS: opened offline, the network back with a deploy, its jq-worker.js came new under its old main.js)
+      if (hit && req.mode === 'navigate') await keepClient(e.resultingClientId);
       if (hit) { if (req.mode !== 'navigate') e.waitUntil(tellKept(e.clientId)); return hit; }
       // (a help page not kept, offline: the help index -- the browser's network-error page was all there was)
       if (req.mode === 'navigate' && /\/help\//.test(new URL(req.url).pathname)) { const idx = await copyOf(keyOf(new URL('help/index.html', self.location.href))); if (idx) return idx; }

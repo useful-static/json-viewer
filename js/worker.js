@@ -611,7 +611,7 @@ const MAGIC = [[[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 'a PNG image']
 // (and these, by their own signatures: read as windows-1252 they opened as
 // "0 nodes" -- jq.wasm, a program, a database. Not MZ: two letters a
 // table's first cell may be; a Windows program's NULs say it)
-MAGIC.push([[0x00, 0x61, 0x73, 0x6d], 'a WebAssembly module'], [[0x7f, 0x45, 0x4c, 0x46], 'a Linux program (ELF)'], [[0x53, 0x51, 0x4c, 0x69, 0x74, 0x65, 0x20, 0x66, 0x6f, 0x72, 0x6d, 0x61, 0x74, 0x20, 0x33, 0x00], 'an SQLite database']);
+MAGIC.push([[0x00, 0x61, 0x73, 0x6d], 'a WebAssembly module'], [[0x7f, 0x45, 0x4c, 0x46], 'a Linux program (ELF)'], [[0x53, 0x51, 0x4c, 0x69, 0x74, 0x65, 0x20, 0x66, 0x6f, 0x72, 0x6d, 0x61, 0x74, 0x20, 0x33, 0x00], 'an SQLite database'], [[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1], 'an Excel, Word or Outlook file, an old one or one with a password']);
 const FREE = { [-1]: (x) => x === 0x37 || x === 0x39, [-2]: () => true, [-3]: (x) => x >= 0x30 && x <= 0x39 };
 // (a .csv holding JSON: it parses, or it ends as it began -- "[INFO]
 // start,ok" starts as JSON too, and is a table; [{"a":1},] is JSON with a
@@ -663,7 +663,18 @@ function looksRandom(t) {
   for (let i = 0; i < n; i++) { const x = t.charCodeAt(i); if ((x < 32 && x !== 9 && x !== 10 && x !== 13 && x !== 27) || x === 127) c++; else if (x >= 128) h++; }
   return n > 0 && c / n > 0.02 && h / n > 0.2;
 }
+// (a spreadsheet or a document, by the names its ZIP lists at its end, or a .ods's own type at its start: "a ZIP archive" was
+// said of a workbook, to somebody who knows it as Excel's)
+const OFFICE = [['xl/', 'an Excel workbook'], ['word/', 'a Word document'], ['ppt/', 'a PowerPoint presentation'], ['opendocument.spreadsheet', 'a spreadsheet (ODS)'], ['opendocument.text', 'a text document (ODT)']];
+function zipKind(b) {
+  const latin = (x) => new TextDecoder('windows-1252').decode(x), head = latin(b.subarray(0, 4096)), tail = latin(b.subarray(Math.max(0, b.length - 65536)));
+  if (head.includes('mimetypeapplication/vnd.oasis.')) return (OFFICE.slice(3).find(([n]) => head.includes(n)) || [])[1];
+  return (head + tail).includes('[Content_Types].xml') ? (OFFICE.slice(0, 3).find(([n]) => tail.includes(n)) || [])[1] : undefined;
+}
+// (what helps, for the message)
+const officeHint = (kind) => (/^an? (?:Excel|spreadsheet)/.test(kind) ? ' — a workbook saved as CSV in its own program opens here' : '');
 function binaryKind(b) {
+  if (b.length > 4 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 3 && b[3] === 4) { const k = zipKind(b); if (k) return k; }
   for (const [m, name] of MAGIC) if (b.length >= m.length && m.every((x, i) => (x < 0 ? FREE[x](b[i]) : b[i] === x))) return name;
   // (RIFF: a size in binary, then its form -- WEBP, WAVE, AVI)
   // (a Windows program: MZ, and at the offset its header gives, PE\0\0 -- not
@@ -859,7 +870,7 @@ const handle = async (e) => {
       const sent = bytes.length;
       // (a binary file -- an image, an archive -- said as that: read as
       // windows-1252 it offered "Download saves it as UTF-8" over a PNG)
-      { const kind = binaryKind(bytes); if (kind) { send({ id, error: `not a text file — it looks like ${kind}, not JSON` }); return; } }
+      { const kind = binaryKind(bytes); if (kind) { send({ id, error: `not a text file — it looks like ${kind}, not JSON${officeHint(kind)}` }); return; } }
       // (a gzip file -- x.json.gz, or served as application/gzip: read as
       // its bytes it was Windows-1252 noise; a Content-Encoding gzip the
       // browser already undid)
@@ -1176,7 +1187,7 @@ const handle = async (e) => {
       // (a .gz unpacked, as opening it does: its bytes were compared, "1 change")
       let otherBytes = e.data.otherFile ? await fileBytes(e.data.otherFile) : null;
       if (otherBytes && otherBytes.length >= 2 && otherBytes[0] === 0x1f && otherBytes[1] === 0x8b) otherBytes = await gunzip(otherBytes);
-      if (otherBytes) { const kind = binaryKind(otherBytes); if (kind) { send({ id, error: `the other file is not text — it looks like ${kind}` }); return; } }
+      if (otherBytes) { const kind = binaryKind(otherBytes); if (kind) { send({ id, error: `the other file is not text — it looks like ${kind}${officeHint(kind)}` }); return; } }
       let otherText = e.data.otherText, otherEnc = null; // (otherEnc: a file that is not UTF-8, or not all of it, said as an opened one's is -- a Windows-1252 one was compared with no word, a bad byte listed as "�")
       if (otherBytes) { const r = utf8Text(otherBytes); otherText = r.text; if (r.encoding) otherEnc = { encoding: r.encoding, badBytes: r.badBytes || 0, maybe: r.maybe }; }
       otherBytes = null;

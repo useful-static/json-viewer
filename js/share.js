@@ -245,8 +245,11 @@ export function readShareFragment(hash) {
   // (or after it, as a hand-made link puts it: "#data=…&path=a" was a damaged link)
   // (its = and & coded on the way -- "#data%3D…", "&amp;data=" -- by a mail program or a redirect: the same link, tried as
   // written first; it was the start page, unsaid)
-  const read = (s) => /^#?(?:path=([^&]*)&)?(data|yaml)=(.*?)(?:&path=([^&]*))?$/i.exec(s), h = hash || '';
+  const read = (s) => /^#?(?:path=([^&]*)&(?:amp;)?)?(data|yaml)=(.*?)(?:&(?:amp;)?path=([^&]*))?$/i.exec(s), h = hash || '';
   let m = read(h);
+  // (only its = coded, or only its &: those put back alone, the path's own code kept -- all of it decoded, a key "x&data=y"
+  // cut the link in two, "damaged"; and "a&b" was the start page. A payload with one still in it: coded whole, below)
+  if (!m) { m = read(h.replace(/%26(?=(?:path|data|yaml)=)|&amp;(?=(?:path|data|yaml)%3D)/gi, '&').replace(/(^#?|&)(path|data|yaml)%3D/gi, '$1$2=')); if (m && /%(?:25)?(?:26|3D)/i.test(m[3])) m = null; }
   if (!m && /^#?(?:path|data|yaml)(?:=|%(?:25)?3D)/i.test(h)) { m = read(h.replace(/&amp;/g, '&')); for (let s = h, n = 0; !m && n < 2; n++) { try { s = decodeURIComponent(s); } catch { break; } m = read(s); } } // (#DATA= too: typed or changed in case, an empty page, unsaid) // ("#data=" too: a link cut short, said -- an empty page, unsaid)
   if (!m) return null;
   let path = null;
@@ -323,11 +326,13 @@ export function secretHints(t, max = 4) {
   if (/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/.test(t)) add('an AWS access key');
   if (/-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----/.test(t)) add('a private key');
   // (tokens told by how they begin, whatever their key is called, in a text or an address too)
-  if (/\b(?:gh[oprsu]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60})/.test(t)) add('a GitHub token');
-  if (/\bglpat-[A-Za-z0-9_-]{20}/.test(t)) add('a GitLab token');
-  if (/\bxox[abeoprs]-\d{8,}-[A-Za-z0-9-]{10}/.test(t)) add('a Slack token');
-  if (/\b[rs]k_live_[A-Za-z0-9]{16}/.test(t)) add('a Stripe key');
-  if (/\bAIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])/.test(t)) add('a Google API key');
+  // (not a README's stand-in, one letter 8 times over within its first 40: "…_xxxxxxxx…"; the digits bounded: 8,000,000 of
+  // them ended Share in "Maximum call stack size exceeded", unsaid)
+  if (/\b(?:gh[oprsu]_(?=[A-Za-z0-9]{36})|github_pat_(?=[A-Za-z0-9_]{60}))(?![\w-]{0,31}([A-Za-z])\1{7})/.test(t)) add('a GitHub token');
+  if (/\bglpat-(?=[A-Za-z0-9_-]{20})(?![\w-]{0,31}([A-Za-z])\1{7})/.test(t)) add('a GitLab token');
+  if (/\bxox[abeoprs]-(?=\d{8,20}-[A-Za-z0-9-]{10})(?![\w-]{0,31}([A-Za-z])\1{7})/.test(t)) add('a Slack token');
+  if (/\b[rs]k_live_(?=[A-Za-z0-9]{16})(?![\w-]{0,31}([A-Za-z])\1{7})/.test(t)) add('a Stripe key');
+  if (/\bAIza(?=[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-]))(?![\w-]{0,31}([A-Za-z])\1{7})/.test(t)) add('a Google API key');
   // (\/ too: PHP's json_encode writes a URL's slashes so)
   if (/:\\?\/\\?\/[^/\s:@"'\\]{1,256}:[^/\s@"'\\]{1,256}@/.test(t)) add('a password in a URL');
   // (a value with its JSON escapes -- "Xk29dk3kd93kd\/k3k" was passed over; 8 characters where the key is a password's or a
